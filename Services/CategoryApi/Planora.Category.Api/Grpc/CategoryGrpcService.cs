@@ -26,7 +26,7 @@ public class CategoryGrpcService : CategoryService.CategoryServiceBase
         // specific user; never fall back to a null/empty user that would widen the query.
         var userId = RequireUserId(request.UserId);
         var query = new GetUserCategoriesQuery(userId);
-        var result = await _mediator.Send(query);
+        var result = await _mediator.Send(query, context.CancellationToken);
 
         if (result.IsFailure)
         {
@@ -53,11 +53,6 @@ public class CategoryGrpcService : CategoryService.CategoryServiceBase
 
     public override async Task<GetCategoryByIdResponse> GetCategoryById(GetCategoryByIdRequest request, ServerCallContext context)
     {
-        _logger.LogInformation(
-            "gRPC GetCategoryById start - CategoryId: {CategoryId}, UserId: {UserId}",
-            request.CategoryId,
-            request.UserId);
-        
         if (!Guid.TryParse(request.CategoryId, out var categoryId))
             throw new RpcException(new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.InvalidArgument, "Invalid category ID"));
 
@@ -65,17 +60,15 @@ public class CategoryGrpcService : CategoryService.CategoryServiceBase
             throw new RpcException(new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.Unauthenticated, "User ID is required"));
 
         var query = new GetCategoryByIdQuery(categoryId, userId);
-        var result = await _mediator.Send(query);
-
-        _logger.LogInformation("gRPC GetCategoryById result - IsFailure: {IsFailure}", result.IsFailure);
+        var result = await _mediator.Send(query, context.CancellationToken);
 
         if (result.IsFailure)
         {
             _logger.LogWarning(
-                "gRPC GetCategoryById failed for CategoryId {CategoryId}, UserId {UserId}: {Error}",
+                "gRPC GetCategoryById failed for CategoryId {CategoryId}, UserId {UserId}: {ErrorCode}",
                 categoryId,
                 userId,
-                result.Error?.Message);
+                result.Error?.Code);
 
             var statusCode = result.Error?.Type == Planora.BuildingBlocks.Domain.ErrorType.Unauthorized
                 ? global::Grpc.Core.StatusCode.Unauthenticated
@@ -99,9 +92,6 @@ public class CategoryGrpcService : CategoryService.CategoryServiceBase
             Description = result.Value.Description ?? ""
         };
 
-        _logger.LogInformation("gRPC CategoryModel created - Id: {Id}, Name: {Name}, Icon: {Icon}, Color: {Color}",
-            categoryModel.Id, categoryModel.Name, categoryModel.Icon, categoryModel.Color);
-
         var response = new GetCategoryByIdResponse
         {
             Category = categoryModel
@@ -124,7 +114,7 @@ public class CategoryGrpcService : CategoryService.CategoryServiceBase
             null  // Icon
         );
 
-        var result = await _mediator.Send(command);
+        var result = await _mediator.Send(command, context.CancellationToken);
 
         if (result.IsFailure)
         {

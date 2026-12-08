@@ -153,12 +153,6 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
                 try
                 {
                     var info = await _categoryGrpcClient.GetCategoryInfoAsync(categoryId, userId, cancellationToken);
-                    _logger.LogInformation(
-                        "Fetched category {Id}: Name={Name}, Color={Color}, Icon={Icon}",
-                        categoryId,
-                        info?.Name,
-                        info?.Color,
-                        info?.Icon);
                     return (categoryId, info);
                 }
                 catch (Exception ex)

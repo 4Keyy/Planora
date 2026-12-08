@@ -15,6 +15,7 @@ public class TodoGrpcClientTests
     {
         var categoryId = Guid.NewGuid();
         var userId = Guid.NewGuid();
+        var logger = new Mock<ILogger<CategoryGrpcClient>>();
         var client = CreateCategoryClient(_ => new GetCategoryByIdResponse
         {
             Category = new CategoryModel
@@ -25,7 +26,7 @@ public class TodoGrpcClientTests
                 Color = "",
                 Icon = "briefcase"
             }
-        });
+        }, logger.Object);
 
         var info = await client.GetCategoryInfoAsync(categoryId, userId, CancellationToken.None);
 
@@ -35,6 +36,8 @@ public class TodoGrpcClientTests
         Assert.Equal("Work", info.Name);
         Assert.Null(info.Color);
         Assert.Equal("briefcase", info.Icon);
+        Assert.DoesNotContain(logger.Invocations, call => call.Method.Name == "Log" &&
+            call.Arguments[2].ToString()!.Contains(info.Name, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -63,6 +66,12 @@ public class TodoGrpcClientTests
             }
         }).GetCategoryInfoAsync(categoryId, userId, CancellationToken.None);
         Assert.Null(mismatchedUser);
+
+        var differentCategory = await CreateCategoryClient(_ => new GetCategoryByIdResponse
+        {
+            Category = new CategoryModel { Id = Guid.NewGuid().ToString(), UserId = userId.ToString(), Name = "Another" }
+        }).GetCategoryInfoAsync(categoryId, userId, CancellationToken.None);
+        Assert.Null(differentCategory);
 
         var forbidden = await CreateCategoryClient(_ => new RpcException(new Status(StatusCode.PermissionDenied, "denied")))
             .GetCategoryInfoAsync(categoryId, userId, CancellationToken.None);
@@ -163,10 +172,10 @@ public class TodoGrpcClientTests
             new FriendshipGrpcService(new AuthService.AuthServiceClient(new UnaryCallInvoker(_ => new GetFriendIdsResponse())), null!));
     }
 
-    private static CategoryGrpcClient CreateCategoryClient(Func<object, object> handler)
+    private static CategoryGrpcClient CreateCategoryClient(Func<object, object> handler, ILogger<CategoryGrpcClient>? logger = null)
         => new(
             new CategoryService.CategoryServiceClient(new UnaryCallInvoker(handler)),
-            Mock.Of<ILogger<CategoryGrpcClient>>());
+            logger ?? Mock.Of<ILogger<CategoryGrpcClient>>());
 
     private static FriendshipGrpcService CreateFriendshipService(Func<object, object> handler)
         => new(

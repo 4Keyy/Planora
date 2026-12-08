@@ -34,9 +34,11 @@ public class CategoryGrpcServiceTests
                 CategoryDto(userId, "Work", "#111111", "briefcase")
             }));
 
+        using var cancellation = new CancellationTokenSource();
         var response = await service.GetUserCategories(
             new GetUserCategoriesRequest { UserId = userId.ToString() },
-            CreateContext());
+            new FakeServerCallContext(cancellation.Token));
+        mediator.Verify(x => x.Send(It.IsAny<GetUserCategoriesQuery>(), cancellation.Token), Times.Once);
 
         Assert.Equal(1, response.TotalCount);
         var category = Assert.Single(response.Categories);
@@ -89,20 +91,25 @@ public class CategoryGrpcServiceTests
     public async Task GetCategoryById_ShouldReturnCategoryOrEmptyResponse()
     {
         var mediator = new Mock<IMediator>();
-        var service = CreateService(mediator);
+        var logger = new Mock<ILogger<CategoryGrpcService>>();
+        var service = new CategoryGrpcService(mediator.Object, logger.Object);
         var userId = Guid.NewGuid();
         var categoryId = Guid.NewGuid();
         mediator
             .Setup(x => x.Send(It.Is<GetCategoryByIdQuery>(q => q.CategoryId == categoryId && q.UserId == userId), It.IsAny<CancellationToken>()))
             .ReturnsAsync(CategoryDomainResult.Success(CategoryDto(userId, "Inbox", "#ffffff", null, categoryId)));
 
+        using var cancellation = new CancellationTokenSource();
         var response = await service.GetCategoryById(
             new GetCategoryByIdRequest { CategoryId = categoryId.ToString(), UserId = userId.ToString() },
-            CreateContext());
+            new FakeServerCallContext(cancellation.Token));
+        mediator.Verify(x => x.Send(It.IsAny<GetCategoryByIdQuery>(), cancellation.Token), Times.Once);
 
         Assert.Equal(categoryId.ToString(), response.Category.Id);
         Assert.Equal("Inbox", response.Category.Name);
         Assert.Equal("", response.Category.Icon);
+        Assert.DoesNotContain(logger.Invocations, call => call.Method.Name == "Log" &&
+            call.Arguments[2].ToString()!.Contains(response.Category.Name, StringComparison.Ordinal));
 
         mediator
             .Setup(x => x.Send(It.IsAny<GetCategoryByIdQuery>(), It.IsAny<CancellationToken>()))
@@ -135,9 +142,11 @@ public class CategoryGrpcServiceTests
             .Setup(x => x.Send(It.IsAny<CreateCategoryCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ApplicationResult.Success(CategoryDto(userId, "Created", "#111111", "plus", categoryId)));
 
+        using var cancellation = new CancellationTokenSource();
         var create = await service.CreateCategory(
             new CreateCategoryRequest { UserId = userId.ToString(), Name = "Created" },
-            CreateContext());
+            new FakeServerCallContext(cancellation.Token));
+        mediator.Verify(x => x.Send(It.IsAny<CreateCategoryCommand>(), cancellation.Token), Times.Once);
         Assert.Equal(categoryId.ToString(), create.Id);
 
         // An empty/invalid owner is rejected before the handler runs (no orphan category).

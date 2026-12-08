@@ -117,6 +117,8 @@ public class TodoQueryHandlerTests
             Assert.Equal("briefcase", item.CategoryIcon);
         });
         Assert.DoesNotContain(result.Items, item => item.Id == strangerTodo.Id);
+        Assert.DoesNotContain(fixture.ListLogger.Invocations, call => call.Method.Name == "Log" &&
+            call.Arguments[2].ToString()!.Contains("briefcase", StringComparison.Ordinal));
         Assert.False(sortCompletedByCompletionTime);
         fixture.CategoryGrpcClient.Verify(
             x => x.GetCategoryInfoAsync(categoryId, userId, It.IsAny<CancellationToken>()),
@@ -1064,6 +1066,7 @@ public class TodoQueryHandlerTests
         public Mock<IRepository<TodoItem>> GenericRepository { get; } = new();
         public Mock<ICurrentUserContext> CurrentUserContext { get; } = new();
         public Mock<ICategoryGrpcClient> CategoryGrpcClient { get; } = new();
+        public Mock<ILogger<GetUserTodosQueryHandler>> ListLogger { get; } = new();
         public Mock<IFriendshipService> FriendshipService { get; } = new();
         public Mock<IUserTodoViewPreferenceRepository> ViewerPreferences { get; } = new();
         private readonly Mock<IMapper> _mapper = new();
@@ -1105,7 +1108,7 @@ public class TodoQueryHandlerTests
             => new(
                 repository ?? Repository.Object,
                 _mapper.Object,
-                Mock.Of<ILogger<GetUserTodosQueryHandler>>(),
+                ListLogger.Object,
                 CurrentUserContext.Object,
                 CategoryGrpcClient.Object,
                 FriendshipService.Object,

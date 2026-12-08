@@ -36,7 +36,7 @@ public sealed class CategoryGrpcClient : ICategoryGrpcClient
     {
         try
         {
-            _logger.LogInformation(
+            _logger.LogDebug(
                 "Requesting category info for CategoryId {CategoryId} scoped to user {UserId}",
                 categoryId,
                 userId);
@@ -47,7 +47,6 @@ public sealed class CategoryGrpcClient : ICategoryGrpcClient
                 UserId = userId.ToString()
             };
 
-            _logger.LogDebug("Sending request to CategoryService.GetCategoryById");
             var response = await _client.GetCategoryByIdAsync(request, cancellationToken: cancellationToken);
 
             if (response?.Category == null || string.IsNullOrWhiteSpace(response.Category.Id))
@@ -63,31 +62,19 @@ public sealed class CategoryGrpcClient : ICategoryGrpcClient
                 !Guid.TryParse(response.Category.UserId, out var responseUserId))
             {
                 _logger.LogWarning(
-                    "Category {CategoryId} returned invalid identifiers: CategoryId={ResponseCategoryId}, UserId={ResponseUserId}",
-                    categoryId,
-                    response.Category.Id,
-                    response.Category.UserId);
+                    "Category lookup returned invalid identifiers for category {CategoryId} and user {UserId}",
+                    categoryId, userId);
                 return null;
             }
 
-            if (responseUserId != userId)
+            if (responseCategoryId != categoryId || responseUserId != userId)
             {
                 _logger.LogWarning(
-                    "Category {CategoryId} returned for unexpected user {ResponseUserId}; expected {UserId}",
-                    categoryId,
-                    responseUserId,
-                    userId);
+                    "Category lookup returned a different identity for category {CategoryId} and user {UserId}",
+                    categoryId, userId);
                 return null;
             }
 
-            _logger.LogInformation(
-                "Successfully retrieved category {CategoryId} for user {UserId}: Name={Name}, Color={Color}, Icon={Icon}",
-                responseCategoryId,
-                responseUserId,
-                response.Category.Name,
-                response.Category.Color,
-                response.Category.Icon);
-            
             return new CategoryInfo(
                 responseCategoryId,
                 responseUserId,
