@@ -45,14 +45,15 @@ namespace Planora.Collaboration.Application.Features.Comments.Queries.GetComment
             if (!access.HasAccess)
                 throw new ForbiddenException("You do not have access to this task");
 
-            var (items, totalCount) = await _commentRepository.GetPagedByTaskIdAsync(
-                request.TaskId, request.PageNumber, request.PageSize, cancellationToken);
-
-            // The genesis (the task description) is synthesised on the FIRST page only, from the
-            // live task description returned by the Todo access check — Collaboration stores no
-            // copy of it (single source of truth in Todo). This makes the description appear
-            // instantly, always match the task card, and work for tasks created before this service.
-            var hasGenesis = request.PageNumber <= 1 && !string.IsNullOrWhiteSpace(access.Description);
+            var (pageNumber, pageSize) = PaginationParameters.Normalize(request.PageNumber, request.PageSize);
+            // The live description occupies the first logical slot, ahead of all stored rows.
+            var genesisCount = string.IsNullOrWhiteSpace(access.Description) ? 0 : 1;
+            var includeGenesis = pageNumber == 1 && genesisCount == 1;
+            var logicalOffset = (long)(pageNumber - 1) * pageSize;
+            var storedOffset = Math.Max(0L, logicalOffset - genesisCount);
+            var storedLimit = includeGenesis ? pageSize - 1 : pageSize;
+            var (items, storedCount) = await _commentRepository.GetSliceByTaskIdAsync(
+                request.TaskId, storedOffset, storedLimit, cancellationToken);
 
             // Resolve author identity LIVE (display name + avatar) so a profile rename is reflected
             // everywhere and the name is never a stored copy. Author ids: real comment authors plus
@@ -65,7 +66,7 @@ namespace Planora.Collaboration.Application.Features.Comments.Queries.GetComment
                 if (c.ReplyToAuthorId is { } replyAuthorId && replyAuthorId != Guid.Empty)
                     authorIds.Add(replyAuthorId);
             }
-            if (hasGenesis && access.OwnerId != Guid.Empty)
+            if (includeGenesis && access.OwnerId != Guid.Empty)
                 authorIds.Add(access.OwnerId);
 
             // Refresh reply quotes from their LIVE targets in one indexed batch query: an edited
@@ -86,9 +87,9 @@ namespace Planora.Collaboration.Application.Features.Comments.Queries.GetComment
                 ? await _userService.GetUserProfilesAsync(authorIds, cancellationToken)
                 : new Dictionary<Guid, UserProfile>();
 
-            var dtos = new List<CommentDto>(items.Count + (hasGenesis ? 1 : 0));
+            var dtos = new List<CommentDto>(items.Count + (includeGenesis ? 1 : 0));
 
-            if (hasGenesis)
+            if (includeGenesis)
             {
                 profiles.TryGetValue(access.OwnerId, out var ownerProfile);
                 // Stable, deterministic id (the task id) so the pinned note keeps a constant React
@@ -182,7 +183,7 @@ namespace Planora.Collaboration.Application.Features.Comments.Queries.GetComment
 
             return Result<PagedResult<CommentDto>>.Success(
                 new PagedResult<CommentDto>(
-                    dtos, request.PageNumber, request.PageSize, totalCount + (hasGenesis ? 1 : 0)));
+                    dtos, pageNumber, pageSize, checked(storedCount + genesisCount)));
         }
     }
 }

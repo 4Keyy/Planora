@@ -1,4 +1,3 @@
-using Planora.BuildingBlocks.Application.Pagination;
 using Planora.BuildingBlocks.Infrastructure.Persistence;
 using Planora.Collaboration.Domain.Enums;
 
@@ -16,11 +15,9 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Repositories
         // or delete fails with a spurious DbUpdateConcurrencyException. The base already
         // applies the `!IsDeleted` predicate, so no override is needed here.
 
-        public async Task<(IReadOnlyList<Comment> Items, int TotalCount)> GetPagedByTaskIdAsync(
-            Guid taskId, int pageNumber, int pageSize, CancellationToken ct = default)
+        public async Task<(IReadOnlyList<Comment> Items, int TotalCount)> GetSliceByTaskIdAsync(
+            Guid taskId, long offset, int limit, CancellationToken ct = default)
         {
-            var (safePageNumber, safePageSize) = PaginationParameters.Normalize(pageNumber, pageSize);
-
             // Genesis (the task description) is no longer stored here — it is synthesised on
             // read from the live task description (single source of truth in Todo). Any legacy
             // genesis rows from the previous design are excluded so they never double up.
@@ -29,11 +26,14 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Repositories
                 .Where(c => c.TaskId == taskId && !c.IsDeleted && !c.IsGenesisComment);
 
             var totalCount = await query.CountAsync(ct);
+            if (limit == 0 || offset >= totalCount)
+                return (Array.Empty<Comment>(), totalCount);
 
             var items = await query
                 .OrderBy(c => c.CreatedAt)
-                .Skip((safePageNumber - 1) * safePageSize)
-                .Take(safePageSize)
+                .ThenBy(c => c.Id)
+                .Skip((int)offset)
+                .Take(limit)
                 .ToListAsync(ct);
 
             return (items, totalCount);

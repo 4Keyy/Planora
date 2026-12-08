@@ -22,7 +22,7 @@ public sealed class CommentActivityIdentityQueryTests
         var legacy = Comment.CreateSystem(task, text);
         var regular = Comment.Create(task, viewer, "Synthetic Actor", "Regular message");
         var comments = new Mock<ICommentRepository>();
-        comments.Setup(repo => repo.GetPagedByTaskIdAsync(task, 1, 50, It.IsAny<CancellationToken>()))
+        comments.Setup(repo => repo.GetSliceByTaskIdAsync(task, 0, 49, It.IsAny<CancellationToken>()))
             .ReturnsAsync((new[] { activity, legacy, regular }, 3));
         var currentUser = new Mock<ICurrentUserContext>();
         currentUser.SetupGet(context => context.UserId).Returns(viewer);

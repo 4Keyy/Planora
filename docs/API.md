@@ -1358,7 +1358,7 @@ description via the task itself (`PUT /todos/api/v1/todos/{id}`), not through a 
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/{taskId}?pageNumber=1&pageSize=50` | get paginated comments (oldest-first); page 1 also includes the synthesised Author's Note |
+| `GET` | `/{taskId}?pageNumber=1&pageSize=50` | get a page of the task timeline, starting with the Author's Note when present |
 | `POST` | `/{taskId}` | add a comment, optionally as a **reply** quoting another comment/reply or a subtask |
 | `PUT` | `/{taskId}/{commentId}` | edit a regular comment (author only) |
 | `DELETE` | `/{taskId}/{commentId}` | soft-delete a comment (author or task owner) |
@@ -1366,7 +1366,15 @@ description via the task itself (`PUT /todos/api/v1/todos/{id}`), not through a 
 ### `GET /collaboration/api/v1/comments/{taskId}`
 
 Get paginated comments for a task. The owner is allowed directly; a non-owner needs task visibility (public/shared) and friendship
-with the owner — enforced by the Todo gRPC access check. Default page size is 50, oldest-first.
+with the owner — enforced by the Todo gRPC access check. The default page size is 50.
+
+A nonblank task description supplies the first item on page 1 and uses one slot of the
+normalised `pageSize`. Live stored comments follow in ascending `createdAt` order, with
+ascending `id` breaking ties. A blank description leaves every slot available for comments.
+Every page reports the total for the whole timeline, including the note when present.
+For example, with a note, 50 stored comments and `pageSize=50`, page 1 returns the note and
+49 comments, page 2 returns the last comment, and both report `totalCount=51` and `totalPages=2`.
+A page past the end returns an empty `items` array with the same totals for an unchanged timeline.
 
 Success `200`: `PagedResult<CommentDto>`.
 

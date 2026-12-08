@@ -5,8 +5,12 @@ namespace Planora.Collaboration.Domain.Repositories
 {
     public interface ICommentRepository : IRepository<Comment>
     {
-        Task<(IReadOnlyList<Comment> Items, int TotalCount)> GetPagedByTaskIdAsync(
-            Guid taskId, int pageNumber, int pageSize, CancellationToken ct = default);
+        /// <summary>
+        /// Returns a zero-based slice of live, stored non-genesis rows ordered by CreatedAt then Id.
+        /// TotalCount covers all matching rows, including when the requested slice is empty.
+        /// </summary>
+        Task<(IReadOnlyList<Comment> Items, int TotalCount)> GetSliceByTaskIdAsync(
+            Guid taskId, long offset, int limit, CancellationToken ct = default);
         Task SoftDeleteByTaskIdAsync(Guid taskId, Guid deletedBy, CancellationToken ct = default);
 
         /// <summary>
