@@ -603,7 +603,7 @@ export function CreateTodoPanel({
       >
         {/* The selector popovers render in a body portal (see Popover `portal`), so the panel
             can stay clipped through the whole height animation without trapping them. */}
-        <div className="min-h-0 overflow-hidden">
+        <div className="min-h-0 overflow-clip">
           <div
             style={{ opacity: isOpen ? 1 : 0, transition: contentOpacityTransition }}
           >
