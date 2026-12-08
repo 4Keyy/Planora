@@ -176,7 +176,7 @@ export default function DashboardPage() {
   useWarmEditor()
 
   // Shared with every screen and read as soon as the session is restored (`use-categories.ts`).
-  const { categories, reload: fetchCategories } = useCategories(isAuthenticated && hasHydrated && mounted)
+  const { categories, status: categoryStatus, reload: fetchCategories } = useCategories(isAuthenticated && hasHydrated && mounted)
 
   const fetchStats = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -819,6 +819,7 @@ export default function DashboardPage() {
             titleRequest={titleRequest}
             onToggle={() => setIsCreateOpen(!isCreateOpen)}
             categories={categories}
+            categoryStatus={categoryStatus}
             onSubmit={handleCreate}
             onCreateCategory={fetchCategories}
             onDeleteCategory={handleDeleteCategory}

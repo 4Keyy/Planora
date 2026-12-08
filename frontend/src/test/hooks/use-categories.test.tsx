@@ -73,7 +73,7 @@ describe("use-categories", () => {
     signIn()
 
     expect(get).toHaveBeenCalledTimes(1)
-    expect(get).toHaveBeenCalledWith("/categories/api/v1/categories")
+    expect(get).toHaveBeenCalledWith("/categories/api/v1/categories", { signal: expect.any(AbortSignal) })
     await expect(getCachedCategories()).resolves.toEqual([HOME, WORK])
     expect(get).toHaveBeenCalledTimes(1)
   })
@@ -104,6 +104,20 @@ describe("use-categories", () => {
     expect(get).toHaveBeenCalledTimes(2)
   })
 
+  it("keeps the first read pending through a full gateway window, then distinguishes an empty account", async () => {
+    vi.useFakeTimers()
+    get.mockRejectedValueOnce(failure(429, { "retry-after": "60" })).mockResolvedValueOnce(ok([]))
+    signIn()
+    const { result } = renderHook(() => useCategories(true))
+    await act(async () => { await vi.advanceTimersByTimeAsync(59_999) })
+    expect(result.current.status).toBe("loading")
+    expect(get).toHaveBeenCalledTimes(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(result.current.status).toBe("ready")
+    expect(result.current.categories).toEqual([])
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
   it("does not retry what retrying cannot fix, and asks again on the next open", async () => {
     get.mockRejectedValueOnce(failure(403))
     signIn()
@@ -116,6 +130,29 @@ describe("use-categories", () => {
 
     await waitFor(() => expect(result.current.categories).toEqual([HOME]))
     expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  it("cancels the old account's scheduled retry when another viewer signs in", async () => {
+    vi.useFakeTimers()
+    get.mockRejectedValueOnce(failure(429, { "retry-after": "60" })).mockResolvedValueOnce(ok([WORK]))
+    signIn("first")
+    await vi.advanceTimersByTimeAsync(1)
+    signIn("second")
+    await expect(getCachedCategories()).resolves.toEqual([WORK])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  it("keeps a category saved during the initial read when the older response arrives late", async () => {
+    let finish!: (response: unknown) => void
+    get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    signIn()
+    const read = getCachedCategories()
+    get.mockResolvedValueOnce(ok([WORK]))
+    await expect(reloadCategories()).resolves.toEqual([WORK])
+    finish(ok([]))
+    await expect(read).resolves.toEqual([WORK])
+    await expect(getCachedCategories()).resolves.toEqual([WORK])
   })
 
   it("keeps the old list on screen while a stale one is read again", async () => {

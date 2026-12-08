@@ -154,7 +154,7 @@ export default function TasksPage() {
   const [completedPreview, setCompletedPreview] = useState<Todo[]>([])
   const [completedTotalCount, setCompletedTotalCount] = useState(0)
   // Shared with every screen and read as soon as the session is restored (`use-categories.ts`).
-  const { categories, reload: fetchCategories } = useCategories(isAuthenticated && hasHydrated)
+  const { categories, status: categoryStatus, reload: fetchCategories } = useCategories(isAuthenticated && hasHydrated)
   const [loading, setLoading] = useState(true)
   /** Each list has been read once: the header's counts may arrive, already right. */
   const [activeLoaded, setActiveLoaded] = useState(false)
@@ -736,6 +736,7 @@ export default function TasksPage() {
           titleRequest={titleRequest}
           onToggle={() => setIsCreateOpen((prev) => !prev)}
           categories={categories}
+          categoryStatus={categoryStatus}
           onSubmit={handleCreate}
           onCreateCategory={fetchCategories}
           onDeleteCategory={async (id) => {

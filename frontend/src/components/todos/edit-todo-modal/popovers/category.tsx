@@ -11,6 +11,7 @@ import { ICON_MAP } from "@/lib/icon-map"
 import { isTextEntry } from "@/lib/text-entry"
 import { cn } from "@/lib/utils"
 import { Category } from "@/types/category"
+import type { CategoryListStatus } from "@/hooks/use-categories"
 import { api, parseApiResponse, type ApiResponse } from "@/lib/api"
 
 /**
@@ -31,6 +32,8 @@ interface CategoryPopoverProps {
   value: string | null
   onChange: (id: string | null) => void
   categories: Category[]
+  status?: CategoryListStatus
+  onRetry?: () => void
   onCreateCategory: () => Promise<void>
   /** When provided, each category tile exposes a delete control (create panel only). */
   onDeleteCategory?: (id: string) => void | Promise<void>
@@ -140,7 +143,7 @@ function GlidingHeight({ children, reduce }: { children: ReactNode; reduce: bool
  * panel only), creating, and choosing "No category" work as they always have.
  */
 export function CategoryPopover({
-  open, onClose, value, onChange, categories, onCreateCategory, onDeleteCategory, containerRef, canEdit, align = "left", portal,
+  open, onClose, value, onChange, categories, status = "ready", onRetry, onCreateCategory, onDeleteCategory, containerRef, canEdit, align = "left", portal,
 }: CategoryPopoverProps) {
   const reduce = useReducedMotion() ?? false
   const haloGroup = useId()
@@ -343,7 +346,18 @@ export function CategoryPopover({
           </div>
 
           <GlidingHeight reduce={reduce}>
-            {noMatch ? (
+            {total === 0 && status !== "ready" ? (
+              <div className="px-5 pb-4 pt-5 text-center">
+                <p role="status" className="text-body-sm font-bold text-ink">
+                  {status === "loading" ? "Loading categories…" : "Couldn’t load categories"}
+                </p>
+                {status === "error" && onRetry && (
+                  <button type="button" onClick={onRetry} className="mt-1 text-caption text-accent hover:underline">
+                    Try again
+                  </button>
+                )}
+              </div>
+            ) : noMatch ? (
               /* ── Nothing by that name: make it ── */
               <div className="flex flex-col items-center px-5 pb-5 pt-6 text-center">
                 <p className="max-w-full truncate text-body-sm font-bold text-ink">No “{query.trim()}” yet</p>

@@ -27,7 +27,7 @@ import { DatePopover } from "@/components/todos/edit-todo-modal/popovers/date"
 import { VisibilityPopover } from "@/components/todos/edit-todo-modal/popovers/visibility"
 import { formatDueRange, getPriorityLabel, getPriorityNumber } from "@/components/todos/edit-todo-modal/utils"
 import { useFriends } from "@/hooks/use-friends"
-import { ensureCategories } from "@/hooks/use-categories"
+import { ensureCategories, type CategoryListStatus } from "@/hooks/use-categories"
 import { isTextEntry } from "@/hooks/use-list-navigation"
 import { cn } from "@/lib/utils"
 import { DURATION_FAST, DURATION_INSTANT, DURATION_SLOW, DURATION_UI, TWEEN_FAST, TWEEN_UI, SPRING_RESPONSIVE, EASE_OUT_EXPO } from "@/lib/animations"
@@ -38,6 +38,7 @@ interface CreateTodoPanelProps {
   isOpen: boolean
   onToggle: () => void
   categories: Category[]
+  categoryStatus?: CategoryListStatus
   onSubmit: (payload: CreateTodoPayload) => Promise<void>
   onCreateCategory: () => Promise<void>
   onDeleteCategory: (id: string) => Promise<void>
@@ -217,6 +218,7 @@ export function CreateTodoPanel({
   isOpen,
   onToggle,
   categories,
+  categoryStatus,
   onSubmit,
   onCreateCategory,
   onDeleteCategory,
@@ -731,6 +733,8 @@ export function CreateTodoPanel({
                       value={categoryId ?? null}
                       onChange={id => setCategoryId(id ?? undefined)}
                       categories={categories}
+                      status={categoryStatus}
+                      onRetry={ensureCategories}
                       onCreateCategory={onCreateCategory}
                       onDeleteCategory={handleDeleteCategory}
                       containerRef={categoryCardRef as RefObject<HTMLElement | null>}

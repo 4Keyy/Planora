@@ -24,12 +24,14 @@ function Harness({
   onDeleteCategory,
   canEdit = true,
   list = categories,
+  status = "ready",
 }: {
   value?: string | null
   onChange?: (id: string | null) => void
   onDeleteCategory?: (id: string) => void
   canEdit?: boolean
   list?: Category[]
+  status?: "loading" | "ready" | "error"
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(true)
@@ -43,6 +45,7 @@ function Harness({
         value={current}
         onChange={(id) => { setCurrent(id); onChange(id) }}
         categories={list}
+        status={status}
         onCreateCategory={vi.fn().mockResolvedValue(undefined)}
         onDeleteCategory={onDeleteCategory}
         containerRef={ref}
@@ -55,6 +58,15 @@ function Harness({
 const tileNames = () => Array.from(document.querySelectorAll("[data-category-tile]")).map((tile) => tile.textContent)
 
 describe("CategoryPopover", () => {
+  it("only calls the list empty after a successful read", () => {
+    const view = render(<Harness list={[]} status="loading" />)
+    expect(screen.getByRole("status")).toHaveTextContent("Loading categories")
+    expect(screen.queryByText("No categories yet")).toBeNull()
+    view.rerender(<Harness list={[]} status="error" />)
+    expect(screen.getByRole("status")).toHaveTextContent("Couldn’t load categories")
+    view.rerender(<Harness list={[]} status="ready" />)
+    expect(screen.getByText("No categories yet")).toBeInTheDocument()
+  })
   it("shows every category as a tile, the chosen one pressed, and No category last", () => {
     render(<Harness value="c-travel" />)
     expect(tileNames()).toEqual(["Work", "Travel", "Café visits", "Network", "No category"])

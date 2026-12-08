@@ -25,15 +25,16 @@ const URL = "/categories/api/v1/categories"
 const TTL_MS = 60_000
 /** Waits before each retry of a transient failure. */
 const RETRY_DELAYS_MS = [600, 1_500, 4_000] as const
-/** The longest a 429's Retry-After may hold a retry back; past it the next open asks again. */
-const MAX_RETRY_AFTER_MS = 10_000
+/** Category reads can hit a full one-minute data-policy window. */
+const MAX_RETRY_AFTER_MS = 60_000
 
 const EMPTY: Category[] = []
 
-type Entry = { userId: string; value: Category[]; at: number }
+export type CategoryListStatus = "loading" | "ready" | "error"
+type Entry = { userId: string; value: Category[]; at: number; status: CategoryListStatus }
 
 let entry: Entry | null = null
-let inflight: { userId: string; promise: Promise<Category[]> } | null = null
+let inflight: { userId: string; promise: Promise<Category[]>; controller: AbortController } | null = null
 const listeners = new Set<() => void>()
 
 const viewerId = () => useAuthStore.getState().user?.userId ?? null
@@ -61,17 +62,31 @@ function retryDelay(error: unknown, attempt: number): number | null {
   return status >= 500 ? RETRY_DELAYS_MS[attempt] : null
 }
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted()
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel)
+      resolve()
+    }, ms)
+    function cancel() {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    signal.addEventListener("abort", cancel, { once: true })
+  })
+}
 
-async function fetchCategories(): Promise<Category[]> {
+async function fetchCategories(signal: AbortSignal): Promise<Category[]> {
   for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted()
     try {
-      const res = await api.get<ApiResponse<CategoryListResponse>>(URL)
+      const res = await api.get<ApiResponse<CategoryListResponse>>(URL, { signal })
       return toCategoryList(parseApiResponse<CategoryListResponse>(res.data)).filter(isValid)
     } catch (error) {
       const delay = retryDelay(error, attempt)
       if (delay === null) throw error
-      await wait(delay)
+      await wait(delay, signal)
     }
   }
 }
@@ -81,19 +96,36 @@ function load(force = false): Promise<Category[]> {
   const userId = viewerId()
   if (!userId) return Promise.resolve(EMPTY)
   if (entry && entry.userId !== userId) publish(null)
-  if (!force && entry && Date.now() - entry.at < TTL_MS) return Promise.resolve(entry.value)
-  if (inflight && inflight.userId === userId) return inflight.promise
+  if (!force && entry?.status === "ready" && Date.now() - entry.at < TTL_MS) return Promise.resolve(entry.value)
+  if (!force && inflight?.userId === userId) return inflight.promise
 
-  const promise = fetchCategories()
+  inflight?.controller.abort()
+  const controller = new AbortController()
+  // A write can replace a pending read. Give its existing callers the newer result too.
+  const replacement = () => {
+    if (viewerId() !== userId) return EMPTY
+    if (inflight?.userId === userId && inflight.controller !== controller) return inflight.promise
+    return entry?.userId === userId ? entry.value : EMPTY
+  }
+  const promise = fetchCategories(controller.signal)
     .then((value) => {
-      // A sign-out or another account while the read was out: its answer belongs to nobody.
-      if (viewerId() === userId) publish({ userId, value, at: Date.now() })
+      if (controller.signal.aborted) return replacement()
+      if (viewerId() !== userId) return EMPTY
+      publish({ userId, value, at: Date.now(), status: "ready" })
       return value
+    })
+    .catch((error: unknown) => {
+      if (controller.signal.aborted) return replacement()
+      if (viewerId() === userId && entry?.status !== "ready") {
+        publish({ userId, value: EMPTY, at: 0, status: "error" })
+      }
+      throw error
     })
     .finally(() => {
       if (inflight?.promise === promise) inflight = null
     })
-  inflight = { userId, promise }
+  inflight = { userId, promise, controller }
+  if (entry?.status !== "ready") publish({ userId, value: EMPTY, at: 0, status: "loading" })
   return promise
 }
 
@@ -127,7 +159,9 @@ export function invalidateCategories(): void {
 export function setCachedCategories(value: Category[]): void {
   const userId = viewerId()
   if (!userId) return
-  publish({ userId, value: value.filter(isValid), at: Date.now() })
+  inflight?.controller.abort()
+  inflight = null
+  publish({ userId, value: value.filter(isValid), at: Date.now(), status: "ready" })
 }
 
 function subscribe(listener: () => void) {
@@ -139,9 +173,9 @@ function subscribe(listener: () => void) {
 
 const snapshot = () => {
   const userId = viewerId()
-  return entry && userId && entry.userId === userId ? entry.value : EMPTY
+  return entry && entry.userId === userId ? entry : null
 }
-const serverSnapshot = () => EMPTY
+const serverSnapshot = () => null
 
 // The read starts as soon as the session is restored, before any page mounts; a sign-out drops
 // the list so the next account never sees it.
@@ -149,6 +183,8 @@ if (typeof window !== "undefined") {
   useAuthStore.subscribe((state, previous) => {
     const userId = state.user?.userId ?? null
     if (!state.isAuthenticated || !userId) {
+      inflight?.controller.abort()
+      inflight = null
       if (entry) publish(null)
       return
     }
@@ -162,6 +198,7 @@ if (typeof window !== "undefined") {
 
 export interface CategoriesState {
   categories: Category[]
+  status: CategoryListStatus
   /** Reads the list again now; resolves when it is in (or the read failed). */
   reload: () => Promise<void>
 }
@@ -171,7 +208,7 @@ export interface CategoriesState {
  * it holds, a missing or old list is read (the held one stays on screen meanwhile).
  */
 export function useCategories(enabled: boolean): CategoriesState {
-  const categories = useSyncExternalStore(subscribe, snapshot, serverSnapshot)
+  const current = useSyncExternalStore(subscribe, snapshot, serverSnapshot)
 
   useEffect(() => {
     if (enabled) ensureCategories()
@@ -185,11 +222,12 @@ export function useCategories(enabled: boolean): CategoriesState {
     }
   }, [])
 
-  return { categories, reload }
+  return { categories: current?.value ?? EMPTY, status: current?.status ?? "loading", reload }
 }
 
 /** Test seam: forget everything between tests. */
 export function resetCategoriesCache(): void {
+  inflight?.controller.abort()
   entry = null
   inflight = null
   for (const listener of listeners) listener()
