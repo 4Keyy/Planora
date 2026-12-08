@@ -1,4 +1,5 @@
 using AutoMapper;
+using System.Text.Json;
 using Planora.BuildingBlocks.Domain.Interfaces;
 using Planora.BuildingBlocks.Application.Context;
 using Planora.Category.Application.DTOs;
@@ -58,6 +59,31 @@ public class UpdateCategoryCommandHandlerTests
         Assert.True(result.IsSuccess);
         Assert.Equal("#123456", category.Color);
         Assert.Equal("new-icon", category.Icon);
+    }
+
+    [Theory]
+    [InlineData("""{"color":"#654321"}""", "#654321", "old")]
+    [InlineData("""{"icon":null}""", "#123456", null)]
+    [InlineData("""{"icon":"calendar"}""", "#123456", "calendar")]
+    [InlineData("""{"color":"#654321","icon":null}""", "#654321", null)]
+    [InlineData("""{"color":"#654321","icon":"calendar"}""", "#654321", "calendar")]
+    [InlineData("""{"name":"Renamed"}""", "#123456", "old")]
+    public async Task Handle_JsonAppearanceUpdateSurvivesRouteIdOverride(
+        string json, string expectedColor, string? expectedIcon)
+    {
+        var userId = Guid.NewGuid();
+        var category = CategoryEntity.Create(userId, "Inbox", null, "#123456", "old", 1);
+        var fixture = new Fixture(userId);
+        fixture.Repository.Setup(x => x.GetByIdAsync(category.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(category);
+        var body = JsonSerializer.Deserialize<UpdateCategoryCommand>(json, JsonSerializerOptions.Web)!;
+
+        var result = await fixture.CreateHandler().Handle(body with { CategoryId = category.Id }, CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(expectedColor, category.Color);
+        Assert.Equal(expectedIcon, category.Icon);
+        fixture.UnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

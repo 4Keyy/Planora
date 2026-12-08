@@ -48,9 +48,9 @@ namespace Planora.Category.Application.Features.Categories.Commands.UpdateCatego
 
                 if (!string.IsNullOrEmpty(request.Color))
                 {
-                    category.UpdateAppearance(request.Color, request.Icon);
+                    category.UpdateAppearance(request.Color, request.HasIcon ? request.Icon : category.Icon);
                 }
-                else if (!string.IsNullOrEmpty(request.Icon))
+                else if (request.HasIcon && request.Icon != string.Empty)
                 {
                     category.UpdateAppearance(category.Color, request.Icon);
                 }

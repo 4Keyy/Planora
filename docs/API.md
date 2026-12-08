@@ -672,13 +672,12 @@ All routes require bearer auth. `POST`, `PUT` and `DELETE` also require the matc
 | `PUT` | `/{id}` | `200` | update category |
 | `DELETE` | `/{id}` | `204` | delete category |
 
-`GET`, `POST` and `PUT` hand the filter an unopened `Result<T>`, so all three answer with the
-`ApiResponse<T>` envelope — the category payload is under `data`, not at the top level:
+Successful category reads, creations and updates currently return an application result.
+For example, the body for a successful update is
 
 ```json
 {
-  "success": true,
-  "data": {
+  "value": {
     "id": "00000000-0000-0000-0000-000000000000",
     "userId": "00000000-0000-0000-0000-000000000000",
     "name": "Work",
@@ -689,12 +688,14 @@ All routes require bearer auth. `POST`, `PUT` and `DELETE` also require the matc
     "createdAt": "2026-05-03T12:00:00Z",
     "updatedAt": null
   },
-  "meta": { "correlationId": "0HN7…", "timestamp": "2026-05-03T12:00:00Z", "version": "v1" }
+  "isSuccess": true,
+  "isFailure": false,
+  "error": null
 }
 ```
 
-`GET /` puts the array of `CategoryDto` under the same `data` key. `frontend/src/types/category.ts:toCategoryList`
-exists to flatten exactly this.
+`GET /` returns the array of `CategoryDto` under `value`. The client unwraps
+the result with `parseApiResponse` before passing the list to `toCategoryList`.
 
 Create body:
 
@@ -717,8 +718,9 @@ Validation:
 - `description` max 500;
 - `color` must be a predefined color or `#` plus six alphanumeric characters.
 
-Update body carries the same fields, all optional; `categoryId` comes from the route and any value in
-the body is overwritten.
+For `PUT /{id}`, the route selects the category. Its owner can update individual fields.
+A body of `{"color":"#654321"}` preserves the stored icon. Use `{"icon":null}` to clear it
+or `{"icon":"calendar"}` to replace it. Either icon update can also include a new color.
 
 `DELETE /{id}` is the one category route that maps error codes by hand:
 `CATEGORY_NOT_FOUND` → `404` with the bare `Error`, `FORBIDDEN` → `403` with an empty body
