@@ -1,6 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Planora.BuildingBlocks.Application.Outbox;
+using Planora.BuildingBlocks.Infrastructure.Inbox;
 using Planora.Collaboration.Domain.Entities;
 using Planora.Collaboration.Infrastructure.Persistence;
 
@@ -20,11 +23,18 @@ public sealed class PreSubtaskActivityIdentityModelCustomizer(ModelCustomizerDep
     public override void Customize(ModelBuilder modelBuilder, DbContext context)
     {
         base.Customize(modelBuilder, context);
-        RemoveSourceIdentity(modelBuilder);
+        ConfigurePreIdentitySchema(modelBuilder);
     }
 
-    internal static void RemoveSourceIdentity(ModelBuilder modelBuilder)
+    internal static void ConfigurePreIdentitySchema(ModelBuilder modelBuilder)
     {
+        // Both historical EnsureCreated schemas predate every entity except these three.
+        var historicalEntities = new[] { typeof(Comment), typeof(OutboxMessage), typeof(InboxMessage) };
+        var laterEntities = modelBuilder.Model.GetEntityTypes()
+            .Select(entity => entity.ClrType).Except(historicalEntities).ToArray();
+        foreach (var type in laterEntities)
+            modelBuilder.Ignore(type);
+
         var comment = modelBuilder.Entity<Comment>();
         var sourceIndex = comment.Metadata.GetIndexes().SingleOrDefault(index =>
             index.Properties.Select(property => property.Name)
@@ -38,7 +48,7 @@ public sealed class PreSubtaskActivityIdentityModelCustomizer(ModelCustomizerDep
 public sealed class PreSubtaskActivityIdentityFactoryTests
 {
     [Fact]
-    public void Model_RemovesOnlySourceIdentityAndIndex_AndDoesNotContaminateCurrentModel()
+    public void Model_MatchesPreIdentityMigration_AndDoesNotContaminateCurrentModel()
     {
         var options = new DbContextOptionsBuilder<CollaborationDbContext>().UseNpgsql().Options;
         using var current = new CollaborationDbContext(options);
@@ -52,27 +62,23 @@ public sealed class PreSubtaskActivityIdentityFactoryTests
         Assert.Null(legacyComment.FindProperty(nameof(Comment.SourceSubtaskId)));
         Assert.NotSame(current.GetService<IModelSource>(), legacy.GetService<IModelSource>());
 
-        var currentTables = currentModel.GetRelationalModel().Tables.ToDictionary(table => (table.Schema, table.Name));
-        var legacyTables = legacyModel.GetRelationalModel().Tables.ToDictionary(table => (table.Schema, table.Name));
-        Assert.Equal(currentTables.Count, legacyTables.Count);
-        foreach (var (key, table) in currentTables)
-        {
-            Assert.True(legacyTables.TryGetValue(key, out var legacyTable));
-            var comments = key == ("collaboration", "comments");
-            Assert.Equal(table.Columns.Where(column => !comments || column.Name != nameof(Comment.SourceSubtaskId))
-                    .Select(column => column.Name).OrderBy(name => name),
-                legacyTable!.Columns.Select(column => column.Name).OrderBy(name => name));
-            Assert.Equal(table.Indexes.Where(index => !comments ||
-                        !index.Columns.Select(column => column.Name).SequenceEqual(new[] { "TaskId", "SourceSubtaskId" }))
-                    .Select(IndexDefinition).OrderBy(value => value),
-                legacyTable.Indexes.Select(IndexDefinition).OrderBy(value => value));
-        }
+        CollaborationFixtureAssertions.MatchesMigration(legacy, CollaborationDatabaseStartup.ReplyReferencesMigrationId);
 
         using var currentAfterLegacy = new CollaborationDbContext(options);
         Assert.NotNull(currentAfterLegacy.GetService<IDesignTimeModel>().Model.FindEntityType(typeof(Comment))!
             .FindProperty(nameof(Comment.SourceSubtaskId)));
     }
+}
 
-    private static string IndexDefinition(ITableIndex index) =>
-        $"{index.Name}:{string.Join(',', index.Columns.Select(column => column.Name))}:{index.IsUnique}:{index.Filter}";
+internal static class CollaborationFixtureAssertions
+{
+    internal static void MatchesMigration(CollaborationDbContext context, string migrationId)
+    {
+        var migrations = context.GetService<IMigrationsAssembly>();
+        var target = migrations.CreateMigration(migrations.Migrations[migrationId], context.Database.ProviderName!).TargetModel;
+        var expected = context.GetService<IModelRuntimeInitializer>().Initialize(target, designTime: true);
+        var actual = context.GetService<IDesignTimeModel>().Model;
+        Assert.Empty(context.GetService<IMigrationsModelDiffer>()
+            .GetDifferences(expected.GetRelationalModel(), actual.GetRelationalModel()));
+    }
 }

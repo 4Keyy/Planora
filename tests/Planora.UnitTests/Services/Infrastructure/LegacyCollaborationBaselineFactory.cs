@@ -25,7 +25,7 @@ public sealed class LegacyCollaborationModelCustomizer(ModelCustomizerDependenci
     public override void Customize(ModelBuilder modelBuilder, DbContext context)
     {
         base.Customize(modelBuilder, context);
-        PreSubtaskActivityIdentityModelCustomizer.RemoveSourceIdentity(modelBuilder);
+        PreSubtaskActivityIdentityModelCustomizer.ConfigurePreIdentitySchema(modelBuilder);
 
         var comment = modelBuilder.Entity<Comment>();
         var replyIndex = comment.Metadata.GetIndexes().SingleOrDefault(index =>
@@ -76,28 +76,7 @@ public sealed class LegacyCollaborationBaselineFactoryTests
         Assert.Single(currentComment.GetIndexes(), IsReplyIndex);
         Assert.DoesNotContain(legacyComment.GetIndexes(), IsReplyIndex);
 
-        var currentTables = currentModel.GetRelationalModel().Tables.ToDictionary(table => (table.Schema, table.Name));
-        var legacyTables = legacyModel.GetRelationalModel().Tables.ToDictionary(table => (table.Schema, table.Name));
-        Assert.NotEmpty(currentTables);
-        Assert.Equal(currentTables.Count, legacyTables.Count);
-        var commentTable = StoreObjectIdentifier.Table(currentComment.GetTableName()!, currentComment.GetSchema());
-        var replyColumns = replyProperties.Select(name => currentComment.FindProperty(name)!.GetColumnName(commentTable))
-            .ToHashSet(StringComparer.Ordinal);
-        foreach (var (key, currentTable) in currentTables)
-        {
-            Assert.True(legacyTables.TryGetValue(key, out var legacyTable));
-            var isCommentTable = key == (commentTable.Schema, commentTable.Name);
-            Assert.Equal(
-                currentTable.Columns.Where(column => !isCommentTable || !replyColumns.Contains(column.Name))
-                    .Select(column => column.Name).OrderBy(name => name, StringComparer.Ordinal),
-                legacyTable!.Columns.Select(column => column.Name).OrderBy(name => name, StringComparer.Ordinal));
-            Assert.Equal(
-                currentTable.Indexes.Where(index => !isCommentTable ||
-                        (!index.Columns.Select(column => column.Name).SequenceEqual(new[] { "TaskId", "ReplyToId" }) &&
-                         !index.Columns.Select(column => column.Name).SequenceEqual(new[] { "TaskId", "SourceSubtaskId" })))
-                    .Select(IndexDefinition).OrderBy(value => value, StringComparer.Ordinal),
-                legacyTable.Indexes.Select(IndexDefinition).OrderBy(value => value, StringComparer.Ordinal));
-        }
+        CollaborationFixtureAssertions.MatchesMigration(legacy, CollaborationDatabaseStartup.BaselineMigrationId);
 
         using var currentAfterLegacy = new CollaborationDbContext(
             new DbContextOptionsBuilder<CollaborationDbContext>().UseNpgsql().Options);
@@ -109,7 +88,4 @@ public sealed class LegacyCollaborationBaselineFactoryTests
     private static bool IsReplyIndex(IReadOnlyIndex index) =>
         index.Properties.Select(property => property.Name)
             .SequenceEqual(new[] { nameof(Comment.TaskId), nameof(Comment.ReplyToId) });
-
-    private static string IndexDefinition(ITableIndex index) =>
-        $"{index.Name}:{string.Join(',', index.Columns.Select(column => column.Name))}:{index.IsUnique}:{index.Filter}";
 }

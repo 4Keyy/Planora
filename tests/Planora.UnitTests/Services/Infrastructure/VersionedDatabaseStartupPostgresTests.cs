@@ -51,7 +51,17 @@ public sealed class VersionedDatabaseStartupPostgresTests
     {
         await using var database = await TemporaryDatabase.CreateAsync();
         await using var db = Context(service, database);
-        await db.Database.EnsureCreatedAsync();
+        if (db is CollaborationDbContext)
+        {
+            // Recreate the last reviewed unmanaged shape even when the current model has advanced.
+            await db.GetService<IMigrator>().MigrateAsync(CollaborationDatabaseStartup.SubtaskActivityIdentityMigrationId);
+            await db.Database.ExecuteSqlRawAsync("""DROP TABLE public."__EFMigrationsHistory";""");
+        }
+        else
+        {
+            await db.Database.EnsureCreatedAsync();
+        }
+        Assert.Empty(await db.Database.GetAppliedMigrationsAsync());
         var row = new OutboxMessage("synthetic-adoption-fixture", "{}", DateTime.UtcNow);
         db.Set<OutboxMessage>().Add(row);
         await db.SaveChangesAsync();

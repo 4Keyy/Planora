@@ -1,8 +1,16 @@
 {
   "schema_version": 1,
+  "postgres_acceptance_20261209": {
+    "working_tree_base": "907c09d579d1bb0b9af96734719c747ed3954376",
+    "scope": "T03 and T04 local provider checks including existing worktree changes",
+    "passed": 81,
+    "failed": 0,
+    "skipped": 0,
+    "evidence": "results/evidence/t03-t04-postgres-20261209.md"
+  },
   "baseline_sha": "dc6b1781a24d43d967c418de30acda10fcafb8f9",
   "session_start_sha": "915a430547e7138027704adb976bb9394ab78ffe",
-  "current_sha": "70f44cd9a7423afabf15023578b004dac97bbb28",
+  "current_sha": "64d09c9e85c8358f868c5b9701908cc504e2a448",
   "status": "in_progress",
   "current_task": "T03",
   "completed_tasks": [
@@ -301,7 +309,7 @@
     "2026-11-20: READ-015 reviewed three shared infrastructure files. BE-038 and BE-039 reproduced on synthetic data and fixed. Release build, 41 targeted application and logging cases, 59 Collaboration cases and four Cloud.ru config tests passed locally.",
     "2026-11-20: T04 BE-001 stages the CategoryDeleted outbox row in the owner save. Fault injection showed zero staged rows before and one after the fix. Release build and 168 selected local backend cases passed. The PostgreSQL rollback test still needs a database-enabled run."
   ],
-  "next_step": "For T14, verify a current Cloud.ru recovery checkpoint, rehearse the Collaboration upgrade, verify TodoApi dry-run counts and only then activate retention. For T03, run BranchDeletionPostgresTests, SubtaskActivityIdentityPostgresTests, CommentMutationOutboxPostgresTests and startup migration checks on isolated PostgreSQL. For T04, run the Category deletion rollback scenario in OutboxStagingPostgresTests. T12 full-history Gitleaks triage and the outstanding audit batches remain open.",
+  "next_step": "Continue T03 DIST-012 in Collaboration: use the saved red AddComment provider test and cover root and subtask cleanup ordering, legacy events without SourceSubtaskId and atomic rollback. Verify E2E 43624802756 for the deployed Realtime change. Use isolated PostgreSQL for audit experiments. T12 full-history Gitleaks triage, BE-036, BE-037 and the outstanding audit batches remain open. Keep an off-VM recovery path for cloud writes.",
   "commands": [
     {
       "id": "http-logging-be036-be037-20261120",
