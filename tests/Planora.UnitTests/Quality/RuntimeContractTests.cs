@@ -150,9 +150,23 @@ public class RuntimeContractTests
         var gatewaySettings = File.ReadAllText(Path.Combine(root, "Planora.ApiGateway", "appsettings.Docker.json"));
         Assert.Contains("http://auth-api:80", gatewaySettings, StringComparison.Ordinal);
         Assert.Contains("http://todo-api:80", gatewaySettings, StringComparison.Ordinal);
-        Assert.Contains("http://category-api:81", gatewaySettings, StringComparison.Ordinal);
+        Assert.Contains("http://category-api:80", gatewaySettings, StringComparison.Ordinal);
         Assert.Contains("http://messaging-api:80", gatewaySettings, StringComparison.Ordinal);
         Assert.Contains("http://realtime-api:80", gatewaySettings, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void GatewayLaunchProfiles_LeaveSigningCredentialsToExternalConfiguration()
+    {
+        var path = Path.Combine(FindRepositoryRoot(), "Planora.ApiGateway", "Properties", "launchSettings.json");
+        using var settings = JsonDocument.Parse(File.ReadAllText(path), JsonDocumentOptions);
+        foreach (var profile in settings.RootElement.GetProperty("profiles").EnumerateObject())
+        {
+            var variables = profile.Value.GetProperty("environmentVariables").EnumerateObject();
+            Assert.DoesNotContain(variables.Select(variable => variable.Name), name =>
+                name.Equals("JWT_SECRET", StringComparison.OrdinalIgnoreCase) ||
+                name.Replace("__", ":").Equals("JwtSettings:Secret", StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     [Fact]

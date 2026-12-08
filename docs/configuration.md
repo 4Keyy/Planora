@@ -188,6 +188,11 @@ before authentication. The gateway remains in-memory regardless of `RateLimiting
 250 requests/minute per user/IP, chained with 60 requests/minute per IP for
 `/auth/api/v1/auth/*` except `OPTIONS`. Both gateway windows last one minute.
 
+Gateway enforces these limits in `Planora.ApiGateway/Program.cs`. The global window uses
+`ServiceCollectionExtensions.GlobalPermitsPerMinute` from BuildingBlocks. The additional
+auth window uses `Program.GatewayAuthPermitsPerMinute`. Both Ocelot maps keep their own
+per-route limiter disabled. These code-defined windows apply in every launch profile.
+
 Gateway and services return `429` with matching `Retry-After` and JSON `retryAfter` seconds
 from the rejecting lease's metadata (rounded up, at least 1); missing or non-positive
 metadata uses 60. See [API rate limits](API.md#rate-limits) for the response body.
@@ -239,6 +244,20 @@ Code:
 - `BuildingBlocks/Planora.BuildingBlocks.Infrastructure/Extensions/JwtAuthenticationExtensions.cs`
 - `Planora.ApiGateway/Program.cs`
 - service `Program.cs` files
+
+### Running the gateway directly
+
+Before running `dotnet run --project Planora.ApiGateway --launch-profile Development`,
+have your local secret manager supply `JwtSettings__Secret` to the process. Use the same
+local signing key as Auth (at least 32 characters). The profile inherits this environment
+variable. The local launcher and Compose accept `JWT_SECRET` and map it to that nested key.
+For a custom Auth issuer or audience, supply the matching `JwtSettings__Issuer` and
+`JwtSettings__Audience`. The tracked defaults are `Planora.Auth` and `Planora.Clients`.
+
+The direct profiles select the ASP.NET environment. With the tracked settings, Kestrel
+listens on port 5132. To bind only to loopback or use a different local port, set
+`Kestrel__Endpoints__Http__Url` in the process environment. To serve API requests,
+start the required downstream services at the addresses in `Planora.ApiGateway/ocelot.json`.
 
 ## CORS And CSRF
 

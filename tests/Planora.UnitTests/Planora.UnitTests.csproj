@@ -23,6 +23,8 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <!-- A Gateway project reference also copies its appsettings into the shared test output. -->
+    <Compile Include="..\..\Planora.ApiGateway\Middleware\CorrelationIdMiddleware.cs" Link="Gateway\CorrelationIdMiddleware.cs" />
   </ItemGroup>
 
   <ItemGroup>

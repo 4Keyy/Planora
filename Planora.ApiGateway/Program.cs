@@ -178,7 +178,7 @@ public class Program
             // Validate JWT secret is configured and strong enough before starting
             var jwtSecretConfig = builder.Configuration.GetSection("JwtSettings:Secret").Value;
             if (string.IsNullOrWhiteSpace(jwtSecretConfig) || jwtSecretConfig.Length < 32)
-                throw new InvalidOperationException("CRITICAL: JwtSettings:Secret must be at least 32 characters. Set via appsettings.json or JWT_SECRET environment variable.");
+                throw new InvalidOperationException("JwtSettings:Secret must be at least 32 characters. For direct startup, supply JwtSettings__Secret through the process environment.");
             
             builder.Services.AddAuthentication("Bearer")
                 .AddJwtBearer("Bearer", options =>

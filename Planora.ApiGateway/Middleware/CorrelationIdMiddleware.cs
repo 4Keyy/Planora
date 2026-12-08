@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Planora.BuildingBlocks.Infrastructure.Logging;
 
 namespace Planora.ApiGateway.Middleware;
@@ -33,11 +35,8 @@ public sealed class CorrelationIdMiddleware
             // Store in HttpContext.Items for downstream services
             context.Items[CorrelationIdHeaderName] = correlationId;
 
-            // Add to request headers for downstream services
-            if (!context.Request.Headers.ContainsKey(CorrelationIdHeaderName))
-            {
-                context.Request.Headers[CorrelationIdHeaderName] = correlationId;
-            }
+            // Downstream services read this header, including when the supplied ID needed normalization.
+            context.Request.Headers[CorrelationIdHeaderName] = correlationId;
 
             await _next(context);
         }
