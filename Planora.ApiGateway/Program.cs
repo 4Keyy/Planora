@@ -16,7 +16,7 @@ public class Program
     /// <summary>Requests per minute one IP may send to /auth/api/v1/auth/* at the edge.</summary>
     public const int GatewayAuthPermitsPerMinute = 60;
 
-    public static async Task Main(string[] args)
+    public static async Task<int> Main(string[] args)
     {
         Log.Logger = new LoggerConfiguration()
             .MinimumLevel.Debug()
@@ -341,10 +341,12 @@ public class Program
 
             Log.Information("API Gateway started successfully");
             await app.RunAsync();
+            return 0;
         }
         catch (Exception ex)
         {
             Log.Fatal(ex, "API Gateway terminated unexpectedly");
+            return 1;
         }
         finally
         {

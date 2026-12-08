@@ -250,7 +250,8 @@ Code:
 Before running `dotnet run --project Planora.ApiGateway --launch-profile Development`,
 have your local secret manager supply `JwtSettings__Secret` to the process. Use the same
 local signing key as Auth (at least 32 characters). The profile inherits this environment
-variable. The local launcher and Compose accept `JWT_SECRET` and map it to that nested key.
+variable. If startup fails, the gateway logs the error and exits with code 1. A graceful
+shutdown returns code 0. The local launcher and Compose accept `JWT_SECRET` and map it to that nested key.
 For a custom Auth issuer or audience, supply the matching `JwtSettings__Issuer` and
 `JwtSettings__Audience`. The tracked defaults are `Planora.Auth` and `Planora.Clients`.
 
