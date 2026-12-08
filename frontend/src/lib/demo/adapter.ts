@@ -210,7 +210,15 @@ export const demoAdapter: AxiosAdapter = async (config: InternalAxiosRequestConf
       return respond(config, {}, 204)
     }
     const items = demo.comments(todoId)
-    return respond(config, { items, totalCount: items.length })
+      .filter(c => !c.isGenesisComment || c.content.trim())
+      .sort((a, b) => Number(!!b.isGenesisComment) - Number(!!a.isGenesisComment)
+        || Date.parse(a.createdAt) - Date.parse(b.createdAt)
+        || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    // The endpoint defaults to 50. PaginationParameters normalizes explicit sizes to 10 or at most 100.
+    const requestedSize = Number(params.pageSize ?? 50)
+    const pageSize = requestedSize < 1 ? 10 : Math.min(requestedSize, 100)
+    const offset = (Math.max(1, Number(params.pageNumber ?? 1)) - 1) * pageSize
+    return respond(config, { items: items.slice(offset, offset + pageSize), totalCount: items.length })
   }
 
   // ── subtasks: BARE ARRAY ────────────────────────────────────────────────────

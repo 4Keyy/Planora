@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { WorkerJoinButton } from "@/components/todos/worker-join-button"
@@ -489,22 +489,103 @@ describe("TaskComments", () => {
     expect(screen.getByText("First comment")).toBeInTheDocument()
   })
 
-  it("shows Load-earlier button and fetches next page when hasMore", async () => {
-    mockFetch.mockResolvedValueOnce({
-      items: [baseComment()],
-      totalCount: 5,
-    })
-    const page2 = baseComment({ id: "c2", content: "Earlier comment" })
-    mockFetch.mockResolvedValueOnce({ items: [page2], totalCount: 5 })
+  it("appends the last page in server order, including after a refresh", async () => {
+    const note = baseComment({ id: "note", isGenesisComment: true, content: "Pinned" })
+    const rows = Array.from({ length: 50 }, (_, i) =>
+      baseComment({ id: String(i), content: `Message ${i}`, isOwn: false }))
+    const timeline = [note, ...rows]
+    mockFetch.mockImplementation(async (_id, page, size) => ({
+      items: timeline.slice((page - 1) * size, page * size), totalCount: timeline.length,
+    }))
+    const view = (refreshKey: number) => <TaskComments todoId="todo-1" isOwner={false} canComment={false} refreshKey={refreshKey} />
+    const { rerender } = render(view(0))
+    for (const refreshKey of [0, 1]) {
+      if (refreshKey) rerender(view(refreshKey))
+      const more = await screen.findByRole("button", { name: "Load more messages" })
+      expect(screen.queryByText("Message 49")).toBeNull()
+      await userEvent.click(more)
+      expect(mockFetch.mock.calls.at(-1)).toEqual(["todo-1", 2, 50])
+      expect(screen.getAllByText(/^Message \d+$/).map(el => el.textContent)).toEqual(rows.map(c => c.content))
+      expect(screen.getAllByText("Pinned")).toHaveLength(1)
+      expect(screen.getByText("Task · 50")).toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: /Load .*messages/ })).toBeNull()
+    }
+  })
 
-    render(<TaskComments todoId="todo-1" isOwner={false} canComment={true} />)
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Load earlier messages" })).toBeInTheDocument(),
-    )
+  it("retries the same page after a failed click", async () => {
+    const rows = Array.from({ length: 50 }, (_, i) => baseComment({ id: String(i), isOwn: false }))
+    mockFetch.mockResolvedValueOnce({ items: rows, totalCount: 51 })
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockResolvedValueOnce({ items: [baseComment({ id: "last", content: "Final message" })], totalCount: 51 })
+    render(<TaskComments todoId="todo-1" isOwner={false} canComment={false} />)
+    const more = await screen.findByRole("button", { name: "Load more messages" })
+    await userEvent.click(more)
+    await userEvent.click(more)
+    expect(await screen.findByText("Final message")).toBeInTheDocument()
+    expect(mockFetch.mock.calls.map(call => call[1])).toEqual([1, 2, 2])
+    expect(more).not.toBeInTheDocument()
+  })
 
-    fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }))
-    await waitFor(() => expect(screen.getByText("Earlier comment")).toBeInTheDocument())
-    expect(mockFetch).toHaveBeenCalledTimes(2)
+  it("recovers the shifted boundary after deleting while the old next page is in flight", async () => {
+    const rows = Array.from({ length: 101 }, (_, i) =>
+      baseComment({ id: String(i), content: `Row ${i}`, isOwn: i === 0 }))
+    mockFetch.mockImplementation(async (_id, page, size) => ({
+      items: rows.slice((page - 1) * size, page * size), totalCount: rows.length,
+    }))
+    mockDelete.mockImplementationOnce(async () => { rows.shift() })
+    render(<TaskComments todoId="todo-1" isOwner={false} canComment={false} />)
+    const more = await screen.findByRole("button", { name: "Load more messages" })
+    let finish!: () => void
+    const oldPage = rows.slice(50, 100)
+    mockFetch.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ items: oldPage, totalCount: 101 })
+    }))
+    await userEvent.click(more)
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }))
+    await act(async () => finish())
+    await userEvent.click(more)
+    await userEvent.click(more)
+    expect(screen.getAllByText(/^Row \d+$/).map(el => el.textContent)).toEqual(rows.map(c => c.content))
+    expect(mockFetch.mock.calls.map(call => call[1])).toEqual([1, 2, 1, 2])
+    expect(more).not.toBeInTheDocument()
+  })
+
+  it("clears the previous task while the new task loads and after its read fails", async () => {
+    const first = Array.from({ length: 50 }, (_, i) =>
+      baseComment({ id: String(i), content: `Old task row ${i}`, isOwn: false }))
+    mockFetch.mockResolvedValueOnce({ items: first, totalCount: 51 })
+    const view = (todoId: string) => <TaskComments todoId={todoId} isOwner={false} canComment={false} />
+    const { rerender } = render(view("todo-1"))
+    let finish!: () => void
+    mockFetch.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ items: [baseComment({ content: "Late row" })], totalCount: 51 })
+    }))
+    await userEvent.click(await screen.findByRole("button", { name: "Load more messages" }))
+    let fail!: () => void
+    mockFetch.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      fail = () => reject(new Error("Unavailable"))
+    }))
+    rerender(view("todo-2"))
+    expect(screen.queryByText(/Old task row/)).toBeNull()
+    expect(screen.getByText("Loading…")).toBeInTheDocument()
+    await act(async () => fail())
+    await act(async () => finish())
+    expect(screen.getByText("No messages yet.")).toBeInTheDocument()
+    expect(screen.queryByText(/Old task row|Late row/)).toBeNull()
+  })
+
+  it("recovers the last row when a remote deletion shifts it into page one", async () => {
+    const rows = Array.from({ length: 51 }, (_, i) =>
+      baseComment({ id: String(i), content: `Row ${i}`, isOwn: false }))
+    mockFetch.mockImplementation(async (_id, page, size) => ({
+      items: rows.slice((page - 1) * size, page * size), totalCount: rows.length,
+    }))
+    render(<TaskComments todoId="todo-1" isOwner={false} canComment={false} />)
+    const more = await screen.findByRole("button", { name: "Load more messages" })
+    rows.shift()
+    await userEvent.click(more)
+    expect(screen.getAllByText(/^Row \d+$/).map(el => el.textContent)).toEqual(rows.map(c => c.content))
+    expect(more).not.toBeInTheDocument()
   })
 
   it("displays 'X m ago' for comments a few minutes old", async () => {

@@ -589,17 +589,184 @@ describe("BranchFeed", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
   })
 
-  it("loads earlier messages above the ones on screen", async () => {
+  it("appends the last page in server order, including after saving the author's note", async () => {
     const user = userEvent.setup()
-    api.fetchComments
-      .mockResolvedValueOnce({ items: [message({ id: "c-51", content: "Newest" })], totalCount: 51 })
-      .mockResolvedValue({ items: [message({ id: "c-1", content: "Oldest", createdAt: "2026-10-25T09:00:00Z" })], totalCount: 51 })
+    const note = message({ id: "note", isGenesisComment: true, content: "Agenda" })
+    const rows = activities(50)
+    const timeline = [note, ...rows]
+    servePages(timeline)
+    renderFeed({ onSaveDescription: async content => { timeline[0] = { ...note, content } } })
+
+    for (const edit of [false, true]) {
+      if (edit) {
+        await user.click(screen.getByRole("button", { name: "Edit" }))
+        await user.type(screen.getByDisplayValue("Agenda"), " updated")
+        await user.click(screen.getByRole("button", { name: "Save" }))
+        expect(await screen.findByText("Agenda updated", { selector: "p" })).toBeInTheDocument()
+      }
+      await user.click(await screen.findByRole("button", { name: "Load more messages" }))
+      expect(api.fetchComments.mock.calls.at(-1)).toEqual([TODO_ID, 2, 50, { silent: true }])
+      expect(activityTexts()).toEqual(rows.map(c => c.content))
+      expect(screen.queryByRole("button", { name: /Load .*messages/ })).toBeNull()
+    }
+  })
+
+  it("merges repeated realtime reads and a pending page click without duplicate rows", async () => {
+    const rows = activities(51)
+    servePages(rows)
     renderFeed()
+    const more = await screen.findByRole("button", { name: /Load .*messages/ })
+    let finish!: () => void
+    api.fetchComments.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ items: rows.slice(50), totalCount: rows.length })
+    }))
+    await userEvent.click(more)
+    expect(more).toBeDisabled()
+    await notifyBranch()
+    await notifyBranch()
+    await act(async () => finish())
+    expect(activityTexts()).toEqual(rows.map(c => c.content))
+    expect(screen.queryByRole("button", { name: /Load .*messages/ })).toBeNull()
+  })
 
-    await user.click(await screen.findByRole("button", { name: /Load earlier messages/ }))
+  it("reads a newly started last page on the realtime notification that announces it", async () => {
+    const rows = activities(50)
+    servePages(rows)
+    renderFeed()
+    await screen.findByText("Activity 49")
+    rows.push(message({
+      id: "new", content: "Activity 50", isSystemComment: true, authorName: "",
+      createdAt: "2026-10-26T09:00:00.100Z",
+    }))
+    await notifyBranch()
+    expect(api.fetchComments.mock.calls.map(call => call[1])).toEqual([1, 1, 2])
+    expect(activityTexts()).toEqual(rows.map(c => c.content))
+  })
 
-    expect(await screen.findByText("Oldest")).toBeInTheDocument()
-    expect(screen.getByText("Newest")).toBeInTheDocument()
-    expect(api.fetchComments).toHaveBeenCalledWith(TODO_ID, 2, 50, { silent: true })
+  it("fills the middle page ahead of an already visible realtime tail", async () => {
+    const rows = activities(101)
+    servePages(rows)
+    renderFeed()
+    await screen.findByText("Activity 49")
+    await notifyBranch()
+    expect(activityTexts()).toEqual([...rows.slice(0, 50), rows[100]].map(c => c.content))
+    await userEvent.click(screen.getByRole("button", { name: "Load more messages" }))
+    expect(activityTexts()).toEqual(rows.map(c => c.content))
+    expect(api.fetchComments.mock.calls.map(call => call[1])).toEqual([1, 3, 2])
+    expect(screen.queryByRole("button", { name: "Load more messages" })).toBeNull()
+  })
+
+  it("counts a posted message once when realtime delivers it before the post response", async () => {
+    const user = userEvent.setup()
+    const rows = activities(49)
+    servePages(rows)
+    const posted = message({ id: "posted", content: "Just sent", isOwn: true })
+    let finish!: () => void
+    api.addComment.mockImplementationOnce(() => {
+      rows.push(posted)
+      return new Promise(resolve => { finish = () => resolve(posted) })
+    })
+    renderFeed()
+    await screen.findByText("Activity 48")
+    await user.type(screen.getByPlaceholderText(/Write in branch/), posted.content)
+    await user.click(screen.getByRole("button", { name: "Send message" }))
+    await notifyBranch()
+    await act(async () => finish())
+    expect(screen.getAllByText(posted.content)).toHaveLength(1)
+    expect(screen.queryByRole("button", { name: "Load more messages" })).toBeNull()
+  })
+
+  it.each(["POST first", "poll first"])("keeps API timestamp and ID order with out-of-order delivery (%s)", async (delivery) => {
+    const user = userEvent.setup()
+    // The earliest row has the largest ID. The other three tie, including one
+    // spelling of the same instant with extra trailing zeroes.
+    const rows = [
+      message({ id: "00000000-0000-0000-0000-000000000004", createdAt: "2026-10-26T09:00:00.123399Z", content: "Ordered row 1" }),
+      message({ id: "00000000-0000-0000-0000-000000000001", createdAt: "2026-10-26T09:00:00.1234Z", content: "Ordered row 2" }),
+      message({ id: "00000000-0000-0000-0000-000000000002", createdAt: "2026-10-26T09:00:00.1234000Z", content: "Ordered row 3" }),
+      message({ id: "00000000-0000-0000-0000-000000000003", createdAt: "2026-10-26T09:00:00.1234Z", content: "Ordered row 4" }),
+    ]
+    const posted = delivery === "POST first" ? rows[3] : rows[1]
+    let finishPost!: () => void
+    api.addComment.mockImplementationOnce(() => new Promise(resolve => { finishPost = () => resolve(posted) }))
+    renderFeed()
+    await user.type(await screen.findByPlaceholderText(/Write in branch/), posted.content)
+    await user.click(screen.getByRole("button", { name: "Send message" }))
+
+    if (delivery === "POST first") {
+      await act(async () => finishPost())
+      serve(rows)
+      await notifyBranch()
+    } else {
+      serve(rows.filter(row => row.id !== posted.id))
+      await notifyBranch()
+      await act(async () => finishPost())
+    }
+
+    expect(screen.getAllByText(/^Ordered row \d$/).map(el => el.textContent)).toEqual(rows.map(row => row.content))
+  })
+
+  it("keeps the previous task's late page and room response out of a reused view", async () => {
+    const rows = activities(51)
+    servePages(rows)
+    const { rerender } = renderFeed()
+    const more = await screen.findByRole("button", { name: "Load more messages" })
+    let finishPage!: () => void
+    let finishPoll!: () => void
+    const tail = { items: rows.slice(50), totalCount: rows.length }
+    api.fetchComments
+      .mockImplementationOnce(() => new Promise(resolve => { finishPage = () => resolve(tail) }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishPoll = () => resolve(tail) }))
+    await userEvent.click(more)
+    await notifyBranch()
+    let fail!: () => void
+    api.fetchComments.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      fail = () => reject(new Error("Unavailable"))
+    }))
+    rerender(<BranchFeed todoId="other" isOwner />)
+    expect(screen.queryAllByText(/^Activity \d+$/)).toHaveLength(0)
+    await act(async () => finishPage())
+    expect(screen.getByText("Loading…")).toBeInTheDocument()
+    await act(async () => { fail(); finishPoll() })
+    expect(screen.getByText("No messages yet")).toBeInTheDocument()
+    expect(screen.queryAllByText(/^Activity \d+$/)).toHaveLength(0)
+  })
+
+  it("can still load the final message after deleting from a full first page", async () => {
+    const user = hoverUser()
+    const rows = [message({ id: "note", isGenesisComment: true, content: "Agenda" }), message(), ...activities(49)]
+    servePages(rows)
+    api.deleteComment.mockImplementationOnce(async () => { rows.splice(1, 1) })
+    renderFeed()
+    await user.hover(await screen.findByText("The draft is ready"))
+    await user.click(screen.getByRole("button", { name: "Delete message" }))
+    await waitFor(() => expect(screen.queryByText("The draft is ready")).toBeNull())
+    await user.click(screen.getByRole("button", { name: "Load more messages" }))
+    expect(activityTexts()).toEqual(rows.slice(1).map(c => c.content))
+    expect(api.fetchComments.mock.calls.map(call => call[1])).toEqual([1, 1])
+    expect(screen.queryByRole("button", { name: "Load more messages" })).toBeNull()
   })
 })
+
+function activities(count: number) {
+  // Equal timestamps exercise the stable server order across page boundaries.
+  return Array.from({ length: count }, (_, i) =>
+    message({ id: String(i).padStart(3, "0"), content: `Activity ${i}`, isSystemComment: true, authorName: "" }))
+}
+
+function servePages(timeline: TodoComment[]) {
+  api.fetchComments.mockImplementation(async (_id, page, size) => ({
+    items: timeline.slice((page - 1) * size, page * size), totalCount: timeline.length,
+  }))
+}
+
+function activityTexts() {
+  return screen.getAllByText(/^Activity \d+$/).map(el => el.textContent)
+}
+
+async function notifyBranch() {
+  const onChange = vi.mocked(useBranchRoom).mock.calls.at(-1)![1]
+  await act(async () => onChange({
+    action: "comment.added", taskId: TODO_ID, entityId: "new", actorId: "another-user", timestamp: "2026-10-26T09:00:00Z",
+  }))
+}

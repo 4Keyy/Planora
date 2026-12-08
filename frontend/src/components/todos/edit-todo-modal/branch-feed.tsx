@@ -7,7 +7,7 @@ import { FIELD_LABEL_CLASS } from "@/components/ui/field-label"
 import { cn } from "@/lib/utils"
 import { Pencil, Trash2, Send, Plus, FileText, X, ChevronUp, Zap, LogOut, CheckCircle2, Loader2, Check, Play, Circle, ListTree, Reply, RotateCcw, Copy, type LucideIcon } from "lucide-react"
 import {
-  fetchComments, addComment, updateComment, deleteComment,
+  addComment, updateComment, deleteComment,
   fetchSubtasks, createSubtask, updateSubtask, deleteSubtask,
   joinTodo, leaveTodo,
   getApiErrorMessage,
@@ -22,6 +22,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getBoolPreference, setBoolPreference, SUPPRESS_INCOMPLETE_SUBTASK_WARNING } from "@/lib/ui-preferences"
 import { INCOMPLETE_SUBTASK_DIALOG, incompleteSubtaskDescription } from "@/lib/subtask-warning"
 import { FriendAvatar } from "./friend-avatar"
+import { useCommentPages } from "@/hooks/use-comment-pages"
 import { isKeyboardFocus } from "@/components/layout/droplet"
 import { tokens } from "@/lib/design-tokens"
 import { useExitPresence } from "@/hooks/use-exit-presence"
@@ -263,7 +264,7 @@ function resolveThreads(comments: TodoComment[], byId: Map<string, TodoComment>)
 
   // Each thread is shown oldest-first, like the main rail.
   for (const list of repliesByRoot.values()) {
-    list.sort((a, b) => (a.comment.createdAt < b.comment.createdAt ? -1 : a.comment.createdAt > b.comment.createdAt ? 1 : 0))
+    list.sort((a, b) => Date.parse(a.comment.createdAt) - Date.parse(b.comment.createdAt))
   }
 
   return { repliesByRoot, orphanIds }
@@ -281,6 +282,20 @@ function parseSubtaskActor(content: string, verb: "added" | "completed"): string
 // renamed or deleted — so the old "X completed a subtask: <long title>" lines never reappear.
 function isSubtaskSystemComment(c: TodoComment): boolean {
   return !!c.isSystemComment && /(?:added|completed) a subtask:/i.test(c.content)
+}
+
+function compareBranchComments(a: TodoComment, b: TodoComment): number {
+  const pinned = Number(!!b.isGenesisComment) - Number(!!a.isGenesisComment)
+  if (pinned) return pinned
+  if (a.createdAt !== b.createdAt) {
+    const millis = Date.parse(a.createdAt) - Date.parse(b.createdAt)
+    if (millis) return millis
+    // Date.parse truncates to milliseconds. The API can include up to seven fractional digits.
+    const fraction = (iso: string) => Number(iso.match(/\.\d+/)?.[0] ?? 0)
+    const remainder = fraction(a.createdAt) - fraction(b.createdAt)
+    if (remainder) return remainder
+  }
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }
 
 // Builds the rail. Top-level messages, subtask cards and system events sit on the main rail in
@@ -336,7 +351,7 @@ function buildFeed(comments: TodoComment[], subtasks: Todo[]): FeedItem[] {
   }
   // The subtask card anchors on its own creation time; order:1 keeps it after same-time comments.
   for (const s of subtasks) evs.push({ time: s.createdAt, order: 1, kind: "subtask", subtask: s })
-  evs.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : a.order - b.order))
+  evs.sort((a, b) => Date.parse(a.time) - Date.parse(b.time) || a.order - b.order)
 
   const items: FeedItem[] = []
   let lastDay = ""
@@ -363,17 +378,17 @@ function buildFeed(comments: TodoComment[], subtasks: Todo[]): FeedItem[] {
   return items
 }
 
-export function BranchFeed({
+export function BranchFeed(props: BranchFeedProps) {
+  return <BranchTimeline key={props.todoId} {...props} />
+}
+
+function BranchTimeline({
   todoId, isOwner, refreshKey, onSaveDescription,
   inProgress = false, isCompleted = false, ownerCompleted = false,
   openSubtaskCount: seedOpenSubtaskCount = 0,
   onStartWork, onStopWork, onCompleteTask, onDuplicate,
 }: BranchFeedProps) {
-  const [comments,   setComments]   = useState<TodoComment[]>([])
   const [subtasks,   setSubtasks]   = useState<Todo[]>([])
-  const [totalCount, setTotalCount] = useState(0)
-  const [page,       setPage]       = useState(1)
-  const [loading,    setLoading]    = useState(true)
   const [newContent, setNewContent] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [editingId,  setEditingId]  = useState<string | null>(null)
@@ -425,8 +440,6 @@ export function BranchFeed({
   const highlightTimer    = useRef<ReturnType<typeof setTimeout> | null>(null)
   // After a full (replace) load, pin the view to the newest message at the bottom.
   const pinBottomRef      = useRef(false)
-  // Total comment count, mirrored in a ref so polling can target the last page without re-creating the timer.
-  const totalCountRef     = useRef(0)
   // Subtasks currently mid-write — polling must not revert their optimistic state.
   const subtaskPendingRef = useRef<Set<string>>(new Set())
   // System-comment ids hidden client-side after a subtask delete, until the async cascade lands —
@@ -452,22 +465,9 @@ export function BranchFeed({
     })
   }
 
-  const load = useCallback(async (pageNum: number, replace: boolean, pin: boolean = replace) => {
-    try {
-      // Best-effort: the failure is swallowed and live polling re-attempts, so a transient error
-      // (e.g. a momentary rate-limit) must not raise the Next dev error overlay.
-      const res  = await fetchComments(todoId, pageNum, 50, { silent: true })
-      const items = (res.items ?? []).filter((c) => !suppressedCommentIds.current.has(c.id))
-      setTotalCount(res.totalCount ?? 0)
-      totalCountRef.current = res.totalCount ?? 0
-      setComments((prev) => (replace ? items : [...items, ...prev]))
-      if (pin) pinBottomRef.current = true
-    } catch {
-      /* silent */
-    } finally {
-      setLoading(false)
-    }
-  }, [todoId])
+  const {
+    items: comments, setTimeline, remove, loading, pending, hasMore, readLatest, reload, loadMore,
+  } = useCommentPages(todoId, true)
 
   // Fetch the parent's subtasks and merge by id, so server truth flows in (other users' edits,
   // completions, the inherited category) without flickering away an in-flight optimistic change.
@@ -523,21 +523,14 @@ export function BranchFeed({
   // so other users' activity appears without re-opening the modal.
   const mergeLatest = useCallback(async () => {
     try {
-      const size = 50
-      const lastPage = Math.max(1, Math.ceil((totalCountRef.current || 0) / size))
-      // Background live-merge poll — swallowed on failure, so don't log transient errors.
-      const res = await fetchComments(todoId, lastPage, size, { silent: true })
-      const items = res.items ?? []
-      setTotalCount(res.totalCount ?? 0)
-      totalCountRef.current = res.totalCount ?? 0
+      const tail = await readLatest()
+      if (!tail) return
 
       const stickToBottom = isAtBottom()
-      setComments((prev) => {
-        const byId = new Map(prev.map((c) => [c.id, c]))
+      setTimeline((prev) => {
+        const byId = new Map(prev.items.map((c) => [c.id, c]))
         let changed = false
-        for (const c of items) {
-          // A subtask just deleted client-side: keep its announcement hidden until the cascade lands.
-          if (suppressedCommentIds.current.has(c.id)) { if (byId.delete(c.id)) changed = true; continue }
+        for (const c of tail.items) {
           const existing = byId.get(c.id)
           if (!existing) { byId.set(c.id, c); changed = true }
           else if (existing.content !== c.content || existing.updatedAt !== c.updatedAt ||
@@ -545,19 +538,21 @@ export function BranchFeed({
             byId.set(c.id, c); changed = true
           }
         }
-        if (!changed) return prev
+        if (!changed) return prev.totalCount === tail.totalCount ? prev : { ...prev, totalCount: tail.totalCount }
         // Only re-pin to the bottom when the reader was already there and new content arrived.
         if (stickToBottom) pinBottomRef.current = true
-        return Array.from(byId.values()).sort((a, b) =>
-          a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0
-        )
+        const merged = Array.from(byId.values()).sort(compareBranchComments)
+        return { ...prev, items: merged, totalCount: tail.totalCount }
       })
     } catch {
       /* silent — polling is best-effort */
     }
-  }, [todoId])
+  }, [readLatest, setTimeline])
 
-  useEffect(() => { load(1, true); void loadSubtasks() }, [load, loadSubtasks, refreshKey])
+  useEffect(() => {
+    void reload(() => { pinBottomRef.current = true })
+    void loadSubtasks()
+  }, [reload, loadSubtasks, refreshKey])
 
   // After an action bumps refreshKey, the resulting status system-comment is materialised
   // asynchronously (Outbox → Inbox). Schedule a few short catch-up merges so it appears within
@@ -601,8 +596,8 @@ export function BranchFeed({
   )
 
   const genesis = comments.find((c) => c.isGenesisComment) ?? null
-  const stream  = comments.filter((c) => !c.isGenesisComment)
-  const hasMore = stream.length < (totalCount - (genesis ? 1 : 0))
+  // Keep suppressed rows in the raw page until the server cascade changes its offsets.
+  const stream = comments.filter(c => !c.isGenesisComment && !suppressedCommentIds.current.has(c.id))
 
   const scrollToBottom = () => {
     if (feedRef.current) {
@@ -820,25 +815,14 @@ export function BranchFeed({
     const related = comments.filter(
       (c) => c.isSystemComment && c.sourceSubtaskId === s.id,
     )
-    const relatedIds = new Set(related.map((c) => c.id))
-
+    related.forEach(c => suppressedCommentIds.current.add(c.id))
     setSubtasks((prev) => prev.filter((it) => it.id !== s.id)) // optimistic (animates out)
-    if (relatedIds.size) {
-      related.forEach((c) => suppressedCommentIds.current.add(c.id))
-      setComments((prev) => prev.filter((c) => !relatedIds.has(c.id)))
-      setTotalCount((n) => Math.max(0, n - relatedIds.size))
-    }
 
     try {
       await deleteSubtask(s.id)
     } catch (e) {
+      related.forEach(c => suppressedCommentIds.current.delete(c.id))
       setSubtasks(subtasksSnapshot)
-      if (relatedIds.size) {
-        related.forEach((c) => suppressedCommentIds.current.delete(c.id))
-        setComments((prev) => [...prev, ...related].sort((a, b) =>
-          a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))
-        setTotalCount((n) => n + relatedIds.size)
-      }
       setError(getApiErrorMessage(e))
     } finally {
       setSubtaskBusy(s.id, false)
@@ -856,11 +840,12 @@ export function BranchFeed({
       // ordering fields. The server PUT response can omit the reply-target / resolved-author data
       // that fetchComments provides, so a wholesale replace made an edited reply flash as a bare,
       // mis-positioned message until the next poll reconciled it.
-      setComments((prev) => prev.map((c) =>
-        c.id === id
+      setTimeline(prev => ({
+        ...prev,
+        items: prev.items.map(c => c.id === id
           ? { ...c, content: updated.content ?? content, isEdited: true, updatedAt: updated.updatedAt ?? c.updatedAt }
-          : c,
-      ))
+          : c),
+      }))
       setEditingId(null)
     } catch (e) {
       setError(getApiErrorMessage(e))
@@ -879,7 +864,7 @@ export function BranchFeed({
       // Reload so the pinned note reflects the live task value (synthesised server-side).
       // Keep the view at the top (the note lives there) instead of pinning to the bottom.
       await onSaveDescription(content)
-      await load(1, true, false)
+      await reload()
       setEditingGenesis(false)
     } catch (e) {
       setError(getApiErrorMessage(e))
@@ -892,17 +877,10 @@ export function BranchFeed({
     setError(null)
     try {
       await deleteComment(todoId, id)
-      setComments((prev) => prev.filter((c) => c.id !== id))
-      setTotalCount((n) => Math.max(0, n - 1))
+      remove(id)
     } catch (e) {
       setError(getApiErrorMessage(e))
     }
-  }
-
-  const handleLoadMore = async () => {
-    const next = page + 1
-    setPage(next)
-    await load(next, false)
   }
 
   const autoResize = (el: HTMLTextAreaElement) => {
@@ -965,7 +943,7 @@ export function BranchFeed({
         // Keep the view at the top so the freshly-added Author's Note is in sight.
         if (onSaveDescription) {
           await onSaveDescription(content)
-          await load(1, true, false)
+          await reload()
         }
         setComposeMode("text")
         setNewContent("")
@@ -989,8 +967,14 @@ export function BranchFeed({
           todoId, content,
           replyDraft ? { type: replyDraft.type, id: replyDraft.id } : undefined,
         )
-        setComments((prev) => [...prev, c])
-        setTotalCount((n) => n + 1)
+        setTimeline(prev => {
+          if (prev.items.some(item => item.id === c.id)) return prev
+          return {
+            ...prev,
+            items: [...prev.items, c].sort(compareBranchComments),
+            totalCount: prev.totalCount + 1,
+          }
+        })
         setNewContent("")
         setReplyDraft(null)
         setTimeout(scrollToBottom, 40)
@@ -1250,23 +1234,6 @@ export function BranchFeed({
         </div>
       )}
 
-        {/* Load earlier */}
-        {hasMore && !loading && (
-          <button
-            onClick={handleLoadMore}
-            style={{
-              display: "block", marginBottom: 10,
-              background: "none", border: "none", cursor: "pointer",
-              fontSize: 12, fontWeight: 700, letterSpacing: "0.05em",
-              textTransform: "uppercase", color: "var(--pl-ink)",
-            }}
-            onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.textDecoration = "underline" }}
-            onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.textDecoration = "none" }}
-          >
-            Load earlier messages
-          </button>
-        )}
-
         {loading && (
           <p style={{ fontSize: 12, color: "var(--pl-ink-muted)" }}>Loading…</p>
         )}
@@ -1404,6 +1371,23 @@ export function BranchFeed({
             </AnimatePresence>
             </LayoutGroup>
           </div>
+        )}
+        {hasMore && !loading && (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={loadMore}
+            style={{
+              display: "block", marginTop: 10,
+              background: "none", border: "none", cursor: "pointer",
+              fontSize: 12, fontWeight: 700, letterSpacing: "0.05em",
+              textTransform: "uppercase", color: "var(--pl-ink)",
+            }}
+            onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.textDecoration = "underline" }}
+            onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.textDecoration = "none" }}
+          >
+            Load more messages
+          </button>
         )}
         </div>
       </div>

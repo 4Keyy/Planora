@@ -1,13 +1,13 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Pencil, Trash2, Send } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Avatar } from "@/components/ui/avatar"
-import { fetchComments, addComment, updateComment, deleteComment } from "@/lib/api"
+import { addComment, updateComment, deleteComment } from "@/lib/api"
 import { getApiErrorMessage } from "@/lib/api"
-import type { TodoComment } from "@/types/todo"
+import { useCommentPages } from "@/hooks/use-comment-pages"
 import { cn } from "@/lib/utils"
 import { formatDate } from "@/lib/datetime"
 import { COMMENT_MAX, TASK_DESCRIPTION_MAX } from "@/lib/limits"
@@ -29,11 +29,13 @@ interface TaskCommentsProps {
   refreshKey?: number
 }
 
-export function TaskComments({ todoId, isOwner, canComment, refreshKey }: TaskCommentsProps) {
-  const [comments, setComments] = useState<TodoComment[]>([])
-  const [totalCount, setTotalCount] = useState(0)
-  const [page, setPage] = useState(1)
-  const [loading, setLoading] = useState(true)
+export function TaskComments(props: TaskCommentsProps) {
+  return <CommentThread key={props.todoId} {...props} />
+}
+
+function CommentThread({ todoId, isOwner, canComment, refreshKey }: TaskCommentsProps) {
+  const { items: comments, totalCount, setTimeline, addPosted, remove, loading, pending, hasMore, reload, loadMore } =
+    useCommentPages(todoId)
   const [submitting, setSubmitting] = useState(false)
   const [newContent, setNewContent] = useState("")
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -41,25 +43,9 @@ export function TaskComments({ todoId, isOwner, canComment, refreshKey }: TaskCo
   const [error, setError] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
-  const load = useCallback(
-    async (pageNum: number, replace: boolean) => {
-      try {
-        const res = await fetchComments(todoId, pageNum, 50)
-        const items = res.items ?? []
-        setTotalCount(res.totalCount ?? 0)
-        setComments((prev) => (replace ? items : [...items, ...prev]))
-      } catch {
-        // ignore load errors silently
-      } finally {
-        setLoading(false)
-      }
-    },
-    [todoId],
-  )
-
   useEffect(() => {
-    load(1, true)
-  }, [load, refreshKey])
+    void reload()
+  }, [reload, refreshKey])
 
   useEffect(() => {
     if (!loading) {
@@ -69,13 +55,6 @@ export function TaskComments({ todoId, isOwner, canComment, refreshKey }: TaskCo
 
   const genesis = comments.find((c) => c.isGenesisComment)
   const stream = comments.filter((c) => !c.isGenesisComment)
-  const hasMore = stream.length < (totalCount - (genesis ? 1 : 0))
-
-  const handleLoadMore = async () => {
-    const nextPage = page + 1
-    setPage(nextPage)
-    await load(nextPage, false)
-  }
 
   const handleSubmit = async () => {
     const content = newContent.trim()
@@ -84,8 +63,7 @@ export function TaskComments({ todoId, isOwner, canComment, refreshKey }: TaskCo
     setError(null)
     try {
       const comment = await addComment(todoId, content)
-      setComments((prev) => [...prev, comment])
-      setTotalCount((c) => c + 1)
+      addPosted(comment)
       setNewContent("")
     } catch (e) {
       setError(getApiErrorMessage(e))
@@ -101,7 +79,7 @@ export function TaskComments({ todoId, isOwner, canComment, refreshKey }: TaskCo
     setError(null)
     try {
       const updated = await updateComment(todoId, id, content)
-      setComments((prev) => prev.map((c) => (c.id === id ? updated : c)))
+      setTimeline(prev => ({ ...prev, items: prev.items.map(c => c.id === id ? updated : c) }))
       setEditingId(null)
     } catch (e) {
       setError(getApiErrorMessage(e))
@@ -114,8 +92,7 @@ export function TaskComments({ todoId, isOwner, canComment, refreshKey }: TaskCo
     setError(null)
     try {
       await deleteComment(todoId, id)
-      setComments((prev) => prev.filter((c) => c.id !== id))
-      setTotalCount((c) => Math.max(0, c - 1))
+      remove(id)
     } catch (e) {
       setError(getApiErrorMessage(e))
     }
@@ -237,15 +214,6 @@ export function TaskComments({ todoId, isOwner, canComment, refreshKey }: TaskCo
         <p className="text-caption text-ink-muted">Loading…</p>
       ) : (
         <div className="flex flex-col gap-2 max-h-64 overflow-y-auto pr-1">
-          {hasMore && (
-            <button
-              onClick={handleLoadMore}
-              className="text-caption text-accent hover:underline self-start"
-            >
-              Load earlier messages
-            </button>
-          )}
-
           {stream.length === 0 && (
             <p className="text-caption text-ink-muted italic">No messages yet.</p>
           )}
@@ -336,6 +304,16 @@ export function TaskComments({ todoId, isOwner, canComment, refreshKey }: TaskCo
             )
           })}
 
+          {hasMore && (
+            <button
+              type="button"
+              onClick={loadMore}
+              disabled={pending}
+              className="text-caption text-accent hover:underline self-start"
+            >
+              Load more messages
+            </button>
+          )}
           <div ref={bottomRef} />
         </div>
       )}

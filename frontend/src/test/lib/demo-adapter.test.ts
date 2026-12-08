@@ -82,6 +82,31 @@ describe("the Author's Note is synthesised, not stored", () => {
     const items = (res.data as { items: Array<{ isGenesisComment?: boolean }> }).items
     expect(items.some((c) => c.isGenesisComment)).toBe(false)
   })
+
+  it.each([1, 2, 3])("slices the note and oldest-first comments into pages of %i", async (pageSize) => {
+    const ids = ["genesis-dt-1", "dcm-1", "dcm-2", "dcm-3"]
+    for (let pageNumber = 1; pageNumber <= Math.ceil(ids.length / pageSize) + 1; pageNumber++) {
+      const { data } = await call("/collaboration/api/v1/comments/dt-1", "get", { params: { pageNumber, pageSize } })
+      expect(data.totalCount).toBe(ids.length)
+      expect(data.items.map((row: { id: string }) => row.id)).toEqual(ids.slice((pageNumber - 1) * pageSize, pageNumber * pageSize))
+    }
+  })
+
+  it("breaks timestamp ties by ID and normalizes page numbers and sizes", async () => {
+    const url = "/collaboration/api/v1/comments/dt-2"
+    const seed = demo.comments("dt-1")[1]
+    const ids = Array.from({ length: 104 }, (_, i) => String(i + 1).padStart(3, "0"))
+    const expected = [...ids, "000"]
+    demo.todo("dt-2")!.description = "  "
+    demo.get().comments["dt-2"] = [...expected].reverse().map(id => ({
+      ...seed, todoItemId: "dt-2", id, createdAt: id === "000" ? "2026-03-10T00:00:00Z" : seed.createdAt,
+    }))
+    for (const [pageNumber, pageSize, start, end] of [[-1, 0, 0, 10], [2, 110, 100, 105], [1, 50, 0, 50]]) {
+      const { data } = await call(url, "get", { params: { pageNumber, pageSize } })
+      expect(data.items.map((row: { id: string }) => row.id)).toEqual(expected.slice(start, end))
+      expect(data.totalCount).toBe(105)
+    }
+  })
 })
 
 describe("mutations really mutate", () => {
