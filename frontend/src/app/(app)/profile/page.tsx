@@ -42,6 +42,7 @@ import {
 import type { LucideIcon } from "lucide-react"
 import { api, getApiErrorMessage, parseApiResponse } from "@/lib/api"
 import { refreshAccessToken } from "@/lib/auth-public"
+import { sessionSignal } from "@/lib/session-epoch"
 import { getApiBaseUrl } from "@/lib/config"
 import { clearCsrfToken } from "@/lib/csrf"
 import { useAuthStore } from "@/store/auth"
@@ -599,9 +600,11 @@ export default function ProfilePage() {
 
   const loadProfile = async (): Promise<void> => {
     if (loadingProfile) return
+    const session = sessionSignal()
     setLoadingProfile(true)
     try {
       const res = await api.get("/auth/api/v1/users/me")
+      if (session.aborted) return
       const data = parseApiResponse<UserDto>(res.data)
       setUser(data)
       updateUser({
@@ -613,7 +616,7 @@ export default function ProfilePage() {
       })
       setProfileForm({ firstName: data.firstName, lastName: data.lastName })
     } catch {
-      addToast({ type: "error", title: "Couldn't load profile" })
+      if (!session.aborted) addToast({ type: "error", title: "Couldn't load profile" })
     } finally {
       setLoadingProfile(false)
       markLoaded("profile")
@@ -774,6 +777,7 @@ export default function ProfilePage() {
 
   const handleAvatarUpload = async (file: File): Promise<void> => {
     if (avatarUploading) return
+    const session = sessionSignal()
     const description = !AVATAR_CONTENT_TYPES.includes(file.type.toLowerCase())
       ? AVATAR_TYPE_MESSAGE
       : file.size === 0 ? "Choose a photo that isn't empty."
@@ -790,19 +794,23 @@ export default function ProfilePage() {
       const res = await api.post("/auth/api/v1/users/me/avatar", formData, {
         headers: { "Content-Type": "multipart/form-data" },
       })
+      if (session.aborted) return
       const data = parseApiResponse<UserDto>(res.data)
       updateUser({ profilePictureUrl: data.profilePictureUrl })
       // Refresh the access token so the JWT profilePictureUrl claim updates
       // immediately — new comments then carry the correct avatar URL.
       try {
         const refreshed = await refreshAccessToken()
+        if (session.aborted) return
         useAuthStore.getState().applyRefresh(refreshed)
       } catch {
         /* non-fatal — JWT self-updates on next scheduled refresh */
       }
+      if (session.aborted) return
       addToast({ type: "success", title: "Avatar updated" })
       loadProfile()
     } catch (error: unknown) {
+      if (session.aborted) return
       const status = typeof error === "object" && error !== null && "response" in error
         ? (error as { response?: { status?: number } }).response?.status : undefined
       addToast({
@@ -815,12 +823,14 @@ export default function ProfilePage() {
   }
 
   const handleRemoveAvatar = async (): Promise<void> => {
+    const session = sessionSignal()
     try {
       const res = await api.put("/auth/api/v1/users/me", {
         firstName: profileForm.firstName,
         lastName: profileForm.lastName,
         profilePictureUrl: null,
       })
+      if (session.aborted) return
       const data = parseApiResponse<UserDto>(res.data)
       setUser(data)
       updateUser({
@@ -833,12 +843,13 @@ export default function ProfilePage() {
       setAvatarError(false)
       addToast({ type: "success", title: "Avatar removed" })
     } catch {
-      addToast({ type: "error", title: "Couldn't remove avatar" })
+      if (!session.aborted) addToast({ type: "error", title: "Couldn't remove avatar" })
     }
   }
 
   const handleProfileSave = async (): Promise<void> => {
     if (savingProfile) return
+    const session = sessionSignal()
     const result = profileSchema.safeParse(profileForm)
     if (!result.success) {
       const errors = z.flattenError(result.error).fieldErrors
@@ -853,12 +864,13 @@ export default function ProfilePage() {
         lastName: result.data.lastName,
         profilePictureUrl: user?.profilePictureUrl ?? null,
       })
+      if (session.aborted) return
       const data = parseApiResponse<UserDto>(res.data)
       setUser(data)
       updateUser({ firstName: data.firstName, lastName: data.lastName, email: data.email, userId: data.id })
       addToast({ type: "success", title: "Profile updated" })
     } catch {
-      addToast({ type: "error", title: "Couldn't update profile" })
+      if (!session.aborted) addToast({ type: "error", title: "Couldn't update profile" })
     } finally {
       setSavingProfile(false)
     }

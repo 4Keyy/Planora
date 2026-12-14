@@ -239,6 +239,59 @@ describe("api interceptors", () => {
     expect(refreshAccessToken).not.toHaveBeenCalled()
   })
 
+  it("does not replay a mutation when the shared cookie refresh returns a different subject", async () => {
+    vi.mocked(getCsrfToken).mockResolvedValue("fixture-csrf")
+    const next = token({ sub: "user-2" })
+    vi.mocked(refreshAccessToken).mockResolvedValueOnce({ accessToken: next })
+    useAuthStore.getState().setAuth({ accessToken: token() })
+    const adapter = vi.fn()
+    const config = await requestFulfilled()({ method: "post", url: "/todos/api/v1/todos", headers: {}, adapter })
+    const failure = { response: { status: 401 }, config }
+    await expect(responseRejected()(failure)).rejects.toBe(failure)
+    expect(adapter).not.toHaveBeenCalled()
+    expect(useAuthStore.getState().accessToken).toBe(next)
+  })
+
+  it.each(["resolve", "reject"])("drops a stale 401 refresh on account switch (%s)", async outcome => {
+    const pending = Promise.withResolvers<{ accessToken: string }>()
+    vi.mocked(getCsrfToken).mockResolvedValue("fixture-csrf")
+    vi.mocked(refreshAccessToken).mockReturnValueOnce(pending.promise)
+    useAuthStore.getState().setAuth({ accessToken: token() })
+    const adapter = vi.fn()
+    const config = await requestFulfilled()({ method: "post", url: "/todos/api/v1/todos", headers: {}, adapter })
+    const failure = { response: { status: 401 }, config }
+    const result = responseRejected()(failure)
+    expect(refreshAccessToken).toHaveBeenCalledOnce()
+    const next = token({ sub: "user-2" })
+    useAuthStore.getState().setAuth({ accessToken: next })
+    if (outcome === "resolve") pending.resolve({ accessToken: token() })
+    else pending.reject(new Error("old session"))
+    await expect(result).rejects.toBe(failure)
+    expect(adapter).not.toHaveBeenCalled()
+    expect(useAuthStore.getState().accessToken).toBe(next)
+  })
+
+  it.each([401, 403])("does not retry a previous session's request on a late %i", async status => {
+    vi.mocked(getCsrfToken).mockResolvedValue("fixture-csrf")
+    const adapter = vi.fn()
+    const config = await requestFulfilled()({ method: "post", url: "/todos/api/v1/todos", headers: {}, adapter })
+    useAuthStore.getState().setAuth({ accessToken: token() })
+    const failure = { config, response: { status, data: { error: "CSRF_VALIDATION_FAILED" } } }
+    await expect(responseRejected()(failure)).rejects.toBe(failure)
+    expect(refreshAccessToken).not.toHaveBeenCalled()
+    expect(clearCsrfToken).not.toHaveBeenCalled()
+    expect(adapter).not.toHaveBeenCalled()
+  })
+
+  it("rejects a previous session's mutation after waiting for CSRF", async () => {
+    const pending = Promise.withResolvers<string>()
+    vi.mocked(getCsrfToken).mockReturnValueOnce(pending.promise)
+    const request = requestFulfilled()({ method: "put", headers: {} })
+    useAuthStore.getState().clearAuth(true)
+    pending.resolve("synthetic")
+    await expect(request).rejects.toMatchObject({ code: "ERR_CANCELED" })
+  })
+
   it("refreshes once on protected 401 responses and retries the original request", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
     const refreshed = token({ sub: "new-user", email: "new@example.com" })

@@ -9,6 +9,7 @@ import ResetLinkSentPage from "@/app/auth/forgot-password/sent/page"
 import ResetPasswordPage from "@/app/auth/reset-password/page"
 import VerifyEmailPage from "@/app/auth/verify-email/page"
 import { api } from "@/lib/api"
+import { refreshAccessToken } from "@/lib/auth-public"
 import { RESET_EMAIL_KEY, RESET_SENT_AT_KEY } from "@/lib/auth-flow"
 import { useAuthStore } from "@/store/auth"
 
@@ -443,6 +444,19 @@ describe("choosing a new password", () => {
 })
 
 describe("verifying an email", () => {
+  it("confirms the link without restoring a session that ended during refresh", async () => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof refreshAccessToken>>>()
+    nav.params = new URLSearchParams("token=t1")
+    get.mockResolvedValueOnce({ data: {} })
+    vi.mocked(refreshAccessToken).mockClear().mockReturnValueOnce(pending.promise)
+    render(<VerifyEmailPage />)
+    await waitFor(() => expect(refreshAccessToken).toHaveBeenCalledOnce())
+    act(() => useAuthStore.getState().clearAuth(true))
+    pending.resolve({ accessToken: "old-token" })
+    expect(await screen.findByRole("heading", { name: "Email verified" })).toBeInTheDocument()
+    expect(useAuthStore.getState().isAuthenticated).toBe(false)
+  })
+
   it("checks the link once and confirms it", async () => {
     nav.params = new URLSearchParams("token=t1")
     get.mockResolvedValueOnce({ data: {} })

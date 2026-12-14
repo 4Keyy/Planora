@@ -189,6 +189,21 @@ describe("auth public client", () => {
     expect(mocks.post).toHaveBeenCalledTimes(surface === "csrf" ? 1 : 2)
   })
 
+  it("drops the old cooldown and starts a separate refresh after logout", async () => {
+    vi.useFakeTimers()
+    mocks.post.mockRejectedValueOnce(limited("2")).mockResolvedValueOnce({ data: { accessToken: "current" } })
+    const old = refreshAccessToken().catch(error => error)
+    await vi.advanceTimersByTimeAsync(0)
+    useAuthStore.getState().clearAuth(true)
+    const next = refreshAccessToken()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mocks.post).toHaveBeenCalledTimes(2)
+    await expect(next).resolves.toEqual({ accessToken: "current" })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await old).toMatchObject({ name: "AbortError" })
+    expect(mocks.post).toHaveBeenCalledTimes(2)
+  })
+
   it.each(["csrf", "refresh"])("keeps a cold session pending until a %s cooldown finishes", async (surface) => {
     vi.useFakeTimers()
     useAuthStore.setState({ user: { userId: "restored", email: "user@example.test", firstName: "Test", lastName: "User" },

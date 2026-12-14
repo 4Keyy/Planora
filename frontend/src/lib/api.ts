@@ -2,18 +2,17 @@ import axios, { AxiosInstance, AxiosError } from "axios"
 import { useAuthStore } from "@/store/auth"
 import { getCsrfToken, shouldIncludeCsrfToken, clearCsrfToken, isCsrfRejection, CSRF_HEADER_NAME } from "@/lib/csrf"
 import { refreshAccessToken } from "@/lib/auth-public"
+import { sessionEpoch } from "@/lib/session-epoch"
 import { PRODUCT_EVENTS, queueProductEvent } from "@/lib/analytics"
 import { getApiBaseUrl } from "@/lib/config"
 import { newTraceparent, extractTraceId, traceparentForExistingTrace } from "@/lib/trace"
 import { TIME_ZONE_HEADER, viewerTimeZone } from "@/lib/calendar-date"
 import type { ReplyTargetType, Todo, TodoComment } from "@/types/todo"
-import type { AuthTokenDto } from "@/types/auth"
 import { describeError } from "@/lib/errors"
 import type * as ApiContract from "@/lib/api-contract"
 import { reportContractMismatch } from "@/lib/client-errors"
 
 const BASE_URL = getApiBaseUrl()
-let refreshPromise: Promise<AuthTokenDto> | null = null
 /**
  * Epoch-ms until which token refresh is backed off after a 429. A 429 on /auth/refresh is a
  * transient per-IP rate-limit ("retry later"), NOT a sign the session is invalid — so while this
@@ -21,7 +20,7 @@ let refreshPromise: Promise<AuthTokenDto> | null = null
  * NOT log the user out (the httpOnly refresh cookie is still good). The session is preserved; the
  * triggering request just fails once.
  */
-let refreshBlockedUntil = 0
+let refreshBackoff: { epoch: number; until: number } | undefined
 
 /**
  * Back-off duration after a 429 on refresh, taken from the Retry-After header (seconds) and
@@ -36,6 +35,7 @@ const refreshBackoffMs = (error: AxiosError): number => {
 }
 
 type RetriableRequestConfig = NonNullable<AxiosError["config"]> & {
+  _sessionEpoch?: number
   _retry?: boolean
   _csrfRetry?: boolean
   /** Best-effort calls (e.g. background polling) set this so a transient failure does not spam
@@ -203,7 +203,9 @@ if (typeof window !== "undefined") {
   document.addEventListener("visibilitychange", () => { pageHidden = document.visibilityState === "hidden" })
 }
 
-api.interceptors.request.use(async (config) => {
+api.interceptors.request.use(async (config: RetriableRequestConfig) => {
+  config._sessionEpoch ??= sessionEpoch()
+  if (config._sessionEpoch !== sessionEpoch()) throw new axios.CanceledError("Session changed")
   const token = useAuthStore.getState().accessToken
   if (token) {
     config.headers = config.headers ?? {}
@@ -246,6 +248,7 @@ api.interceptors.request.use(async (config) => {
     }
   }
 
+  if (config._sessionEpoch !== sessionEpoch()) throw new axios.CanceledError("Session changed")
   return config
 }, (error) => {
   return Promise.reject(error)
@@ -323,6 +326,8 @@ api.interceptors.response.use(
     }
 
     if (error.response) {
+      const epoch = (error.config as RetriableRequestConfig | undefined)?._sessionEpoch ?? sessionEpoch()
+      if (epoch !== sessionEpoch()) return Promise.reject(error)
       logApiHttpError(error)
       
       // Handle 401 Unauthorized
@@ -370,7 +375,7 @@ api.interceptors.response.use(
           // Honor a prior 429 back-off: while rate-limited, do not re-initiate a refresh (that is
           // exactly what tripped the limit). The session is still valid — surface the error so the
           // caller can retry once the window clears.
-          if (Date.now() < refreshBlockedUntil) {
+          if (refreshBackoff?.epoch === epoch && Date.now() < refreshBackoff.until) {
             return Promise.reject(error)
           }
 
@@ -378,11 +383,10 @@ api.interceptors.response.use(
           try {
             // No token arg - httpOnly cookie is sent automatically via withCredentials.
             // Do not gate on persisted expiry; the cookie is not readable from JS.
-            refreshPromise = refreshPromise ?? refreshAccessToken().finally(() => {
-              refreshPromise = null
-            })
-            const refreshed = await refreshPromise
+            const refreshed = await refreshAccessToken()
+            if (epoch !== sessionEpoch()) return Promise.reject(error)
             useAuthStore.getState().applyRefresh(refreshed)
+            if (epoch !== sessionEpoch()) return Promise.reject(error)
             originalRequest.headers = originalRequest.headers ?? {}
             originalRequest.headers.Authorization = `Bearer ${refreshed.accessToken}`
             // OBSERVABILITY: keep the original trace-id but issue a fresh span-id so
@@ -395,12 +399,13 @@ api.interceptors.response.use(
               : newTraceparent()
             return api(originalRequest)
           } catch (refreshError) {
+            if (epoch !== sessionEpoch()) return Promise.reject(error)
             // A 429 on refresh is a transient rate-limit, not an invalid session. Logging the user
             // out here is wrong (the httpOnly refresh cookie is still good) and feeds a re-login
             // loop that keeps the limit tripped. Back off for the Retry-After window and preserve
             // the session; only the triggering request fails this once.
             if (axios.isAxiosError(refreshError) && refreshError.response?.status === 429) {
-              refreshBlockedUntil = Date.now() + refreshBackoffMs(refreshError)
+              refreshBackoff = { epoch, until: Date.now() + refreshBackoffMs(refreshError) }
               console.warn("[API] Token refresh rate-limited (429) — backing off, session preserved")
               return Promise.reject(error)
             }

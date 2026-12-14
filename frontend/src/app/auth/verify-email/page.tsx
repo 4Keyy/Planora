@@ -6,6 +6,7 @@ import Link from "next/link"
 import { Loader2, MailCheck, MailQuestion, Unlink } from "lucide-react"
 import { api } from "@/lib/api"
 import { refreshAccessToken } from "@/lib/auth-public"
+import { sessionSignal } from "@/lib/session-epoch"
 import { getLinkRequestMessage, getVerifyErrorKind, NETWORK_MESSAGE } from "@/lib/errors"
 import { useAuthStore } from "@/store/auth"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -55,13 +56,17 @@ function VerifyEmailContent() {
   const startedFor = useRef<string | null>(null)
 
   const verify = useCallback(async () => {
+    const session = sessionSignal()
     setState("verifying")
     setError(null)
     try {
       await api.get("/auth/api/v1/users/verify-email", { params: { token } })
       try {
         // A signed-in visitor's access token carries the old email_verified claim.
-        applyRefresh(await refreshAccessToken())
+        if (!session.aborted) {
+          const refreshed = await refreshAccessToken()
+          if (!session.aborted) applyRefresh(refreshed)
+        }
       } catch {
         // Signed out, or the refresh failed: the address is verified either way.
       }

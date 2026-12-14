@@ -3,6 +3,7 @@
 import { useEffect } from "react"
 import { getCsrfToken } from "@/lib/csrf"
 import { useAuthStore } from "@/store/auth"
+import { sessionSignal } from "@/lib/session-epoch"
 import { api, parseApiResponse } from "@/lib/api"
 import { AUTH_BROADCAST_CHANNEL, AUTH_BROADCAST_LOGOUT } from "@/lib/auth-broadcast"
 import type { UserDto } from "@/types/auth"
@@ -11,6 +12,8 @@ import { describeError } from "@/lib/errors"
 export function SecurityInitializer() {
   const hasHydrated    = useAuthStore((s) => s.hasHydrated)
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+  const viewerId = useAuthStore((s) => s.user?.userId)
+  const lifetime = useAuthStore(() => sessionSignal())
 
   // Phase 1: Fetch CSRF token immediately (does not depend on hydration)
   useEffect(() => {
@@ -46,12 +49,14 @@ export function SecurityInitializer() {
     if (!hasHydrated) return
 
     const { restoreSession, scheduleTokenRefresh } = useAuthStore.getState()
-
+    const session = sessionSignal()
+    let disposed = false
     let cleanup: (() => void) | undefined
 
     const run = async () => {
       try {
         await restoreSession()
+        if (disposed || session.aborted) return
         cleanup = scheduleTokenRefresh()
       } catch {
         // Expected when not logged in
@@ -61,7 +66,8 @@ export function SecurityInitializer() {
     run()
 
     return () => {
-      cleanup?.()
+      disposed = true
+      if (!session.aborted) cleanup?.()
     }
   }, [hasHydrated])
 
@@ -74,10 +80,14 @@ export function SecurityInitializer() {
 
     const state = useAuthStore.getState()
     if (state.user?.profilePictureUrl) return   // already populated — skip
+    const controller = new AbortController()
 
     const fetchAvatar = async () => {
       try {
-        const res  = await api.get("/auth/api/v1/users/me")
+        const res = await api.get("/auth/api/v1/users/me", { signal: controller.signal })
+        if (controller.signal.aborted || lifetime.aborted) return
+        const current = useAuthStore.getState().user
+        if (!current || current.userId !== viewerId || current.profilePictureUrl) return
         const data = parseApiResponse<UserDto>(res.data)
         if (data?.profilePictureUrl !== undefined) {
           useAuthStore.getState().updateUser({ profilePictureUrl: data.profilePictureUrl })
@@ -88,7 +98,8 @@ export function SecurityInitializer() {
     }
 
     fetchAvatar()
-  }, [isAuthenticated])
+    return () => controller.abort()
+  }, [isAuthenticated, viewerId, lifetime])
 
   return null
 }

@@ -1,6 +1,8 @@
 import axios from "axios"
 import type { AuthTokenDto, TokenValidationDto } from "@/types/auth"
 import { getApiBaseUrl } from "@/lib/config"
+import { sessionSignal } from "@/lib/session-epoch"
+import { waitForRetry } from "@/lib/retry-delay"
 import { clearCsrfToken, CSRF_HEADER_NAME, getCsrfToken, isCsrfRejection } from "@/lib/csrf"
 
 const authPublic = axios.create({
@@ -15,7 +17,7 @@ const authPublic = axios.create({
   withCredentials: true,
 })
 
-let refreshRequest: Promise<AuthTokenDto> | null = null
+let refreshRequest: { signal: AbortSignal; promise: Promise<AuthTokenDto> } | null = null
 
 /** The Web Lock every tab of this origin holds while it refreshes — see `withRefreshLock`. */
 export const AUTH_REFRESH_LOCK = "planora:auth-refresh"
@@ -69,12 +71,18 @@ const postWithCsrfRetry = async <T,>(
   url: string,
   body: unknown,
   headers: Record<string, string> = {},
+  signal = sessionSignal(),
 ) => {
+  const send = async () => {
+    signal.throwIfAborted()
+    const prepared = await csrfHeaders(headers)
+    signal.throwIfAborted()
+    return authPublic.post<T>(url, body, { headers: prepared })
+  }
   try {
-    return await authPublic.post<T>(url, body, {
-      headers: await csrfHeaders(headers),
-    })
+    return await send()
   } catch (error) {
+    signal.throwIfAborted()
     // Only a CSRF 403 is worth a second try: a locked account also answers 403, and repeating
     // that sign-in would send the password twice.
     if (!isCsrfRejection(error)) {
@@ -82,9 +90,7 @@ const postWithCsrfRetry = async <T,>(
     }
 
     clearCsrfToken()
-    return authPublic.post<T>(url, body, {
-      headers: await csrfHeaders(headers),
-    })
+    return send()
   }
 }
 
@@ -98,17 +104,19 @@ export const getAuthRetryAfterMs = (error: unknown): number => {
   return (Number.isFinite(seconds) ? Math.min(Math.max(seconds, 1), 300) : 60) * 1000
 }
 
-const requestAccessTokenRefresh = async (): Promise<AuthTokenDto> => {
+const requestAccessTokenRefresh = async (signal: AbortSignal): Promise<AuthTokenDto> => {
   let res
   try {
-    res = await postWithCsrfRetry("/auth/api/v1/auth/refresh", {})
+    res = await postWithCsrfRetry("/auth/api/v1/auth/refresh", {}, {}, signal)
   } catch (error) {
+    signal.throwIfAborted()
     if (!axios.isAxiosError(error) || error.response?.status !== 429) throw error
     // The shared refresh remains pending, so a cold AuthGuard cannot redirect before a token
     // is obtained. Retry once; repeated limits and genuine auth failures remain visible.
-    await new Promise<void>((resolve) => setTimeout(resolve, getAuthRetryAfterMs(error) + 100))
-    res = await postWithCsrfRetry("/auth/api/v1/auth/refresh", {})
+    await waitForRetry(getAuthRetryAfterMs(error) + 100, signal)
+    res = await postWithCsrfRetry("/auth/api/v1/auth/refresh", {}, {}, signal)
   }
+  signal.throwIfAborted()
   if (res.status === 204) {
     throw new Error("No refresh session is available")
   }
@@ -122,11 +130,13 @@ const requestAccessTokenRefresh = async (): Promise<AuthTokenDto> => {
  */
 export async function refreshAccessToken(): Promise<AuthTokenDto> {
   // One request per tab (single-flight) and one tab at a time (the refresh lock).
-  refreshRequest = refreshRequest ?? withRefreshLock(requestAccessTokenRefresh).finally(() => {
-    refreshRequest = null
+  const signal = sessionSignal()
+  if (refreshRequest?.signal === signal) return refreshRequest.promise
+  const promise = withRefreshLock(() => requestAccessTokenRefresh(signal)).finally(() => {
+    if (refreshRequest?.promise === promise) refreshRequest = null
   })
-
-  return refreshRequest
+  refreshRequest = { signal, promise }
+  return promise
 }
 
 // SECURITY: Token sent in Authorization header, not the body, to avoid appearing in access logs.

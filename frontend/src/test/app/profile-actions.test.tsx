@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import ProfilePage from "@/app/(app)/profile/page"
@@ -69,6 +69,20 @@ async function renderProfile() {
 }
 
 describe("Profile account actions", () => {
+  it("discards an avatar upload that completes after the session changes", async () => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<{ data: UserDto }>()
+    vi.mocked(api.post).mockReturnValueOnce(pending.promise)
+    await renderProfile()
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!
+    await user.upload(input, new File(["photo"], "avatar.png", { type: "image/png" }))
+    expect(api.post).toHaveBeenCalledWith("/auth/api/v1/users/me/avatar", expect.any(FormData), expect.anything())
+    act(() => useAuthStore.getState().setAuth({ userId: "next", accessToken: "new" }))
+    await act(async () => pending.resolve({ data: { ...me, profilePictureUrl: "/stale.png" } }))
+    expect(useAuthStore.getState().user?.profilePictureUrl).toBeUndefined()
+    expect(toastTitles()).not.toContain("Avatar updated")
+  })
+
   it("sends a verification email for an unverified address", async () => {
     const user = userEvent.setup()
     await renderProfile()

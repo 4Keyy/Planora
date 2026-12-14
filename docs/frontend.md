@@ -192,6 +192,18 @@ origin-wide Web Lock `planora:auth-refresh` (`lib/auth-public.ts`), so the tabs 
 browser refresh one after another; where Web Locks are unavailable (an insecure origin
 such as a LAN IP over plain http) it runs directly.
 
+Each explicit login or logout starts a new in-memory session lifetime, including
+a second login with the same user ID. An ordinary token renewal keeps that lifetime.
+If the shared refresh cookie returns a different user, the store starts a new
+lifetime and drops the previous user's profile, roles and verification metadata.
+The interceptor never replays the old request with the new user's token.
+
+`lib/session-epoch.ts` exposes a counter and an abort signal for this boundary.
+Refresh callers check ownership after asynchronous work. Pending rate-limit waits
+end on a session change, and a new session cannot join an old refresh promise.
+These checks protect client state. They cannot undo a write already accepted by
+the server.
+
 ---
 
 ## 4. Data access

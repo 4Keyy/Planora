@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { persist, createJSONStorage } from "zustand/middleware"
 import { decodeJwt, getJwtEmailVerified, getJwtRoles } from "@/lib/jwt"
 import { refreshAccessToken, validateAccessToken } from "@/lib/auth-public"
+import { advanceSessionEpoch, sessionEpoch } from "@/lib/session-epoch"
 import { PRODUCT_EVENTS, flushQueuedProductEvents, queueProductEvent, trackProductEvent } from "@/lib/analytics"
 import { broadcastLogout } from "@/lib/auth-broadcast"
 import { isDemoSession } from "@/lib/demo/flag"
@@ -125,19 +126,20 @@ const deriveAccessExpiry = (accessToken?: string): string | undefined => {
   return new Date(decoded.exp * 1000).toISOString()
 }
 
-const deriveUserFromToken = (accessToken?: string) => {
-  if (!accessToken) return undefined
-  const decoded = decodeJwt(accessToken)
-  if (!decoded) return undefined
-  const userId = typeof decoded.sub === "string" ? decoded.sub : undefined
-  const email = typeof decoded.email === "string" ? decoded.email : undefined
-  const firstName = typeof decoded.firstName === "string" ? decoded.firstName : undefined
-  const lastName = typeof decoded.lastName === "string" ? decoded.lastName : undefined
-  if (!userId || !email || !firstName || !lastName) return undefined
-  // profilePictureUrl is a custom JWT claim; backend emits "" when not set
-  const rawPic = typeof decoded.profilePictureUrl === "string" ? decoded.profilePictureUrl : undefined
-  const profilePictureUrl = rawPic && rawPic.length > 0 ? rawPic : undefined
-  return { userId, email, firstName, lastName, profilePictureUrl } as AuthUser
+function resolveUser(payload: AuthPayload, decoded: ReturnType<typeof decodeJwt>, previous?: AuthUser): AuthUser | undefined {
+  const subject = typeof decoded?.sub === "string" ? decoded.sub : undefined
+  const userId = payload.userId || subject || previous?.userId
+  if (!userId) return undefined
+  const prior = previous?.userId === userId ? previous : undefined
+  const claims = subject && subject !== userId ? null : decoded
+  return {
+    userId,
+    email: payload.email ?? (typeof claims?.email === "string" ? claims.email : prior?.email ?? ""),
+    firstName: payload.firstName ?? (typeof claims?.firstName === "string" ? claims.firstName : prior?.firstName ?? ""),
+    lastName: payload.lastName ?? (typeof claims?.lastName === "string" ? claims.lastName : prior?.lastName ?? ""),
+    // The locally edited avatar can be more recent than the JWT.
+    profilePictureUrl: payload.profilePictureUrl !== undefined ? payload.profilePictureUrl : prior?.profilePictureUrl,
+  }
 }
 
 /**
@@ -161,23 +163,15 @@ export const useAuthStore = create(
        * Set authentication state from API payload
        */
       setAuth: (payload) => {
+        advanceSessionEpoch()
         set((state) => {
           const accessTokenExpiresAt = deriveAccessExpiry(payload.accessToken)
           const decoded = decodeJwt(payload.accessToken)
           const roles = getJwtRoles(decoded)
           const emailVerified = getJwtEmailVerified(decoded)
 
-          const derivedUser = deriveUserFromToken(payload.accessToken)
-          const user: AuthUser | undefined = {
-            userId: payload.userId ?? derivedUser?.userId ?? state.user?.userId ?? "",
-            email: payload.email ?? derivedUser?.email ?? state.user?.email ?? "",
-            firstName: payload.firstName ?? derivedUser?.firstName ?? state.user?.firstName ?? "",
-            lastName: payload.lastName ?? derivedUser?.lastName ?? state.user?.lastName ?? "",
-            profilePictureUrl: payload.profilePictureUrl ?? state.user?.profilePictureUrl,
-          }
-
           return {
-            user: user.userId ? user : state.user,
+            user: resolveUser(payload, decoded, state.user),
             // SECURITY: accessToken kept in-memory only; never written to sessionStorage
             accessToken: payload.accessToken,
             // refreshToken is deliberately omitted here — it lives in an httpOnly cookie
@@ -189,6 +183,7 @@ export const useAuthStore = create(
             roles,
             emailVerified,
             isAuthenticated: true,
+            hasRestoredSession: true,
           }
         })
         get().scheduleTokenRefresh()
@@ -202,25 +197,27 @@ export const useAuthStore = create(
        * we do not receive or store it in JavaScript.
        */
       applyRefresh: (payload) => {
+        const decoded = decodeJwt(payload.accessToken)
+        const previous = get().user
+        const user = resolveUser(payload, decoded, previous)
+        // A different tab may have replaced the shared refresh cookie.
+        const switched = Boolean(previous && previous.userId !== user?.userId)
+        if (switched) advanceSessionEpoch()
         set((state) => {
           const accessTokenExpiresAt = deriveAccessExpiry(payload.accessToken)
-          const decoded = decodeJwt(payload.accessToken)
           const roles = getJwtRoles(decoded)
           const emailVerified = getJwtEmailVerified(decoded)
-          const derivedUser = deriveUserFromToken(payload.accessToken)
-          const user = derivedUser
-            ? { ...derivedUser, profilePictureUrl: state.user?.profilePictureUrl }
-            : state.user
 
           return {
             accessToken: payload.accessToken,
             // refreshToken intentionally omitted — lives in httpOnly cookie
             accessTokenExpiresAt,
-            refreshTokenExpiresAt: payload.expiresAt ?? state.refreshTokenExpiresAt,
-            roles: roles.length ? roles : state.roles,
-            emailVerified: emailVerified ?? state.emailVerified,
+            refreshTokenExpiresAt: payload.expiresAt ?? (switched ? undefined : state.refreshTokenExpiresAt),
+            roles: roles.length || switched ? roles : state.roles,
+            emailVerified: emailVerified ?? (switched ? undefined : state.emailVerified),
             user,
             isAuthenticated: true,
+            hasRestoredSession: switched || state.hasRestoredSession,
           }
         })
         get().scheduleTokenRefresh()
@@ -241,6 +238,7 @@ export const useAuthStore = create(
        * across tabs so other open tabs drop their in-memory access token immediately.
        */
       clearAuth: (silent?: boolean) => {
+        advanceSessionEpoch()
         cancelScheduledRefresh()
         set({
           user: undefined,
@@ -250,6 +248,7 @@ export const useAuthStore = create(
           roles: [],
           emailVerified: undefined,
           isAuthenticated: false,
+          hasRestoredSession: true,
         })
         if (!silent) {
           broadcastLogout()
@@ -288,6 +287,7 @@ export const useAuthStore = create(
        * - If access token is still valid, optionally validate with server.
        */
       restoreSession: async () => {
+        const epoch = sessionEpoch()
         const state = get()
 
         const accessValid = state.accessToken &&
@@ -296,6 +296,7 @@ export const useAuthStore = create(
         if (accessValid && state.accessToken) {
           try {
             const validation = await validateAccessToken(state.accessToken)
+            if (epoch !== sessionEpoch()) return
             if (!validation?.isValid) {
               get().clearAuth()
             } else if (validation?.roles?.length) {
@@ -305,10 +306,11 @@ export const useAuthStore = create(
               trackProductEvent(PRODUCT_EVENTS.sessionRestored, { method: "validate" }, state.accessToken)
             }
           } catch {
+            if (epoch !== sessionEpoch()) return
             // Keep session if validation fails (network); user will be challenged on API calls
             trackProductEvent(PRODUCT_EVENTS.sessionRestored, { method: "validate_unavailable" }, state.accessToken)
           }
-          set({ hasRestoredSession: true })
+          if (epoch === sessionEpoch()) set({ hasRestoredSession: true })
           return
         }
 
@@ -317,9 +319,12 @@ export const useAuthStore = create(
         // but a persistent refresh_token cookie may still be valid. Let the server decide.
         try {
           const refreshed = await refreshAccessToken()
+          if (epoch !== sessionEpoch()) return
           get().applyRefresh(refreshed)
+          if (epoch !== sessionEpoch()) return
           trackProductEvent(PRODUCT_EVENTS.sessionRestored, { method: "refresh" }, refreshed.accessToken)
         } catch (error) {
+          if (epoch !== sessionEpoch()) return
           // A 429 means the refresh endpoint is rate-limited right now, NOT that the session is
           // gone — the httpOnly refresh cookie may still be valid. Clearing auth here would hard-
           // log-out (and broadcast logout to every open tab) over a transient limit and feed a
@@ -335,7 +340,7 @@ export const useAuthStore = create(
             get().clearAuth()
           }
         } finally {
-          set({ hasRestoredSession: true })
+          if (epoch === sessionEpoch()) set({ hasRestoredSession: true })
         }
       },
 
@@ -345,6 +350,7 @@ export const useAuthStore = create(
        */
       scheduleTokenRefresh: () => {
         cancelScheduledRefresh()
+        const epoch = sessionEpoch()
         const state = get()
         // The sandbox's session is seeded locally and has no refresh cookie to renew.
         if (!state.accessTokenExpiresAt || isDemoSession()) return undefined
@@ -354,12 +360,15 @@ export const useAuthStore = create(
         const refreshInMs = Math.max(0, timeUntilExpiry - REFRESH_LEAD_MS)
 
         const timer = setTimeout(async () => {
+          if (epoch !== sessionEpoch()) return
           if (refreshTimer === timer) refreshTimer = null
           try {
             // No token argument — backend reads httpOnly cookie. applyRefresh schedules the next one.
             const refreshed = await refreshAccessToken()
+            if (epoch !== sessionEpoch()) return
             get().applyRefresh(refreshed)
           } catch {
+            if (epoch !== sessionEpoch()) return
             console.warn("Auto-refresh failed")
             trackProductEvent(PRODUCT_EVENTS.tokenRefreshFailed, { surface: "scheduled_refresh" }, get().accessToken)
             // Retry later — unless the session ended meanwhile or something else (a request's own

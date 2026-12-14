@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { refreshAccessToken, validateAccessToken } from "@/lib/auth-public"
 import { useAuthStore, type AuthPayload } from "@/store/auth"
 import { setDemoSession } from "@/lib/demo/flag"
+import { sessionSignal } from "@/lib/session-epoch"
 
 vi.mock("@/lib/auth-public", () => ({
   refreshAccessToken: vi.fn(),
@@ -174,23 +175,43 @@ describe("auth store", () => {
     expect(state.refreshTokenExpiresAt).toBe("2099-02-01T00:00:00.000Z")
   })
 
-  it("keeps the existing avatar when refresh payload has no avatar claim", () => {
+  it.each(["setAuth", "applyRefresh"] as const)("drops the old profile and roles on a different subject in %s", (method) => {
+    useAuthStore.getState().setAuth({
+      accessToken: authToken({ roles: ["Admin"] }),
+      profilePictureUrl: "/avatars/original.png",
+      refreshTokenExpiresAt: "2099-01-01T00:00:00.000Z",
+    })
+    const oldSession = sessionSignal()
+    useAuthStore.getState()[method]({
+      accessToken: token({ sub: "user-2", email: "new@example.com" }),
+    })
+    const state = useAuthStore.getState()
+    expect(state.user).toEqual({ userId: "user-2", email: "new@example.com", firstName: "", lastName: "" })
+    expect(state.roles).toEqual([])
+    expect(state.emailVerified).toBeUndefined()
+    expect(state.refreshTokenExpiresAt).toBeUndefined()
+    expect(oldSession.aborted).toBe(true)
+  })
+
+  it("keeps the same user's existing avatar when refresh payload has no avatar claim", () => {
     useAuthStore.getState().setAuth({
       accessToken: authToken(),
       profilePictureUrl: "/avatars/original.png",
     })
 
+    const currentSession = sessionSignal()
     useAuthStore.getState().applyRefresh({
       accessToken: authToken({
-        sub: "user-2",
+        sub: "user-1",
         email: "new@example.com",
         firstName: "New",
         lastName: "Name",
       }),
     })
 
+    expect(currentSession.aborted).toBe(false)
     expect(useAuthStore.getState().user).toMatchObject({
-      userId: "user-2",
+      userId: "user-1",
       email: "new@example.com",
       profilePictureUrl: "/avatars/original.png",
     })
@@ -440,6 +461,50 @@ describe("auth store", () => {
     })
 
     expect(useAuthStore.getState().scheduleTokenRefresh()).toBeUndefined()
+  })
+
+  it.each(["logout", "switch", "same-user", "failed"])("ignores a restore after a session boundary (%s)", async scenario => {
+    const pending = Promise.withResolvers<{ accessToken: string }>()
+    vi.mocked(refreshAccessToken).mockReturnValueOnce(pending.promise)
+    const restore = useAuthStore.getState().restoreSession()
+    useAuthStore.getState().clearAuth(true)
+    const nextToken = scenario === "logout" ? undefined : authToken({ sub: scenario === "same-user" ? "user-1" : "user-2", jti: "next" })
+    if (nextToken) useAuthStore.getState().setAuth({ accessToken: nextToken })
+    if (scenario === "failed") pending.reject(new Error("expired"))
+    else pending.resolve({ accessToken: authToken() })
+    await restore
+    expect(useAuthStore.getState().accessToken).toBe(nextToken)
+    expect(useAuthStore.getState().isAuthenticated).toBe(Boolean(nextToken))
+    expect(useAuthStore.getState().hasRestoredSession).toBe(true)
+  })
+
+  it.each(["denied", "roles", "offline"])("ignores late validation after signing in again (%s)", async outcome => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof validateAccessToken>>>()
+    vi.mocked(validateAccessToken).mockReturnValueOnce(pending.promise)
+    useAuthStore.getState().setAuth({ accessToken: authToken() })
+    const restore = useAuthStore.getState().restoreSession()
+    const next = authToken({ sub: "user-2" })
+    useAuthStore.getState().setAuth({ accessToken: next })
+    if (outcome === "offline") pending.reject(new Error("offline"))
+    else pending.resolve({ isValid: outcome === "roles", roles: ["Admin"] })
+    await restore
+    expect(useAuthStore.getState().accessToken).toBe(next)
+    expect(useAuthStore.getState().roles).toEqual(["User"])
+  })
+
+  it.each(["success", "failure"])("discards a scheduled refresh that finishes after logout (%s)", async outcome => {
+    vi.useFakeTimers()
+    const pending = Promise.withResolvers<{ accessToken: string }>()
+    vi.mocked(refreshAccessToken).mockReturnValueOnce(pending.promise)
+    useAuthStore.getState().setAuth({ accessToken: authToken({ exp: pastEpoch() }) })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(refreshAccessToken).toHaveBeenCalledOnce()
+    useAuthStore.getState().clearAuth(true)
+    if (outcome === "failure") pending.reject(new Error("offline"))
+    else pending.resolve({ accessToken: authToken() })
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(useAuthStore.getState().isAuthenticated).toBe(false)
+    expect(refreshAccessToken).toHaveBeenCalledOnce()
   })
 
   it("schedules token refresh before access-token expiry and returns a cleanup function", async () => {
