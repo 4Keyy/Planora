@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefCallback } from "react"
+import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefCallback } from "react"
 import { useAnimationControls, useReducedMotion, type HTMLMotionProps } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { ModalPortal } from "@/components/ui/modal-portal"
@@ -31,8 +31,7 @@ import { cn } from "@/lib/utils"
  *   pointing at a heading this component renders, so the dialog has a name.
  * - **Focus trapped**, with focus moved in on open and returned to the trigger on
  *   close (see {@link useFocusTrap}).
- * - **Escape closes it**, listening in the capture phase so a nested popover can
- *   still take the key first by stopping propagation.
+ * - **Escape closes the top dialog** after nested controls have handled the key.
  * - **Page scroll locked** while open, on `<html>`, without moving the layout
  *   behind it (see {@link useScrollLock}).
  * - **Backdrop click closes it** — the pointer equivalent of Escape. The backdrop
@@ -179,33 +178,11 @@ export function Overlay({
 }: OverlayProps) {
   const generatedId = useId()
   const titleId = labelledBy ?? `${generatedId}-title`
-  const dialogRef = useFocusTrap<HTMLDivElement>(open)
+  const dialogRef = useFocusTrap<HTMLDivElement>(open, onClose)
   const [originExitMs, setOriginExitMs] = useState(DURATION_FAST * 1000)
   const { mounted, presenceProps, finishExit } = useExitPresence(open, originExitMs)
 
   useScrollLock(open)
-
-  const handleEscape = useCallback(
-    (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose()
-    },
-    [onClose],
-  )
-
-  useEffect(() => {
-    if (!open) return
-    /**
-     * Bubble phase, deliberately. A nested popover inside the dialog registers its
-     * own Escape handler on a deeper node; in the bubble phase that handler runs
-     * FIRST and can call `stopPropagation()` to keep the key for itself, so Escape
-     * peels one layer at a time instead of closing the whole dialog out from under
-     * an open date picker. Capture would invert that and make the innermost layer
-     * unreachable. (The focus trap listens in capture for the opposite reason: Tab
-     * must be contained no matter what the content does with it.)
-     */
-    document.addEventListener("keydown", handleEscape)
-    return () => document.removeEventListener("keydown", handleEscape)
-  }, [open, handleEscape])
 
   const backdropProps = {
     "data-state": presenceProps["data-state"],

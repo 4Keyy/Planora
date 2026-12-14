@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
@@ -242,6 +242,20 @@ describe("useShortcutsOverlay", () => {
     render(<Harness />)
     await userEvent.keyboard("{?>}")
     expect(screen.getByTestId("state")).toHaveTextContent("open")
+  })
+
+  it("toggles once per physical press of ? even with keyboard autorepeat", () => {
+    render(<Harness />)
+    const state = screen.getByTestId("state")
+    fireEvent.keyDown(document.body, { key: "?" })
+    expect(state).toHaveTextContent("open")
+    for (let i = 0; i < 2; i++) {
+      fireEvent.keyDown(document.body, { key: "?", repeat: true })
+      expect(state).toHaveTextContent("open")
+    }
+    fireEvent.keyUp(document.body, { key: "?" })
+    fireEvent.keyDown(document.body, { key: "?" })
+    expect(state).toHaveTextContent("closed")
   })
 
   it("stays shut while the user is typing a question", async () => {

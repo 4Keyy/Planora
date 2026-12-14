@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Overlay } from "@/components/ui/overlay"
@@ -64,6 +64,92 @@ describe("Overlay", () => {
     inner.focus()
     await userEvent.keyboard("{Escape}")
     expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it("keeps keyboard ownership with the upper dialog until its owner closes it", async () => {
+    const upperClose = vi.fn()
+    const lowerClose = vi.fn()
+    const dialogs = (upperOpen: boolean, closeLower: () => void) => (
+      <>
+        <Overlay open onClose={closeLower} title="Category">
+          <button>Category action</button>
+        </Overlay>
+        <Overlay open={upperOpen} onClose={upperClose} title="Keyboard shortcuts">
+          <button>First shortcut</button>
+          <button>Last shortcut</button>
+        </Overlay>
+      </>
+    )
+    const { rerender } = render(dialogs(false, lowerClose))
+    const trigger = screen.getByRole("button", { name: "Category action" })
+    await waitFor(() => expect(trigger).toHaveFocus())
+    rerender(dialogs(true, lowerClose))
+    const first = screen.getByRole("button", { name: "First shortcut" })
+    await waitFor(() => expect(first).toHaveFocus())
+    // A parent's render can replace the lower callback while help is still open.
+    rerender(dialogs(true, () => lowerClose()))
+    await userEvent.keyboard("{Escape}")
+    expect(upperClose).toHaveBeenCalledTimes(1)
+    expect(lowerClose).not.toHaveBeenCalled()
+    await userEvent.tab()
+    expect(screen.getByRole("button", { name: "Last shortcut" })).toHaveFocus()
+    await userEvent.tab()
+    expect(first).toHaveFocus()
+    rerender(dialogs(false, lowerClose))
+    expect(trigger).toHaveFocus()
+    await userEvent.keyboard("{Escape}")
+    expect(lowerClose).toHaveBeenCalledTimes(1)
+    expect(upperClose).toHaveBeenCalledTimes(1)
+  })
+
+  it("returns focus inside a dialog covered before its first focus frame", async () => {
+    const dialogs = (showHelp: boolean) => (
+      <>
+        <Overlay open onClose={vi.fn()} title="Category"><button>Category action</button></Overlay>
+        <Overlay open={showHelp} onClose={vi.fn()} title="Help"><button>Close help</button></Overlay>
+      </>
+    )
+    const { rerender } = render(dialogs(true))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Close help" })).toHaveFocus())
+    rerender(dialogs(false))
+    expect(screen.getByRole("button", { name: "Category action" })).toHaveFocus()
+  })
+
+  it("leaves a claimed Escape and an IME cancellation to the focused control", () => {
+    const close = vi.fn()
+    render(
+      <Overlay open onClose={close} title="Category">
+        <button onKeyDown={(event) => {
+          if (!event.nativeEvent.isComposing) event.preventDefault()
+        }}>Choose</button>
+      </Overlay>
+    )
+    const button = screen.getByRole("button", { name: "Choose" })
+    fireEvent.keyDown(button, { key: "Escape" })
+    fireEvent.keyDown(button, { key: "Escape", isComposing: true })
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it("returns past a covered dialog if its owner already closed it", async () => {
+    const dialogs = (lower: boolean, upper: boolean) => (
+      <>
+        <button>New category</button>
+        <Overlay open={lower} onClose={vi.fn()} title="Category"><button>Help</button></Overlay>
+        <Overlay open={upper} onClose={vi.fn()} title="Help"><button>Close help</button></Overlay>
+      </>
+    )
+    const { rerender } = render(dialogs(false, false))
+    const trigger = screen.getByRole("button", { name: "New category" })
+    trigger.focus()
+    rerender(dialogs(true, false))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Help" })).toHaveFocus())
+    rerender(dialogs(true, true))
+    const closeHelp = screen.getByRole("button", { name: "Close help" })
+    await waitFor(() => expect(closeHelp).toHaveFocus())
+    rerender(dialogs(false, true))
+    expect(closeHelp).toHaveFocus()
+    rerender(dialogs(false, false))
+    expect(trigger).toHaveFocus()
   })
 
   it("closes when the backdrop is clicked", async () => {

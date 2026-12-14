@@ -15,6 +15,12 @@ async function mockApi(context: BrowserContext, frontend: string) {
     email_verified: true, exp: Math.floor(Date.now() / 1000) + 3600 };
   const token = `${Buffer.from('{"alg":"none"}').toString('base64url')}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.fixture`;
   await context.addCookies([{ name: 'XSRF-TOKEN', value: 'dialog-motion-fixture', url: frontend }]);
+  // SignalR skips HTTP negotiation. Acknowledge its JSON handshake locally.
+  await context.routeWebSocket(url => url.pathname === '/realtime/hubs/notifications', socket => {
+    socket.onMessage(message => {
+      if (typeof message === 'string' && message.includes('"protocol"')) socket.send('{}\x1e');
+    });
+  });
   await context.route(/\/(?:auth|todos|categories|collaboration|messaging)\/api\/|\/friendships|\/realtime\//, async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -32,6 +38,42 @@ async function mockApi(context: BrowserContext, frontend: string) {
     } });
   });
 }
+
+test('Escape closes shortcut help before the category draft underneath', async ({ context, page, baseURL }) => {
+  if (!baseURL) throw new Error('The UI project requires a frontend baseURL');
+  await mockApi(context, baseURL);
+  await page.goto('/categories');
+  const trigger = page.getByRole('button', { name: 'New category', exact: true });
+  await trigger.click();
+  const categoryDialog = page.getByRole('dialog', { name: 'New category', exact: true });
+  const categoryClose = categoryDialog.getByRole('button', { name: 'Close', exact: true });
+  await expect(categoryClose).toBeFocused();
+  const name = categoryDialog.getByRole('textbox', { name: 'Name', exact: true });
+  await name.fill('Weekend');
+  await name.press('?');
+  await expect(name).toHaveValue('Weekend?');
+  await name.press('Shift+Tab');
+  await expect(categoryClose).toBeFocused();
+
+  const help = page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true });
+  const helpClose = help.getByRole('button', { name: 'Close keyboard shortcuts' });
+  await page.keyboard.down('?');
+  await expect(helpClose).toBeFocused();
+  await page.keyboard.down('?'); // A second keydown before keyup is native autorepeat.
+  await page.keyboard.up('?');
+  await expect(help).toHaveAttribute('data-state', 'open');
+  await expect(helpClose).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(helpClose).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(help).toHaveCount(0);
+  await expect(categoryDialog).toHaveAttribute('data-state', 'open');
+  await expect(name).toHaveValue('Weekend?');
+  await expect(categoryClose).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(categoryDialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
 
 function assertFade(evidence: FrameEvidence, opening: boolean, reduce: boolean) {
   const frames = evidence.frames.filter(frame => frame.time >= (evidence.actionTime ?? 0));

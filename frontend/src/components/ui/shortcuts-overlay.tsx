@@ -363,6 +363,7 @@ export function useShortcutsOverlay(): ShortcutsOverlayState {
         if (target.closest("[contenteditable]:not([contenteditable='false'])")) return
       }
       e.preventDefault()
+      if (e.repeat) return
       setOpen((previous) => !previous)
     }
     const onRequest = () => setOpen(true)

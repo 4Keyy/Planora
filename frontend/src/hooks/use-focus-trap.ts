@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useEffectEvent, useState } from "react"
+
+// Activation order survives re-renders and excludes dialogs still animating out.
+const activeTraps: { container: HTMLElement; returnTo: HTMLElement | null }[] = []
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -18,8 +21,9 @@ const FOCUSABLE_SELECTOR = [
  *
  * Keeps a custom (non-Radix) modal accessible: focus can't wander to the page behind it, and a
  * keyboard / screen-reader user lands inside the dialog and returns to their trigger on close.
+ * Only the top active trap owns Tab and, when supplied, the unclaimed Escape callback.
  */
-export function useFocusTrap<T extends HTMLElement = HTMLElement>(active: boolean) {
+export function useFocusTrap<T extends HTMLElement = HTMLElement>(active: boolean, onEscape?: () => void) {
   /**
    * A CALLBACK ref backed by state, not a `useRef`. Every modal in this product
    * mounts through `ModalPortal`, which renders null on its first pass and only
@@ -38,12 +42,21 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(active: boolea
    */
   const [container, setContainer] = useState<T | null>(null)
   const ref = useCallback((node: T | null) => setContainer(node), [])
+  const dismiss = useEffectEvent((event: KeyboardEvent) => {
+    if (!onEscape) return
+    event.preventDefault()
+    event.stopPropagation()
+    onEscape()
+  })
 
   useEffect(() => {
     if (!active) return
     if (!container) return
 
-    const previouslyFocused = document.activeElement as HTMLElement | null
+    const focused = document.activeElement
+    const trap = { container, returnTo: focused instanceof HTMLElement ? focused : null }
+    activeTraps.push(trap)
+    const isTop = () => activeTraps.at(-1) === trap
 
     // NB: do NOT filter by `offsetParent` — it is null for position:fixed nodes (modals live in
     // fixed/portal containers) in real browsers and for everything in jsdom, which would wrongly
@@ -53,12 +66,13 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(active: boolea
 
     // Move focus into the dialog (deferred a frame so the entrance animation has mounted children).
     const raf = requestAnimationFrame(() => {
+      if (!isTop()) return
       const items = focusable()
       ;(items[0] ?? container).focus()
     })
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Tab") return
+      if (e.key !== "Tab" || !isTop()) return
       const items = focusable()
       if (items.length === 0) {
         e.preventDefault()
@@ -79,13 +93,32 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(active: boolea
       }
     }
 
+    // A nested control can claim Escape before it reaches the dialog.
+    const onBubble = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing && isTop()) dismiss(event)
+    }
     document.addEventListener("keydown", onKeyDown, true)
+    document.addEventListener("keydown", onBubble)
     return () => {
       cancelAnimationFrame(raf)
       document.removeEventListener("keydown", onKeyDown, true)
-      // Restore focus to the trigger only if it is still in the document.
-      if (previouslyFocused && document.contains(previouslyFocused)) {
-        previouslyFocused.focus()
+      document.removeEventListener("keydown", onBubble)
+      const index = activeTraps.indexOf(trap)
+      const next = activeTraps[index + 1]
+      activeTraps.splice(index, 1)
+      if (next) {
+        // The covered dialog closed first. Return past it when the next dialog closes.
+        if (container.contains(next.returnTo)) next.returnTo = trap.returnTo
+        return
+      }
+
+      const below = activeTraps.at(-1)?.container
+      if (below && !below.contains(trap.returnTo)) {
+        // Help can open before the lower dialog's first frame or outlive its trigger.
+        const first = below.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
+        ;(first ?? below).focus()
+      } else if (trap.returnTo?.isConnected) {
+        trap.returnTo.focus()
       }
     }
   }, [active, container])
