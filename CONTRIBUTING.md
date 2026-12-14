@@ -49,8 +49,17 @@ A per-clone opt-in hook runs frontend ESLint and backend `dotnet format` checks 
 ./scripts/install-hooks.sh
 ```
 
-The script sets `git config core.hooksPath .githooks` for the current
-working clone — nothing global is changed. Disable the local hook with `git config --unset core.hooksPath`. Repository build/test/documentation requirements still apply. Frontend lint targets the staged paths. A backend change triggers `dotnet format` over the whole solution. Missing tool executables print a skip message, so hook installation alone is not proof that checks ran.
+Run the installer from the same checkout. It requires an executable
+`.githooks/pre-commit` and leaves an existing hooks path in place. If the path
+is different, review `git config --show-origin --get-all core.hooksPath`
+before deciding how to combine the hooks. The installer writes only to local
+Git configuration. To undo an installation it made, run
+`git config --local --unset core.hooksPath`.
+
+Repository build, test and documentation requirements still apply. Frontend
+lint targets the staged paths. A backend change triggers `dotnet format` over the
+whole solution. Missing tool executables print a skip message. Check the output
+to confirm which checks actually ran.
 
 ## Required Checks
 
