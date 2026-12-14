@@ -33,6 +33,7 @@ import { tokens } from "@/lib/design-tokens"
 import type { OriginRect } from "@/lib/shared-origin"
 import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/store/auth"
+import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
 import type { FriendDto } from "@/types/auth"
 import type { Category } from "@/types/category"
 import { getCachedCategories } from "@/hooks/use-categories"
@@ -128,22 +129,45 @@ function rectOf(element: Element | null | undefined): OriginRect | null {
  */
 const PREPARED_MAX_AGE_MS = 3_000
 
-let prepared: { viewer: string; at: number; snapshot: Snapshot | null; promise: Promise<Snapshot> } | null = null
+type PreparedRead = {
+  viewer: string
+  session: AbortSignal
+  at: number
+  snapshot: Snapshot | null
+  promise: Promise<Snapshot>
+  release: () => void
+}
+
+let prepared: PreparedRead | null = null
 
 export function preparePalette(): void {
-  const viewer = useAuthStore.getState().user?.userId
-  if (!viewer) return
-  if (prepared && prepared.viewer === viewer && performance.now() - prepared.at < PREPARED_MAX_AGE_MS) return
-  const entry: NonNullable<typeof prepared> = { viewer, at: performance.now(), snapshot: null, promise: readSnapshot() }
-  void entry.promise.then((snapshot) => { entry.snapshot = snapshot })
+  const state = useAuthStore.getState()
+  const viewer = state.user?.userId
+  if (!state.isAuthenticated || !viewer) return
+  // Restoring focus to Search during the exit is not intent to open it again.
+  if (document.querySelector("[data-command-palette]")) return
+  if (prepared?.viewer === viewer && performance.now() - prepared.at < PREPARED_MAX_AGE_MS) return
+  prepared?.release()
+  const session = sessionSignal()
+  function release() {
+    clearTimeout(timer)
+    session.removeEventListener("abort", release)
+    if (prepared === entry) prepared = null
+  }
+  const timer = setTimeout(release, PREPARED_MAX_AGE_MS)
+  const entry: PreparedRead = { viewer, session, at: performance.now(), snapshot: null, promise: readSnapshot(), release }
   prepared = entry
+  session.addEventListener("abort", release, { once: true })
+  void entry.promise.then((snapshot) => {
+    if (prepared === entry) entry.snapshot = snapshot
+  }, release)
 }
 
 /** The prepared read for `viewer` if it is fresh, taken so that no later opening reuses it. */
 function takePrepared(viewer: string | null | undefined) {
   const entry = prepared
-  prepared = null
-  if (!entry || !viewer || entry.viewer !== viewer || performance.now() - entry.at >= PREPARED_MAX_AGE_MS) return null
+  entry?.release()
+  if (!entry || entry.session.aborted || !viewer || entry.viewer !== viewer || performance.now() - entry.at >= PREPARED_MAX_AGE_MS) return null
   return entry
 }
 
@@ -316,6 +340,14 @@ const Option = memo(function Option({ item, index, id, active, revealed, now, na
 // ─── The palette ────────────────────────────────────────────────────────────
 
 export function CommandPalette() {
+  const epoch = useAuthStore(() => sessionEpoch())
+  const viewer = useAuthStore(s => s.isAuthenticated ? s.user?.userId : undefined)
+  // An open palette can contain unredacted search results. Retire the entire
+  // instance before the next account can render, even on a same-user login.
+  return <SessionPalette key={`${epoch}:${viewer ?? ""}`} />
+}
+
+function SessionPalette() {
   const router = useRouter()
   const pathname = usePathname()
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
@@ -849,6 +881,7 @@ export function CommandPalette() {
 
           <motion.div
             ref={attachPanel}
+            data-command-palette=""
             role="dialog"
             aria-modal="true"
             aria-label="Command palette"

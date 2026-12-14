@@ -178,6 +178,33 @@ describe("CommandPalette — opening and closing", () => {
     expect(taskReads()).toBe(2)
   })
 
+  it("does not fetch two more task pages when focus returns to Search on close", async () => {
+    const user = userEvent.setup()
+    render(<><button onFocus={preparePalette} onClick={event => requestPalette(event.currentTarget)}>Search</button><CommandPalette /></>)
+    const button = screen.getByRole("button", { name: "Search" })
+    await user.click(button)
+    await waitFor(() => expect(field()).toHaveFocus())
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(button).toHaveFocus())
+    expect(get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")).toHaveLength(2)
+  })
+
+  it("discards the prepared snapshot when the same user signs in again", async () => {
+    render(<CommandPalette />)
+    await act(async () => preparePalette())
+    act(() => useAuthStore.getState().clearAuth(true))
+    act(() => useAuthStore.getState().setAuth({ userId: me, accessToken: "new" }))
+    act(() => requestPalette())
+    await screen.findByRole("dialog", { name: "Command palette" })
+    expect(get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")).toHaveLength(4)
+  })
+
+  it("retires the visible search results on a direct switch to another account", async () => {
+    await openPalette()
+    act(() => useAuthStore.getState().setAuth({ userId: "other", accessToken: "other" }))
+    expect(dialog()).toBeNull()
+  })
+
   it("reads afresh when the palette is opened again, past the read it was handed", async () => {
     const user = userEvent.setup()
     render(<CommandPalette />)
