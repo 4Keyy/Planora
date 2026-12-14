@@ -4,6 +4,7 @@ import { useCallback, useEffect, useSyncExternalStore } from "react"
 import axios from "axios"
 import { api, parseApiResponse, type ApiResponse } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
+import { waitForRetry } from "@/lib/retry-delay"
 import { toCategoryList, type Category, type CategoryListResponse } from "@/types/category"
 
 /**
@@ -34,6 +35,7 @@ export type CategoryListStatus = "loading" | "ready" | "error"
 type Entry = { userId: string; value: Category[]; at: number; status: CategoryListStatus }
 
 let entry: Entry | null = null
+let viewerGeneration = 0
 let inflight: { userId: string; promise: Promise<Category[]>; controller: AbortController } | null = null
 const listeners = new Set<() => void>()
 
@@ -62,21 +64,6 @@ function retryDelay(error: unknown, attempt: number): number | null {
   return status >= 500 ? RETRY_DELAYS_MS[attempt] : null
 }
 
-function wait(ms: number, signal: AbortSignal): Promise<void> {
-  signal.throwIfAborted()
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", cancel)
-      resolve()
-    }, ms)
-    function cancel() {
-      clearTimeout(timer)
-      reject(signal.reason)
-    }
-    signal.addEventListener("abort", cancel, { once: true })
-  })
-}
-
 async function fetchCategories(signal: AbortSignal): Promise<Category[]> {
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted()
@@ -86,7 +73,7 @@ async function fetchCategories(signal: AbortSignal): Promise<Category[]> {
     } catch (error) {
       const delay = retryDelay(error, attempt)
       if (delay === null) throw error
-      await wait(delay, signal)
+      await waitForRetry(delay, signal)
     }
   }
 }
@@ -101,9 +88,10 @@ function load(force = false): Promise<Category[]> {
 
   inflight?.controller.abort()
   const controller = new AbortController()
+  const generation = viewerGeneration
   // A write can replace a pending read. Give its existing callers the newer result too.
   const replacement = () => {
-    if (viewerId() !== userId) return EMPTY
+    if (generation !== viewerGeneration || viewerId() !== userId) return EMPTY
     if (inflight?.userId === userId && inflight.controller !== controller) return inflight.promise
     return entry?.userId === userId ? entry.value : EMPTY
   }
@@ -155,13 +143,22 @@ export function invalidateCategories(): void {
   if (entry) entry = { ...entry, at: 0 }
 }
 
-/** Hands the cache a list read elsewhere (the Categories screen reads its own, with counts). */
-export function setCachedCategories(value: Category[]): void {
+/** Apply a confirmed category edit to the current viewer's latest list. */
+export function setCachedCategories(next: Category[] | ((current: Category[]) => Category[])): void {
   const userId = viewerId()
   if (!userId) return
+  const current = entry?.userId === userId && entry.status === "ready" ? entry.value : null
+  if (typeof next === "function" && !current) {
+    void load(true).catch(() => undefined)
+    return
+  }
+  // A concurrent refresh may also include another mutation, e.g. a newly created category.
+  const needsRefresh = typeof next === "function" && inflight?.userId === userId
+  const value = typeof next === "function" ? next(current ?? EMPTY) : next
   inflight?.controller.abort()
   inflight = null
   publish({ userId, value: value.filter(isValid), at: Date.now(), status: "ready" })
+  if (needsRefresh) void load(true).catch(() => undefined)
 }
 
 function subscribe(listener: () => void) {
@@ -182,12 +179,13 @@ const serverSnapshot = () => null
 if (typeof window !== "undefined") {
   useAuthStore.subscribe((state, previous) => {
     const userId = state.user?.userId ?? null
-    if (!state.isAuthenticated || !userId) {
+    if (!state.isAuthenticated || !userId || userId !== previous.user?.userId) {
+      viewerGeneration++
       inflight?.controller.abort()
       inflight = null
       if (entry) publish(null)
-      return
     }
+    if (!state.isAuthenticated || !userId) return
     const ready = state.hasRestoredSession && Boolean(state.accessToken)
     const wasReady =
       previous.isAuthenticated && previous.hasRestoredSession && Boolean(previous.accessToken) &&

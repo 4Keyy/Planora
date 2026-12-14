@@ -4,11 +4,11 @@ import { useEffect, useRef, useState, useCallback } from "react"
 import { useRouter } from "next/navigation"
 import { AnimatePresence } from "framer-motion"
 import { Plus, Folder } from "lucide-react"
-import { api, parseApiResponse, type ApiResponse } from "@/lib/api"
+import { api } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
 import { Button } from "@/components/ui/button"
 import { useToastStore } from "@/store/toast"
-import { Category, type CategoryListResponse, toCategoryList } from "@/types/category"
+import type { Category } from "@/types/category"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { StatusPanel } from "@/components/ui/status-panel"
 import { PageHeader } from "@/components/layout/page-header"
@@ -19,7 +19,7 @@ import { Enter, SkeletonSwap } from "@/components/animated/entrance"
 import { forgetOrigin, rememberOrigin } from "@/lib/shared-origin"
 import { canHandleCreateShortcut } from "@/lib/create-task-request"
 import { describeError } from "@/lib/errors"
-import { setCachedCategories } from "@/hooks/use-categories"
+import { setCachedCategories, useCategories } from "@/hooks/use-categories"
 
 /**
  * When the page's parts arrive, in ms after it starts: the header line by line, then the
@@ -33,19 +33,24 @@ const CATEGORIES_AT = {
 type CategoryTaskCount = { categoryId: string; openCount: number }
 
 export default function CategoriesPage() {
+  const viewerId = useAuthStore(s => s.user?.userId ?? null)
+  return <CategoriesWorkspace key={viewerId} viewerId={viewerId} />
+}
+
+function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
   const router = useRouter()
   const addToast = useToastStore((s) => s.addToast)
   const isAuthenticated = useAuthStore(s => s.isAuthenticated)
   const clearAuth = useAuthStore(s => s.clearAuth)
   const hasHydrated = useAuthStore(s => s.hasHydrated)
 
-  // Data state
-  const [categories, setCategories] = useState<Category[]>([])
-  // True once the list has been read here, so a failed read never empties the shared copy.
-  const [listRead, setListRead] = useState(false)
+  const { categories, status, reload } = useCategories(Boolean(viewerId) && isAuthenticated && hasHydrated)
   /** Open tasks per category; null until read, or when the count could not be read. */
   const [openCounts, setOpenCounts] = useState<Map<string, number> | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [countsPending, setCountsPending] = useState(true)
+  const loading = status === "loading" || (status === "ready" && countsPending)
+  const mounted = useRef(false)
+  const isCurrentViewer = () => mounted.current && useAuthStore.getState().user?.userId === viewerId
 
   // UI state
   const [isCreateOpen, setIsCreateOpen] = useState(false)
@@ -66,36 +71,14 @@ export default function CategoriesPage() {
     setIsCreateOpen(true)
   }, [])
 
-  /**
-   * Fetch categories from API
-   */
-  const fetchCategories = useCallback(async () => {
-    try {
-      // The counts come with the list, so a card is drawn once with its count rather than
-      // growing a chip after it has arrived. A count that cannot be read only hides the chips.
-      const [response, counts] = await Promise.all([
-        api.get<ApiResponse<CategoryListResponse>>("/categories/api/v1/categories"),
-        api
-          .get<CategoryTaskCount[]>("/todos/api/v1/todos/category-counts")
-          .then((res) => new Map((res.data ?? []).map((c) => [c.categoryId, c.openCount] as const)))
-          .catch(() => null),
-      ])
-      setCategories(toCategoryList(parseApiResponse<CategoryListResponse>(response.data)))
-      setListRead(true)
-      setOpenCounts(counts)
-    } catch (error) {
-      console.error("Failed to fetch categories:", describeError(error))
-      addToast({ type: "error", title: "Couldn't load categories" })
-    } finally {
-      setLoading(false)
-    }
-  }, [addToast])
-
-  // Every other screen reads the shared copy (`use-categories.ts`): what this screen reads,
-  // creates, edits and deletes is what New task offers next, without a second read.
   useEffect(() => {
-    if (listRead) setCachedCategories(categories)
-  }, [categories, listRead])
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  useEffect(() => {
+    if (status === "error") addToast({ type: "error", title: "Couldn't load categories" })
+  }, [status, addToast])
 
   // Press "C" — open create modal
   useEffect(() => {
@@ -122,8 +105,16 @@ export default function CategoriesPage() {
       return
     }
 
-    fetchCategories()
-  }, [isAuthenticated, hasHydrated, router, fetchCategories, clearAuth])
+    const controller = new AbortController()
+    // Keep the first grid layout stable while its optional count chips load.
+    void api.get<CategoryTaskCount[]>("/todos/api/v1/todos/category-counts", { signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setOpenCounts(new Map(data.map(c => [c.categoryId, c.openCount])))
+      })
+      .catch(() => {})
+      .finally(() => { if (!controller.signal.aborted) setCountsPending(false) })
+    return () => controller.abort()
+  }, [isAuthenticated, hasHydrated, router, clearAuth])
 
   /**
    * Create new category
@@ -138,13 +129,15 @@ export default function CategoriesPage() {
         displayOrder: 0,
       })
     } catch (error) {
+      if (!isCurrentViewer()) return
       console.error("Failed to create category:", describeError(error))
       addToast({ type: "error", title: "Couldn't create category" })
       // The sheet stays open with what was typed, and says so.
       throw error
     }
-    await fetchCategories()
-    addToast({ type: "success", title: "Category created" })
+    if (!isCurrentViewer()) return
+    await reload()
+    if (isCurrentViewer()) addToast({ type: "success", title: "Category created" })
   }
 
   /**
@@ -167,7 +160,8 @@ export default function CategoriesPage() {
           icon: data.icon,
         }
       )
-      setCategories((prev) =>
+      if (!isCurrentViewer()) return
+      setCachedCategories((prev) =>
         prev.map((c) =>
           c.id === id
             ? { ...c, name: data.name, description: data.description || null, color: data.color, icon: data.icon }
@@ -175,6 +169,7 @@ export default function CategoriesPage() {
         )
       )
     } catch (error) {
+      if (!isCurrentViewer()) return
       console.error("Failed to update category:", describeError(error))
       addToast({ type: "error", title: "Couldn't save category" })
       throw error
@@ -191,7 +186,8 @@ export default function CategoriesPage() {
       await api.delete(
         `/categories/api/v1/categories/${deletingCategory.id}`
       )
-      setCategories((prev) =>
+      if (!isCurrentViewer()) return
+      setCachedCategories((prev) =>
         prev.filter((c) => c.id !== deletingCategory.id)
       )
       // Deleted from its own sheet: the sheet has nothing left to show.
@@ -201,6 +197,7 @@ export default function CategoriesPage() {
       // Force reload to update todo items (since they might have lost their category)
       router.refresh()
     } catch (error) {
+      if (!isCurrentViewer()) return
       console.error("Failed to delete category:", describeError(error))
       addToast({ type: "error", title: "Couldn't delete category" })
     } finally {
@@ -248,7 +245,9 @@ export default function CategoriesPage() {
           </div>
         }
       >
-        {categories.length === 0 ? (
+        {status === "error" ? (
+          <StatusPanel title="Couldn't load categories" tone="alert" action={{ label: "Retry", onClick: reload }} />
+        ) : categories.length === 0 ? (
           <Enter tier="panel" at={CATEGORIES_AT.cards}>
             <StatusPanel
               icon={Folder}

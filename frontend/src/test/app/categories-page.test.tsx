@@ -6,6 +6,7 @@ import { api } from "@/lib/api"
 import { forgetOrigin, rememberOrigin, takeOrigin } from "@/lib/shared-origin"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
+import { getCachedCategories, resetCategoriesCache } from "@/hooks/use-categories"
 import type { Category } from "@/types/category"
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn() }))
@@ -42,6 +43,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   useToastStore.getState().clear()
   forgetOrigin()
+  resetCategoriesCache()
+  vi.mocked(api.get).mockResolvedValue({ data: [category] })
   useAuthStore.setState({
     user: { userId: "owner", email: "owner@example.com", firstName: "Owner", lastName: "User" },
     accessToken: "test-access-token",
@@ -49,7 +52,6 @@ beforeEach(() => {
     refreshTokenExpiresAt: "2099-01-01T00:00:00.000Z",
     roles: ["User"], emailVerified: true, isAuthenticated: true, hasHydrated: true, hasRestoredSession: true,
   })
-  vi.mocked(api.get).mockResolvedValue({ data: [category] })
   vi.mocked(api.post).mockResolvedValue({ data: {} })
   vi.mocked(api.put).mockResolvedValue({ data: {} })
 })
@@ -57,6 +59,34 @@ beforeEach(() => {
 afterEach(() => useToastStore.getState().clear())
 
 describe("Category motion parity", () => {
+  it("uses the category list already fetched for New Task", async () => {
+    await getCachedCategories()
+    render(<CategoriesPage />)
+    expect(await screen.findByText("Work")).toBeInTheDocument()
+    expect(vi.mocked(api.get).mock.calls.filter(([url]) => url.endsWith("/api/v1/categories"))).toHaveLength(1)
+  })
+
+  it("starts the new viewer's grid with their own categories and counts", async () => {
+    let finishCounts!: (response: { data: unknown[] }) => void
+    vi.mocked(api.get).mockImplementation(async (url: string) => {
+      if (useAuthStore.getState().user?.userId === "owner") {
+        if (url.endsWith("/category-counts")) return new Promise(resolve => { finishCounts = resolve })
+        return { data: [category] }
+      }
+      return url.endsWith("/category-counts")
+        ? { data: [{ categoryId: "home", openCount: 2 }] }
+        : { data: [{ id: "home", name: "Home" }] }
+    })
+    render(<CategoriesPage />)
+    await waitFor(() => expect(finishCounts).toBeTypeOf("function"))
+    act(() => useAuthStore.setState({ user: { ...useAuthStore.getState().user!, userId: "second" } }))
+    expect(await screen.findByText("Home")).toBeInTheDocument()
+    await act(async () => finishCounts({ data: [{ categoryId: "home", openCount: 9 }] }))
+    expect(screen.getByRole("img", { name: "2 open tasks" })).toBeInTheDocument()
+    expect(screen.queryByText("Work")).toBeNull()
+    await expect(getCachedCategories()).resolves.toEqual([{ id: "home", name: "Home" }])
+  })
+
   it("animates the first loaded grid instead of disabling card entrances", async () => {
     render(<CategoriesPage />)
     const name = await screen.findByText("Work")
@@ -132,6 +162,9 @@ describe("Category notices", () => {
     await waitFor(() => expect(useToastStore.getState().toasts).toEqual([
       expect.objectContaining({ type: "error", title: "Couldn't load categories" }),
     ]))
+    expect(screen.queryByText("No categories yet")).toBeNull()
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }))
+    expect(await screen.findByText("Work")).toBeInTheDocument()
   })
 
   it("announces creation calmly after the category has been saved", async () => {

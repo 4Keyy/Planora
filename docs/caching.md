@@ -29,7 +29,7 @@ For deployment variables, see [configuration.md](configuration.md).
 | Rate-limit counters | Configured Redis rate limiter | Counter state; see [auth-security.md](auth-security.md). |
 | Browser assets | Next.js / Auth avatar static files | Framework-managed asset caching; avatar URLs are content-addressed and immutable. |
 | Browser friend/affinity data | `use-friends.ts` / `use-friend-affinity.ts` | Separate module-level 60-second caches with shared in-flight reads; see [frontend lifecycle limitations](frontend.md#5-state). |
-| Browser category list | `use-categories.ts` | One in-memory list per account. Session restoration starts a shared read. A cached list remains visible during revalidation after 60 seconds. A category write supersedes an older read. Sign-out clears the list and cancels the request or scheduled retry. |
+| Browser category list | `use-categories.ts` | Session restoration, the Categories page and New Task share one in-memory list per account. The Categories page fetches its own task counts. A cached list remains visible during revalidation after 60 seconds. Confirmed edits update the list immediately. If an edit overlaps another refresh, a new read reconciles the server state. Sign-out clears the list and cancels the request or scheduled retry. |
 
 `CategoryGrpcClient` does **not** cache category metadata. Todo category enrichment performs
 live gRPC calls scoped to the category owner. `ICacheService` has `GetAsync`, `SetAsync`,

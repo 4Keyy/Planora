@@ -54,6 +54,19 @@ afterEach(() => {
 })
 
 describe("use-categories", () => {
+  it.each(["me", "another"])("does not forward the new session's categories to a cancelled caller after signing in as %s", async next => {
+    const pending = Promise.withResolvers<ReturnType<typeof ok>>()
+    get.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(ok([WORK]))
+    signIn()
+    const oldRead = getCachedCategories()
+    if (next === "me") useAuthStore.getState().clearAuth(true)
+    signIn(next)
+    await expect(getCachedCategories()).resolves.toEqual([WORK])
+    pending.resolve(ok([HOME]))
+    await expect(oldRead).resolves.toEqual([])
+    await expect(getCachedCategories()).resolves.toEqual([WORK])
+  })
+
   it("reads once for every screen that asks at the same time", async () => {
     get.mockResolvedValue(ok([HOME]))
     signIn()
@@ -195,6 +208,22 @@ describe("use-categories", () => {
     act(() => setCachedCategories([WORK, { id: "c-blank", name: "  " }]))
 
     expect(result.current.categories).toEqual([WORK])
+  })
+
+  it("keeps a concurrently created category when an edit supersedes its refresh", async () => {
+    get.mockResolvedValueOnce(ok([WORK]))
+    signIn()
+    await getCachedCategories()
+
+    let finishOlderRead!: (value: unknown) => void
+    get.mockImplementationOnce(() => new Promise(resolve => { finishOlderRead = resolve }))
+    const creationRefresh = reloadCategories()
+    const renamed = { ...WORK, name: "Renamed" }
+    get.mockResolvedValueOnce(ok([renamed, HOME]))
+    setCachedCategories(list => list.map(item => item.id === WORK.id ? renamed : item))
+    finishOlderRead(ok([WORK, HOME]))
+    await expect(creationRefresh).resolves.toEqual([renamed, HOME])
+    await expect(getCachedCategories()).resolves.toEqual([renamed, HOME])
   })
 
   it("forgets the list on sign-out and never shows it to the next account", async () => {
