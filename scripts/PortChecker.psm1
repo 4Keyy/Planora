@@ -13,7 +13,7 @@
 
         if (-not (Test-PortFree -Port 5030)) {
             $owner = Get-PortOwner -Port 5030
-            Write-Warning "Port 5030 owned by $($owner.ProcessName) (PID $($owner.Pid))"
+            if ($owner) { Write-Warning "Port 5030 owned by $($owner.ProcessName) (PID $($owner.Pid))" }
         }
 
         Assert-PortsFree -PortList @(
@@ -36,7 +36,7 @@ $ErrorActionPreference = 'Stop'
 #
 #   - Get-ListeningTcpPorts: the OS's own listener table (IPGlobalProperties, ~30 ms), every
 #     address and both families - enough to answer "is anything listening on this port".
-#   - Get-TcpPortOwnerTable: one `netstat -ano` pass (~130 ms) mapping port -> PID, for when
+#   - Get-TcpPortOwnerTable: two netstat queries (IPv4 and IPv6) mapping port -> PID, for when
 #     the owner matters. A listening row is recognised by its remote address (`0.0.0.0:0`,
 #     `[::]:0`, `*:*`), not by the state column, which Windows localises.
 
@@ -47,9 +47,11 @@ function Get-ListeningTcpPorts {
     .OUTPUTS
         [System.Net.IPEndPoint[]]
     #>
+    param([switch]$RequireSnapshot)
     try {
         return [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
     } catch {
+        if ($RequireSnapshot) { throw }
         Write-Verbose "[PortChecker] Listener table unavailable: $_"
         return @()
     }
@@ -58,40 +60,45 @@ function Get-ListeningTcpPorts {
 function Get-TcpPortOwnerTable {
     <#
     .SYNOPSIS
-        Maps local TCP ports to the process that owns them, from one netstat pass.
-    .DESCRIPTION
-        A listening socket wins over a connection on the same local port. Each value is a
-        hashtable with Pid, State ('Listen' or 'Connected') and LocalAddress.
-    .OUTPUTS
-        [hashtable] port -> @{ Pid; State; LocalAddress }
+        Returns unambiguous TCP listeners only. A port missing from the table
+        has no verified owner. This is never evidence that it is free.
     #>
     $table = @{}
-    $lines = @()
+    $ambiguous = @{}
     try {
-        $lines += & netstat.exe -ano -p TCP 2>$null
-        $lines += & netstat.exe -ano -p TCPv6 2>$null
+        $lines = @(& netstat.exe -ano -p TCP 2>$null)
+        if ($LASTEXITCODE -ne 0) { return @{} }
+        $lines += @(& netstat.exe -ano -p TCPv6 2>$null)
+        if ($LASTEXITCODE -ne 0) { return @{} }
     } catch {
         Write-Verbose "[PortChecker] netstat failed: $_"
-        return $table
+        return @{}
     }
 
     foreach ($line in $lines) {
-        # TCP  <local addr>:<port>  <remote addr>:<port>  <state>  <pid>
-        if ($line -notmatch '^\s*TCP\s+(\S+):(\d+)\s+(\S+)\s+\S+\s+(\d+)\s*$') { continue }
-        # Take the groups before the next -match, which overwrites $Matches.
-        $local = $Matches[1]; $port = [int]$Matches[2]; $remote = $Matches[3]; $ownerPid = [int]$Matches[4]
-        $listening = $remote -match ':0$|^\*:\*$'
-        $entry = @{
-            Pid          = $ownerPid
-            State        = if ($listening) { 'Listen' } else { 'Connected' }
-            LocalAddress = $local.Trim('[', ']')
+        # The state column is localized. Never use an outbound connection as owner.
+        if ($line -notmatch '^\s*TCP\s+(\S+):(\d+)\s+(?:0\.0\.0\.0:0|\[::\]:0|\*:\*)\s+\S+\s+(\d+)\s*$') { continue }
+        $local = $Matches[1]
+        $port = [int]$Matches[2]
+        $ownerPid = [int]$Matches[3]
+        if ($ambiguous.ContainsKey($port)) { continue }
+        if ($ownerPid -le 0 -or ($table.ContainsKey($port) -and $table[$port].Pid -ne $ownerPid)) {
+            $ambiguous[$port] = $true
+            $table.Remove($port)
+            continue
         }
-        if ($entry.Pid -le 0) { continue }
-        if (-not $table.ContainsKey($port) -or ($listening -and $table[$port].State -ne 'Listen')) {
-            $table[$port] = $entry
+        $table[$port] = @{
+            Pid          = $ownerPid
+            State        = 'Listen'
+            LocalAddress = $local.Trim('[', ']')
         }
     }
     return $table
+}
+
+function New-PortProbeListener {
+    param([System.Net.IPAddress]$Address, [int]$Port)
+    return [System.Net.Sockets.TcpListener]::new($Address, $Port)
 }
 
 function Test-PortFree {
@@ -128,19 +135,25 @@ function Test-PortFree {
     )
 
     # --- Check 1: is anything already listening, on any address / family? ---
-    if (@(Get-ListeningTcpPorts | Where-Object { $_.Port -eq $Port }).Count -gt 0) { return $false }
+    try {
+        if (@(Get-ListeningTcpPorts -RequireSnapshot | Where-Object { $_.Port -eq $Port }).Count -gt 0) { return $false }
+    } catch {
+        Write-Verbose "[PortChecker] Cannot verify listener table: $_"
+        return $false
+    }
 
     # --- Check 2: exclusive wildcard bind on each address family ---
+    $verified = $false
     foreach ($address in @([System.Net.IPAddress]::Any, [System.Net.IPAddress]::IPv6Any)) {
         $listener = $null
         try {
-            $endpoint = [System.Net.IPEndPoint]::new($address, $Port)
-            $listener = [System.Net.Sockets.TcpListener]::new($endpoint)
+            $listener = New-PortProbeListener -Address $address -Port $Port
             # SO_EXCLUSIVEADDRUSE - refuse to share the port with a socket that bound it
             # without exclusive use (Kestrel's default), so the probe can never report a
             # port as free just because the OS would let us squat next to the current owner.
             $listener.ExclusiveAddressUse = $true
             $listener.Start()
+            $verified = $true
         } catch [System.Net.Sockets.SocketException] {
             # A machine with the IPv6 stack disabled cannot probe [::] at all - that is not
             # evidence the port is taken, so skip that family instead of failing the check.
@@ -160,86 +173,92 @@ function Test-PortFree {
         }
     }
 
-    return $true
+    return $verified
 }
 
 function Test-ProcessUnderPath {
     <#
     .SYNOPSIS
-        Returns $true when a process was launched from inside the given directory tree.
+        Checks for a recognized service entry point under this module's checkout.
 
     .DESCRIPTION
-        Ownership, not naming, is what makes a process safe to kill. A launcher that
-        decides by process name alone ('dotnet', 'node') will happily terminate an
-        unrelated .NET or Node application that happens to sit on one of its ports -
-        which is exactly what Planora used to do to the EDU-ECON backend sharing 5100.
-
-        The executable path and command line are checked for the root, then the parent
-        chain is walked: a service started through `dotnet run` or `npm run dev` lives
-        under cmd -> npm -> node, and only one link in that chain carries the repo path.
-        The walk is depth-limited because Windows recycles PIDs and a parent chain can
-        loop back on itself.
+        Only the executable or a recognized host entry point may identify the
+        checkout. Arbitrary arguments and shared ancestors are not evidence.
 
     .PARAMETER ProcessId
         PID to classify.
     .PARAMETER RootPath
-        Directory tree that defines ownership (typically the repository root).
+        Absolute checkout root. A broader parent or sibling is never accepted.
+    .PARAMETER ExpectedExecutablePath
+        If supplied, require agreement with the process snapshot.
     .OUTPUTS
         [bool]
     #>
     param(
         [Parameter(Mandatory)][int]$ProcessId,
-        [Parameter(Mandatory)][string]$RootPath
+        [Parameter(Mandatory)][string]$RootPath,
+        [string]$ExpectedExecutablePath
     )
 
-    if ([string]::IsNullOrWhiteSpace($RootPath)) { return $false }
+    if ($ProcessId -le 4 -or [string]::IsNullOrWhiteSpace($RootPath)) { return $false }
 
-    try { $needle = [System.IO.Path]::GetFullPath($RootPath) -replace '[\\/]+$', '' }
-    catch { $needle = $RootPath -replace '[\\/]+$', '' }
-    if ([string]::IsNullOrWhiteSpace($needle)) { return $false }
+    try {
+        if ($RootPath -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') { return $false }
+        $root = [IO.Path]::GetFullPath($RootPath).TrimEnd('\', '/')
+        $checkout = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..')).TrimEnd('\', '/')
+        if ($root -ne $checkout) { return $false }
 
-    $currentId = $ProcessId
-
-    for ($hop = 0; $hop -lt 6; $hop++) {
-        # PIDs 0 and 4 are Idle/System - never ours, and never worth walking past.
-        if ($currentId -le 4) { return $false }
-
-        $info = $null
-        try {
-            $info = Get-CimInstance Win32_Process -Filter "ProcessId = $currentId" -ErrorAction SilentlyContinue
-        } catch {
-            Write-Verbose "[PortChecker] Win32_Process unavailable for PID ${currentId}: $_"
-            return $false
-        }
-        if ($null -eq $info) { return $false }
-
-        foreach ($field in @($info.ExecutablePath, $info.CommandLine)) {
-            if ($field -and $field.IndexOf($needle, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                return $true
-            }
+        $info = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction Stop
+        if ($null -eq $info -or $info.ProcessId -ne $ProcessId -or -not $info.ExecutablePath) { return $false }
+        if ($ExpectedExecutablePath -and $info.ExecutablePath -ne $ExpectedExecutablePath) { return $false }
+        $candidate = $info.ExecutablePath
+        $hostName = [IO.Path]::GetFileName($candidate)
+        $project = $false
+        if ($hostName -in @('node.exe', 'dotnet.exe')) {
+            # Only the first script/assembly or the launcher's dotnet run project.
+            # A checkout path in a log filename or later option is insufficient.
+            $entry = '^\s*(?:"[^"]+"|[^\s"]+)\s+(?:(run\s+--project)\s+)?(?:"([^"]+)"|([^\s"]+))(?:\s|$)'
+            if ($info.CommandLine -notmatch $entry) { return $false }
+            $project = $Matches.ContainsKey(1)
+            $candidate = if ($Matches.ContainsKey(2)) { $Matches[2] } else { $Matches[3] }
+            if ($hostName -eq 'node.exe' -and $project) { return $false }
         }
 
-        $currentId = [int]$info.ParentProcessId
+        # Compare normalized components, including the directory separator.
+        if ($candidate -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') { return $false }
+        $path = [IO.Path]::GetFullPath($candidate)
+        if (-not $path.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { return $false }
+        $relative = $path.Substring($root.Length + 1)
+        if ($hostName -eq 'node.exe') {
+            return $relative -match '^frontend\\node_modules\\next\\dist\\(?:bin\\next|server\\lib\\start-server\.js)$'
+        }
+        # Only the API and gateway projects launched by Start-Planora-Local.
+        # A random tool compiled in the same checkout is not a service.
+        if ($relative -match '^Services\\(Auth|Category|Todo|Collaboration|Messaging|Realtime)Api\\') {
+            $name = "Planora.$($Matches[1]).Api"
+            $directory = "Services\$($Matches[1])Api\$name"
+        } else {
+            $name = 'Planora.ApiGateway'
+            $directory = $name
+        }
+        if ($project) { return $relative -eq "$directory\$name.csproj" }
+        $extension = if ($hostName -eq 'dotnet.exe') { 'dll' } else { 'exe' }
+        return $relative.StartsWith("$directory\bin\", [StringComparison]::OrdinalIgnoreCase) -and
+            [IO.Path]::GetFileName($relative) -eq "$name.$extension"
+    } catch {
+        Write-Verbose "[PortChecker] Cannot verify process $ProcessId in this checkout."
+        return $false
     }
-
-    return $false
 }
 
 function Get-PortOwner {
     <#
     .SYNOPSIS
-        Returns information about the process currently listening on the given TCP port.
+        Returns information about an unambiguous listener, or null if unknown.
 
     .DESCRIPTION
-        Reads the PID owning the port from one netstat pass (Get-TcpPortOwnerTable),
-        then looks up the process name. A listening socket is preferred over a
-        connection on the same local port.
-
-        The returned object's IsPlanora property answers "may this be killed?".
-        When -RepoRoot is supplied it is decided by Test-ProcessUnderPath - the process
-        (or an ancestor) was launched from inside the Planora tree. Without it the old
-        name-based guess is used, which cannot tell a stale Planora service from an
-        unrelated 'dotnet' or 'node' application squatting on the same port.
+        IsPlanora requires an explicit checkout and a confirmed process path.
+        No process name, connected socket or unknown owner can authorize cleanup.
 
     .PARAMETER Port
         TCP port number to inspect.
@@ -248,7 +267,7 @@ function Get-PortOwner {
         instead of by process name.
     .OUTPUTS
         [PSCustomObject] with: Port, Pid, ProcessName, ExecutablePath, IsPlanora, State
-        Returns $null if no process is listening on the port. ExecutablePath is
+        Returns $null if no unique listener is known. ExecutablePath is
         '(unknown)' when the owning process cannot be opened (e.g. a SYSTEM process).
     .EXAMPLE
         $owner = Get-PortOwner -Port 5100
@@ -259,20 +278,11 @@ function Get-PortOwner {
         [string]$RepoRoot
     )
 
-    $ownerPid      = $null
-    $ownerName     = '(unknown)'
-    $ownerPath     = '(unknown)'
-    $connectionState = 'Unknown'
-
     $row = (Get-TcpPortOwnerTable)[$Port]
-    if ($null -ne $row) {
-        $ownerPid        = $row.Pid
-        $connectionState = $row.State
-    }
-
-    if ($null -eq $ownerPid) {
-        return $null
-    }
+    if ($null -eq $row -or $row.State -ne 'Listen') { return $null }
+    $ownerPid = $row.Pid
+    $ownerName = '(unknown)'
+    $ownerPath = '(unknown)'
 
     # Look up process name and, when readable, the executable that owns the port.
     # The path is what actually identifies a foreign app in a conflict message - two
@@ -285,13 +295,13 @@ function Get-PortOwner {
         }
     } catch {}
 
-    # Ownership decides whether this process may be killed. With a repo root supplied
-    # the answer comes from where the process was launched; the name-based guess is only
-    # the fallback for callers that cannot say where Planora lives.
-    $isPlanora = if ($PSBoundParameters.ContainsKey('RepoRoot') -and -not [string]::IsNullOrWhiteSpace($RepoRoot)) {
-        Test-ProcessUnderPath -ProcessId $ownerPid -RootPath $RepoRoot
-    } else {
-        ($ownerName -match 'dotnet|Planora|node')
+    $isPlanora = $false
+    if ($ownerPath -ne '(unknown)' -and -not [string]::IsNullOrWhiteSpace($RepoRoot) -and
+        (Test-ProcessUnderPath -ProcessId $ownerPid -RootPath $RepoRoot -ExpectedExecutablePath $ownerPath)) {
+        # A second snapshot can veto a stale result. It cannot make a later
+        # stop-by-number atomic. The caller still needs a stable process handle.
+        $current = (Get-TcpPortOwnerTable)[$Port]
+        $isPlanora = $null -ne $current -and $current.State -eq 'Listen' -and $current.Pid -eq $ownerPid
     }
 
     return [PSCustomObject]@{
@@ -300,7 +310,7 @@ function Get-PortOwner {
         ProcessName    = $ownerName
         ExecutablePath = $ownerPath
         IsPlanora      = $isPlanora
-        State          = $connectionState
+        State          = $row.State
     }
 }
 
@@ -321,40 +331,44 @@ function Wait-PortFree {
     .PARAMETER TimeoutSeconds
         Maximum seconds to wait. Default: 30.
     .OUTPUTS
-        [bool] - $true if the port became free within the timeout, $false otherwise.
+        Returns true only after a successful probe. Throws TimeoutException if
+        availability cannot be confirmed, even if owner lookup fails.
     .EXAMPLE
-        if (-not (Wait-PortFree -Port 5030 -ServiceName 'auth-api' -TimeoutSeconds 20)) {
-            throw "Port 5030 still occupied after 20s"
-        }
+        $null = Wait-PortFree -Port 5030 -ServiceName 'auth-api' -TimeoutSeconds 20
     #>
     param(
         [Parameter(Mandatory)][ValidateRange(1, 65535)][int]$Port,
         [string]$ServiceName = "service on port $Port",
-        [int]$TimeoutSeconds = 30
+        [ValidateRange(0, 2147483647)][int]$TimeoutSeconds = 30
     )
 
-    $deadline = [datetime]::UtcNow.AddSeconds($TimeoutSeconds)
-    $elapsed  = 0
-
-    Write-Verbose "[PortChecker] Waiting up to ${TimeoutSeconds}s for port $Port ($ServiceName) to be released..."
-
-    while ([datetime]::UtcNow -lt $deadline) {
-        if (Test-PortFree -Port $Port) {
-            Write-Verbose "[PortChecker] Port $Port is now free (waited ${elapsed}s)."
-            return $true
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $budget = [long]$TimeoutSeconds * 1000
+    $nextLog = 5000
+    while ($true) {
+        # Probe immediately and once more after the last bounded sleep.
+        if (Test-PortFree -Port $Port) { return $true }
+        $remaining = $budget - $timer.ElapsedMilliseconds
+        if ($remaining -le 0) { break }
+        if ($timer.ElapsedMilliseconds -ge $nextLog) {
+            Write-Host "[PortChecker] Still waiting for port $Port ($ServiceName)..." -ForegroundColor DarkYellow
+            $nextLog += 5000
         }
-
-        Start-Sleep -Seconds 1
-        $elapsed++
-
-        if ($elapsed % 5 -eq 0) {
-            $remaining = [int]($deadline - [datetime]::UtcNow).TotalSeconds
-            Write-Host "[PortChecker] Still waiting for port $Port ($ServiceName)... ${remaining}s remaining." -ForegroundColor DarkYellow
-        }
+        Start-Sleep -Milliseconds ([int][Math]::Min(1000L, $remaining))
     }
 
-    Write-Warning "[PortChecker] Port $Port ($ServiceName) is still occupied after ${TimeoutSeconds}s."
-    return $false
+    # Local can continue on false plus null owner. Docker discards the bool.
+    # A terminating error is required for both callers. Owner data is diagnostic only.
+    $detail = 'owner unknown'
+    try {
+        $owner = Get-PortOwner -Port $Port
+        if ($null -ne $owner) {
+            $detail = "$($owner.ProcessName) PID $($owner.Pid) [$($owner.ExecutablePath)]"
+        }
+    } catch {
+        Write-Verbose "[PortChecker] Owner lookup failed for port $Port."
+    }
+    throw [TimeoutException]::new("[PortChecker] Cannot confirm port $Port ($ServiceName) is free after ${TimeoutSeconds}s. $detail.")
 }
 
 function Assert-PortsFree {
@@ -400,15 +414,17 @@ function Assert-PortsFree {
 
     foreach ($entry in $PortList) {
         $port    = [int]$entry.Port
-        $svcName = if ($entry.PSObject.Properties['ServiceName']) { $entry.ServiceName } else { "port $port" }
+        $svcName = if ($entry -is [System.Collections.IDictionary] -and $entry.Contains('ServiceName')) {
+            $entry.ServiceName
+        } elseif ($entry.PSObject.Properties['ServiceName']) { $entry.ServiceName } else { "port $port" }
 
         if (-not (Test-PortFree -Port $port)) {
             $owner = if ($PSBoundParameters.ContainsKey('RepoRoot')) { Get-PortOwner -Port $port -RepoRoot $RepoRoot } else { Get-PortOwner -Port $port }
             if ($null -ne $owner) {
                 $hint = if ($owner.IsPlanora) {
-                    " [looks like a stale Planora process - run Stop-AllServices first]"
+                    " [listener in this checkout]"
                 } else {
-                    " [external process - stop it manually]"
+                    " [ownership not verified]"
                 }
                 Write-Warning "[PortChecker] CONFLICT: Port $port ($svcName) in use by $($owner.ProcessName) (PID $($owner.Pid), $($owner.ExecutablePath))$hint"
             } else {
