@@ -81,7 +81,25 @@ describe("CategoryPopover", () => {
     render(<Harness value="c-work" onChange={onChange} />)
     await user.click(screen.getByRole("button", { name: "No category" }))
     expect(onChange).toHaveBeenCalledWith(null)
-    expect(screen.getByRole("button", { name: "Trigger" })).toHaveAttribute("aria-expanded", "false")
+    const trigger = screen.getByRole("button", { name: "Trigger" })
+    expect(trigger).toHaveAttribute("aria-expanded", "false")
+    expect(trigger).toHaveFocus()
+  })
+
+  it("returns keyboard focus to the trigger after a selection so Tab continues from it", async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    render(<><Harness onChange={onChange} /><button>Next field</button></>)
+    const trigger = screen.getByRole("button", { name: "Trigger" })
+    trigger.focus()
+    await user.keyboard("{ArrowDown}{ArrowRight}")
+    expect(screen.getByRole("button", { name: "Travel" })).toHaveFocus()
+    await user.keyboard("{Enter}")
+    expect(onChange).toHaveBeenCalledWith("c-travel")
+    expect(trigger).toHaveFocus()
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Categories" })).toBeNull())
+    await user.tab()
+    expect(screen.getByRole("button", { name: "Next field" })).toHaveFocus()
   })
 
   it("finds by any part of a name, starts first, ignoring case and accents", async () => {
@@ -150,9 +168,11 @@ describe("CategoryPopover", () => {
     await user.type(search, "tr")
     await user.keyboard("{Escape}")
     expect(search).toHaveValue("")
+    expect(search).toHaveFocus()
     expect(screen.getByRole("button", { name: "Trigger" })).toHaveAttribute("aria-expanded", "true")
     await user.keyboard("{Escape}")
     expect(screen.getByRole("button", { name: "Trigger" })).toHaveAttribute("aria-expanded", "false")
+    expect(screen.getByRole("button", { name: "Trigger" })).toHaveFocus()
   })
 
   it("sends the first typed key to the search from the trigger, and keeps it from the page", () => {

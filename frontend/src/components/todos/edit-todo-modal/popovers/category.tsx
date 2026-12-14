@@ -176,7 +176,15 @@ export function CategoryPopover({
   // "No category" is a choice, not a name: it stays out of a search.
   const showNone = !folded
 
-  const selectCategory = (id: string | null) => { onChange(id); onClose() }
+  const focusTrigger = () => {
+    containerRef.current?.querySelector<HTMLButtonElement>(":scope > button[aria-expanded]")?.focus({ preventScroll: true })
+  }
+
+  const selectCategory = (id: string | null) => {
+    onChange(id)
+    onClose()
+    focusTrigger()
+  }
 
   const startCreating = (name = "") => {
     setDraftName(name.trim())
@@ -297,7 +305,15 @@ export function CategoryPopover({
         </motion.div>
       ) : (
         /* ── CATEGORY GRID ── */
-        <motion.div key="list" {...face(-1)}>
+        <motion.div
+          key="list"
+          {...face(-1)}
+          inert={!open}
+          onKeyDown={(event) => {
+            // A non-empty search consumes its first Escape at the field.
+            if (event.key === "Escape") focusTrigger()
+          }}
+        >
           {/* Header: the label, and the search — a field shell, never a grey box. */}
           <div className="flex h-12 items-center gap-3 border-b border-gray-100 pl-3.5 pr-2">
             <span className="text-caption font-bold uppercase tracking-[0.05em] text-ink-subtle">Category</span>
