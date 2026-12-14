@@ -154,7 +154,12 @@ No code change is required; the pipelines are no-op without these. See
 Run `.\scripts\Verify-Phase1-Prereqs.ps1`. It checks flyctl auth, every
 Fly app's existence and required secret set, the local
 `dotnet build -warnaserror` state, and the `FLY_API_TOKEN` GitHub
-repository secret. Exit code counts failed checks; `0` means only those limited checks passed. The script applies the same common secret list to all apps, misses service DB requirements and does not validate Docker build graphs, source tests, listener ports or gateway production routes. Use [Production acceptance](production.md) as the release checklist.
+repository secret in `4Keyy/Planora`. The build may restore packages and write
+local outputs. The exit code counts failures. A zero exit with warnings or
+skipped checks still means the report is incomplete. The script applies the
+same common secret list to all apps, misses service DB requirements and does
+not validate Docker build graphs, source tests, listener ports or gateway
+production routes. Use [Production acceptance](production.md) as the release checklist.
 
 ## Documentation
 

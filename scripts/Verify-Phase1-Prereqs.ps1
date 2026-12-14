@@ -5,9 +5,9 @@
     state that depends on them.
 
 .DESCRIPTION
-    This script does NOT change anything. It walks through the three pieces
-    of external state that Phase 1 of the master plan depends on and reports
-    whether each one is in place.
+    This script queries external services without changing them. The local
+    build can restore packages and write build outputs. A successful run
+    checks only the prerequisites below and cannot certify a deployment.
 
     1. flyctl is on PATH and authenticated.
     2. Each Planora Fly.io app (per `deploy/fly/*.fly.toml`) exists and the
@@ -28,7 +28,7 @@
     Walks through every check and prints a per-step status.
 
 .NOTES
-    Exit code is the number of failed checks (0 = all green).
+    Exit code counts failures. Skips and warnings make the report incomplete.
 #>
 [CmdletBinding()]
 param(
@@ -38,6 +38,7 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $failed = 0
+$incomplete = 0
 
 function Write-Check {
     param(
@@ -53,6 +54,8 @@ function Write-Check {
     }
     if ($Status -eq 'Fail') {
         $script:failed++
+    } elseif ($Status -in 'Warn', 'Skip') {
+        $script:incomplete++
     }
 }
 
@@ -98,8 +101,11 @@ if (-not $manifests) {
 
     if (-not $SkipFly -and (Get-Command flyctl -ErrorAction SilentlyContinue)) {
         foreach ($m in $manifests) {
-            $appLine = Select-String -Path $m.FullName -Pattern '^app\s*=\s*"([^"]+)"' | Select-Object -First 1
-            if (-not $appLine) { continue }
+            $appLine = Select-String -LiteralPath $m.FullName -Pattern '^\s*app\s*=\s*"([a-z0-9][a-z0-9-]*)"\s*(?:#.*)?$' -CaseSensitive
+            if (@($appLine).Count -ne 1) {
+                Write-Check $m.Name 'Fail' 'missing or invalid app declaration'
+                continue
+            }
             $app = $appLine.Matches[0].Groups[1].Value
 
             & flyctl status --app $app --json *> $null
@@ -109,7 +115,13 @@ if (-not $manifests) {
             }
             Write-Check "$app exists" 'Pass'
 
-            $secrets = & flyctl secrets list --app $app --json 2>$null | ConvertFrom-Json
+            $raw = & flyctl secrets list --app $app --json 2>$null
+            try {
+                $secrets = $raw | ConvertFrom-Json -ErrorAction Stop
+            } catch {
+                Write-Check "$app secrets queryable" 'Warn' 'invalid response from flyctl'
+                continue
+            }
             if ($LASTEXITCODE -ne 0 -or $null -eq $secrets) {
                 Write-Check "$app secrets queryable" 'Warn' 'flyctl secrets list returned nothing'
                 continue
@@ -151,7 +163,7 @@ if ($SkipGh) {
         Write-Check 'gh on PATH' 'Warn' "install from https://cli.github.com/  (skipping secret check)"
     } else {
         Write-Check 'gh on PATH' 'Pass'
-        $secrets = & gh secret list 2>$null
+        $secrets = & gh secret list --repo 4Keyy/Planora 2>$null
         if ($LASTEXITCODE -eq 0 -and $secrets -match '^FLY_API_TOKEN\b') {
             Write-Check 'FLY_API_TOKEN repository secret' 'Pass'
         } else {
@@ -162,9 +174,11 @@ if ($SkipGh) {
 
 # Summary --------------------------------------------------------------------
 Write-Host "`n=== Summary ===" -ForegroundColor Cyan
-if ($failed -eq 0) {
-    Write-Host 'All Phase 1 prerequisites satisfied — CD workflow is ready to run.' -ForegroundColor Green
-} else {
+if ($failed -gt 0) {
     Write-Host "$failed check(s) failed. Fix the items marked [FAIL] above and rerun this script." -ForegroundColor Red
+} elseif ($incomplete -gt 0) {
+    Write-Host "Phase 1 checks incomplete. Review $incomplete skipped checks or warnings." -ForegroundColor Yellow
+} else {
+    Write-Host 'Phase 1 limited checks passed. Deployment readiness requires separate acceptance.' -ForegroundColor Green
 }
 exit $failed
