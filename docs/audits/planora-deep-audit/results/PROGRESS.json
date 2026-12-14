@@ -1,5 +1,21 @@
 {
   "schema_version": 1,
+  "local_recheck_20261215": {
+    "scope": "Local working tree. Previous database run predates the December 15 changes.",
+    "postgres_previous": {
+      "passed": 1662,
+      "failed": 0,
+      "skipped_rabbitmq": 7
+    },
+    "category_contracts": "3354fd45: 10 controller tests and 61 contract checks passed",
+    "frontend": "216 auth, profile and category tests and 37 realtime client and hook tests passed",
+    "evidence": [
+      "results/T10.md",
+      "results/evidence/t04-category-contracts-20261209.md",
+      "results/evidence/read-059-fixes.md",
+      "results/evidence/read-060-fixes.md"
+    ]
+  },
   "local_recheck_20261209": {
     "comment_api": "14 HTTP scenarios with Kestrel and PostgreSQL; synthetic access and profiles",
     "backend_regression": "269 passed, 0 skipped",
@@ -20,9 +36,9 @@
   },
   "baseline_sha": "dc6b1781a24d43d967c418de30acda10fcafb8f9",
   "session_start_sha": "915a430547e7138027704adb976bb9394ab78ffe",
-  "current_sha": "e4ccfcb6373d9a464d151fa1f205fc817f874bd1",
+  "current_sha": "19d9cd18961cb01cb9aa0857c8c274b90127f113",
   "status": "in_progress",
-  "current_task": "T03",
+  "current_task": "T10",
   "completed_tasks": [
     "T01 local contract (deployment closure remains T14)",
     "T05 local transport (working topology transition and historical repair remain pending T14)",
@@ -30,6 +46,8 @@
     "T09 local cache contract and Redis policy verification (key-ring deployment T02/T14)"
   ],
   "in_progress_tasks": [
+    "T10",
+    "T11",
     "T12",
     "T02",
     "T03",
@@ -39,8 +57,6 @@
   "pending_tasks": [
     "T06",
     "T07",
-    "T10",
-    "T11",
     "T13",
     "T15",
     "T16"
