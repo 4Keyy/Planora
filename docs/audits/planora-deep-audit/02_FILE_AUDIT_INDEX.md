@@ -5,6 +5,7 @@
 [READ-021](results/evidence/read-021-review.md),
 [READ-059](results/evidence/read-059-review.md),
 [READ-060](results/evidence/read-060-review.md),
+[READ-069](results/evidence/read-069-review.md),
 [READ-011](results/evidence/read-011-review.md),
 [READ-012](results/evidence/read-012-review.md),
 [READ-013](results/evidence/read-013-review.md),
@@ -28,8 +29,8 @@
 [READ-005/008/009](results/evidence/read-005-008-009-review.md),
 [READ-010](results/evidence/read-010-review.md),
 [READ-015](results/evidence/read-015-review.md).
-Суммарно прочитано или проверено 744 из исходных 1558 файлов (47,75%).
-Осталось пачек: 46. Runtime-проверки учитываются отдельно.
+Суммарно прочитано или проверено 749 из исходных 1558 файлов (48,07%).
+Осталось пачек: 45. Runtime-проверки учитываются отдельно.
 Исходная таблица ниже сохраняет исторический baseline, а не текущий прогресс.
 
 [CSV — каждый tracked файл](02_FILE_AUDIT_INDEX.csv), [исходная инвентаризация](evidence/inventory.json), [пачки продолжения](evidence/continuation-batches.json).

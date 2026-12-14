@@ -3484,10 +3484,11 @@
   "audit_coverage": {
     "baseline_inventory": 1558,
     "baseline_read_or_reviewed": 230,
-    "pending_batches": 46,
+    "pending_batches": 45,
     "complete": false,
-    "current_read_or_reviewed": 744,
+    "current_read_or_reviewed": 749,
     "completed_batches": [
+      "READ-069",
       "READ-060",
       "READ-059",
       "READ-021",
