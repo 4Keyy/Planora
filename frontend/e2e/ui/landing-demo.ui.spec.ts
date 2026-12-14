@@ -1,0 +1,113 @@
+import { expect, test, type Page } from "@playwright/test"
+
+const firstTask = "Book the flights for the spring trip"
+const message = "Outbound is cheapest on the Tuesday. Shall I hold two seats?"
+const subtask = "Check passport expiry dates"
+
+test.beforeEach(async ({ page, baseURL }) => {
+  // Anonymous session bootstrap only. The demo must handle all branch calls in memory.
+  await page.routeWebSocket(/\/realtime\/hubs\//, socket => socket.close())
+  await page.route("**/*", route => {
+    const { origin, pathname } = new URL(route.request().url())
+    if (pathname === "/auth/api/v1/auth/csrf-token") {
+      return route.fulfill({ status: 204, headers: { "Set-Cookie": "XSRF-TOKEN=fixture; Path=/" } })
+    }
+    if (pathname === "/auth/api/v1/auth/refresh") return route.fulfill({ status: 204 })
+    if (origin !== new URL(baseURL!).origin || pathname.includes("/api/") || pathname === "/friendships") {
+      return route.abort()
+    }
+    return route.continue()
+  })
+  await page.goto("/")
+  await expect(page.getByText(firstTask, { exact: true })).toBeVisible()
+})
+
+async function openBranch(page: Page) {
+  await page.getByText(firstTask, { exact: true }).click()
+  await expect(page.getByPlaceholder(/Write in branch/)).toBeVisible()
+}
+
+function subtaskCard(page: Page, title: string) {
+  return page.getByRole("dialog").getByText(title, { exact: true }).first()
+    .locator('xpath=ancestor::div[.//button[@aria-label="Delete subtask"]][1]')
+}
+
+async function replyToSubtask(page: Page) {
+  await page.getByRole("dialog").getByText(subtask, { exact: true }).hover()
+  await subtaskCard(page, subtask).getByRole("button", { name: "Reply to subtask" }).click()
+}
+
+async function sendMessage(page: Page, content: string) {
+  await page.getByPlaceholder(/Write in branch/).fill(content)
+  await page.getByRole("button", { name: "Send message" }).click()
+  await expect(page.getByText(content, { exact: true })).toBeVisible()
+}
+
+test("demo preserves reply threads and independent same-title subtasks after reopening", async ({ page }) => {
+  await openBranch(page)
+  const marker = "A later root message"
+  const replies = ["Reply to the earlier message", "Reply to the earlier subtask"]
+  await sendMessage(page, marker)
+  const dialog = page.getByRole("dialog")
+  await dialog.getByText(message, { exact: true }).hover()
+  await page.getByRole("button", { name: "Reply", exact: true }).click()
+  await sendMessage(page, replies[0])
+  await replyToSubtask(page)
+  await sendMessage(page, replies[1])
+
+  const title = "Double-check the itinerary"
+  const titles = page.getByText(title, { exact: true })
+  for (const count of [1, 2]) {
+    await page.getByRole("button", { name: "Add a subtask or attachment" }).click()
+    await page.getByRole("button", { name: /Subtask Add a step/ }).click()
+    await page.getByPlaceholder(/Add a subtask/).fill(title)
+    await page.getByRole("button", { name: "Add subtask", exact: true }).click()
+    await expect(titles).toHaveCount(count)
+  }
+  await subtaskCard(page, title).getByRole("button", { name: "Delete subtask" }).press("Enter")
+  await expect(titles).toHaveCount(1)
+
+  await page.getByRole("button", { name: "Close task" }).click()
+  await expect(page.getByPlaceholder(/Write in branch/)).toHaveCount(0)
+  await openBranch(page)
+  await expect(titles).toHaveCount(1)
+  // Each reply must precede the next root, even after fetching the branch again.
+  const order = [
+    subtask, replies[1], "Reserve the airport transfer",
+    message, replies[0], "Tuesday works. I cannot do the early flight though.", marker,
+  ]
+  const entries = order.map(text => dialog.getByText(text, { exact: true })).reduce((a, b) => a.or(b))
+  await expect(entries).toHaveText(order)
+})
+
+test("a deleted reply target shows the error and preserves the draft", async ({ page }) => {
+  await openBranch(page)
+  await replyToSubtask(page)
+  await subtaskCard(page, subtask).getByRole("button", { name: "Delete subtask" }).press("Enter")
+  const composer = page.getByPlaceholder(/Write in branch/)
+  await composer.fill("Keep this draft")
+  await page.getByRole("button", { name: "Send message" }).click()
+  await expect(page.getByText("The item you replied to is no longer available.")).toBeVisible()
+  await expect(composer).toHaveValue("Keep this draft")
+})
+
+test("demo arrows navigate rows and scroll the page once the last row is gone", async ({ page }) => {
+  await page.getByText(firstTask, { exact: true }).scrollIntoViewIfNeeded()
+  await page.keyboard.press("ArrowDown")
+  const active = page.locator('[aria-current="true"][data-active]')
+  await expect(active).toContainText(firstTask)
+  for (let remaining = 3; remaining > 0; remaining--) {
+    await expect(active).toHaveCount(1)
+    const current = await active.innerText()
+    await page.keyboard.press("Delete")
+    if (remaining > 1) await expect(active).not.toHaveText(current, { useInnerText: true })
+  }
+  await expect(page.getByText("Everything is done", { exact: true })).toBeVisible()
+  await page.getByText("Everything is done", { exact: true }).scrollIntoViewIfNeeded()
+  const before = await page.evaluate(() => window.scrollY)
+  await page.keyboard.press("ArrowDown")
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before)
+  const down = await page.evaluate(() => window.scrollY)
+  await page.keyboard.press("ArrowUp")
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(down)
+})

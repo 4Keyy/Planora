@@ -456,18 +456,12 @@ export function useListNavigation({
       // ── Moving ──────────────────────────────────────────────────────────────
       // Arrows are prevented because the page would scroll on top of the
       // scroll-into-view this hook is already doing, and the two fight.
-      if (key === "j" || key === "ArrowDown") {
-        event.preventDefault()
-        step(1, event.shiftKey)
+      if (key === "j" || key === "ArrowDown" || key === "k" || key === "ArrowUp") {
         chordAt.current = 0
-        if (rowIds.length > 0) echoKey("J K")
-        return
-      }
-      if (key === "k" || key === "ArrowUp") {
+        if (rowIds.length === 0) return
         event.preventDefault()
-        step(-1, event.shiftKey)
-        chordAt.current = 0
-        if (rowIds.length > 0) echoKey("J K")
+        step(key === "j" || key === "ArrowDown" ? 1 : -1, event.shiftKey)
+        echoKey("J K")
         return
       }
       if (key === "g") {

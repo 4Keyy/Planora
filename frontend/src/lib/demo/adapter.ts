@@ -1,4 +1,4 @@
-import type { AxiosAdapter, AxiosResponse, InternalAxiosRequestConfig } from "axios"
+import { AxiosError, type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from "axios"
 import { demo, DEMO_FRIENDS, DEMO_USER } from "./state"
 import { EMPTY_GUID, type Todo } from "@/types/todo"
 
@@ -37,7 +37,7 @@ import { EMPTY_GUID, type Todo } from "@/types/todo"
 const OK = 200
 
 function respond<T>(config: InternalAxiosRequestConfig, data: T, status = OK): AxiosResponse<T> {
-  return {
+  const response: AxiosResponse<T> = {
     data,
     status,
     statusText: status === OK ? "OK" : String(status),
@@ -45,6 +45,14 @@ function respond<T>(config: InternalAxiosRequestConfig, data: T, status = OK): A
     config,
     request: { demo: true },
   }
+  if (config.validateStatus && !config.validateStatus(status)) {
+    throw new AxiosError(
+      `Request failed with status code ${status}`,
+      status >= 400 && status < 500 ? AxiosError.ERR_BAD_REQUEST : AxiosError.ERR_BAD_RESPONSE,
+      config, response.request, response,
+    )
+  }
+  return response
 }
 
 /** The path, without origin or query — the shape every matcher below is written against. */
@@ -196,10 +204,21 @@ export const demoAdapter: AxiosAdapter = async (config: InternalAxiosRequestConf
     const commentId = segments[2] ?? null
 
     if (method === "POST") {
-      const replyTo = body.replyToType && body.replyToId
-        ? { type: String(body.replyToType), id: String(body.replyToId) }
-        : undefined
-      return respond(config, demo.addComment(todoId, String(body.content ?? ""), replyTo))
+      const content = String(body.content ?? "")
+      // The product sends a nested reference. Older demo callers used flat fields.
+      const target = body.replyTo ?? { type: body.replyToType, id: body.replyToId }
+      if (body.replyTo == null && body.replyToType == null && body.replyToId == null) {
+        return respond(config, demo.addComment(todoId, content))
+      }
+      if (typeof target !== "object" || !("type" in target) || !("id" in target)
+        || (target.type !== "comment" && target.type !== "subtask")
+        || typeof target.id !== "string" || !target.id) {
+        return respond(config, { error: { code: "INVALID_REPLY" } }, 400)
+      }
+      const created = demo.addComment(todoId, content, { type: target.type, id: target.id })
+      return created ? respond(config, created) : respond(config, {
+        error: { code: "NOT_FOUND", message: "The item you replied to is no longer available." },
+      }, 404)
     }
     if (method === "PUT" && commentId && commentId !== todoId) {
       const updated = demo.updateComment(todoId, commentId, String(body.content ?? ""))

@@ -1,6 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { InternalAxiosRequestConfig } from "axios"
+import {
+  addComment, api, createSubtask, deleteComment, deleteSubtask, fetchComments, fetchSubtasks,
+  fetchTaskById, updateComment, updateSubtask,
+} from "@/lib/api"
 import { demoAdapter } from "@/lib/demo/adapter"
+import { disableDemo, enableDemo } from "@/lib/demo/enable"
 import { demo } from "@/lib/demo/state"
 
 /**
@@ -30,6 +35,89 @@ function req(
 const call = (...args: Parameters<typeof req>) => demoAdapter(req(...args))
 
 beforeEach(() => demo.reset())
+
+describe("landing client with the demo transport", () => {
+  beforeEach(() => enableDemo("/"))
+  afterEach(() => disableDemo())
+
+  it.each(["comment", "subtask"] as const)("keeps a reply to a %s linked after refetch", async (type) => {
+    const parent = "dt-1"
+    const comment = (await fetchComments(parent)).items.find(c => c.id === "dcm-2")!
+    const subtask = (await fetchSubtasks(parent)).find(t => t.id === "dst-2")!
+    const quote = type === "comment"
+      ? { replyToId: comment.id, replyToPreview: comment.content, replyToAuthorId: comment.authorId }
+      : { replyToId: subtask.id, replyToPreview: subtask.title, replyToAuthorId: subtask.userId }
+
+    const reply = await addComment(parent, "A linked reply", { type, id: quote.replyToId })
+    expect(reply).toMatchObject({ replyToType: type, ...quote })
+    const page = await fetchComments(parent)
+    expect(page.items.find(c => c.id === reply.id)).toMatchObject({ replyToType: type, ...quote })
+    expect(page.items.find(c => c.id === "dcm-3")).toMatchObject({ replyToId: "dcm-2" })
+  })
+
+  it("refreshes edited comment quotes and falls back to the capped snapshot on deletion", async () => {
+    const target = await addComment("dt-1", "  One\r\n\n Two  \n" + "x".repeat(300))
+    const reply = await addComment("dt-1", "Agreed", { type: "comment", id: target.id })
+    const snapshot = "One Two " + "x".repeat(291) + "…"
+    expect(reply.replyToPreview).toBe(snapshot)
+    const read = async () => (await fetchComments("dt-1")).items.find(c => c.id === reply.id)
+    await updateComment("dt-1", target.id, "Edited")
+    expect(await read()).toMatchObject({ replyToPreview: "Edited", replyToDeleted: false })
+    await deleteComment("dt-1", target.id)
+    expect(await read()).toMatchObject({ replyToPreview: snapshot, replyToDeleted: true })
+  })
+
+  it("rejects an incomplete reply instead of silently creating a root message", async () => {
+    const before = await fetchComments("dt-1")
+    await expect(api.post("/collaboration/api/v1/comments/dt-1", {
+      content: "Incomplete", replyTo: { type: "comment" },
+    })).rejects.toMatchObject({ response: { status: 400 } })
+    expect(await fetchComments("dt-1")).toEqual(before)
+  })
+
+  it("keeps same-title subtasks independent across deletion and recreation", async () => {
+    const parent = "dt-1"
+    const payload = { title: "Check the tickets" }
+    const legacy = { ...demo.subtasks(parent)[0], id: "dst-1728880071", ...payload }
+    demo.get().subtasks[parent].push(legacy)
+    const seededIds = (await fetchSubtasks(parent)).map(t => t.id)
+    const [first, second] = await Promise.all([createSubtask(parent, payload), createSubtask(parent, payload)])
+    expect(first.id).not.toBe(second.id)
+    const reply = await addComment(parent, "First only", { type: "subtask", id: first.id })
+    const read = async () => (await fetchComments(parent)).items.find(c => c.id === reply.id)
+    await updateSubtask(first.id, { title: "Changed only the first" })
+    expect(await read()).toMatchObject({ replyToPreview: payload.title, replyToDeleted: false })
+    expect(await fetchTaskById(second.id)).toMatchObject({ id: second.id, ...payload })
+    await deleteSubtask(first.id)
+    const third = await createSubtask(parent, payload)
+    expect(third.id).not.toBe(first.id)
+    expect(third.id).not.toBe(second.id)
+    expect(await read()).toMatchObject({ replyToId: first.id, replyToDeleted: true })
+    expect((await fetchSubtasks(parent)).map(t => t.id)).toEqual([...seededIds, second.id, third.id])
+    expect(await fetchTaskById(legacy.id)).toMatchObject({ id: legacy.id, ...payload })
+  })
+
+  it("does not post a reply as a root message if its target disappeared", async () => {
+    const parent = "dt-1"
+    const target = await createSubtask(parent, { title: "Temporary target" })
+    await deleteSubtask(target.id)
+    const before = await fetchComments(parent)
+    await expect(addComment(parent, "Late reply", { type: "subtask", id: target.id }))
+      .rejects.toMatchObject({ response: { status: 404 } })
+    expect(await fetchComments(parent)).toEqual(before)
+  })
+
+  it.each(["read", "update"] as const)("rejects a stale subtask %s with an Axios 404", async (action) => {
+    const task = await createSubtask("dt-1", { title: "Temporary subtask" })
+    await deleteSubtask(task.id)
+    const stale = action === "read" ? fetchTaskById(task.id) : updateSubtask(task.id, { title: "Renamed" })
+    await expect(stale).rejects.toMatchObject({
+      isAxiosError: true, code: "ERR_BAD_REQUEST", response: { status: 404 },
+    })
+    const accepted = await api.get(`/todos/api/v1/todos/${task.id}`, { validateStatus: status => status === 404 })
+    expect(accepted.status).toBe(404)
+  })
+})
 
 describe("the two asymmetric shapes", () => {
   it("returns comments PAGED, because fetchComments reads .items", async () => {
@@ -189,7 +277,7 @@ describe("nothing hangs", () => {
     expect(res.data).toEqual({ items: [], totalCount: 0 })
   })
 
-  it("404s a task that does not exist, so the client's error path is real", async () => {
+  it("returns status 404 for a missing task when called without a status validator", async () => {
     const res = await call("/todos/api/v1/todos/nope")
     expect(res.status).toBe(404)
   })

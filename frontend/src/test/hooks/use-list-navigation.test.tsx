@@ -149,6 +149,17 @@ describe("moving the cursor", () => {
     expect(press("ArrowUp").defaultPrevented).toBe(true)
   })
 
+  it("returns both arrows to the page whenever the list is empty", () => {
+    const { nav, update } = renderList({ ids: [] })
+    const arrow = (key: string) => press(key, {}, document.body).defaultPrevented
+    expect([arrow("ArrowDown"), arrow("ArrowUp")]).toEqual([false, false])
+    update({ ids: IDS })
+    expect(arrow("ArrowDown")).toBe(true)
+    expect(nav().activeId).toBe("a")
+    update({ ids: [] })
+    expect([arrow("ArrowDown"), arrow("ArrowUp")]).toEqual([false, false])
+  })
+
   it("does nothing at all when there are no rows to move through", async () => {
     const { nav } = renderList({ ids: [] })
     await userEvent.keyboard("jkG")
@@ -159,6 +170,14 @@ describe("moving the cursor", () => {
 // ─── Jumps ──────────────────────────────────────────────────────────────────
 
 describe("gg and G", () => {
+  it("cancels a pending g on an arrow even when the list is empty", () => {
+    const { update } = renderList({ ids: [] })
+    press("g")
+    press("ArrowDown")
+    update({ ids: IDS })
+    expect(press("g").defaultPrevented).toBe(false)
+  })
+
   it("jumps to the first row when the two g presses are close enough together", async () => {
     const { nav } = renderList({ ids: IDS })
     await userEvent.keyboard("G")

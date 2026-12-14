@@ -7,7 +7,7 @@
  * tokens would be the actual mistake — it would imply the palette owns them, and the
  * next token sweep would "correct" a user's colour.
  */
-import type { Todo, TodoComment } from "@/types/todo"
+import type { ReplyTargetType, Todo, TodoComment } from "@/types/todo"
 import type { Category } from "@/types/category"
 
 /**
@@ -187,6 +187,32 @@ function seed(): DemoState {
 }
 
 let state: DemoState = seed()
+// Never reuse a deleted reply target's ID, even if the same text is posted again.
+let nextBranchId = 1
+
+// Mirrors Comment.TruncatePreview in Collaboration.
+function quotePreview(text: string) {
+  const flat = text.split(/[\r\n]/).map(line => line.trim()).filter(Boolean).join(" ")
+  return flat.length > 300 ? flat.slice(0, 299).trimEnd() + "…" : flat || null
+}
+
+function replyQuote(todoId: string, type: ReplyTargetType, id: string) {
+  if (type === "subtask") {
+    const task = state.subtasks[todoId]?.find(t => t.id === id)
+    return task && {
+      replyToAuthorId: task.userId,
+      replyToAuthorName: task.authorName ?? (task.userId === DEMO_USER.userId ? "You" : null),
+      replyToPreview: quotePreview(task.title),
+    }
+  }
+  const comment = state.comments[todoId]?.find(c => c.id === id)
+  if (!comment || comment.isSystemComment || comment.isGenesisComment) return null
+  return {
+    replyToAuthorId: comment.authorId,
+    replyToAuthorName: comment.authorName,
+    replyToPreview: quotePreview(comment.content),
+  }
+}
 
 export const demo = {
   get: () => state,
@@ -208,7 +234,20 @@ export const demo = {
    */
   comments: (todoId: string): TodoComment[] => {
     const parent = state.todos.find((t) => t.id === todoId)
-    const stored = state.comments[todoId] ?? []
+    const rows = state.comments[todoId] ?? []
+    const byId = new Map(rows.map(row => [row.id, row]))
+    const subtaskIds = new Set(state.subtasks[todoId]?.map(task => task.id))
+    const stored = rows.map(row => {
+      if (!row.replyToType || !row.replyToId) return row
+      if (row.replyToType === "subtask") {
+        return { ...row, replyToDeleted: !subtaskIds.has(row.replyToId) }
+      }
+      // Comment quotes track edits, but deletion falls back to the original snapshot.
+      const live = byId.get(row.replyToId)
+      return live
+        ? { ...row, replyToPreview: quotePreview(live.content), replyToDeleted: false }
+        : { ...row, replyToDeleted: true }
+    })
     if (!parent?.description) return stored
     const genesis: TodoComment = {
       id: `genesis-${todoId}`,
@@ -226,10 +265,11 @@ export const demo = {
 
   subtasks: (parentId: string) => state.subtasks[parentId] ?? [],
 
-  addComment: (todoId: string, content: string, replyTo?: { type: string; id: string }) => {
-    const target = (state.comments[todoId] ?? []).find((c) => c.id === replyTo?.id)
+  addComment: (todoId: string, content: string, replyTo?: { type: ReplyTargetType; id: string }) => {
+    const quote = replyTo && replyQuote(todoId, replyTo.type, replyTo.id)
+    if (replyTo && !quote) return null
     const created: TodoComment = {
-      id: `dcm-${Math.abs(hash(content + todoId + (state.comments[todoId]?.length ?? 0)))}`,
+      id: `dcm-new-${nextBranchId++}`,
       todoItemId: todoId,
       authorId: DEMO_USER.userId,
       authorName: "You",
@@ -237,15 +277,7 @@ export const demo = {
       createdAt: nextStamp(),
       isOwn: true,
       isEdited: false,
-      ...(replyTo && target
-        ? {
-            replyToType: replyTo.type as TodoComment["replyToType"],
-            replyToId: replyTo.id,
-            replyToAuthorId: target.authorId,
-            replyToAuthorName: target.authorName,
-            replyToPreview: target.content.slice(0, 300),
-          }
-        : {}),
+      ...(replyTo && { replyToType: replyTo.type, replyToId: replyTo.id, replyToDeleted: false, ...quote }),
     }
     state.comments[todoId] = [...(state.comments[todoId] ?? []), created]
     return created
@@ -307,7 +339,7 @@ export const demo = {
   createSubtask: (parentId: string, title: string) => {
     const parent = demo.todo(parentId)
     const created = task({
-      id: `dst-${Math.abs(hash(title + parentId))}`,
+      id: `dst-new-${nextBranchId++}`,
       title,
       parentTodoId: parentId,
       categoryId: parent?.categoryId ?? null,
