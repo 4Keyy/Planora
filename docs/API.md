@@ -716,7 +716,8 @@ Validation:
 
 - `name` required, max 50;
 - `description` max 500;
-- `color` must be a predefined color or `#` plus six alphanumeric characters.
+- `color` on creation defaults to `#000000` when omitted or null. Otherwise it must be
+  `#` plus six hexadecimal digits. Empty and whitespace-only strings return `400 VALIDATION.INVALID_INPUT`.
 
 For `PUT /{id}`, the route selects the category. Its owner can update individual fields.
 A body of `{"color":"#654321"}` preserves the stored icon. Use `{"icon":null}` to clear it

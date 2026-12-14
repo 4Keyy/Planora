@@ -14,9 +14,8 @@ namespace Planora.Category.Application.Features.Categories.Commands.CreateCatego
                 .MaximumLength(500).WithMessage("Description cannot exceed 500 characters");
 
             RuleFor(x => x.Color)
-                .Must(c => string.IsNullOrEmpty(c) || CategoryColors.IsValid(c))
-                .WithMessage("Invalid color format")
-                .When(x => !string.IsNullOrEmpty(x.Color));
+                .Must(color => color is null || CategoryColors.IsValid(color))
+                .WithMessage("Invalid color format");
 
             // The domain rejects a negative order (Category.SetDisplayOrder); validate it here so a
             // bad value is a clean 400 instead of an unhandled domain throw mapped to 500.
