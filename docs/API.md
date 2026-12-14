@@ -722,9 +722,13 @@ For `PUT /{id}`, the route selects the category. Its owner can update individual
 A body of `{"color":"#654321"}` preserves the stored icon. Use `{"icon":null}` to clear it
 or `{"icon":"calendar"}` to replace it. Either icon update can also include a new color.
 
-`DELETE /{id}` is the one category route that maps error codes by hand:
-`CATEGORY_NOT_FOUND` → `404` with the bare `Error`, `FORBIDDEN` → `403` with an empty body
-(`Forbid()`), anything else → `400` with the bare `Error`.
+The controller maps handler failures before serializing a result. For `PUT` and
+`DELETE`, an unknown or deleted ID returns `404` with `CATEGORY_NOT_FOUND`.
+A different owner receives `403` with an empty body. A missing user context
+on a list query returns `401`. Query, create and update storage failures
+return `500` with `QUERY_FAILED`, `CREATE_FAILED` or `UPDATE_FAILED`. The
+existing delete failure contract returns `400` for `DELETE_FAILED`. Errors
+with a body expose `code` and `message` at the top level.
 
 ## Todos
 

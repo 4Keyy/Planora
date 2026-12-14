@@ -102,8 +102,66 @@ public class CategoriesControllerTests
         var invalid = await DeleteWithResult(categoryId, ApplicationResult.Failure("VALIDATION_ERROR", "Invalid"));
         Assert.IsType<BadRequestObjectResult>(invalid);
 
+        var failed = ApplicationResult.Failure("DELETE_FAILED", "Failed to delete the category.");
+        var deleteFailed = Assert.IsType<BadRequestObjectResult>(await DeleteWithResult(categoryId, failed));
+        Assert.Same(failed.Error, deleteFailed.Value);
+
         var success = await DeleteWithResult(categoryId, ApplicationResult.Success());
         Assert.IsType<NoContentResult>(success);
+    }
+
+    [Theory]
+    [InlineData("AUTH_REQUIRED", 401)]
+    [InlineData("QUERY_FAILED", 500)]
+    public async Task GetCategories_MapsHandlerFailure(string code, int expectedStatus)
+    {
+        var result = ApplicationResult.Failure<IReadOnlyList<CategoryDto>>(code, "List failed");
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(x => x.Send(It.IsAny<GetUserCategoriesQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
+
+        var response = await CreateController(mediator).GetCategories();
+
+        AssertError(response.Result, expectedStatus, result);
+    }
+
+    [Fact]
+    public async Task CreateCategory_ReturnsStorageFailureWithoutCreatedResult()
+    {
+        var result = ApplicationResult.Failure<CategoryDto>("CREATE_FAILED", "Failed to create the category.");
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(x => x.Send(It.IsAny<CreateCategoryCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
+
+        var response = await CreateController(mediator).CreateCategory(new(null, "Inbox", null, "#123456", null));
+
+        AssertError(response.Result, 500, result);
+    }
+
+    [Theory]
+    [InlineData("CATEGORY_NOT_FOUND", 404)]
+    [InlineData("FORBIDDEN", 403)]
+    [InlineData("UPDATE_FAILED", 500)]
+    public async Task UpdateCategory_MapsHandlerFailure(string code, int expectedStatus)
+    {
+        var result = ApplicationResult.Failure<CategoryDto>(code, "Update failed");
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(x => x.Send(It.IsAny<UpdateCategoryCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
+
+        var response = await CreateController(mediator).UpdateCategory(Guid.NewGuid(), new(Guid.Empty, Name: "Work"));
+
+        if (expectedStatus == 403)
+            Assert.IsType<ForbidResult>(response.Result);
+        else
+            AssertError(response.Result, expectedStatus, result);
+    }
+
+    private static void AssertError(ActionResult? response, int status, ApplicationResult failure)
+    {
+        var body = Assert.IsAssignableFrom<ObjectResult>(response);
+        Assert.Equal(status, body.StatusCode);
+        Assert.Same(failure.Error, body.Value);
     }
 
     private static async Task<IActionResult> DeleteWithResult(Guid categoryId, ApplicationResult result)
