@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { renderHook } from "@testing-library/react"
+import { act, renderHook } from "@testing-library/react"
 import { api } from "@/lib/api"
+import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
 import { useNotificationStore, useTaskUnread, type AppNotification } from "@/store/notifications"
 import type { NotificationPayload } from "@/lib/realtime/client"
@@ -32,12 +33,200 @@ const initial = {
   seen: new Set<string>(),
 }
 
+function deferred() {
+  let resolve!: (value: { data: unknown }) => void
+  let reject!: (reason: Error) => void
+  const promise = new Promise<{ data: unknown }>((yes, no) => { resolve = yes; reject = no })
+  return { promise, resolve, reject }
+}
+
+const auth = useAuthStore.getState
+const notices = useNotificationStore.getState
+const login = (userId: string) => auth().setAuth({ userId, accessToken: "fixture" })
+const summary = (count: number) => ({
+  data: { totalUnread: count, perTask: [{ taskId: TASK, count, latestType: "task.review" }] },
+})
+
 describe("notifications store", () => {
   beforeEach(() => {
+    login("u1")
     useNotificationStore.setState({ ...initial, seen: new Set<string>() })
     vi.spyOn(useToastStore.getState(), "addToast").mockImplementation(() => "toast")
   })
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    act(() => auth().clearAuth(true))
+    vi.restoreAllMocks()
+  })
+
+  describe("session ownership", () => {
+    it("dismisses only notification toasts at account change", () => {
+      vi.mocked(useToastStore.getState().addToast).mockRestore()
+      const unrelated = useToastStore.getState().addToast({ type: "success", title: "Saved" })
+      try {
+        notices().ingest(payload())
+        expect(useToastStore.getState().toasts).toHaveLength(2)
+        login("u2")
+        expect(useToastStore.getState().toasts.map(t => t.id)).toEqual([unrelated])
+      } finally {
+        useToastStore.getState().clear()
+      }
+    })
+
+    for (const operation of ["loadList", "hydrate", "markRead", "markTaskRead", "markAllRead"] as const) {
+      it.each(["resolve", "reject"])("ignores " + operation + " %s after reset", async outcome => {
+        const pending = deferred()
+        const get = vi.spyOn(api, "get").mockReturnValue(pending.promise as never)
+        vi.spyOn(api, "post").mockReturnValue(pending.promise as never)
+        notices().ingest(payload({ id: "before" }))
+        const result = operation === "markRead" ? notices().markRead(["before"])
+          : operation === "markTaskRead" ? notices().markTaskRead(TASK)
+          : notices()[operation]()
+        notices().reset()
+        const cleared = notices()
+        if (outcome === "reject") pending.reject(new Error("offline"))
+        else pending.resolve(operation === "loadList" ? { data: [payload()] } : summary(9))
+        await result
+        expect(notices() === cleared).toBe(true)
+        expect(get).toHaveBeenCalledTimes(operation === "loadList" || operation === "hydrate" ? 1 : 0)
+      })
+    }
+
+    it.each(["switch", "logout/login", "same login"])("isolates responses after %s without a mounted hook", async boundary => {
+      const pending = deferred()
+      vi.spyOn(api, "get").mockReturnValue(pending.promise as never)
+      notices().ingest(payload({ id: "old" }))
+      const list = notices().loadList()
+      if (boundary === "logout/login") auth().clearAuth(true)
+      const userId = boundary === "switch" ? "u2" : "u1"
+      login(userId)
+      expect(notices().items.length).toBe(0)
+      expect(notices().seen.size).toBe(0)
+      notices().ingest(payload({ id: "current", userId }))
+      pending.resolve({ data: [payload({ id: "late" })] })
+      await list
+      expect(notices().items.map(n => n.id)).toEqual(["current"])
+      expect(notices().listLoaded).toBe(false)
+    })
+
+    it("rejects foreign rows, pushes and signed-out operations before any side effects", async () => {
+      const get = vi.spyOn(api, "get").mockResolvedValue({ data: [
+        payload({ userId: "u2", id: "other" }), payload({ id: "own" }),
+      ] } as never)
+      await notices().loadList()
+      notices().ingest(payload({ userId: "u2" }))
+      expect([...notices().seen]).toEqual(["own"])
+      expect(notices().items.map(n => n.id)).toEqual(["own"])
+      auth().clearAuth(true)
+      notices().ingest(payload())
+      await notices().hydrate()
+      await notices().loadList()
+      expect(get).toHaveBeenCalledTimes(1)
+      expect(useToastStore.getState().addToast).not.toHaveBeenCalled()
+    })
+
+    it("keeps a pending summary across a normal refresh but drops it on a subject change", async () => {
+      const first = deferred()
+      const second = deferred()
+      vi.spyOn(api, "get").mockReturnValueOnce(first.promise as never).mockReturnValueOnce(second.promise as never)
+      const current = notices().hydrate()
+      auth().applyRefresh({ accessToken: "renewed" })
+      first.resolve(summary(3))
+      await current
+      expect(notices().totalUnread).toBe(3)
+      const stale = notices().hydrate()
+      auth().applyRefresh({ accessToken: `x.${btoa(JSON.stringify({ sub: "u2" }))}.x` })
+      expect(auth().user?.userId).toBe("u2")
+      second.resolve(summary(5))
+      await stale
+      expect(notices().totalUnread).toBe(0)
+    })
+  })
+
+  describe("same-session ordering", () => {
+    it.each(["task", "all"])("applies a concurrent %s read to rows still loading", async kind => {
+      const pending = deferred()
+      vi.spyOn(api, "get").mockReturnValue(pending.promise as never)
+      vi.spyOn(api, "post").mockResolvedValue(summary(0) as never)
+      notices().ingest(payload({ id: "recent" }))
+      const list = notices().loadList()
+      if (kind === "task") await notices().markTaskRead(TASK)
+      else await notices().markAllRead()
+      pending.resolve({ data: [payload({ id: "older" }), payload({ id: "other", taskId: TASK2 })] })
+      await list
+      expect(notices().items.map(row => row.isRead)).toEqual([true, kind === "all"])
+    })
+
+    it("lets a fresh list reconcile an optimistic read that failed", async () => {
+      vi.spyOn(api, "post").mockRejectedValue(new Error("offline"))
+      vi.spyOn(api, "get").mockResolvedValue({ data: [payload({ id: "retry" })] } as never)
+      notices().ingest(payload({ id: "retry" }))
+      await notices().markRead(["retry"])
+      expect(notices().items[0].isRead).toBe(true)
+      await notices().loadList()
+      expect(notices().items[0].isRead).toBe(false)
+    })
+
+    it("does not replace a newer list with an earlier one", async () => {
+      const old = deferred()
+      vi.spyOn(api, "get").mockReturnValueOnce(old.promise as never)
+        .mockResolvedValueOnce({ data: [payload({ id: "new" })] } as never)
+      const first = notices().loadList()
+      await notices().loadList()
+      old.resolve({ data: [payload({ id: "old" })] })
+      await first
+      expect(notices().items.map(row => row.id)).toEqual(["new"])
+    })
+
+    it("keeps live increments while a stale summary settles and reconciles once", async () => {
+      const stale = deferred()
+      const fresh = deferred()
+      const get = vi.spyOn(api, "get").mockReturnValueOnce(stale.promise as never).mockReturnValue(fresh.promise as never)
+      const pending = notices().hydrate()
+      notices().ingest(payload({ id: "one" }))
+      notices().ingest(payload({ id: "two" }))
+      stale.resolve(summary(0))
+      await Promise.resolve()
+      expect(notices().totalUnread).toBe(2)
+      expect(notices().perTask[TASK].count).toBe(2)
+      fresh.resolve(summary(4))
+      await pending
+      expect(get).toHaveBeenCalledTimes(2)
+      expect(notices().totalUnread).toBe(4)
+    })
+
+    it("keeps live arrivals and read flags through a late list", async () => {
+      const pending = deferred()
+      vi.spyOn(api, "get").mockReturnValue(pending.promise as never)
+      vi.spyOn(api, "post").mockResolvedValue(summary(0) as never)
+      notices().ingest(payload({ id: "old" }))
+      const list = notices().loadList()
+      await notices().markRead(["old"])
+      notices().ingest(payload({ id: "live" }))
+      pending.resolve({ data: [payload({ id: "old" }), payload({ id: "older" })] })
+      await list
+      expect(notices().items.map(n => [n.id, n.isRead])).toEqual([["live", false], ["old", true], ["older", false]])
+    })
+
+    it("coalesces overlapping read summaries and a reconnect without undoing a push", async () => {
+      const a = deferred()
+      const b = deferred()
+      const get = vi.spyOn(api, "get").mockResolvedValue(summary(4) as never)
+      vi.spyOn(api, "post").mockReturnValueOnce(a.promise as never).mockReturnValueOnce(b.promise as never)
+      notices().ingest(payload({ id: "a" }))
+      notices().ingest(payload({ id: "b", taskId: TASK2 }))
+      const first = notices().markTaskRead(TASK)
+      const second = notices().markRead(["b"])
+      notices().ingest(payload({ id: "new" }))
+      void notices().hydrate()
+      b.resolve(summary(0))
+      await second
+      expect(notices().totalUnread).toBe(1)
+      a.resolve(summary(9))
+      await first
+      expect(get).toHaveBeenCalledTimes(1)
+      expect(notices().totalUnread).toBe(4)
+    })
+  })
 
   describe("hydrate", () => {
     it("loads the summary and drops empty-guid tasks", async () => {

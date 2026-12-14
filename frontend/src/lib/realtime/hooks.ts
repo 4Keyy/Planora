@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useAuthStore } from "@/store/auth"
-import { sessionSignal } from "@/lib/session-epoch"
+import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
 import { isDemoSession } from "@/lib/demo/flag"
 import { useNotificationStore } from "@/store/notifications"
 import { isSystemNotification } from "@/lib/notifications/types"
@@ -58,36 +58,44 @@ export function useRealtimeLifecycle(): void {
  * Mounted once near the app root, next to {@link useRealtimeLifecycle}.
  */
 export function useNotificationsLifecycle(): void {
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+  const userId = useAuthStore(s => s.isAuthenticated ? s.user?.userId : undefined)
+  const epoch = useAuthStore(() => sessionEpoch())
 
   useEffect(() => {
     // Same reason as above: the sandbox has no notification service, and this hook's
     // 20-second fallback poll would otherwise run for the whole visit.
     if (isDemoSession()) return
 
-    if (!isAuthenticated) {
+    if (epoch !== sessionEpoch()) return
+    if (!userId) {
       useNotificationStore.getState().reset()
       return
     }
 
-    const store = useNotificationStore.getState()
-    void store.hydrate()
+    let active = true
+    const current = () => active && epoch === sessionEpoch()
+      && useAuthStore.getState().isAuthenticated && useAuthStore.getState().user?.userId === userId
+    const refresh = () => {
+      if (current()) void useNotificationStore.getState().hydrate()
+    }
+    refresh()
+    const offResync = realtime.onResync(refresh)
 
     const off = realtime.on("ReceiveNotification", (payload) => {
+      if (!current() || payload.userId !== userId) return
       const store = useNotificationStore.getState()
       // Dedupe up front so a redelivered push never double-toasts or double-OS-notifies.
-      if (store.seen.has(payload.id)) return
-      store.ingest(payload)
+      if (store.seen.has(payload.id) || !store.ingest(payload)) return
       // High-signal kinds also raise a native OS notification — but only while the tab is
       // backgrounded (notifySystem guards focus + permission internally).
-      if (isSystemNotification(payload.type)) {
+      if (current() && !payload.isRead && isSystemNotification(payload.type)) {
         notifySystem({ title: payload.title, body: payload.message, taskId: payload.taskId })
       }
     })
 
     // Catch up on anything missed while hidden/disconnected — the summary is the source of truth.
     const onFocus = () => {
-      if (document.visibilityState === "visible") void useNotificationStore.getState().hydrate()
+      if (document.visibilityState === "visible") refresh()
     }
     document.addEventListener("visibilitychange", onFocus)
     window.addEventListener("focus", onFocus)
@@ -102,16 +110,18 @@ export function useNotificationsLifecycle(): void {
     const poll = setInterval(() => {
       if (realtime.isConnected) return
       if (document.visibilityState !== "visible") return
-      void useNotificationStore.getState().hydrate()
+      refresh()
     }, POLL_MS)
 
     return () => {
+      active = false
       off()
+      offResync()
       clearInterval(poll)
       document.removeEventListener("visibilitychange", onFocus)
       window.removeEventListener("focus", onFocus)
     }
-  }, [isAuthenticated])
+  }, [userId, epoch])
 }
 
 /**

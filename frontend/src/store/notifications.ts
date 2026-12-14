@@ -1,5 +1,7 @@
 import { create } from "zustand"
 import { api } from "@/lib/api"
+import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
+import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
 import type { NotificationPayload } from "@/lib/realtime/client"
 
@@ -7,10 +9,6 @@ const SUMMARY_URL = "/realtime/api/v1/notifications/summary"
 const LIST_URL = "/realtime/api/v1/notifications"
 const READ_URL = "/realtime/api/v1/notifications/read"
 
-/** Mirrors the api client's best-effort request config so a transient failure does not log. The
- *  `params` member (shared with AxiosRequestConfig) keeps it structurally compatible as a config. */
-type SilentConfig = { params?: Record<string, unknown>; suppressErrorLog?: boolean }
-const SILENT: SilentConfig = { suppressErrorLog: true }
 const EMPTY_GUID = "00000000-0000-0000-0000-000000000000"
 /** Cap the in-memory list (the bell dropdown); older items are fetched on demand. */
 const MAX_ITEMS = 100
@@ -72,7 +70,7 @@ interface NotificationsState {
 
   hydrate: () => Promise<void>
   loadList: () => Promise<void>
-  ingest: (payload: NotificationPayload) => void
+  ingest: (payload: NotificationPayload) => boolean
   markTaskRead: (taskId: string) => Promise<void>
   markRead: (ids: string[]) => Promise<void>
   markAllRead: () => Promise<void>
@@ -112,6 +110,71 @@ function toPerTask(summary: SummaryDto): Record<string, TaskUnread> {
   return map
 }
 
+function viewerId() {
+  const auth = useAuthStore.getState()
+  return auth.isAuthenticated ? auth.user?.userId : undefined
+}
+
+type ReadTarget = { taskId: string } | { ids: string[] } | { all: true }
+
+function matchesRead(item: NotificationPayload, target: ReadTarget) {
+  if ("all" in target) return true
+  return "ids" in target ? target.ids.includes(item.id) : target.taskId === item.taskId
+}
+
+// Object identity also invalidates pending work on a manual reset within the same session.
+function newOwner() {
+  return {
+    userId: viewerId(),
+    epoch: sessionEpoch(),
+    config: { suppressErrorLog: true, signal: sessionSignal() },
+    listReads: null as Set<ReadTarget> | null,
+    revision: 0,
+    pendingReads: new Set<ReadTarget>(),
+    hydrating: false,
+    reconcile: false,
+    toastIds: new Set<string>(),
+  }
+}
+
+let owner = newOwner()
+type Owner = ReturnType<typeof newOwner>
+
+function current(scope: Owner) {
+  return scope === owner && !!scope.userId && scope.userId === viewerId() && scope.epoch === sessionEpoch()
+}
+
+function publishSummary(data: SummaryDto) {
+  useNotificationStore.setState({ perTask: toPerTask(data), totalUnread: data.totalUnread ?? 0 })
+}
+
+/** Reconcile concurrent writes once they have all settled, regardless of response order. */
+async function mark(
+  body: ReadTarget,
+  optimistic: (state: NotificationsState) => Partial<NotificationsState>,
+) {
+  const scope = owner
+  if (!current(scope)) return
+  const revision = ++scope.revision
+  scope.pendingReads.add(body)
+  scope.listReads?.add(body)
+  useNotificationStore.setState(optimistic)
+  try {
+    if (!current(scope)) return
+    const res = await api.post<SummaryDto>(READ_URL, body, scope.config)
+    if (!current(scope)) return
+    if (revision !== scope.revision || scope.pendingReads.size > 1) scope.reconcile = true
+    else if (!scope.reconcile && !("all" in body)) publishSummary(res.data)
+  } catch {
+    /* optimistic state stands; the next hydrate reconciles */
+  } finally {
+    scope.pendingReads.delete(body)
+    if (current(scope) && !scope.pendingReads.size && scope.reconcile) {
+      await useNotificationStore.getState().hydrate()
+    }
+  }
+}
+
 export const useNotificationStore = create<NotificationsState>((set, get) => ({
   items: [],
   perTask: {},
@@ -121,25 +184,57 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
 
   /** Load the compact unread summary (total + per-task). Called on login and after reconnects. */
   hydrate: async () => {
+    const scope = owner
+    if (!current(scope)) return
+    if (scope.hydrating || scope.pendingReads.size) {
+      scope.reconcile = true
+      return
+    }
+    scope.hydrating = true
     try {
-      const res = await api.get<SummaryDto>(SUMMARY_URL, SILENT)
-      const data = res.data
-      set({ perTask: toPerTask(data), totalUnread: data.totalUnread ?? 0 })
-    } catch {
-      /* best-effort — the indicators simply stay at their last known value */
+      do {
+        scope.reconcile = false
+        const revision = scope.revision
+        try {
+          const res = await api.get<SummaryDto>(SUMMARY_URL, scope.config)
+          if (!current(scope)) return
+          if (revision === scope.revision) publishSummary(res.data)
+          else scope.reconcile = true
+        } catch {
+          /* best-effort — keep the last known indicators */
+        }
+      } while (current(scope) && scope.reconcile && !scope.pendingReads.size)
+    } finally {
+      scope.hydrating = false
     }
   },
 
   /** Fetch the newest notifications for the bell dropdown (lazy, on first open). */
   loadList: async () => {
+    const scope = owner
+    if (!current(scope)) return
+    // Only reads overlapping this GET override its rows. A later GET must be able
+    // to correct an optimistic read that the server never saved.
+    const reads = new Set(scope.pendingReads)
+    scope.listReads = reads
+    const before = get().seen
     try {
-      const res = await api.get<NotificationPayload[]>(LIST_URL, SILENT)
-      const items = (res.data ?? []).map(normalize)
+      const res = await api.get<NotificationPayload[]>(LIST_URL, scope.config)
+      if (!current(scope) || reads !== scope.listReads) return
+      const live = get().items.filter(it => !before.has(it.id))
+      const added = new Set(live.map(it => it.id))
+      const targets = [...reads]
+      const fetched = (res.data ?? [])
+        .filter(it => it.userId === scope.userId && !added.has(it.id))
+        .map(it => normalize(targets.some(t => matchesRead(it, t)) ? { ...it, isRead: true } : it))
+      const items = [...live, ...fetched].slice(0, MAX_ITEMS)
       const seen = new Set(get().seen)
       for (const it of items) seen.add(it.id)
       set({ items, listLoaded: true, seen })
     } catch {
-      set({ listLoaded: true })
+      if (current(scope) && reads === scope.listReads) set({ listLoaded: true })
+    } finally {
+      if (scope.listReads === reads) scope.listReads = null
     }
   },
 
@@ -149,10 +244,12 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
    * the actor is excluded server-side.
    */
   ingest: (payload) => {
+    const scope = owner
     const id = payload.id
-    if (!id || get().seen.has(id)) return
+    if (!current(scope) || payload.userId !== scope.userId || !id || get().seen.has(id)) return false
 
     const n = normalize(payload)
+    scope.revision++
     set((state) => {
       const seen = new Set(state.seen)
       seen.add(id)
@@ -184,33 +281,34 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
       }
     })
 
+    if (!current(scope)) return false
     if (!n.isRead && n.title) {
-      useToastStore.getState().addToast({ type: "info", title: n.title, description: n.message })
+      const toasts = useToastStore.getState()
+      const id = toasts.addToast({ type: "info", title: n.title, description: n.message })
+      scope.toastIds.add(id)
+      const visible = useToastStore.getState().toasts
+      for (const key of scope.toastIds) {
+        if (!visible.some(t => t.id === key)) scope.toastIds.delete(key)
+      }
     }
+    return current(scope)
   },
 
   /** Mark every unread notification for a task read (card open / branch viewed). Optimistic. */
   markTaskRead: async (taskId) => {
     if (!taskId || taskId === EMPTY_GUID) return
-    const current = get().perTask[taskId]
-    if (!current || current.count === 0) return
+    const unread = get().perTask[taskId]
+    if (!unread || unread.count === 0) return
 
-    set((state) => {
+    return mark({ taskId }, state => {
       const perTask = { ...state.perTask }
       delete perTask[taskId]
       return {
         perTask,
-        totalUnread: Math.max(0, state.totalUnread - current.count),
+        totalUnread: Math.max(0, state.totalUnread - unread.count),
         items: state.items.map((it) => (it.taskId === taskId ? { ...it, isRead: true } : it)),
       }
     })
-
-    try {
-      const res = await api.post<SummaryDto>(READ_URL, { taskId }, SILENT)
-      set({ perTask: toPerTask(res.data), totalUnread: res.data.totalUnread ?? 0 })
-    } catch {
-      /* optimistic state stands; the next hydrate reconciles */
-    }
   },
 
   /** Mark specific notifications read (individual bell items). Optimistic. */
@@ -218,7 +316,7 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
     if (ids.length === 0) return
     const idSet = new Set(ids)
 
-    set((state) => {
+    return mark({ ids }, state => {
       let removed = 0
       const perTask: Record<string, TaskUnread> = { ...state.perTask }
       const items = state.items.map((it) => {
@@ -247,33 +345,32 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
       })
       return { items, perTask, totalUnread: Math.max(0, state.totalUnread - removed) }
     })
-
-    try {
-      const res = await api.post<SummaryDto>(READ_URL, { ids }, SILENT)
-      set({ perTask: toPerTask(res.data), totalUnread: res.data.totalUnread ?? 0 })
-    } catch {
-      /* optimistic state stands */
-    }
   },
 
   /** Mark everything read (bell "mark all read"). Optimistic. */
   markAllRead: async () => {
     if (get().totalUnread === 0) return
-    set((state) => ({
+    return mark({ all: true }, state => ({
       perTask: {},
       totalUnread: 0,
       items: state.items.map((it) => ({ ...it, isRead: true })),
     }))
-    try {
-      await api.post(READ_URL, { all: true }, SILENT)
-    } catch {
-      /* optimistic state stands */
-    }
   },
 
-  reset: () =>
-    set({ items: [], perTask: {}, totalUnread: 0, listLoaded: false, seen: new Set<string>() }),
+  reset: () => {
+    const previous = owner
+    owner = newOwner()
+    set({ items: [], perTask: {}, totalUnread: 0, listLoaded: false, seen: new Set<string>() })
+    for (const id of previous.toastIds) useToastStore.getState().removeToast(id)
+  },
 }))
+
+// Clear before React paints the new identity, even if logout/login is batched.
+useAuthStore.subscribe(() => {
+  if (owner.epoch !== sessionEpoch() || owner.userId !== viewerId()) {
+    useNotificationStore.getState().reset()
+  }
+})
 
 /** Per-task unread selector for cards and the branch badge. Returns undefined when all read. */
 export function useTaskUnread(taskId: string | null | undefined): TaskUnread | undefined {

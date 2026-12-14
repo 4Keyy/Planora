@@ -375,8 +375,10 @@ fallback in this client. Initial connection failures use 2/5/10/30-second backof
 SignalR handles automatic reconnect after a successful connection with its
 installed default delays of 0/2/10/30 seconds, then stops retrying. When that closes
 the connection, the client's `onclose` handler starts it again on the same 2/5/10/30-second
-backoff (a logout ends it). Reconnected branch memberships are rejoined and membership is
-reference-counted. The server does not replay what it pushed while the socket was down, so
+backoff (a logout ends it). A session change retires the socket and its pending
+handshake. Events from a retired connection are ignored. Each mounted branch
+subscriber releases only its own registration. A view closed before connection
+never joins. Reconnect restores the remaining rooms. The server does not replay what it pushed while the socket was down, so
 after a reconnect or a connect that follows a failure the client raises `onResync` (never on
 the first connect of a session), and the task feeds read their data again.
 
@@ -392,7 +394,11 @@ the first connect of a session), and the task feeds read their data again.
 Typing signals are throttled to two seconds, stop after three seconds of idle,
 expire after six seconds and are swept every two seconds.
 
-The notification store hydrates on authentication, focus and visible-tab return.
+The notification store hydrates on authentication, reconnect, focus and visible-tab return.
+The current account and session own the list, unread counts and live subscription.
+Changing either drops old responses and removes that session's notification toasts.
+An older summary cannot overwrite a live event or a pending read action. The store
+coalesces overlapping requests and reconciles the counts once pending actions settle.
 When the socket is down it polls the summary every 20 seconds while visible; it
 deduplicates live ids and caps the in-memory bell list at 100 items. Read actions
 are optimistic and reconcile from a later summary on failure. OS notifications
