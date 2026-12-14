@@ -1,6 +1,6 @@
 namespace Planora.Auth.Infrastructure.Persistence.Repositories
 {
-    public sealed class PasswordHistoryRepository : BaseRepository<PasswordHistory>, IPasswordHistoryRepository
+    public sealed class PasswordHistoryRepository : AuthRepository<PasswordHistory>, IPasswordHistoryRepository
     {
         public PasswordHistoryRepository(AuthDbContext context) : base(context)
         {
@@ -13,7 +13,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
         {
             // Read-only: password history is append-only and read only to compare against a new
             // password (reuse prevention) — never mutated, so no change tracking is needed.
-            return await _context.Set<PasswordHistory>()
+            return await Context.Set<PasswordHistory>()
                 .AsNoTracking()
                 .Where(ph => ph.UserId == userId)
                 .OrderByDescending(ph => ph.ChangedAt)
@@ -26,7 +26,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             int keepCount,
             CancellationToken cancellationToken = default)
         {
-            var allHistory = await _context.Set<PasswordHistory>()
+            var allHistory = await Context.Set<PasswordHistory>()
                 .Where(ph => ph.UserId == userId)
                 .OrderByDescending(ph => ph.ChangedAt)
                 .ToListAsync(cancellationToken);
@@ -34,8 +34,8 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             if (allHistory.Count > keepCount)
             {
                 var toDelete = allHistory.Skip(keepCount).ToList();
-                _context.Set<PasswordHistory>().RemoveRange(toDelete);
-                await _context.SaveChangesAsync(cancellationToken);
+                Context.Set<PasswordHistory>().RemoveRange(toDelete);
+                await Context.SaveChangesAsync(cancellationToken);
             }
         }
     }

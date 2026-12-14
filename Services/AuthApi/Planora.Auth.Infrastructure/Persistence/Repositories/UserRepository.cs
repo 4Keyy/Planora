@@ -7,7 +7,7 @@ using Planora.BuildingBlocks.Infrastructure.Configuration;
 
 namespace Planora.Auth.Infrastructure.Persistence.Repositories
 {
-    public sealed class UserRepository : BaseRepository<User>, IUserRepository
+    public sealed class UserRepository : AuthRepository<User>, IUserRepository
     {
         public UserRepository(AuthDbContext context) : base(context)
         {
@@ -15,19 +15,19 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
 
         public async Task<User?> GetByEmailAsync(Email email, CancellationToken cancellationToken = default)
         {
-            return await _context.Users
+            return await Context.Users
                 .FirstOrDefaultAsync(u => u.Email.Value == email.Value, cancellationToken);
         }
 
         public async Task<bool> ExistsByEmailAsync(Email email, CancellationToken cancellationToken = default)
         {
-            return await _context.Users
+            return await Context.Users
                 .AnyAsync(u => u.Email.Value == email.Value, cancellationToken);
         }
 
         public async Task<User?> GetWithRefreshTokensAsync(Guid userId, CancellationToken cancellationToken = default)
         {
-            return await _context.Users
+            return await Context.Users
                 .Include(u => u.RefreshTokens)
                 .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
         }
@@ -36,7 +36,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
         {
             // Tokens are stored hashed; look up by the hash of the presented raw token.
             var tokenHash = RefreshTokenHash.Of(refreshToken);
-            return await _context.Users
+            return await Context.Users
                 .AsNoTracking()
                 .Include(u => u.RefreshTokens)
                 .FirstOrDefaultAsync(u => u.RefreshTokens.Any(rt => rt.Token == tokenHash), cancellationToken);
@@ -44,25 +44,25 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
 
         public async Task<User?> GetByPasswordResetTokenAsync(string tokenHash, CancellationToken cancellationToken = default)
         {
-            return await _context.Users
+            return await Context.Users
                 .AsNoTracking()
                 .FirstOrDefaultAsync(u => u.PasswordResetToken == tokenHash, cancellationToken);
         }
 
         public async Task<User?> GetByEmailVerificationTokenAsync(string tokenHash, CancellationToken cancellationToken = default)
         {
-            return await _context.Users
+            return await Context.Users
                 .FirstOrDefaultAsync(u => u.EmailVerificationToken == tokenHash, cancellationToken);
         }
 
         public async Task<User?> GetWithLoginHistoryAsync(Guid userId, int count = 10, CancellationToken cancellationToken = default)
         {
-            var user = await _context.Users
+            var user = await Context.Users
                 .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
 
             if (user != null)
             {
-                await _context.Entry(user)
+                await Context.Entry(user)
                     .Collection(u => u.LoginHistory)
                     .Query()
                     .OrderByDescending(lh => lh.LoginAt)
@@ -79,7 +79,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             if (idList.Count == 0)
                 return [];
 
-            return await _context.Users
+            return await Context.Users
                 .AsNoTracking()
                 .Where(u => idList.Contains(u.Id))
                 .ToListAsync(cancellationToken);
@@ -93,7 +93,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
         {
             // Single grouped aggregate query: PostgreSQL scans the (filtered) users table once
             // and returns all eight counts. No rows are pulled into memory.
-            var raw = await _context.Users
+            var raw = await Context.Users
                 .AsNoTracking()
                 .GroupBy(_ => 1)
                 .Select(g => new
@@ -120,7 +120,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             UserListFilter filter,
             CancellationToken cancellationToken = default)
         {
-            var query = _context.Users.AsNoTracking();
+            var query = Context.Users.AsNoTracking();
 
             if (filter.Status.HasValue)
             {
@@ -178,7 +178,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
 
         public async Task HandleFailedLoginAsync(Guid userId, CancellationToken cancellationToken = default)
         {
-            var user = await _context.Users.FindAsync(new object[] { userId }, cancellationToken);
+            var user = await Context.Users.FindAsync(new object[] { userId }, cancellationToken);
             if (user == null) return;
 
             user.IncrementFailedLoginAttempts();
@@ -187,7 +187,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
                 user.LockAccount(SecurityConstants.SecurityPolicies.AccountLockoutMinutes);
             }
 
-            await _context.SaveChangesAsync(cancellationToken);
+            await Context.SaveChangesAsync(cancellationToken);
         }
     }
 }

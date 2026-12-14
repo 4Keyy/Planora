@@ -15,6 +15,26 @@ namespace Planora.UnitTests.Services.AuthApi.Infrastructure;
 
 public sealed class AuthRepositoryPersistenceTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DetachedUserUpdate_DoesNotAttachRefreshTokens(bool range)
+    {
+        using var context = CreateContext();
+        var user = CreateUser("detached@example.com", "Detached", "User");
+        var token = user.AddRefreshToken("fixture", "127.0.0.1", DateTime.UtcNow.AddDays(1));
+        context.Users.Add(user);
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var repository = new UserRepository(context);
+        if (range) repository.UpdateRange(new[] { user });
+        else repository.Update(user);
+
+        Assert.Equal(EntityState.Modified, context.Entry(user).State);
+        Assert.Equal(EntityState.Detached, context.Entry(token).State);
+    }
+
     [Fact]
     [Trait("TestType", "Module")]
     [Trait("TestType", "Integration")]
@@ -303,7 +323,7 @@ public sealed class AuthRepositoryPersistenceTests
     public async Task AuthOutboxRepository_ShouldSelectPendingMessagesAndDeleteOldProcessedMessages()
     {
         using var context = CreateContext();
-        var repository = new OutboxRepository(context);
+        var repository = new Planora.BuildingBlocks.Infrastructure.Persistence.OutboxRepository<AuthDbContext>(context);
         var oldestPending = new OutboxMessage("OldPending", "{}", DateTime.UtcNow.AddMinutes(-10));
         var newestPending = new OutboxMessage("NewPending", "{}", DateTime.UtcNow.AddMinutes(-1));
         var processedOld = new OutboxMessage("ProcessedOld", "{}", DateTime.UtcNow.AddMinutes(-20));
@@ -318,7 +338,10 @@ public sealed class AuthRepositoryPersistenceTests
 
         var pending = await repository.GetPendingMessagesAsync(batchSize: 2);
         Assert.Equal(new[] { "OldPending", "AddedViaRepository" }, pending.Select(message => message.Type));
-        var unprocessed = await repository.GetUnprocessedMessagesAsync(batchSize: 10);
+#pragma warning disable CS0618 // The historical GetUnprocessedMessagesAsync alias is only on this adapter.
+        var legacy = new OutboxRepository(context);
+#pragma warning restore CS0618
+        var unprocessed = await legacy.GetUnprocessedMessagesAsync(batchSize: 10);
         Assert.Contains(unprocessed, message => message.Type == "NewPending");
 
         addedViaRepository.MarkAsProcessing();

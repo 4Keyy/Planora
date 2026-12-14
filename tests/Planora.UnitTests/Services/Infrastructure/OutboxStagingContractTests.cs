@@ -107,8 +107,10 @@ public sealed class OutboxStagingContractTests
     private static IOutboxRepository Repository(string implementation, DbContext context) => implementation switch
     {
         "canonical" => new OutboxRepository<CategoryDbContext>((CategoryDbContext)context),
+#pragma warning disable CS0618 // Exercise the two obsolete adapters until their compatibility window ends.
         "auth-adapter" => new Planora.Auth.Infrastructure.Persistence.Repositories.OutboxRepository((AuthDbContext)context),
         "category-adapter" => new Planora.Category.Infrastructure.Persistence.Repositories.OutboxRepository((CategoryDbContext)context),
+#pragma warning restore CS0618
         "todo" => new Planora.Todo.Infrastructure.Persistence.Repositories.OutboxRepository((TodoDbContext)context),
         "collaboration" => new Planora.Collaboration.Infrastructure.Persistence.Repositories.OutboxRepository((CollaborationDbContext)context),
         _ => throw new ArgumentOutOfRangeException(nameof(implementation))

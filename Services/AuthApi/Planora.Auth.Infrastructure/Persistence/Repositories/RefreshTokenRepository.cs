@@ -3,7 +3,7 @@ using Planora.Auth.Domain.Security;
 
 namespace Planora.Auth.Infrastructure.Persistence.Repositories
 {
-    public sealed class RefreshTokenRepository : BaseRepository<RefreshToken>, IRefreshTokenRepository
+    public sealed class RefreshTokenRepository : AuthRepository<RefreshToken>, IRefreshTokenRepository
     {
         public RefreshTokenRepository(AuthDbContext context) : base(context)
         {
@@ -13,7 +13,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
         {
             // Tokens are stored hashed; look up by the hash of the presented raw token.
             var tokenHash = RefreshTokenHash.Of(token);
-            return await _context.RefreshTokens
+            return await Context.RefreshTokens
                 .FirstOrDefaultAsync(rt => rt.Token == tokenHash, cancellationToken);
         }
 
@@ -24,7 +24,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             CancellationToken cancellationToken = default)
         {
             var now = DateTime.UtcNow;
-            var changed = await _context.RefreshTokens
+            var changed = await Context.RefreshTokens
                 .Where(row => row.Id == current.Id && row.UserId == current.UserId &&
                     row.Token == current.Token && row.RevokedAt == null && row.ExpiresAt > now)
                 .ExecuteUpdateAsync(update => update
@@ -41,12 +41,12 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             string rotationReason,
             CancellationToken cancellationToken = default)
         {
-            var strategy = _context.Database.CreateExecutionStrategy();
-            var successorEntry = _context.RefreshTokens.Add(successor);
+            var strategy = Context.Database.CreateExecutionStrategy();
+            var successorEntry = Context.RefreshTokens.Add(successor);
             try
             {
                 return await strategy.ExecuteInTransactionAsync(
-                    _context,
+                    Context,
                     async (context, token) =>
                     {
                         await AuthSessionLock.AcquireAsync(context, current.UserId, token);
@@ -92,13 +92,13 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(beforeCommit);
-            return _context.Database.CreateExecutionStrategy().ExecuteAsync(async token =>
+            return Context.Database.CreateExecutionStrategy().ExecuteAsync(async token =>
             {
-                await using var transaction = await _context.Database.BeginTransactionAsync(token);
+                await using var transaction = await Context.Database.BeginTransactionAsync(token);
                 // Take the active-row snapshot after any in-flight rotation commits.
-                await AuthSessionLock.AcquireAsync(_context, userId, token);
+                await AuthSessionLock.AcquireAsync(Context, userId, token);
                 var now = DateTime.UtcNow;
-                await _context.RefreshTokens
+                await Context.RefreshTokens
                     .Where(row => row.UserId == userId && row.RevokedAt == null && row.ExpiresAt > now)
                     .ExecuteUpdateAsync(update => update
                         .SetProperty(row => row.RevokedAt, now)
@@ -116,7 +116,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
         {
             // Read-only: the only callers (session list / security overview) project these to DTOs
             // and never mutate them, so change tracking is pure overhead here.
-            return await _context.RefreshTokens
+            return await Context.RefreshTokens
                 .AsNoTracking()
                 .Where(rt => rt.UserId == userId && rt.RevokedAt == null && rt.ExpiresAt > DateTime.UtcNow)
                 .OrderByDescending(rt => rt.CreatedAt)
@@ -125,12 +125,12 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
 
         public async Task DeleteExpiredTokensAsync(DateTime olderThan, CancellationToken cancellationToken = default)
         {
-            var expiredTokens = await _context.RefreshTokens
+            var expiredTokens = await Context.RefreshTokens
                 .Where(rt => rt.ExpiresAt < olderThan)
                 .ToListAsync(cancellationToken);
 
-            _context.RefreshTokens.RemoveRange(expiredTokens);
-            await _context.SaveChangesAsync(cancellationToken);
+            Context.RefreshTokens.RemoveRange(expiredTokens);
+            await Context.SaveChangesAsync(cancellationToken);
         }
 
         public async Task<RefreshToken?> FindActiveByUserAndDeviceAsync(
@@ -138,7 +138,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             string deviceFingerprint,
             CancellationToken cancellationToken = default)
         {
-            return await _context.RefreshTokens
+            return await Context.RefreshTokens
                 .Where(t => t.UserId == userId
                          && t.DeviceFingerprint == deviceFingerprint
                          && !t.RevokedAt.HasValue

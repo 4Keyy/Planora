@@ -3,7 +3,7 @@ using Planora.Auth.Domain.Enums;
 
 namespace Planora.Auth.Infrastructure.Persistence.Repositories
 {
-    public sealed class FriendshipRepository : BaseRepository<Friendship>, IFriendshipRepository
+    public sealed class FriendshipRepository : AuthRepository<Friendship>, IFriendshipRepository
     {
         public FriendshipRepository(AuthDbContext context) : base(context)
         {
@@ -21,8 +21,8 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             var lockName = $"planora.auth.friendship:{first:N}:{second:N}";
             try
             {
-                return await _context.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
-                    _context,
+                return await Context.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
+                    Context,
                     async (context, token) =>
                     {
                         await context.Database.ExecuteSqlInterpolatedAsync(
@@ -47,12 +47,12 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             }
             finally
             {
-                _context.Entry(candidate).State = EntityState.Detached;
+                Context.Entry(candidate).State = EntityState.Detached;
             }
         }
 
         private IQueryable<Friendship> ForPair(Guid first, Guid second) =>
-            _context.Friendships.Where(f =>
+            Context.Friendships.Where(f =>
                 (f.RequesterId == first && f.AddresseeId == second) ||
                 (f.RequesterId == second && f.AddresseeId == first));
 
@@ -72,7 +72,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             // Read-only: consumed by the GetFriends / GetFriendRequests query handlers, which only
             // project to DTOs. AsNoTracking avoids needless change-tracking. (Mutations load the
             // single row via GetFriendshipAsync / GetByIdAsync, which stay tracked.)
-            var query = _context.Friendships
+            var query = Context.Friendships
                 .AsNoTracking()
                 .Where(f => f.RequesterId == userId || f.AddresseeId == userId);
 
@@ -86,7 +86,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
 
         public async Task<bool> AreFriendsAsync(Guid userId1, Guid userId2, CancellationToken cancellationToken = default)
         {
-            return await _context.Friendships
+            return await Context.Friendships
                 .AnyAsync(f =>
                     ((f.RequesterId == userId1 && f.AddresseeId == userId2) ||
                      (f.RequesterId == userId2 && f.AddresseeId == userId1)) &&
@@ -96,7 +96,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
 
         public async Task<IReadOnlyList<Guid>> GetFriendIdsAsync(Guid userId, CancellationToken cancellationToken = default)
         {
-            var friendships = await _context.Friendships
+            var friendships = await Context.Friendships
                 .AsNoTracking()
                 .Where(f =>
                     (f.RequesterId == userId || f.AddresseeId == userId) &&

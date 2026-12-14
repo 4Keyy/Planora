@@ -1,6 +1,6 @@
 namespace Planora.Auth.Infrastructure.Persistence.Repositories
 {
-    public sealed class LoginHistoryRepository : BaseRepository<LoginHistory>, ILoginHistoryRepository
+    public sealed class LoginHistoryRepository : AuthRepository<LoginHistory>, ILoginHistoryRepository
     {
         public LoginHistoryRepository(AuthDbContext context) : base(context)
         {
@@ -13,7 +13,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
         {
             // Read-only: login history is append-only and these rows are only read (display /
             // lockout checks), never mutated — so no change tracking is needed.
-            return await _context.LoginHistory
+            return await Context.LoginHistory
                 .AsNoTracking()
                 .Where(lh => lh.UserId == userId)
                 .OrderByDescending(lh => lh.LoginAt)
@@ -29,7 +29,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
         {
             // Read-only display query: count and page both run in SQL so the total is exact and the
             // page never materialises more than `pageSize` rows, regardless of history size.
-            var baseQuery = _context.LoginHistory
+            var baseQuery = Context.LoginHistory
                 .AsNoTracking()
                 .Where(lh => lh.UserId == userId);
 
@@ -57,7 +57,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
         {
             var since = DateTime.UtcNow.Subtract(timeWindow);
 
-            return await _context.LoginHistory
+            return await Context.LoginHistory
                 .AsNoTracking()
                 .Where(lh => lh.UserId == userId && !lh.IsSuccessful && lh.LoginAt >= since)
                 .OrderByDescending(lh => lh.LoginAt)
@@ -66,12 +66,12 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
 
         public async Task DeleteOldHistoryAsync(DateTime olderThan, CancellationToken cancellationToken = default)
         {
-            var oldHistory = await _context.LoginHistory
+            var oldHistory = await Context.LoginHistory
                 .Where(lh => lh.LoginAt < olderThan)
                 .ToListAsync(cancellationToken);
 
-            _context.LoginHistory.RemoveRange(oldHistory);
-            await _context.SaveChangesAsync(cancellationToken);
+            Context.LoginHistory.RemoveRange(oldHistory);
+            await Context.SaveChangesAsync(cancellationToken);
         }
     }
 }

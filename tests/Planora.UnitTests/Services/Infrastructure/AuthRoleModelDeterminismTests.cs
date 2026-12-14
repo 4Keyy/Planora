@@ -62,7 +62,8 @@ public sealed class AuthRoleModelDeterminismTests
         var model = context.GetService<IDesignTimeModel>().Model;
 
         Assert.Equal(ExpectedRoles, ReadSeeds(model));
-        Assert.NotNull(model.FindEntityType(typeof(Role))!.GetQueryFilter());
+        var role = model.FindEntityType(typeof(Role))!;
+        Assert.Contains(role.GetDeclaredQueryFilters(), filter => filter.IsAnonymous && filter.Expression != null);
     }
 
     [PostgresFact]

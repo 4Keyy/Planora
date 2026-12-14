@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Moq;
 using CategoryEntity = Planora.Category.Domain.Entities.Category;
-using CategoryOutboxRepository = Planora.Category.Infrastructure.Persistence.Repositories.OutboxRepository;
+using CategoryOutboxRepository = Planora.BuildingBlocks.Infrastructure.Persistence.OutboxRepository<Planora.Category.Infrastructure.Persistence.CategoryDbContext>;
 
 namespace Planora.UnitTests.Services.CategoryApi.Infrastructure;
 

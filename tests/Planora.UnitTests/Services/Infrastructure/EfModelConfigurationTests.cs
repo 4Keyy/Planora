@@ -40,7 +40,7 @@ public class EfModelConfigurationTests
         Assert.False((bool)user.FindProperty(nameof(User.IsDeleted))!.GetDefaultValue()!);
         Assert.Null(user.FindProperty(nameof(User.IsActive)));
         Assert.Null(user.FindProperty(nameof(User.Roles)));
-        Assert.NotNull(user.GetQueryFilter());
+        Assert.Contains(user.GetDeclaredQueryFilters(), filter => filter.IsAnonymous && filter.Expression != null);
         Assert.Contains(user.GetIndexes(), index => index.Properties.Any(property => property.Name == nameof(User.CreatedAt)));
         Assert.Contains(user.GetIndexes(), index => index.Properties.Any(property => property.Name == nameof(User.IsDeleted)));
 

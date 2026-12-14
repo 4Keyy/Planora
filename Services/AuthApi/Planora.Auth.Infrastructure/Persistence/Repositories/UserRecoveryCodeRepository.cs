@@ -4,7 +4,7 @@ using Planora.Auth.Domain.Repositories;
 
 namespace Planora.Auth.Infrastructure.Persistence.Repositories
 {
-    public sealed class UserRecoveryCodeRepository : BaseRepository<UserRecoveryCode>, IUserRecoveryCodeRepository
+    public sealed class UserRecoveryCodeRepository : AuthRepository<UserRecoveryCode>, IUserRecoveryCodeRepository
     {
         public UserRecoveryCodeRepository(AuthDbContext context) : base(context)
         {
@@ -14,7 +14,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             Guid userId,
             CancellationToken cancellationToken = default)
         {
-            return await _context.Set<UserRecoveryCode>()
+            return await Context.Set<UserRecoveryCode>()
                 .AsNoTracking()
                 .Where(rc => rc.UserId == userId && !rc.IsUsed && !rc.IsDeleted)
                 .ToListAsync(cancellationToken);
@@ -27,7 +27,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             CancellationToken cancellationToken = default)
         {
             var usedAt = DateTime.UtcNow;
-            var changed = await _context.Set<UserRecoveryCode>()
+            var changed = await Context.Set<UserRecoveryCode>()
                 .Where(code => code.UserId == userId && code.Id == codeId &&
                     code.CodeHash == expectedHash && !code.IsUsed && !code.IsDeleted)
                 .ExecuteUpdateAsync(update => update
@@ -42,14 +42,14 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             Guid userId,
             CancellationToken cancellationToken = default)
         {
-            var codes = await _context.Set<UserRecoveryCode>()
+            var codes = await Context.Set<UserRecoveryCode>()
                 .Where(rc => rc.UserId == userId)
                 .ToListAsync(cancellationToken);
 
             if (codes.Count > 0)
             {
-                _context.Set<UserRecoveryCode>().RemoveRange(codes);
-                await _context.SaveChangesAsync(cancellationToken);
+                Context.Set<UserRecoveryCode>().RemoveRange(codes);
+                await Context.SaveChangesAsync(cancellationToken);
             }
         }
     }
