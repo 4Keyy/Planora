@@ -1,5 +1,6 @@
 import type * as SignalR from "@microsoft/signalr"
 import { useAuthStore } from "@/store/auth"
+import { sessionSignal } from "@/lib/session-epoch"
 import { getApiBaseUrl } from "@/lib/config"
 import { describeError } from "@/lib/errors"
 
@@ -102,6 +103,8 @@ class RealtimeClient {
   private connection: SignalR.HubConnection | null = null
   private startPromise: Promise<void> | null = null
   private wantConnected = false
+  private session: AbortSignal | null = null
+  private readonly endSession = () => { void this.stop() }
 
   // Backoff schedule for retrying a failed INITIAL connect. `withAutomaticReconnect()` only
   // recovers a connection that handshook successfully and then dropped — it does NOT retry a
@@ -126,6 +129,10 @@ class RealtimeClient {
 
   /** Open the connection (idempotent). Call once the user is authenticated. */
   async start(): Promise<void> {
+    if (!this.session) {
+      this.session = sessionSignal()
+      this.session.addEventListener("abort", this.endSession, { once: true })
+    }
     this.wantConnected = true
     // A real connect attempt supersedes any pending backoff retry.
     this.clearRetry()
@@ -140,20 +147,21 @@ class RealtimeClient {
     }
     if (this.startPromise) return this.startPromise
 
-    this.startPromise = loadSignalR()
+    const attempt = loadSignalR()
       .then(async (signalR) => {
         // A logout may have come while the client was loading.
-        if (!this.wantConnected) return
+        if (this.startPromise !== attempt) return
         const connection = this.build(signalR)
         this.connection = connection
         await connection.start()
         // A logout may have raced the handshake — honor the latest intent.
-        if (!this.wantConnected) return connection.stop()
+        if (this.connection !== connection) return connection.stop()
         this.retryAttempt = 0
-        await this.rejoinAll()
-        this.resyncIfMissed()
+        await this.rejoinAll(connection)
+        if (this.connection === connection) this.resyncIfMissed()
       })
       .catch((error) => {
+        if (this.startPromise !== attempt) return
         if (process.env.NODE_ENV !== "production") {
           console.warn("[realtime] connection failed to start:", describeError(error))
         }
@@ -163,14 +171,18 @@ class RealtimeClient {
         this.scheduleRetry()
       })
       .finally(() => {
-        this.startPromise = null
+        if (this.startPromise === attempt) this.startPromise = null
       })
 
-    return this.startPromise
+    this.startPromise = attempt
+    return attempt
   }
 
   /** Close the connection and forget joined rooms (called on logout). */
   async stop(): Promise<void> {
+    this.session?.removeEventListener("abort", this.endSession)
+    this.session = null
+    this.startPromise = null
     this.wantConnected = false
     this.clearRetry()
     this.retryAttempt = 0
@@ -272,22 +284,28 @@ class RealtimeClient {
       .withUrl(url, {
         transport: signalR.HttpTransportType.WebSockets,
         skipNegotiation: true,
-        accessTokenFactory: () => useAuthStore.getState().accessToken ?? "",
+        accessTokenFactory: () => this.connection === connection ? useAuthStore.getState().accessToken ?? "" : "",
       })
       .withAutomaticReconnect()
       .configureLogging(signalR.LogLevel.Warning)
       .build()
 
     for (const event of SERVER_EVENTS) {
-      connection.on(event, (payload: ServerEventMap[ServerEvent]) => this.emit(event, payload))
+      connection.on(event, (payload: ServerEventMap[ServerEvent]) => {
+        if (this.connection === connection) this.emit(event, payload)
+      })
     }
 
     connection.onreconnecting(() => {
+      if (this.connection !== connection) return
       this.missedEvents = true
     })
 
     connection.onreconnected(() => {
-      void this.rejoinAll().then(() => this.resyncIfMissed())
+      if (this.connection !== connection) return
+      void this.rejoinAll(connection).then(() => {
+        if (this.connection === connection) this.resyncIfMissed()
+      })
     })
 
     // The automatic reconnect gives up after its last attempt (about 40 s) and the connection
@@ -331,8 +349,9 @@ class RealtimeClient {
     }
   }
 
-  private async rejoinAll(): Promise<void> {
+  private async rejoinAll(connection: SignalR.HubConnection): Promise<void> {
     for (const taskId of this.joinedTasks.keys()) {
+      if (this.connection !== connection) return
       await this.invokeJoin(taskId)
     }
   }

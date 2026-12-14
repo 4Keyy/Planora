@@ -1,4 +1,5 @@
 import { act, renderHook } from "@testing-library/react"
+import { StrictMode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useAuthStore } from "@/store/auth"
 import {
@@ -93,6 +94,39 @@ describe("useBranchRoom", () => {
   })
   afterEach(() => {
     useAuthStore.setState({ isAuthenticated: false, accessToken: undefined })
+  })
+
+  it("does not join or decrement a room when unmounted before connection", async () => {
+    const start = Promise.withResolvers<void>()
+    rt.start.mockReturnValueOnce(start.promise)
+    const room = renderHook(() => useBranchRoom("A", vi.fn()))
+    room.unmount()
+    await act(async () => start.resolve())
+    expect(rt.joinTask).not.toHaveBeenCalled()
+    expect(rt.leaveTask).not.toHaveBeenCalled()
+  })
+
+  it("only joins the latest branch after switching during startup", async () => {
+    const start = Promise.withResolvers<void>()
+    rt.start.mockReturnValueOnce(start.promise).mockReturnValueOnce(start.promise)
+    const room = renderHook((id: string) => useBranchRoom(id, vi.fn()), { initialProps: "A" })
+    room.rerender("B")
+    await act(async () => start.resolve())
+    expect(rt.joinTask.mock.calls).toEqual([["B"]])
+    room.unmount()
+    expect(rt.leaveTask.mock.calls).toEqual([["B"]])
+  })
+
+  it("balances each mounted subscriber in StrictMode", async () => {
+    const first = renderHook(() => useBranchRoom("A", vi.fn()), { wrapper: StrictMode })
+    const second = renderHook(() => useBranchRoom("A", vi.fn()), { wrapper: StrictMode })
+    await act(async () => { await Promise.resolve() })
+    expect(rt.joinTask).toHaveBeenCalledTimes(2)
+    expect(rt.leaveTask).not.toHaveBeenCalled()
+    first.unmount()
+    expect(rt.leaveTask).toHaveBeenCalledTimes(1)
+    second.unmount()
+    expect(rt.leaveTask).toHaveBeenCalledTimes(2)
   })
 
   it("joins the room, forwards only matching-task events, and leaves on unmount", async () => {

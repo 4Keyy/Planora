@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useAuthStore } from "@/store/auth"
+import { sessionSignal } from "@/lib/session-epoch"
 import { isDemoSession } from "@/lib/demo/flag"
 import { useNotificationStore } from "@/store/notifications"
 import { isSystemNotification } from "@/lib/notifications/types"
@@ -21,6 +22,7 @@ import {
 export function useRealtimeLifecycle(): void {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const accessToken = useAuthStore((s) => s.accessToken)
+  const lifetime = useAuthStore(() => sessionSignal())
 
   useEffect(() => {
     // The landing page's sandbox seeds a session so the palette and the list work, and
@@ -45,7 +47,7 @@ export function useRealtimeLifecycle(): void {
     void realtime.start()
     // We intentionally do NOT stop() on every token refresh — only on real logout (handled by the
     // !isAuthenticated branch). The live connection keeps running across silent token rotations.
-  }, [isAuthenticated, accessToken])
+  }, [isAuthenticated, accessToken, lifetime])
 }
 
 /**
@@ -179,21 +181,30 @@ export function useBranchRoom(
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const hasToken = useAuthStore((s) => Boolean(s.accessToken))
   const canConnect = isAuthenticated && hasToken
+  const session = useAuthStore(() => sessionSignal())
 
   useEffect(() => {
-    if (!taskId || !canConnect) return
+    if (!taskId || !canConnect || isDemoSession()) return
 
-    void realtime.start().then(() => realtime.joinTask(taskId))
+    let disposed = false
+    let registered = false
+    void realtime.start().then(() => {
+      if (disposed || session.aborted) return
+      // joinTask increments the shared count synchronously before its first await.
+      registered = true
+      return realtime.joinTask(taskId)
+    })
 
     const off = realtime.on("BranchChanged", (payload) => {
-      if (payload.taskId === taskId) handlerRef.current(payload)
+      if (!session.aborted && payload.taskId === taskId) handlerRef.current(payload)
     })
 
     return () => {
+      disposed = true
       off()
-      void realtime.leaveTask(taskId)
+      if (registered) void realtime.leaveTask(taskId)
     }
-  }, [taskId, canConnect])
+  }, [taskId, canConnect, session])
 }
 
 const TYPING_THROTTLE_MS = 2_000

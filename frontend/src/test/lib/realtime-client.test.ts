@@ -81,6 +81,7 @@ async function freshClient() {
 }
 
 import { realtime } from "@/lib/realtime/client"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
 
 // Every page renders the root layout and with it this module — the landing page and the sign-in
 // screens too. The SignalR client is only fetched when a signed-in user connects (FE-21).
@@ -137,12 +138,63 @@ describe("realtime client", () => {
     mock.state.nextFailStarts = 0
   })
 
+  it("retires the previous socket and ignores its pushes and reconnects after a session change", async () => {
+    await realtime.start()
+    const old = mock.built[0]
+    await realtime.joinTask("old")
+    advanceSessionEpoch()
+    await realtime.start()
+    const received = vi.fn()
+    const off = realtime.on("TaskFeedChanged", received)
+    try {
+      old.server("TaskFeedChanged", { taskId: "old" })
+      expect(received).not.toHaveBeenCalled()
+      expect(old.state).toBe("Disconnected")
+      expect(mock.built).toHaveLength(2)
+      const current = mock.built[1]
+      expect(current.invokes).toEqual([])
+      await realtime.joinTask("new")
+      old.reconnected?.()
+      await Promise.resolve()
+      expect(current.invokes).toEqual([{ method: "JoinTask", args: ["new"] }])
+      current.server("TaskFeedChanged", { taskId: "new" })
+      expect(received).toHaveBeenCalledOnce()
+    } finally {
+      off()
+    }
+  })
+
   it("opens exactly one connection and never rebuilds while connected", async () => {
     await realtime.start()
     await realtime.start()
     await realtime.start()
     expect(mock.built).toHaveLength(1)
     expect(mock.built[0].state).toBe("Connected")
+  })
+
+  it("starts a new handshake without waiting for a retired connection", async () => {
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const start = vi.spyOn(mock.FakeConnection.prototype, "start").mockImplementationOnce(async function (this: InstanceType<typeof mock.FakeConnection>) {
+      entered.resolve()
+      await release.promise
+      this.state = "Connected"
+    })
+    const pending = realtime.start()
+    try {
+      await entered.promise
+      advanceSessionEpoch()
+      await realtime.start()
+      await realtime.joinTask("new")
+    } finally {
+      release.resolve()
+      await pending
+      start.mockRestore()
+    }
+    expect(mock.built).toHaveLength(2)
+    expect(mock.built[0].state).toBe("Disconnected")
+    expect(mock.built[1].state).toBe("Connected")
+    expect(mock.built[1].invokes).toEqual([{ method: "JoinTask", args: ["new"] }])
   })
 
   it("does NOT build a second connection while the socket is reconnecting", async () => {
