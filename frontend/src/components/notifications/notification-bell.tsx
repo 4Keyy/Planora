@@ -75,6 +75,7 @@ export function NotificationBell({
   const totalUnread = useNotificationStore((s) => s.totalUnread)
   const items = useNotificationStore((s) => s.items)
   const loadList = useNotificationStore((s) => s.loadList)
+  const listStatus = useNotificationStore((s) => s.listStatus)
   const markAllRead = useNotificationStore((s) => s.markAllRead)
   const markRead = useNotificationStore((s) => s.markRead)
 
@@ -109,6 +110,8 @@ export function NotificationBell({
   }
 
   const badge = totalUnread > 99 ? "99+" : String(totalUnread)
+  const pending = listStatus === "loading" || listStatus === "idle"
+  const unavailable = listStatus === "error" || (!pending && items.length === 0 && totalUnread > 0)
 
   return (
     // Positioned only from `sm` up. On a phone the panel resolves against the app bar
@@ -170,43 +173,57 @@ export function NotificationBell({
           </div>
 
           <div data-cascade className="max-h-96 overflow-y-auto overscroll-contain">
-            {items.length === 0 ? (
-              <p className="px-4 py-12 text-center text-body-sm text-ink-muted">You&apos;re all caught up</p>
-            ) : (
-              items.map((n) => {
-                const kind = getNotificationKind(n.type)
-                const Icon = kind.icon
-                return (
-                  <button
-                    key={n.id}
-                    type="button"
-                    onClick={() => openItem(n)}
-                    className={cn(
-                      "flex w-full items-start gap-3 border-b border-line px-4 py-3 text-left transition-colors duration-fast last:border-b-0 hover:bg-paper-sunken",
-                      !n.isRead && "bg-paper-sunken",
-                    )}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full"
-                      style={{ background: `${kind.tint}1f`, color: kind.tint }}
-                    >
-                      <Icon className="h-4 w-4" strokeWidth={2.25} />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="truncate text-caption font-semibold text-ink">{n.title}</span>
-                        <span className="flex-shrink-0 text-caption tabular-nums text-ink-muted">{formatRelative(n.occurredOn)}</span>
-                      </span>
-                      <span className="mt-0.5 line-clamp-2 block text-caption text-ink-muted">{n.message}</span>
-                    </span>
-                    {!n.isRead && (
-                      <span aria-hidden="true" className="mt-1.5 h-2 w-2 flex-shrink-0 rounded-full" style={{ background: kind.tint }} />
-                    )}
-                  </button>
-                )
-              })
+            {unavailable && (
+              <div className="flex items-center justify-between gap-2 px-4 py-3 text-body-sm text-ink-muted">
+                <span role="status">{items.length ? "Couldn't refresh notifications" : "Notifications unavailable"}</span>
+                <button
+                  type="button"
+                  aria-label="Retry notifications"
+                  className="touch-target rounded-md px-2 py-1 font-semibold text-ink hover:bg-paper-sunken"
+                  onClick={() => void loadList()}
+                >
+                  Retry
+                </button>
+              </div>
             )}
+            {items.length === 0 && !unavailable && (
+              <p role="status" className="px-4 py-12 text-center text-body-sm text-ink-muted">
+                {pending ? "Loading notifications…" : "You're all caught up"}
+              </p>
+            )}
+            {items.map((n) => {
+              const kind = getNotificationKind(n.type)
+              const Icon = kind.icon
+              return (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => openItem(n)}
+                  className={cn(
+                    "flex w-full items-start gap-3 border-b border-line px-4 py-3 text-left transition-colors duration-fast last:border-b-0 hover:bg-paper-sunken",
+                    !n.isRead && "bg-paper-sunken",
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full"
+                    style={{ background: `${kind.tint}1f`, color: kind.tint }}
+                  >
+                    <Icon className="h-4 w-4" strokeWidth={2.25} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="truncate text-caption font-semibold text-ink">{n.title}</span>
+                      <span className="flex-shrink-0 text-caption tabular-nums text-ink-muted">{formatRelative(n.occurredOn)}</span>
+                    </span>
+                    <span className="mt-0.5 line-clamp-2 block text-caption text-ink-muted">{n.message}</span>
+                  </span>
+                  {!n.isRead && (
+                    <span aria-hidden="true" className="mt-1.5 h-2 w-2 flex-shrink-0 rounded-full" style={{ background: kind.tint }} />
+                  )}
+                </button>
+              )
+            })}
           </div>
         </div>
       )}

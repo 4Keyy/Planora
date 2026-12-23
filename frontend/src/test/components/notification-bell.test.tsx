@@ -32,6 +32,7 @@ function seed(over: Partial<ReturnType<typeof useNotificationStore.getState>> = 
     perTask: {},
     totalUnread: 0,
     listLoaded: false,
+    listStatus: "ready",
     seen: new Set<string>(),
     loadList,
     markAllRead,
@@ -68,6 +69,27 @@ describe("NotificationBell", () => {
     await waitFor(() => expect(loadList).toHaveBeenCalled())
     expect(screen.getByText("Notifications")).toBeInTheDocument()
     expect(screen.getByText(/all caught up/i)).toBeInTheDocument()
+  })
+
+  it.each(["idle", "loading", "ready", "error"] as const)("never claims unread items are cleared when the list is %s", listStatus => {
+    seed({ totalUnread: 2, listStatus })
+    render(<NotificationBell />)
+    fireEvent.click(screen.getByRole("button", { name: /2 unread/ }))
+    expect(screen.queryByText(/all caught up/i)).not.toBeInTheDocument()
+    if (listStatus === "loading" || listStatus === "idle") {
+      expect(screen.getByRole("status")).toHaveTextContent("Loading notifications")
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "Retry notifications" }))
+      expect(loadList).toHaveBeenCalledTimes(2)
+    }
+  })
+
+  it("keeps the previous rows available after a failed refresh", () => {
+    seed({ items: [item({ title: "Keep me" })], listStatus: "error" })
+    render(<NotificationBell />)
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }))
+    expect(screen.getByText("Keep me")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Retry notifications" })).toBeInTheDocument()
   })
 
   it("routes to a notification's branch and marks it read on click", async () => {

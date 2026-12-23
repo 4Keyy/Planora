@@ -65,6 +65,8 @@ interface NotificationsState {
   totalUnread: number
   /** Whether the bell list has been fetched at least once this session. */
   listLoaded: boolean
+  /** Last list request, independent of the unread summary and live arrivals. */
+  listStatus: "idle" | "loading" | "ready" | "error"
   /** Ids ever ingested live — guards against a double count on a redelivered push. */
   seen: Set<string>
 
@@ -180,6 +182,7 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   perTask: {},
   totalUnread: 0,
   listLoaded: false,
+  listStatus: "idle",
   seen: new Set<string>(),
 
   /** Load the compact unread summary (total + per-task). Called on login and after reconnects. */
@@ -217,6 +220,7 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
     // to correct an optimistic read that the server never saved.
     const reads = new Set(scope.pendingReads)
     scope.listReads = reads
+    set({ listStatus: "loading" })
     const before = get().seen
     try {
       const res = await api.get<NotificationPayload[]>(LIST_URL, scope.config)
@@ -230,9 +234,9 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
       const items = [...live, ...fetched].slice(0, MAX_ITEMS)
       const seen = new Set(get().seen)
       for (const it of items) seen.add(it.id)
-      set({ items, listLoaded: true, seen })
+      set({ items, listLoaded: true, listStatus: "ready", seen })
     } catch {
-      if (current(scope) && reads === scope.listReads) set({ listLoaded: true })
+      if (current(scope) && reads === scope.listReads) set({ listLoaded: true, listStatus: "error" })
     } finally {
       if (scope.listReads === reads) scope.listReads = null
     }
@@ -360,7 +364,7 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   reset: () => {
     const previous = owner
     owner = newOwner()
-    set({ items: [], perTask: {}, totalUnread: 0, listLoaded: false, seen: new Set<string>() })
+    set({ items: [], perTask: {}, totalUnread: 0, listLoaded: false, listStatus: "idle", seen: new Set<string>() })
     for (const id of previous.toastIds) useToastStore.getState().removeToast(id)
   },
 }))

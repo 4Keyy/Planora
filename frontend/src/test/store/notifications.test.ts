@@ -267,8 +267,33 @@ describe("notifications store", () => {
 
       const s = useNotificationStore.getState()
       expect(s.listLoaded).toBe(true)
+      expect(s.listStatus).toBe("ready")
       expect(s.items[0].id).toBe("n1")
       expect(s.seen.has("n1")).toBe(true)
+    })
+
+    it("retains live items while a failed refresh is retried and ignores stale errors", async () => {
+      const first = deferred()
+      const retry = deferred()
+      vi.spyOn(api, "get")
+        .mockReturnValueOnce(first.promise as never)
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockReturnValueOnce(retry.promise as never)
+      const stale = notices().loadList()
+      expect(notices().listStatus).toBe("loading")
+      notices().ingest(payload({ id: "live" }))
+      await notices().loadList()
+      expect(notices().listStatus).toBe("error")
+      expect(notices().items[0].id).toBe("live")
+      const fresh = notices().loadList()
+      expect(notices().listStatus).toBe("loading")
+      retry.resolve({ data: [payload({ id: "live" })] })
+      await fresh
+      first.reject(new Error("late"))
+      await stale
+      expect(notices().listStatus).toBe("ready")
+      notices().reset()
+      expect(notices().listStatus).toBe("idle")
     })
 
     it("still flags loaded on error", async () => {
