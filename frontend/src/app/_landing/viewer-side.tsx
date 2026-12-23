@@ -46,11 +46,9 @@ const VIEWER_TASK: Todo = {
  * owner has finished the task for everyone. The facts, and the state, are in
  * `lib/landing-viewer.ts`.
  *
- * The hidden copy is the server's projection, not a styled title: `HiddenTodoDtoFactory`
- * sends "Hidden task" with no author, no description, no audience list and none of the
- * owner's category — so that is exactly what your card is given.
- * Categories are personal: Victoria keeps Home in every state, while your copy has no
- * category even when open, completed, revealed or reset.
+ * The active list masks hidden shared tasks. GetUserTodos omits them from the completed
+ * archive altogether, even for the owner. Each list applies its own visibility preference.
+ * Victoria keeps Home, while your copy has no category.
  *
  * The line between the lists is an illustration of where a change goes, not a network
  * trace, and the sentence under them says the same thing in words (it is the block's one
@@ -66,12 +64,18 @@ export function ViewerSide() {
 
   // New objects per state: `TodoCard` is memoised on the todo's identity.
   const ownerTodo = useMemo<Todo>(
-    () => ({ ...SHARED_TASK, isCompleted: ownerDone, hidden: ownerHidden }),
+    () => ({
+      ...SHARED_TASK,
+      isCompleted: ownerDone,
+      hidden: ownerHidden,
+      // The owner's delete control also uses the title in its accessible name.
+      title: ownerHidden ? "Hidden task" : SHARED_TASK.title,
+    }),
     [ownerDone, ownerHidden],
   )
   const viewerTodo = useMemo<Todo>(
     () =>
-      viewerHidden && !viewerDone
+      viewerHidden
         ? {
             ...VIEWER_TASK,
             userId: "00000000-0000-0000-0000-000000000000",
@@ -88,7 +92,7 @@ export function ViewerSide() {
             ownerCompleted: ownerDone,
             isCompletedByViewer: ownTick,
           },
-    [viewerHidden, viewerDone, ownerDone, ownTick],
+    [viewerHidden, ownerDone, ownTick],
   )
 
   return (
@@ -100,6 +104,7 @@ export function ViewerSide() {
           who="Victoria's list"
           initial="V"
           status={ownerStatus(state)}
+          hiddenFromArchive={ownerHidden && ownerDone}
           card={
             <TodoCard
               todo={ownerTodo}
@@ -128,6 +133,7 @@ export function ViewerSide() {
           who="Your list"
           initial="Y"
           status={viewerStatus(state)}
+          hiddenFromArchive={viewerHidden && viewerDone}
           card={
             <TodoCard
               todo={viewerTodo}
@@ -186,12 +192,14 @@ function Screen({
   who,
   initial,
   status,
+  hiddenFromArchive,
   card,
   actions,
 }: {
   who: string
   initial: string
   status: StatusLabel
+  hiddenFromArchive: boolean
   card: ReactNode
   actions: ReactNode
 }) {
@@ -214,7 +222,13 @@ function Screen({
       </header>
       {/* Reserved: the open card is the tallest state (148px, the card's control-rail
           floor), and the collapsed or completed card must not shorten the block. */}
-      <div className="mt-4 min-h-[9.25rem]">{card}</div>
+      <div className="mt-4 min-h-[9.25rem]">
+        {hiddenFromArchive ? (
+          <p className="rounded-lg border border-dashed border-line-strong p-4 text-body-sm text-ink-muted">
+            Hidden shared tasks stay out of the completed list.
+          </p>
+        ) : card}
+      </div>
       <div className="mt-4 flex flex-wrap gap-2">{actions}</div>
     </section>
   )

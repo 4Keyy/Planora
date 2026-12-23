@@ -63,17 +63,22 @@ describe("landing sharing category projection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start over" }))
     expectPersonalCategories()
 
-    // Completion expands a previously hidden copy too.
+    // A hidden task is absent from the archive and still masked when reopened.
+    const expectHiddenArchive = () => {
+      expect(viewer.queryByTestId("task")).toBeNull()
+      expect(viewer.queryByText(SHARED_TASK.title)).toBeNull()
+      expect(viewer.getByText("Hidden shared tasks stay out of the completed list.")).toBeInTheDocument()
+      expect(owner.getByTestId("task")).toHaveAttribute("data-category", "Home")
+    }
     fireEvent.click(viewer.getByRole("button", { name: "Hide it from your list" }))
     fireEvent.click(viewer.getByRole("button", { name: "Tick it off for yourself" }))
     expect(viewer.getByText("Done for you")).toBeInTheDocument()
-    expectPersonalCategories()
+    expectHiddenArchive()
     fireEvent.click(viewer.getByRole("button", { name: "Reopen it for yourself" }))
     expect(viewer.getByTestId("task")).toHaveTextContent("Hidden task")
     expectPersonalCategories()
     fireEvent.click(owner.getByRole("button", { name: "Let Victoria finish it" }))
-    expect(viewer.getByTestId("task")).toHaveTextContent(SHARED_TASK.title)
-    expectPersonalCategories()
+    expectHiddenArchive()
     fireEvent.click(owner.getByRole("button", { name: "Let Victoria reopen it" }))
     expect(viewer.getByTestId("task")).toHaveTextContent("Hidden task")
     expectPersonalCategories()

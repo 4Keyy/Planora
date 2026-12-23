@@ -1,9 +1,15 @@
 "use client"
 
-import { useMemo } from "react"
-import { HTMLMotionProps, useReducedMotion } from "framer-motion"
+import { useContext, useMemo, useSyncExternalStore } from "react"
+import {
+  isMotionValue,
+  isValidMotionProp,
+  MotionConfig,
+  MotionConfigContext,
+  useReducedMotion,
+  type HTMLMotionProps,
+} from "framer-motion"
 import { motion } from "@/components/ui/motion"
-import { cn } from "@/lib/utils"
 import {
   SPRING_RESPONSIVE,
   EASE_OUT_EXPO,
@@ -19,6 +25,26 @@ import {
  * `staggerContainer`'s own default is 80ms, which by the sixth child is already a wait.
  */
 const LIST_STAGGER_S = 0.04
+
+// The server cannot see the motion preference. Match its first frame, then let
+// React remove the hidden styles without remounting children or playing an entrance.
+const subscribeToHydration = () => () => {}
+function ReducedDiv({ children, ...props }: HTMLMotionProps<"div">) {
+  const hydrating = useSyncExternalStore(subscribeToHydration, () => false, () => true)
+  const parent = useContext(MotionConfigContext)
+  const domProps = Object.fromEntries(Object.entries(props).filter(([key]) => !isValidMotionProp(key)))
+  // Motion resolves style (including transforms and MotionValues) even when static.
+  // Only this wrapper is static. Its children keep their existing motion policy.
+  return (
+    <MotionConfig isStatic>
+      <motion.div {...(hydrating ? props : { ...domProps, style: props.style, inherit: false })}>
+        <MotionConfigContext.Provider value={parent}>
+          {isMotionValue(children) ? children.get() : children}
+        </MotionConfigContext.Provider>
+      </motion.div>
+    </MotionConfig>
+  )
+}
 
 interface FadeInProps extends Omit<HTMLMotionProps<"div">, "children"> {
   children: React.ReactNode
@@ -39,14 +65,10 @@ export function FadeIn({
   className,
   ...props
 }: FadeInProps) {
-  const shouldReduce = useReducedMotion()
-
-  if (shouldReduce) {
-    return <div className={className}>{children}</div>
-  }
+  const Wrapper = useReducedMotion() ? ReducedDiv : motion.div
 
   return (
-    <motion.div
+    <Wrapper
       initial={VARIANTS_FADE_UP.hidden}
       animate={VARIANTS_FADE_UP.visible}
       transition={{ duration, delay, ease: EASE_OUT_EXPO }}
@@ -54,7 +76,7 @@ export function FadeIn({
       {...props}
     >
       {children}
-    </motion.div>
+    </Wrapper>
   )
 }
 
@@ -87,21 +109,17 @@ export function StaggerItem({
   className,
   ...props
 }: HTMLMotionProps<"div">) {
-  const shouldReduce = useReducedMotion()
-
-  if (shouldReduce) {
-    return <div className={cn(className)}>{children as React.ReactNode}</div>
-  }
+  const Wrapper = useReducedMotion() ? ReducedDiv : motion.div
 
   return (
-    <motion.div
+    <Wrapper
       variants={VARIANTS_STAGGER_ITEM}
       transition={TWEEN_UI}
       className={className}
       {...props}
     >
       {children}
-    </motion.div>
+    </Wrapper>
   )
 }
 
@@ -150,7 +168,7 @@ export function SlideIn({
   className,
   ...props
 }: SlideInProps) {
-  const shouldReduce = useReducedMotion()
+  const Wrapper = useReducedMotion() ? ReducedDiv : motion.div
 
   const directionOffset = {
     up: { y: 20 },
@@ -159,12 +177,8 @@ export function SlideIn({
     right: { x: -20 },
   }
 
-  if (shouldReduce) {
-    return <div className={className}>{children}</div>
-  }
-
   return (
-    <motion.div
+    <Wrapper
       initial={{ opacity: 0, ...directionOffset[direction] }}
       animate={{ opacity: 1, x: 0, y: 0 }}
       transition={{ ...TWEEN_UI, delay }}
@@ -172,6 +186,6 @@ export function SlideIn({
       {...props}
     >
       {children}
-    </motion.div>
+    </Wrapper>
   )
 }

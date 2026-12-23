@@ -59,7 +59,7 @@ export function SharingCeiling() {
   const stageRef = useRef<HTMLDivElement>(null)
   const seen = useInView(stageRef, { once: true, amount: 0.5 })
 
-  // The one-time sweep. Any interaction flips `touched`, which clears the pending steps.
+  // Picking the current seat also ends the sweep. Hover and vertical scrolling do not.
   useEffect(() => {
     if (!seen || touched) return
     if (reduce) {
@@ -134,10 +134,8 @@ export function SharingCeiling() {
             value={count}
             labelledBy="ring-people"
             friends={FIXTURE_FRIENDS}
-            onChange={(n) => {
-              setTouched(true)
-              setCount(n)
-            }}
+            onPick={() => setTouched(true)}
+            onChange={setCount}
           />
         </div>
 

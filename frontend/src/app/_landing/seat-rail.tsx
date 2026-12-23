@@ -53,11 +53,14 @@ function initials(name: string) {
 export function SeatRail({
   value,
   onChange,
+  onPick,
   friends,
   labelledBy,
 }: {
   value: number
   onChange: (value: number) => void
+  /** An intentional selection, even if the seat is already selected. */
+  onPick?: () => void
   friends: readonly LandingFriend[]
   labelledBy: string
 }) {
@@ -87,6 +90,7 @@ export function SeatRail({
 
   const pick = (n: number) => {
     const next = Math.max(0, Math.min(MAX, n))
+    onPick?.()
     if (next !== value) onChange(next)
   }
 
