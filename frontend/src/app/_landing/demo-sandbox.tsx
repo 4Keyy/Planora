@@ -59,7 +59,9 @@ export function DemoSandbox({
     }
   }, [pathname, hasHydrated, hasRestoredSession])
 
-  if (mode === "waiting") return <>{placeholder}</>
+  // Retire the console in the same commit that invalidates the gate, before the
+  // effect above releases its transport (including a route change without unmount).
+  if (mode === "waiting" || pathname !== "/" || !hasHydrated || !hasRestoredSession) return <>{placeholder}</>
   if (mode === "signed-in") {
     return (
       <StatusPanel

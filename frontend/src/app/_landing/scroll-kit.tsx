@@ -1,9 +1,10 @@
 "use client"
 
-import { useRef, type ReactNode } from "react"
+import { Children, useRef, type ReactNode } from "react"
 import { useMotionTemplate, useReducedMotion, useScroll, useSpring, useTransform } from "framer-motion"
+import { useIsPhone } from "@/components/layout/droplet"
 import { motion } from "@/components/ui/motion"
-import { DURATION_UI, EASE_OUT_EXPO } from "@/lib/animations"
+import { DURATION_UI, EASE_OUT_EXPO, SPRING_LAYOUT } from "@/lib/animations"
 
 /**
  * The scroll mechanics the landing page is built from.
@@ -20,7 +21,7 @@ import { DURATION_UI, EASE_OUT_EXPO } from "@/lib/animations"
  * `document.body`, which is why the console is safe inside these.
  *
  * `MotionConfig reducedMotion="user"` does not reach a MotionValue we compute ourselves,
- * so every component below carries an explicit `useReducedMotion()` branch.
+ * so we handle it explicitly in the components or their motion-reduce styles.
  */
 
 /**
@@ -65,10 +66,8 @@ export function StaggerItem({
  * on the list of things the product refuses to do — because that list is the page's most
  * unusual claim and deserves the page's most unusual movement.
  *
- * It is a `transform: translateX` on a row inside an `overflow-hidden` track, not a
- * scroll container: a real horizontal scroller would trap a trackpad and fight the page.
- * Under reduced motion the row simply wraps and stacks, so nothing is unreachable — the
- * content is never behind the animation.
+ * The track clips without capturing horizontal scroll. CSS switches the same markup
+ * to a grid under reduced motion, including before hydration.
  */
 export function HorizontalBand({
   children,
@@ -78,50 +77,34 @@ export function HorizontalBand({
   className?: string
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  const reduce = useReducedMotion() ?? false
-
   const { scrollYProgress } = useScroll({
     target: ref,
     offset: ["start end", "end start"],
   })
 
-  /**
-   * Travel is a percentage of the row's OWN width, so it holds at any viewport without a
-   * measurement pass — and a measurement pass is what would put layout back on the
-   * critical path here.
-   *
-   * The number is sprung and the unit is templated on afterwards, in that order. Handing
-   * `useSpring` a unit string does not work: it parses "8%" as the number 8 and the row
-   * travels eight pixels instead of a third of its width, which is exactly the bug this
-   * replaces — visible only by reading the computed transform, since eight pixels of
-   * drift looks like a subtle effect rather than a broken one.
-   */
-  const pct = useSpring(useTransform(scrollYProgress, [0, 1], [8, -38]), {
-    stiffness: 90,
-    damping: 28,
-    mass: 0.5,
+  // Hold both ends while the band is still in view. 100cqw is the track, 100% is
+  // the padded row. Their difference follows resizes without measuring each frame.
+  const travel = useTransform(scrollYProgress, [0.25, 0.75], [0, 1])
+  // On a phone the unfaded area can be exactly one card wide. Give each card
+  // a reading stop so the user doesn't have to scroll to one precise pixel.
+  const phone = useIsPhone()
+  const steps = Math.max(1, Children.count(children) - 1)
+  const target = useTransform(travel, (v) => phone ? Math.round(v * steps) / steps : v)
+  const progress = useSpring(target, {
+    ...SPRING_LAYOUT,
+    restDelta: 0.0001,
+    restSpeed: 0.001,
   })
-  const x = useMotionTemplate`${pct}%`
-
-  if (reduce) {
-    return (
-      <div ref={ref} className={className}>
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">{children}</div>
-      </div>
-    )
-  }
+  const x = useMotionTemplate`calc(${progress} * min(0px, 100cqw - 100%))`
 
   return (
-    <div ref={ref} className={className}>
-      {/* `clip` rather than `hidden`: `hidden` creates a scroll container, and this page
-          has a sticky nav that references the same scroll root.
-
-          The track's edges fade over 48px instead of cutting a card mid-word at the
-          viewport's edge ("your profi"): the band is in motion, so a card is always
-          half-way out on one side, and a hard cut read as a rendering fault. The mask is
-          static — nothing about it animates. */}
-      <div className="[overflow-x:clip] [mask-image:linear-gradient(to_right,transparent,black_3rem,black_calc(100%-3rem),transparent)]">
-        <motion.div style={{ x }} className="flex w-max gap-6">
+    <div ref={ref} className={`relative [container-type:inline-size] ${className ?? ""}`}>
+      {/* Reserve the fade inside the row. Shrink it on phones before it can cover text. */}
+      <div className="[overflow-x:clip] [--edge:clamp(0px,(100cqw-18rem)/2,3rem)] motion-safe:[mask-image:linear-gradient(to_right,transparent,black_var(--edge),black_calc(100%-var(--edge)),transparent)]">
+        <motion.div
+          style={{ x }}
+          className="gap-6 motion-safe:flex motion-safe:w-max motion-safe:px-[var(--edge)] motion-reduce:grid motion-reduce:!transform-none sm:motion-reduce:grid-cols-2 lg:motion-reduce:grid-cols-4"
+        >
           {children}
         </motion.div>
       </div>

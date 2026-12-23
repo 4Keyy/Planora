@@ -403,7 +403,7 @@ export default function HomePage() {
 
             <HorizontalBand className="mt-14 px-4 sm:px-6 lg:px-8">
               {NOT_DOING.map(({ what, how }) => (
-                <div key={what} className="w-72 shrink-0 border-t-2 border-ink pt-5 sm:w-80">
+                <div key={what} className="min-w-0 shrink-0 border-t-2 border-ink pt-5 motion-safe:w-72 motion-safe:max-w-[100cqw] sm:motion-safe:w-80">
                   <p className="text-title-sm font-bold tracking-tight text-ink">{what}</p>
                   <p className="mt-3 text-body-sm text-ink-muted">{how}</p>
                 </div>

@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { LazyEditTodoModal as EditTodoModal } from "@/components/todos/edit-todo-modal/lazy"
 import { TodoCard } from "@/components/todos/todo-card"
 import { UndoBar, useUndoableAction } from "@/components/ui/undo-bar"
@@ -59,25 +59,45 @@ export function KeyboardConsole() {
   const [failed, setFailed] = useState(false)
   const [editing, setEditing] = useState<Todo | null>(null)
   const [openInTitleEdit, setOpenInTitleEdit] = useState(false)
+  // The shared writers flush in passive cleanup. By then the parent can already have
+  // restored the real transport. Close this console before any of those callbacks run.
+  const active = useRef(false)
+  const latestRead = useRef<symbol | null>(null)
+  useLayoutEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+      latestRead.current = null
+    }
+  }, [])
+
+  // A read started before DELETE can finish after it. Keep committed IDs out for the
+  // lifetime of this demo, which resets on exit. Only Undo or a refusal restores one.
+  const removed = useRef(new Set<string>())
   const { pending, run, undo, hold, release, settle } = useUndoableAction()
   const addToast = useToastStore((s) => s.addToast)
 
   const load = useCallback(async () => {
+    if (!active.current) return
+    const request = Symbol()
+    latestRead.current = request
     try {
       const [todoRes, catRes] = await Promise.all([
         api.get<PagedTodosResponse>("/todos/api/v1/todos", { params: { isCompleted: false } }),
         api.get<CategoryListResponse>("/categories/api/v1/categories"),
       ])
-      setTasks(parseApiResponse(todoRes.data).items ?? [])
+      if (request !== latestRead.current) return
+      const items = parseApiResponse(todoRes.data).items ?? []
+      setTasks(items.filter((task) => !removed.current.has(task.id)))
       setCategories(toCategoryList(catRes.data))
       setFailed(false)
     } catch {
       // The real error path, not a swallowed one: if the sandbox ever fails to install,
       // the block says so instead of showing an empty list that looks like a product
       // with nothing in it.
-      setFailed(true)
+      if (request === latestRead.current) setFailed(true)
     } finally {
-      setLoading(false)
+      if (request === latestRead.current) setLoading(false)
     }
   }, [])
 
@@ -90,18 +110,23 @@ export function KeyboardConsole() {
   // row leaves.
   const actions = useTaskActions({ viewerId: DEMO_USER.userId, completion: { direction: "complete" } })
 
-  const toggleComplete = (id: string) =>
-    actions.complete(tasks.find((t) => t.id === id), () => setTasks((prev) => prev.filter((t) => t.id !== id)))
-
   // Memoised cards keep the handlers of their first render; the writer reads the list
   // through this ref, so an old handler still sees today's tasks.
   const tasksRef = useRef(tasks)
   tasksRef.current = tasks
 
+  const toggleComplete = (id: string) => {
+    if (!active.current) return
+    return actions.complete(tasksRef.current.find((t) => t.id === id), () => {
+      setTasks((prev) => prev.filter((t) => t.id !== id))
+    })
+  }
+
   const writePriority = usePriorityWriter({
     read: (id) => tasksRef.current.find((t) => t.id === id),
     patch: (id, fields) => setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, ...fields } : t))),
     save: async (id, level) => {
+      if (!active.current) return
       const res = await api.put(`/todos/api/v1/todos/${id}`, { priority: level })
       return parseApiResponse<Todo>(res.data)
     },
@@ -121,10 +146,19 @@ export function KeyboardConsole() {
    * an undone delete never reaches the API at all.
    */
   const remove = (id: string) => {
-    const index = tasks.findIndex((t) => t.id === id)
-    actions.removeWithUndo(tasks[index], run, {
-      take: () => setTasks((prev) => prev.filter((t) => t.id !== id)),
-      restore: (victim) => setTasks((prev) => putBack(prev, victim, index)),
+    const index = tasksRef.current.findIndex((t) => t.id === id)
+    if (removed.current.has(id)) return
+    actions.removeWithUndo(tasksRef.current[index], (action) => {
+      run({ ...action, commit: () => active.current ? action.commit() : undefined })
+    }, {
+      take: () => {
+        removed.current.add(id)
+        setTasks((prev) => prev.filter((t) => t.id !== id))
+      },
+      restore: (victim) => {
+        removed.current.delete(id)
+        setTasks((prev) => putBack(prev, victim, index))
+      },
     })
   }
 
@@ -144,7 +178,10 @@ export function KeyboardConsole() {
       const task = tasks.find((t) => t.id === id)
       if (task) openEditor(task, true)
     },
-    onToggleComplete: (id) => void toggleComplete(id),
+    // Let TodoCard own the warning, opt-out and busy guard for both gestures.
+    onToggleComplete: (id) => {
+      nav.getRowNode(id)?.querySelector("[data-completion-circle]")?.closest("button")?.click()
+    },
     onDelete: remove,
     onPriority: setPriority,
   })
@@ -219,10 +256,12 @@ export function KeyboardConsole() {
           openInTitleEdit={openInTitleEdit}
           onClose={() => setEditing(null)}
           onSave={async (payload) => {
+            if (!active.current) return
             await api.put(`/todos/api/v1/todos/${editing.id}`, payload)
             await load()
           }}
           onSaveViewerPreference={async (payload) => {
+            if (!active.current) return
             await api.patch(`/todos/api/v1/todos/${editing.id}/viewer-preferences`, payload)
           }}
           onCreateCategory={load}

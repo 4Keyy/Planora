@@ -158,18 +158,84 @@ describe("Landing keyboard console", () => {
     expect(api.delete).not.toHaveBeenCalled()
   })
 
-  it("puts a deleted task back when the server refuses it", async () => {
+  it("puts a deleted task back once when the server refuses it after an editor reload", async () => {
     const user = userEvent.setup()
     vi.mocked(api.delete).mockRejectedValue(new Error("Forbidden"))
-    const { unmount } = render(<KeyboardConsole />)
+    render(<KeyboardConsole />)
     await loaded()
 
-    await user.keyboard("j")
-    await user.keyboard("{Delete}")
-    unmount()
+    await user.keyboard("j{Delete}{Enter}")
+    const offer = useToastStore.getState().toasts.find((t) => t.title === "Task deleted")
+    await act(() => editor.props!.onSave({ title: "Other task" } as UpdateTodoPayload))
+    expect(screen.getAllByRole("article")).toHaveLength(2)
+    act(() => offer!.onDismiss!())
 
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith("/todos/api/v1/todos/d-1"))
     await waitFor(() => expect(toastTitles()).toContain("Couldn't delete task"))
+    expect(await loaded()).toBeInTheDocument()
+    expect(screen.getAllByRole("article")).toHaveLength(3)
+  })
+
+  it.each(["undo", "commit"] as const)("keeps a pending row out of editor reloads until %s", async (outcome) => {
+    const user = userEvent.setup()
+    render(<KeyboardConsole />)
+    await loaded()
+    await user.keyboard("j{Delete}{Enter}")
+    expect(editor.props?.todo.id).toBe("d-2")
+    const offer = useToastStore.getState().toasts.find((t) => t.title === "Task deleted")!
+    await act(() => editor.props!.onSave({ title: "Other task" } as UpdateTodoPayload))
+    expect(screen.getAllByRole("article")).toHaveLength(2)
+    expect(api.delete).not.toHaveBeenCalled()
+    if (outcome === "undo") {
+      act(() => offer.action!.onClick())
+      expect(screen.getAllByRole("article")[0]).toHaveAccessibleName(list[0].title)
+      expect(screen.getAllByRole("article")).toHaveLength(3)
+      expect(api.delete).not.toHaveBeenCalled()
+    } else {
+      await act(async () => { offer.onDismiss!() })
+      expect(api.delete).toHaveBeenCalledExactlyOnceWith("/todos/api/v1/todos/d-1")
+      expect(screen.getAllByRole("article")).toHaveLength(2)
+    }
+  })
+
+  it.each([false, true])("keeps a late read from reverting a committed delete (newer save %s)", async (newerSave) => {
+    const user = userEvent.setup()
+    render(<KeyboardConsole />)
+    await loaded()
+    await user.keyboard("j{Delete}{Enter}")
+    const offer = useToastStore.getState().toasts.find((t) => t.title === "Task deleted")!
+    const old = list
+    let finish!: () => void
+    const gate = new Promise<void>((resolve) => { finish = resolve })
+    vi.mocked(api.get).mockImplementationOnce(async () => {
+      await gate
+      return { data: { items: old } }
+    })
+    const save = () => editor.props!.onSave({ title: "Changed" } as UpdateTodoPayload)
+    const slow = save()
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(4))
+    await act(async () => { offer.onDismiss!() })
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith("/todos/api/v1/todos/d-1")
+    if (newerSave) {
+      list = [{ ...old[1], title: "Changed" }, old[2]]
+      await act(save)
+    }
+    await act(async () => { finish(); await slow })
+    expect(screen.getAllByRole("article")).toHaveLength(2)
+    expect(screen.getByRole("article", { name: newerSave ? "Changed" : old[1].title })).toBeInTheDocument()
+    expect(screen.queryByRole("article", { name: old[0].title })).toBeNull()
+  })
+
+  it("does not start an editor save or reload after the console has gone", async () => {
+    const user = userEvent.setup()
+    const view = render(<KeyboardConsole />)
+    await loaded()
+    await user.keyboard("j{Enter}")
+    const save = editor.props!.onSave
+    view.unmount()
+    await save({ title: "Late edit" } as UpdateTodoPayload)
+    expect(api.put).not.toHaveBeenCalled()
+    expect(api.get).toHaveBeenCalledTimes(2)
   })
 
   it("saves the editor's changes and reads the sandbox again", async () => {
