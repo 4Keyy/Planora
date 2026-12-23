@@ -51,10 +51,14 @@ namespace Planora.Todo.Api.Controllers
             [FromQuery] DateTime? completedFrom = null,
             [FromQuery] DateTime? completedTo = null,
             CancellationToken cancellationToken = default,
-            [FromQuery] bool revealHidden = false)
+            [FromQuery] bool revealHidden = false,
+            [FromQuery] Guid[]? categoryIds = null)
         {
             var query = new GetUserTodosQuery(
-                null, pageNumber, pageSize, status, categoryId, isCompleted, includeSubtasks, completedFrom, completedTo, revealHidden);
+                null, pageNumber, pageSize, status, categoryId, isCompleted, includeSubtasks, completedFrom, completedTo, revealHidden)
+            {
+                CategoryIds = categoryIds,
+            };
             var result = await _mediator.Send(query, cancellationToken);
 
             return Ok(result);

@@ -65,13 +65,20 @@ namespace Planora.Todo.Infrastructure.Persistence.Repositories
                 .ToDictionaryAsync(p => p.TodoItemId, cancellationToken);
         }
 
-        public async Task<List<Guid>> GetTodoIdsByViewerCategoryAsync(
+        public Task<List<Guid>> GetTodoIdsByViewerCategoryAsync(
             Guid viewerId,
             Guid categoryId,
             CancellationToken cancellationToken = default)
+            => GetTodoIdsByViewerCategoriesAsync(viewerId, [categoryId], cancellationToken);
+
+        public async Task<List<Guid>> GetTodoIdsByViewerCategoriesAsync(
+            Guid viewerId,
+            Guid[] categoryIds,
+            CancellationToken cancellationToken = default)
         {
+            if (categoryIds.Length == 0) return [];
             return await _context.UserTodoViewPreferences
-                .Where(p => p.ViewerId == viewerId && p.ViewerCategoryId == categoryId)
+                .Where(p => p.ViewerId == viewerId && p.ViewerCategoryId.HasValue && categoryIds.Contains(p.ViewerCategoryId.Value))
                 .Select(p => p.TodoItemId)
                 .ToListAsync(cancellationToken);
         }

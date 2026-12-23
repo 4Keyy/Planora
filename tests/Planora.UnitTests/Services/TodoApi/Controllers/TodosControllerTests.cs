@@ -11,8 +11,12 @@ using Planora.Todo.Application.Features.Todos.Queries.GetTodoById;
 using Planora.Todo.Application.Features.Todos.Queries.GetUserTodos;
 using Planora.Todo.Domain.Enums;
 using MediatR;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Moq;
 using DomainResult = Planora.BuildingBlocks.Domain.Result;
@@ -26,12 +30,59 @@ namespace Planora.UnitTests.Services.TodoApi.Controllers;
 public class TodosControllerTests
 {
     [Fact]
+    [Trait("TestType", "Regression")]
+    public async Task GetTodos_BindsRepeatedCategoryIdsAndRejectsAnInvalidIdOverHttp()
+    {
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(m => m.Send(It.IsAny<GetUserTodosQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<TodoItemDto>([], 1, 20, 0));
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
+        builder.Configuration.Sources.Clear();
+        builder.Configuration.AddInMemoryCollection();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddSingleton(mediator.Object);
+        builder.Services.AddControllers().AddApplicationPart(typeof(TodosController).Assembly);
+        await using var app = builder.Build();
+        app.UseRouting();
+        // Only the MVC query binding is under test. Supply an authenticated fixture principal.
+        app.Use((context, next) =>
+        {
+            context.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity("Test"));
+            return next(context);
+        });
+        app.UseAuthorization();
+        app.MapControllers();
+        await app.StartAsync();
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(10) };
+            var home = Guid.NewGuid();
+            var work = Guid.NewGuid();
+            const string path = "/api/v1/todos?isCompleted=true&pageSize=20";
+            using var valid = await client.GetAsync($"{path}&categoryIds={home}&categoryIds={work}");
+            Assert.Equal(System.Net.HttpStatusCode.OK, valid.StatusCode);
+            mediator.Verify(m => m.Send(It.Is<GetUserTodosQuery>(q => q.IsCompleted == true &&
+                q.CategoryId == null && q.CategoryIds != null && q.CategoryIds.SequenceEqual(new[] { home, work })),
+                It.IsAny<CancellationToken>()), Times.Once);
+            using var invalid = await client.GetAsync($"{path}&categoryIds={home}&categoryIds=invalid");
+            Assert.Equal(System.Net.HttpStatusCode.BadRequest, invalid.StatusCode);
+            mediator.VerifyNoOtherCalls();
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    [Fact]
     public async Task GetTodos_BuildsQueryFromRouteFilters()
     {
         var mediator = new Mock<IMediator>();
         GetUserTodosQuery? sentQuery = null;
         var paged = new PagedResult<TodoItemDto>([TodoDto()], 2, 25, 51);
         var categoryId = Guid.NewGuid();
+        var categories = new[] { Guid.NewGuid(), Guid.NewGuid() };
         mediator
             .Setup(x => x.Send(It.IsAny<GetUserTodosQuery>(), It.IsAny<CancellationToken>()))
             .Callback<IRequest<PagedResult<TodoItemDto>>, CancellationToken>((query, _) => sentQuery = (GetUserTodosQuery)query)
@@ -43,6 +94,7 @@ public class TodosControllerTests
             pageSize: 25,
             status: "done",
             categoryId: categoryId,
+            categoryIds: categories,
             isCompleted: true,
             cancellationToken: CancellationToken.None);
 
@@ -54,6 +106,7 @@ public class TodosControllerTests
         Assert.Equal(25, sentQuery.PageSize);
         Assert.Equal("done", sentQuery.Status);
         Assert.Equal(categoryId, sentQuery.CategoryId);
+        Assert.Equal(categories, sentQuery.CategoryIds);
         Assert.True(sentQuery.IsCompleted);
     }
 

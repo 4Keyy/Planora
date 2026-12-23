@@ -64,12 +64,20 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
             var friendIds = (AllFriendsSnapshotAudience.Current(await _friendshipService.GetFriendshipsAsync(userId, cancellationToken))).ToList();
             _logger.LogInformation("Retrieved {Count} friends for user {UserId}", friendIds.Count, userId);
 
-            var viewerCategoryTodoIds = request.CategoryId.HasValue
-                ? await _viewerPreferenceRepository.GetTodoIdsByViewerCategoryAsync(
-                    userId,
-                    request.CategoryId.Value,
-                    cancellationToken)
-                : new List<Guid>();
+            // Keep the original single-category parameter. Repeated categoryIds
+            // form a union with it and require only one viewer-preference query.
+            var requestedCategories = request.CategoryIds ?? [];
+            var categoryIdsFilter = request.CategoryId is Guid single
+                ? requestedCategories.Append(single).Distinct().ToArray()
+                : requestedCategories.Distinct().ToArray();
+            List<Guid> viewerCategoryTodoIds = categoryIdsFilter.Length switch
+            {
+                0 => [],
+                1 => await _viewerPreferenceRepository.GetTodoIdsByViewerCategoryAsync(
+                    userId, categoryIdsFilter[0], cancellationToken),
+                _ => await _viewerPreferenceRepository.GetTodoIdsByViewerCategoriesAsync(
+                    userId, categoryIdsFilter, cancellationToken),
+            };
 
             // Pre-load IDs of tasks that this viewer personally marked as completed
             var viewerCompletedIds = await _viewerPreferenceRepository.GetCompletedTodoIdsByViewerAsync(
@@ -104,6 +112,7 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
                 friendIds,
                 request,
                 requestedStatuses,
+                categoryIdsFilter,
                 viewerCategoryTodoIds,
                 viewerCompletedIds,
                 viewerHiddenIds,
@@ -291,6 +300,7 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
             List<Guid> friendIds,
             GetUserTodosQuery request,
             List<TodoStatus>? requestedStatuses,
+            Guid[] categoryIdsFilter,
             List<Guid> viewerCategoryTodoIds,
             List<Guid> viewerCompletedIds,
             List<Guid> viewerHiddenIds,
@@ -298,9 +308,8 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
             DateTime? completedFrom,
             DateTime? completedTo)
         {
-            var hasCategoryFilter = request.CategoryId.HasValue;
+            var hasCategoryFilter = categoryIdsFilter.Length > 0;
             var hasCompletionWindow = completedFrom.HasValue || completedTo.HasValue;
-            var categoryId = request.CategoryId.GetValueOrDefault();
 
             // Determine if the query is effectively asking for active or completed tasks
             // either via explicit isCompleted flag or via status list.
@@ -348,7 +357,7 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
                        (
                            // Own todos use the owner's category directly.
                            (x.UserId == userId &&
-                            (!hasCategoryFilter || x.CategoryId == categoryId)) ||
+                            (!hasCategoryFilter || (x.CategoryId.HasValue && categoryIdsFilter.Contains(x.CategoryId.Value)))) ||
                            // Friend tasks are visible when they are public or directly shared with the viewer.
                            (x.UserId != userId &&
                             (!hasCategoryFilter || viewerCategoryTodoIds.Contains(x.Id)))

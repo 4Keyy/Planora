@@ -22,5 +22,8 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
         // missing side).
         DateTime? CompletedFrom = null,
         DateTime? CompletedTo = null,
-        bool RevealHidden = false) : IQuery<PagedResult<TodoItemDto>>;
+        bool RevealHidden = false) : IQuery<PagedResult<TodoItemDto>>
+    {
+        public Guid[]? CategoryIds { get; init; }
+    }
 }

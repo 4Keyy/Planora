@@ -63,6 +63,9 @@ public sealed class UserTodoViewPreferenceRepositoryTests
         Assert.True(byRequestedTodos[hiddenTodoId].HiddenByViewer);
 
         Assert.Equal(new[] { hiddenTodoId }, await repository.GetTodoIdsByViewerCategoryAsync(viewerId, categoryId));
+        Assert.Equal(new[] { hiddenTodoId }, await repository.GetTodoIdsByViewerCategoriesAsync(
+            viewerId, new[] { Guid.NewGuid(), categoryId, categoryId }));
+        Assert.Empty(await repository.GetTodoIdsByViewerCategoriesAsync(viewerId, Array.Empty<Guid>()));
         Assert.Same(visiblePreference, await repository.GetAsync(viewerId, visibleTodoId));
         Assert.Null(await repository.GetAsync(viewerId, Guid.NewGuid()));
     }

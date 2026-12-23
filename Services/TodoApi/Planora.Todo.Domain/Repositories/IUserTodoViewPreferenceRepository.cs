@@ -23,6 +23,7 @@ namespace Planora.Todo.Domain.Repositories
             IReadOnlyCollection<Guid> todoItemIds,
             CancellationToken cancellationToken = default);
         Task<List<Guid>> GetTodoIdsByViewerCategoryAsync(Guid viewerId, Guid categoryId, CancellationToken cancellationToken = default);
+        Task<List<Guid>> GetTodoIdsByViewerCategoriesAsync(Guid viewerId, Guid[] categoryIds, CancellationToken cancellationToken = default);
         /// <summary>
         /// Every task this viewer filed under one of their own categories, as task id → category id.
         /// </summary>

@@ -50,6 +50,51 @@ public class TodoQueryHandlerTests
     }
 
     [Fact]
+    public async Task CompletedArchive_FiltersByMultipleViewerCategoriesBeforeCountingAndPaging()
+    {
+        var viewer = Guid.NewGuid();
+        var friend = Guid.NewGuid();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var fixture = new TodoQueryFixture(viewer);
+        var unrelated = TodoItem.Create(viewer, "Other category", categoryId: Guid.NewGuid());
+        var onlyAuthor = TodoItem.Create(friend, "Author category", categoryId: first, sharedWithUserIds: new[] { viewer });
+        var own = TodoItem.Create(viewer, "Own category", categoryId: second);
+        var shared = TodoItem.Create(friend, "Viewer category", sharedWithUserIds: new[] { viewer });
+        var inaccessible = TodoItem.Create(friend, "No access");
+        var todos = new[] { unrelated, onlyAuthor, own, shared, inaccessible };
+        foreach (var item in todos) item.MarkAsDone(item.UserId);
+        fixture.FriendshipService.Setup(x => x.GetFriendIdsAsync(viewer, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { friend });
+        fixture.ViewerPreferences.Setup(x => x.GetTodoIdsByViewerCategoriesAsync(viewer,
+                It.Is<Guid[]>(ids => ids.Length == 2 && ids.Contains(first) && ids.Contains(second)),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<Guid> { shared.Id, inaccessible.Id });
+        fixture.ViewerPreferences.Setup(x => x.GetByViewerIdForTodosAsync(viewer, It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, UserTodoViewPreference>
+            {
+                [shared.Id] = new() { ViewerId = viewer, TodoItemId = shared.Id, ViewerCategoryId = first },
+            });
+        fixture.Repository.Setup(x => x.GetPagedWithIncludesAsync(
+                It.IsAny<Expression<Func<TodoItem, bool>>>(), It.IsAny<int>(), 1, true, viewer, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Expression<Func<TodoItem, bool>> predicate, int page, int size, bool _, Guid? _, CancellationToken _) =>
+            {
+                var matches = todos.Where(predicate.Compile()).ToList();
+                return (matches.Skip((page - 1) * size).Take(size).ToList(), matches.Count);
+            });
+        var handler = fixture.CreateGetUserTodosHandler();
+        var query = new GetUserTodosQuery(viewer, PageSize: 1, IsCompleted: true) { CategoryIds = [first, second, second] };
+        var page1 = await handler.Handle(query, CancellationToken.None);
+        var page2 = await handler.Handle(query with { PageNumber = 2 }, CancellationToken.None);
+
+        Assert.Equal(2, page1.TotalCount);
+        Assert.Equal(2, page2.TotalCount);
+        Assert.Equal(own.Id, Assert.Single(page1.Items).Id);
+        Assert.Equal(shared.Id, Assert.Single(page2.Items).Id);
+        Assert.Equal(first, page2.Items.Single().CategoryId);
+    }
+
+    [Fact]
     public async Task GetUserTodos_ShouldPageOwnAndFriendTodos_FilterByViewerCategory_AndEnrichOnce()
     {
         var userId = Guid.NewGuid();
@@ -483,6 +528,54 @@ public class TodoQueryHandlerTests
     private static void SetCompletedAt(TodoItem todo, DateTime value) =>
         typeof(TodoItem).GetProperty(nameof(TodoItem.CompletedAt))!
             .GetSetMethod(nonPublic: true)!.Invoke(todo, new object?[] { value });
+
+    [PostgresFact]
+    [Trait("TestType", "Integration")]
+    [Trait("TestType", "Regression")]
+    public async Task CompletedArchive_PagesOnlyMatchingViewerAssignments_OnPostgres()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = new TodoDbContext(database.Options<TodoDbContext>());
+        await db.Database.EnsureCreatedAsync();
+        var viewer = Guid.NewGuid();
+        var author = Guid.NewGuid();
+        var home = Guid.NewGuid();
+        var work = Guid.NewGuid();
+        var own = TodoItem.Create(viewer, "Own", categoryId: home);
+        var shared = TodoItem.Create(author, "Filed by viewer", isPublic: true);
+        var authorOnly = TodoItem.Create(author, "Filed by author", categoryId: home, isPublic: true);
+        var unrelated = TodoItem.Create(viewer, "Different category", categoryId: Guid.NewGuid());
+        foreach (var todo in new[] { own, shared, authorOnly, unrelated })
+        {
+            todo.MarkAsDone(todo.UserId);
+            db.TodoItems.Add(todo);
+        }
+        db.UserTodoViewPreferences.Add(new UserTodoViewPreference
+        {
+            ViewerId = viewer, TodoItemId = shared.Id, ViewerCategoryId = work,
+        });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var fixture = new TodoQueryFixture(viewer);
+        fixture.FriendshipService.Setup(x => x.GetFriendIdsAsync(viewer, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { author });
+        var handler = fixture.CreateGetUserTodosHandler(new TodoRepository(db), new UserTodoViewPreferenceRepository(db));
+        var query = new GetUserTodosQuery(viewer, PageSize: 1, CategoryId: home, IsCompleted: true)
+        {
+            CategoryIds = [work, home],
+        };
+        var first = await handler.Handle(query, CancellationToken.None);
+        var second = await handler.Handle(query with { PageNumber = 2 }, CancellationToken.None);
+        Assert.Equal(2, first.TotalCount);
+        Assert.Equal(2, second.TotalCount);
+        var matches = new[] { Assert.Single(first.Items), Assert.Single(second.Items) };
+        Assert.Contains(matches, item => item.Id == own.Id && item.CategoryId == home);
+        Assert.Contains(matches, item => item.Id == shared.Id && item.CategoryId == work);
+        var single = await handler.Handle(query with { CategoryIds = null }, CancellationToken.None);
+        Assert.Equal(1, single.TotalCount);
+        Assert.Equal(own.Id, Assert.Single(single.Items).Id);
+    }
 
     [PostgresFact]
     [Trait("TestType", "Integration")]

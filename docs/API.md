@@ -798,6 +798,11 @@ from the middleware, not from those branches.
 
 ### List filters
 
+Use `categoryId=<guid>` for one category or repeat `categoryIds=<guid>&categoryIds=<guid>`
+for multiple categories. Both parameters contribute to the same set. A match in any selected
+category counts. For shared tasks only the viewer's own assignment counts. The server applies
+this filter before calculating `totalCount` and selecting a page, including in the completed archive.
+
 `status` accepts a **comma-separated list** (`status=Todo,InProgress`). Each entry is parsed
 case-insensitively with spaces stripped, and an unparseable entry is dropped rather than rejected —
 `status=nonsense` is the same request as no filter at all.
