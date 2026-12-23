@@ -103,7 +103,7 @@ describe("Branch page", () => {
 
     expect(await screen.findByRole("region", { name: "Editing Plan the offsite" })).toHaveAttribute("data-categories", "1")
     expect(fetchTaskById).toHaveBeenCalledWith("t-1")
-    expect(api.get).toHaveBeenCalledWith("/categories/api/v1/categories")
+    expect(api.get).toHaveBeenCalledWith("/categories/api/v1/categories", { signal: expect.any(AbortSignal) })
   })
 
   it("shows the missing-task scene when the task cannot be read", async () => {

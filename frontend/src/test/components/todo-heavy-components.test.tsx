@@ -16,6 +16,13 @@ import {
   SUPPRESS_INCOMPLETE_SUBTASK_WARNING,
 } from "@/lib/ui-preferences"
 
+// Editor interactions should never start a SignalR connection. The room
+// lifecycle and typing indicators have their own realtime and feed suites.
+vi.mock("@/lib/realtime/hooks", () => ({
+  useBranchRoom: vi.fn(),
+  useTyping: () => ({ typingNames: [], notifyTyping: vi.fn() }),
+}))
+
 vi.mock("@/hooks/use-friends", () => ({
   useFriends: () => [
     {

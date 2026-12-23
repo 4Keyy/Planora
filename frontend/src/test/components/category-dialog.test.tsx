@@ -68,10 +68,15 @@ describe("the new-category sheet", () => {
   })
 
   it("keeps the draft and says so when creating fails", async () => {
-    const { onClose, name } = renderCreate(vi.fn().mockRejectedValue(new Error("nope")))
+    let fail!: (error: Error) => void
+    const saving = new Promise<void>((_, reject) => { fail = reject })
+    const { onSave, onClose, name } = renderCreate(vi.fn(() => saving))
     fireEvent.change(name, { target: { value: "Garden" } })
     fireEvent.click(screen.getByRole("button", { name: "Create category" }))
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't create the category. Try again.")
+    expect(onSave).toHaveBeenCalledOnce()
+    expect(screen.queryByRole("alert")).toBeNull()
+    await act(async () => { fail(new Error("nope")) })
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't create the category. Try again.")
     expect(onClose).not.toHaveBeenCalled()
     expect(name).toHaveValue("Garden")
   })
@@ -87,8 +92,8 @@ describe("the new-category sheet", () => {
     expect(name).not.toHaveFocus()
   })
 
-  it("picks a colour and an icon, and folds the wheel out for a custom colour", () => {
-    const { onSave, name } = renderCreate()
+  it("picks a colour and an icon, and folds the wheel out for a custom colour", async () => {
+    const { onSave, onClose, name } = renderCreate()
     const green = screen.getByRole("radio", { name: "Colour #10b981" })
     fireEvent.click(green)
     expect(green).toHaveAttribute("aria-checked", "true")
@@ -103,6 +108,7 @@ describe("the new-category sheet", () => {
     expect(screen.getByRole("radio", { name: "Home icon" })).toHaveAttribute("aria-checked", "true")
     fireEvent.change(name, { target: { value: "Flat" } })
     fireEvent.click(screen.getByRole("button", { name: "Create category" }))
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ color: "#10b981", icon: "Home" }))
   })
 })
@@ -188,9 +194,10 @@ describe("the existing-category sheet", () => {
     expect(first).toHaveFocus()
   })
 
-  it("keeps the colour wheel folded on opening, even for a custom colour", () => {
+  it("keeps the colour wheel folded on opening, even for a custom colour", async () => {
     serveTasks([])
     renderEdit({ ...home, color: "#123456" })
+    await screen.findByText("Nothing in this category yet")
     const custom = screen.getByRole("radio", { name: "Custom colour" })
     expect(custom).toHaveAttribute("aria-checked", "true")
     expect(custom).toHaveAttribute("aria-expanded", "false")
@@ -211,6 +218,7 @@ describe("the existing-category sheet", () => {
   it("shows the category's tasks in Tasks by setting the Tasks filter to it", async () => {
     serveTasks([])
     renderEdit()
+    await screen.findByText("Nothing in this category yet")
     fireEvent.click(screen.getByRole("button", { name: /Show in Tasks/ }))
     expect(readFilter("owner")).toEqual(["home"])
     expect(router.push).toHaveBeenCalledWith("/tasks")
@@ -232,9 +240,10 @@ describe("the existing-category sheet", () => {
     expect(await screen.findByText("Task a")).toBeInTheDocument()
   })
 
-  it("deletes through the page's confirmation", () => {
+  it("deletes through the page's confirmation", async () => {
     serveTasks([])
     const { onDelete } = renderEdit()
+    await screen.findByText("Nothing in this category yet")
     fireEvent.click(screen.getByRole("button", { name: "Delete" }))
     expect(onDelete).toHaveBeenCalledTimes(1)
   })

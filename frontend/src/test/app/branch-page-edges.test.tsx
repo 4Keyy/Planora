@@ -65,7 +65,9 @@ describe("Branch page edges", () => {
     route.params = {}
     render(<BranchPage />)
 
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/categories/api/v1/categories"))
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(
+      "/categories/api/v1/categories", { signal: expect.any(AbortSignal) },
+    ))
     expect(fetchTaskById).not.toHaveBeenCalled()
     expect(screen.queryByRole("region", { name: /^Editing / })).not.toBeInTheDocument()
   })
