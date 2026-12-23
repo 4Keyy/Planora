@@ -1,15 +1,15 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Mvc.ApplicationParts;
+using Microsoft.Extensions.DependencyInjection;
 using Planora.BuildingBlocks.Infrastructure.Configuration;
+using Swashbuckle.AspNetCore.Swagger;
+using Swashbuckle.AspNetCore.SwaggerGen;
 
 namespace Planora.UnitTests.Services.Infrastructure;
 
 /// <summary>
-/// Pins the sanitisation of CLR type FullNames into OpenAPI <c>$ref</c>-valid
-/// schema ids. The Spectral <c>oas3-schema</c> rule rejects <c>$ref</c> values
-/// containing characters disallowed by RFC 3986 URI-reference grammar; the
-/// CLR generic-type separators (<c>&lt;</c>, <c>&gt;</c>, <c>,</c>) and the
-/// nested-type separator (<c>+</c>) all fall into that bucket. The sanitiser
-/// must replace them deterministically and must not introduce a way for two
-/// distinct CLR types to collide on the same schema id.
+/// Pins existing OpenAPI component names and checks that literal underscores
+/// remain part of each type's identity in the registered schema generator.
 /// </summary>
 public sealed class PlanoraSwaggerSchemaIdTests
 {
@@ -28,7 +28,6 @@ public sealed class PlanoraSwaggerSchemaIdTests
     public void SanitizeSchemaId_ReplacesGenericBrackets()
     {
         var id = InvokeSanitize("Planora.Common.PagedResult<Planora.Auth.UserDto>");
-        // Brackets and the chars they enclose are collapsed into a single `_`.
         Assert.Equal("Planora.Common.PagedResult_Planora.Auth.UserDto", id);
         Assert.DoesNotContain("<", id);
         Assert.DoesNotContain(">", id);
@@ -65,10 +64,10 @@ public sealed class PlanoraSwaggerSchemaIdTests
         {
             Assert.False(id.Contains(ch), $"id should not contain '{ch}': {id}");
         }
-        // The closed-generic distinguishing tokens (Planora.Auth.UserDto, etc.) survive
-        // so two distinct generics produce distinct ids.
-        Assert.Contains("FriendDto", id);
-        Assert.Contains("PagedResult", id);
+        Assert.Equal(
+            "Planora.BuildingBlocks.Application.Pagination.PagedResult_1_" +
+            "Planora.Auth.Application.Features.Friendships.Queries.GetFriends.FriendDto_" +
+            "Planora.Auth.Application_Version_1.0.0.0_Culture_neutral_PublicKeyToken_null", id);
     }
 
     [Fact]
@@ -101,7 +100,7 @@ public sealed class PlanoraSwaggerSchemaIdTests
     [Fact]
     [Trait("TestType", "Contract")]
     [Trait("TestType", "Regression")]
-    public void SanitizeSchemaId_DistinctInputsProduceDistinctIds()
+    public void SanitizeSchemaId_DistinguishesGenericArguments()
     {
         // Two CLR types that share short-name `Result` are distinguished by their
         // type arguments. The sanitiser must not collapse them.
@@ -115,10 +114,94 @@ public sealed class PlanoraSwaggerSchemaIdTests
     [Trait("TestType", "Regression")]
     public void SanitizeSchemaId_OnlyTouchesIllegalCharacters()
     {
-        // Underscores, digits, parentheses (not actually present in FullName but harmless),
-        // and dots remain. Only the four illegal characters '<', '>', ',', '+' are touched.
         var id = InvokeSanitize("Planora_Foo.Bar_v2.Baz3");
         Assert.Equal("Planora_Foo.Bar_v2.Baz3", id);
+    }
+
+    [Theory]
+    [InlineData("Example.A__B", "Example.A__B")]
+    [InlineData("Example.Item_", "Example.Item_")]
+    [InlineData("Example.Outer+__Item__", "Example.Outer.__Item__")]
+    [InlineData("Example.Page<Example.Item_>", "Example.Page_Example.Item_")]
+    [InlineData("Example.Page`1[[Example.Item_, Example]]", "Example.Page_1_Example.Item__Example")]
+    [Trait("TestType", "Regression")]
+    public void SanitizeSchemaId_PreservesLiteralUnderscores(string input, string expected)
+    {
+        Assert.Equal(expected, InvokeSanitize(input));
+    }
+
+    private sealed record A_B(int First);
+    private sealed record A__B(int Second);
+    private sealed record Item(int Third);
+    private sealed record Item_(int Fourth);
+
+    [Theory]
+    [InlineData(typeof(A_B), typeof(A__B))]
+    [InlineData(typeof(Item), typeof(Item_))]
+    [Trait("TestType", "Contract")]
+    [Trait("TestType", "Regression")]
+    public void SchemaGenerator_ResolvesBothTypesRegardlessOfRegistrationOrder(Type first, Type second)
+    {
+        using var provider = new ServiceCollection()
+            .AddLogging()
+            .AddPlanoraSwaggerGen("Schema contracts", "Test document")
+            .BuildServiceProvider();
+        var generator = provider.GetRequiredService<ISchemaGenerator>();
+
+        foreach (var order in new[] { new[] { first, second }, new[] { second, first } })
+        {
+            var repository = new SchemaRepository();
+            foreach (var type in order)
+            {
+                var schema = generator.GenerateSchema(type, repository);
+                var expectedId = type.FullName!.Replace('+', '.');
+                Assert.Equal(expectedId, schema.Reference.Id);
+                Assert.Contains(expectedId, repository.Schemas.Keys);
+            }
+            Assert.Equal(2, repository.Schemas.Count);
+        }
+    }
+
+    [Theory]
+    [InlineData(typeof(Auth.Api.Program))]
+    [InlineData(typeof(Category.Api.Program))]
+    [InlineData(typeof(Collaboration.Api.Program))]
+    [InlineData(typeof(Messaging.Api.Program))]
+    [InlineData(typeof(Realtime.Api.Program))]
+    [InlineData(typeof(Todo.Api.Program))]
+    [Trait("TestType", "Contract")]
+    [Trait("TestType", "Regression")]
+    public void SwaggerV1_AssignsDistinctComponentIdsPerService(Type api)
+    {
+        // Discover one service's controllers without running its startup or opening a port.
+        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions
+        {
+            ApplicationName = api.Assembly.GetName().Name,
+            EnvironmentName = "Testing"
+        });
+        builder.Services.AddControllers().ConfigureApplicationPartManager(parts =>
+        {
+            parts.ApplicationParts.Clear();
+            parts.ApplicationParts.Add(new AssemblyPart(api.Assembly));
+        });
+        builder.Services.AddPlanoraSwaggerGen("Schema contracts", "Test document");
+
+        // Observe the registered selector before the component dictionary deduplicates keys.
+        var idsByType = new Dictionary<Type, string>();
+        builder.Services.PostConfigure<SchemaGeneratorOptions>(options =>
+        {
+            var selectId = options.SchemaIdSelector;
+            options.SchemaIdSelector = type => idsByType[type] = selectId(type);
+        });
+
+        using var provider = builder.Services.BuildServiceProvider();
+        var document = provider.GetRequiredService<ISwaggerProvider>().GetSwagger("v1");
+
+        Assert.NotEmpty(document.Paths);
+        Assert.NotEmpty(idsByType);
+        Assert.Distinct(idsByType.Values);
+        Assert.Equal(idsByType.Values.Order(StringComparer.Ordinal),
+            document.Components.Schemas.Keys.Order(StringComparer.Ordinal));
     }
 
     private static string InvokeSanitize(string? fullName)
