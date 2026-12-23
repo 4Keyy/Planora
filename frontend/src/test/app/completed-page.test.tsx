@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
-import { AxiosHeaders, type AxiosRequestConfig, type AxiosResponse } from "axios"
+import axios, { AxiosHeaders, type AxiosRequestConfig, type AxiosResponse } from "axios"
 import { useRef, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import CompletedTasksPage from "@/app/(app)/tasks/completed/page"
@@ -7,7 +7,7 @@ import { api } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
 import { ensureFriendNames } from "@/lib/friend-names"
-import { resetCategoriesCache } from "@/hooks/use-categories"
+import { resetCategoriesCache, setCachedCategories } from "@/hooks/use-categories"
 import type { Todo } from "@/types/todo"
 
 const router = vi.hoisted(() => ({ replace: vi.fn() }))
@@ -15,7 +15,14 @@ vi.mock("next/navigation", () => ({ useRouter: () => router }))
 vi.mock("next/dynamic", () => ({ default: () => () => null }))
 vi.mock("@/lib/friend-names", () => ({ ensureFriendNames: vi.fn().mockResolvedValue(undefined) }))
 vi.mock("@/components/ui/confirm-dialog", () => ({ ConfirmDialog: () => null }))
-vi.mock("@/components/todos/category-filter-modal", () => ({ CategoryFilterModal: () => null }))
+vi.mock("@/components/todos/category-filter-modal", () => ({
+  CategoryFilterModal: ({ isOpen, onChange }: { isOpen: boolean; onChange: (ids: string[]) => void }) => isOpen && (
+    <div>
+      <button onClick={() => onChange(["cat"])}>Work only</button>
+      <button onClick={() => onChange(["cat", "home"])}>Work or Home</button>
+    </div>
+  ),
+}))
 vi.mock("@/components/todos/task-deletion-badge", () => ({ TaskDeletionBadge: () => null }))
 vi.mock("@/components/todos/todo-skeleton", () => ({ TodoSkeleton: () => <div data-testid="skeleton" /> }))
 vi.mock("@/components/ui/masonry-columns", () => ({
@@ -82,6 +89,26 @@ async function loadInitial(requests: PendingRequest[]) {
   return screen.findByTestId("task-one")
 }
 
+const catalog = [{ id: "cat", name: "Work" }, { id: "home", name: "Home" }]
+const work = { ...task, id: "work", categoryId: "cat" }
+const home = { ...task, id: "home", categoryId: "home" }
+
+// Match the HTTP contract, including Axios array encoding and filtering before pagination.
+function archiveApi(items: Todo[]) {
+  const queries: URLSearchParams[] = []
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    if (url.startsWith("/categories/")) return response(catalog)
+    const params = new URL(axios.getUri({ ...config, url }), "http://fixture.test").searchParams
+    queries.push(params)
+    const ids = [...params.getAll("categoryId"), ...params.getAll("categoryIds")]
+    const filtered = items.filter(item => !ids.length || ids.includes(item.categoryId ?? ""))
+    const size = Number(params.get("pageSize"))
+    const start = (Number(params.get("pageNumber")) - 1) * size
+    return response({ items: filtered.slice(start, start + size), totalCount: filtered.length })
+  })
+  return queries
+}
+
 describe("Completed page stable loading", () => {
   afterEach(() => vi.restoreAllMocks())
   beforeEach(() => {
@@ -97,6 +124,189 @@ describe("Completed page stable loading", () => {
       refreshTokenExpiresAt: "2099-01-01T00:00:00Z", roles: ["User"], emailVerified: true,
       isAuthenticated: true, hasHydrated: true, hasRestoredSession: true,
     })
+  })
+
+  it.each([
+    { saved: [null, 7], categories: [{ id: "cat", name: "Work" }] },
+    { saved: ["", "  "], categories: [{ id: "cat", name: "Work" }] },
+    { saved: ["deleted"], categories: [{ id: "cat", name: "Work" }] },
+    { saved: ["deleted"], categories: [] },
+  ])("shows the archive when no saved ID resolves ($saved)", async ({ saved, categories }) => {
+    localStorage.setItem("todos-cat-filter:viewer", JSON.stringify(saved))
+    const requests = requestsWith(Promise.resolve(response(categories)))
+    render(<CompletedTasksPage />)
+    await loadInitial(requests)
+    expect(Object.keys(requests[0].config?.params).filter(key => key.startsWith("category"))).toEqual([])
+    expect(screen.queryByText("0 categories")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Clear category filter" })).not.toBeInTheDocument()
+    expect(requests).toHaveLength(1)
+  })
+
+  it("keeps only distinct live categories and respects a manual clear", async () => {
+    const key = "todos-cat-filter:viewer"
+    localStorage.setItem(key, JSON.stringify(["deleted", "cat", "cat", null, ""]))
+    const queries = archiveApi([task, work])
+    render(<CompletedTasksPage />)
+    expect(await screen.findByText("1 category")).toBeInTheDocument()
+    expect(await screen.findByTestId("task-work")).toBeInTheDocument()
+    expect(queries.map(q => q.get("categoryId"))).toEqual(["cat"])
+    expect(queries[0].has("categoryIds")).toBe(false)
+    expect(screen.queryByTestId("task-one")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Clear category filter" }))
+    expect(await screen.findByTestId("task-one")).toBeInTheDocument()
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(queries).toHaveLength(2)
+    expect([...queries[1].keys()].filter(k => k.startsWith("category"))).toEqual([])
+  })
+
+  it("waits for the saved selection across a delayed catalog failure and retry", async () => {
+    const key = "todos-cat-filter:viewer"
+    localStorage.setItem(key, '["cat"]')
+    const categories = deferred<AxiosResponse>()
+    const requests = requestsWith(categories.promise)
+    render(<CompletedTasksPage />)
+    expect(requests).toHaveLength(0)
+    expect(localStorage.getItem(key)).toBe('["cat"]')
+    await act(async () => { categories.reject(new Error("Categories unavailable")) })
+    expect(requests).toHaveLength(0)
+    expect(localStorage.getItem(key)).toBe('["cat"]')
+    vi.mocked(api.get).mockResolvedValueOnce(response([{ id: "cat", name: "Work" }]))
+    fireEvent.click(await screen.findByRole("button", { name: "Retry categories" }))
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0].config?.params.categoryId).toBe("cat")
+    await act(async () => { requests[0].resolve(todosResponse([work])) })
+    expect(await screen.findByText("1 category")).toBeInTheDocument()
+    expect(screen.queryByTestId("task-one")).not.toBeInTheDocument()
+    expect(vi.mocked(api.get).mock.calls.filter(([url]) => url.startsWith("/categories/"))).toHaveLength(2)
+    expect(requests).toHaveLength(1)
+  })
+
+  it("lets a viewer clear an unresolved filter without waiting for another read", async () => {
+    const key = "todos-cat-filter:viewer"
+    localStorage.setItem(key, '["deleted"]')
+    const categories = deferred<AxiosResponse>()
+    const requests = requestsWith(categories.promise)
+    render(<CompletedTasksPage />)
+    expect(requests).toHaveLength(0)
+    await act(async () => { categories.reject(new Error("Categories unavailable")) })
+    expect(screen.queryByText("0 categories")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Clear category filter" }))
+    await loadInitial(requests)
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(requests).toHaveLength(1)
+  })
+
+  it("counts OR matches before paging and sends repeated categoryIds on the first read", async () => {
+    localStorage.setItem("todos-cat-filter:viewer", '["cat","home"]')
+    const rows = Array.from({ length: 20 }, (_, i) => ({ ...work, id: "work-" + i }))
+    const queries = archiveApi([task, ...rows, home])
+    render(<CompletedTasksPage />)
+    expect(await screen.findByTestId("task-work-19")).toBeInTheDocument()
+    expect(queries).toHaveLength(1)
+    expect(queries[0].getAll("categoryIds")).toEqual(["cat", "home"])
+    expect(queries[0].get("pageSize")).toBe("20")
+    expect(queries[0].get("isCompleted")).toBe("true")
+    expect(queries[0].has("categoryId")).toBe(false)
+    expect(screen.getByText("21")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }))
+    expect(await screen.findByTestId("task-home")).toBeInTheDocument()
+    expect(screen.getAllByRole("article")).toHaveLength(1)
+    fireEvent.click(screen.getByRole("button", { name: "Choose categories" }))
+    fireEvent.click(screen.getByRole("button", { name: "Work only" }))
+    expect(await screen.findByTestId("task-work-0")).toBeInTheDocument()
+    expect(queries.map(q => q.get("pageNumber"))).toEqual(["1", "2", "1"])
+    expect(queries[1].getAll("categoryIds")).toEqual(["cat", "home"])
+    expect(queries[2].get("categoryId")).toBe("cat")
+    expect(screen.getByText("20")).toBeInTheDocument()
+    expect(screen.queryByRole("navigation", { name: "Pagination" })).not.toBeInTheDocument()
+  })
+
+  it("restores the viewer before reading, ignores catalog renames and restarts after a deletion", async () => {
+    const user = useAuthStore.getState().user
+    useAuthStore.setState({ hasHydrated: false, hasRestoredSession: false, isAuthenticated: false, user: undefined })
+    localStorage.setItem("todos-cat-filter:viewer", '["cat","home"]')
+    const queries = archiveApi([...Array.from({ length: 20 }, (_, i) => ({ ...work, id: String(i) })), home])
+    render(<CompletedTasksPage />)
+    expect(queries).toHaveLength(0)
+    act(() => useAuthStore.setState({ hasHydrated: true, hasRestoredSession: true, isAuthenticated: true, user }))
+    await screen.findByTestId("task-0")
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }))
+    await screen.findByTestId("task-home")
+    act(() => setCachedCategories([{ id: "cat", name: "Office" }, catalog[1]]))
+    expect(queries).toHaveLength(2)
+    act(() => setCachedCategories([catalog[0]]))
+    await screen.findByTestId("task-0")
+    expect(queries.map(q => q.get("pageNumber"))).toEqual(["1", "2", "1"])
+    expect(queries[0].getAll("categoryIds")).toEqual(["cat", "home"])
+    expect(queries[2].get("categoryId")).toBe("cat")
+    expect(localStorage.getItem("todos-cat-filter:viewer")).toBe('["cat","home"]')
+  })
+
+  it("clamps a filtered page when another client removes the last result", async () => {
+    localStorage.setItem("todos-cat-filter:viewer", '["cat"]')
+    const requests = requestsWith(Promise.resolve(response(catalog)))
+    render(<CompletedTasksPage />)
+    await waitFor(() => expect(requests).toHaveLength(1))
+    await act(async () => { requests[0].resolve(response({ items: [work], totalCount: 21 })) })
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }))
+    await act(async () => { requests[1].resolve(response({ items: [], totalCount: 20 })) })
+    expect(requests.map(r => r.config?.params.pageNumber)).toEqual([1, 2, 1])
+    expect(requests[2].config?.params.categoryId).toBe("cat")
+    await act(async () => { requests[2].resolve(response({ items: [work], totalCount: 20 })) })
+    expect(screen.getByText("20")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Next page" })).not.toBeInTheDocument()
+  })
+
+  it("finds an only match beyond the first page and distinguishes no matches from an empty archive", async () => {
+    const queries = archiveApi([...Array.from({ length: 20 }, (_, i) => ({ ...task, id: String(i) })), home])
+    render(<CompletedTasksPage />)
+    await screen.findByTestId("task-0")
+    fireEvent.click(screen.getByRole("button", { name: "Choose categories" }))
+    fireEvent.click(screen.getByRole("button", { name: "Work only" }))
+    expect(await screen.findByText("No completed tasks in these categories")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Work or Home" }))
+    expect(await screen.findByTestId("task-home")).toBeInTheDocument()
+    expect(screen.getAllByRole("article")).toHaveLength(1)
+    expect(queries).toHaveLength(3)
+  })
+
+  it("retries only the latest categories and date after a failure and ignores old responses", async () => {
+    const requests = requestsWith(Promise.resolve(response(catalog)))
+    render(<CompletedTasksPage />)
+    await loadInitial(requests)
+    fireEvent.click(screen.getByRole("button", { name: "Date A" }))
+    await act(async () => { requests[1].resolve(todosResponse()) })
+    fireEvent.click(screen.getByRole("button", { name: "Choose categories" }))
+    fireEvent.click(screen.getByRole("button", { name: "Work only" }))
+    fireEvent.click(screen.getByRole("button", { name: "Work or Home" }))
+    expect(requests).toHaveLength(4)
+    expect(requests[2].config?.signal?.aborted).toBe(true)
+    expect(requests[3].config?.params).toEqual({ ...requests[1].config?.params, categoryIds: ["cat", "home"] })
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    await act(async () => { requests[3].reject(new Error("Offline")) })
+    expect(screen.queryByTestId("task-one")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+    expect(requests[4].config?.params).toEqual(requests[3].config?.params)
+    await act(async () => { requests[4].resolve(todosResponse([home])) })
+    await act(async () => { requests[2].resolve(todosResponse([work])) })
+    expect(screen.getByTestId("task-home")).toBeInTheDocument()
+    expect(screen.queryByTestId("task-work")).not.toBeInTheDocument()
+  })
+
+  it("ignores an obsolete failure after clearing the filter", async () => {
+    const requests = requestsWith(Promise.resolve(response(catalog)))
+    render(<CompletedTasksPage />)
+    await loadInitial(requests)
+    fireEvent.click(screen.getByRole("button", { name: "Choose categories" }))
+    fireEvent.click(screen.getByRole("button", { name: "Work only" }))
+    expect(screen.queryByTestId("task-one")).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole("button", { name: "Clear category filter" }))
+    expect(requests[1].config?.signal?.aborted).toBe(true)
+    await act(async () => { requests[2].resolve(todosResponse([home])) })
+    await act(async () => { requests[1].reject(new Error("Obsolete")) })
+    expect(screen.getByTestId("task-home")).toBeInTheDocument()
+    expect(screen.queryByText("Couldn't load your completed tasks")).not.toBeInTheDocument()
+    expect(useToastStore.getState().toasts).toEqual([])
   })
 
   it.each(["empty", "failed"])("keeps the filter plate and cards mounted after late %s categories", async outcome => {

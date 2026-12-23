@@ -42,6 +42,11 @@ describe("category filter persistence", () => {
     expect(localStorage.getItem(`todos-cat-filter:${USER_A}`)).toBeNull()
   })
 
+  it("keeps only distinct nonempty IDs from a partially invalid saved list", () => {
+    localStorage.setItem(`todos-cat-filter:${USER_A}`, JSON.stringify([null, "cat-1", 7, {}, "  ", "cat-1", "cat-2"]))
+    expect(readFilter(USER_A)).toEqual(["cat-1", "cat-2"])
+  })
+
   it("falls back safely when the stored filter is malformed", () => {
     localStorage.setItem(`todos-cat-filter:${USER_A}`, "{bad-json")
 

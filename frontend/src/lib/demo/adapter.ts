@@ -352,8 +352,14 @@ export const demoAdapter: AxiosAdapter = async (config: InternalAxiosRequestConf
     // The list, with the filters the two product screens actually send.
     const wantCompleted = params.isCompleted === true || params.isCompleted === "true"
     const revealHidden = params.revealHidden === true || params.revealHidden === "true"
-    const items = demo.todos().filter((t) => Boolean(t.isCompleted) === wantCompleted)
-    return respond(config, { items: items.map((todo) => projectTodo(todo, revealHidden ? "revealed-list" : "list")), totalCount: items.length })
+    const categories = new Set([params.categoryId, params.categoryIds].flat().filter((id) => typeof id === "string" && id))
+    const items = demo.todos()
+      .filter((t) => Boolean(t.isCompleted) === wantCompleted)
+      .map((todo) => projectTodo(todo, revealHidden ? "revealed-list" : "list"))
+      .filter((todo) => !categories.size || categories.has(todo.categoryId))
+    const pageSize = Math.max(1, Number(params.pageSize ?? items.length))
+    const offset = (Math.max(1, Number(params.pageNumber ?? 1)) - 1) * pageSize
+    return respond(config, { items: items.slice(offset, offset + pageSize), totalCount: items.length })
   }
 
   // Anything unmatched answers empty rather than hanging — a pending promise on a

@@ -22,8 +22,9 @@ export function readFilter(userId: string | undefined | null): string[] {
   return safe(() => {
     const raw = localStorage.getItem(key)
     if (!raw) return []
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? (parsed as string[]) : []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return [...new Set(parsed.filter((id): id is string => typeof id === "string" && id.trim() !== ""))]
   }, [])
 }
 

@@ -1,11 +1,13 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import axios from "axios"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import CompletedTasksPage from "@/app/(app)/tasks/completed/page"
 import { api, duplicateTodo, fetchTaskById, setViewerPreference } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
+import { resetCategoriesCache } from "@/hooks/use-categories"
 import { TodoPriority, TodoStatus, type Todo, type UpdateTodoPayload } from "@/types/todo"
 
 // The archive's actions: reopening (for everyone, for the viewer, or not at all once the author
@@ -35,6 +37,7 @@ vi.mock("@/components/todos/todo-card", () => ({
 
 type EditorProps = {
   todo: Todo
+  onClose: () => void
   onSave: (payload: UpdateTodoPayload) => Promise<void>
   onSaveViewerPreference: (preference: { viewerCategoryId: string | null }) => Promise<void>
   onDuplicate: () => Promise<void>
@@ -88,12 +91,18 @@ let archive: Todo[] = []
 
 beforeEach(() => {
   archive = []
+  resetCategoriesCache()
   editor.props = undefined
   useToastStore.setState({ toasts: [] })
   vi.spyOn(console, "error").mockImplementation(() => undefined)
-  vi.mocked(api.get).mockReset().mockImplementation(async (url) => {
-    if (url === "/categories/api/v1/categories") return { data: [] }
-    return { data: { items: archive, totalCount: archive.length } }
+  vi.mocked(api.get).mockReset().mockImplementation(async (url, config) => {
+    if (url === "/categories/api/v1/categories") return { data: [{ id: "cat-1", name: "Work" }] }
+    const params = new URL(axios.getUri({ ...config, url }), "http://fixture.test").searchParams
+    const pageNumber = Number(params.get("pageNumber"))
+    const pageSize = Number(params.get("pageSize"))
+    const ids = [...params.getAll("categoryId"), ...params.getAll("categoryIds")]
+    const rows = archive.filter(todo => !ids.length || ids.includes(todo.categoryId ?? ""))
+    return { data: { items: rows.slice((pageNumber - 1) * pageSize, pageNumber * pageSize), totalCount: rows.length } }
   })
   vi.mocked(api.put).mockReset()
   vi.mocked(api.delete).mockReset()
@@ -111,6 +120,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  localStorage.removeItem("todos-cat-filter:" + ME)
   vi.restoreAllMocks()
 })
 
@@ -120,6 +130,27 @@ const press = async (title: string, button: string) =>
 const archiveReads = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === "/todos/api/v1/todos").length
 
 describe("Completed page actions", () => {
+  it.each(["owner", "viewer"])("reconciles a filtered page after the %s edits the category", async role => {
+    localStorage.setItem("todos-cat-filter:" + ME, '["cat-1"]')
+    const original = role === "owner" ? done({ categoryId: "cat-1" }) : friends({ categoryId: "cat-1" })
+    archive = [original]
+    render(<CompletedTasksPage />)
+    await press(original.title, "Edit")
+    const moved = { ...original, categoryId: null }
+    archive = [moved]
+    if (role === "owner") {
+      vi.mocked(api.put).mockResolvedValue({ data: moved })
+      await act(() => editor.props!.onSave({ categoryId: null } as UpdateTodoPayload))
+    } else {
+      vi.mocked(fetchTaskById).mockResolvedValue(moved)
+      await act(() => editor.props!.onSaveViewerPreference({ viewerCategoryId: null }))
+    }
+    act(() => editor.props!.onClose())
+    expect(await screen.findByText("No completed tasks in these categories")).toBeInTheDocument()
+    expect(screen.queryByRole("article")).not.toBeInTheDocument()
+    expect(archiveReads()).toBe(2)
+  })
+
   it("reopens an own task for everyone and reads the archive again", async () => {
     archive = [done()]
     vi.mocked(api.put).mockResolvedValue({ data: null })

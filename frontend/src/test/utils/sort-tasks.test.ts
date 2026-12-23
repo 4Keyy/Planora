@@ -11,10 +11,13 @@ const task = (id: string, overrides: Partial<SortableTask> = {}): SortableTask =
   ...overrides,
 })
 
+// "Today" is the viewer's May 1 even where noon UTC is already May 2.
+const localNoon = () => new Date(2026, 4, 1, 12)
+
 describe("sortTasks", () => {
   beforeEach(() => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date("2026-05-01T12:00:00.000Z"))
+    vi.setSystemTime(localNoon())
   })
 
   afterEach(() => {
@@ -175,7 +178,7 @@ describe("sortTasks", () => {
 describe("task bands", () => {
   beforeEach(() => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date("2026-05-01T12:00:00.000Z"))
+    vi.setSystemTime(localNoon())
   })
 
   afterEach(() => {
@@ -336,7 +339,7 @@ describe("task bands", () => {
 describe("keepPlace", () => {
   beforeEach(() => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date("2026-05-01T12:00:00.000Z"))
+    vi.setSystemTime(localNoon())
   })
 
   afterEach(() => {
@@ -388,7 +391,7 @@ describe("hidden tasks", () => {
   beforeEach(() => {
     vi.useFakeTimers()
     // Friday 1 May 2026, noon.
-    vi.setSystemTime(new Date("2026-05-01T12:00:00.000Z"))
+    vi.setSystemTime(localNoon())
   })
 
   afterEach(() => {

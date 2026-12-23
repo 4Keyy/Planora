@@ -40,7 +40,8 @@ import { sortTasks, getTaskWeight } from "@/utils/sort-tasks"
 import { putBack } from "@/utils/todo-utils"
 import { useFeedSync, useRealtimeResync } from "@/lib/realtime/hooks"
 import { DURATION_FAST, DURATION_UI, EASE_EXIT, EASE_OUT_EXPO, SPRING_STANDARD } from "@/lib/animations"
-import { readFilter, writeFilter } from "@/utils/category-filter"
+import { useCategoryFilter } from "@/hooks/use-category-filter"
+import { canToggleCategoryFilter } from "@/lib/page-shortcuts"
 import { CategoryFilterModal } from "@/components/todos/category-filter-modal"
 import { QuickFilterBar } from "@/components/todos/quick-filter-bar"
 import { TodoSkeleton } from "@/components/todos/todo-skeleton"
@@ -184,7 +185,8 @@ export default function TasksPage() {
   const [commentsRefreshKey, setCommentsRefreshKey] = useState(0)
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [showCompleted, setShowCompleted] = useState(false)
-  const [filterCategoryIds, setFilterCategoryIds] = useState<string[]>([])
+  const { ids: filterCategoryIds, change: handleFilterChange, ready: filterReady, error: filterError } =
+    useCategoryFilter(user?.userId, categories, categoryStatus)
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false)
 
   /**
@@ -206,13 +208,6 @@ export default function TasksPage() {
   useCollapseScroll(isCreateOpen)
   useCollapseScroll(showCompleted)
 
-  // Hydrate the persisted category filter per-user. Re-reads whenever the active
-  // user changes (e.g. switching accounts), so a filter never leaks across accounts
-  // while each user's own filter survives a hard refresh.
-  useEffect(() => {
-    setFilterCategoryIds(readFilter(user?.userId))
-  }, [user?.userId])
-
   // Press "F" — toggle category filter modal (skip when typing in inputs). The filter plate is
   // always on screen, so the shortcut works whether or not the create panel is expanded —
   // except while the panel is OPEN: then a printable key belongs to its title (type-to-focus in
@@ -221,25 +216,17 @@ export default function TasksPage() {
   useEffect(() => {
     if (isCreateOpen) return
     const handler = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== "f") return
-      if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
-      const target = e.target as HTMLElement
-      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable) return
+      if (!canToggleCategoryFilter(e, isCategoryModalOpen)) return
       e.preventDefault()
       setIsCategoryModalOpen(prev => !prev)
     }
     window.addEventListener("keydown", handler, true)
     return () => window.removeEventListener("keydown", handler, true)
-  }, [isCreateOpen])
+  }, [isCreateOpen, isCategoryModalOpen])
 
 
   // The editor's chunk, fetched before the first open (`useWarmEditor`).
   useWarmEditor()
-
-  const handleFilterChange = useCallback((ids: string[]) => {
-    setFilterCategoryIds(ids)
-    writeFilter(user?.userId, ids)
-  }, [user?.userId])
 
   const fetchActiveTodos = useCallback(async ({ signal, silent = false }: { signal?: AbortSignal; silent?: boolean } = {}) => {
     // Mutation-triggered refreshes pass silent:true so the list reconciles in the
@@ -629,7 +616,10 @@ export default function TasksPage() {
    * cursor would appear to vanish. The window grows as the user scrolls, so the
    * reachable set grows with it.
    */
-  const navIds = useMemo(() => renderedTodos.map((t) => t.id), [renderedTodos])
+  const navIds = useMemo(
+    () => filterReady && !loading ? renderedTodos.map(t => t.id) : [],
+    [renderedTodos, filterReady, loading],
+  )
 
   const writePriority = usePriorityWriter({
     read: (id) => todosRef.current.find((t) => t.id === id) ?? completedPreviewRef.current.find((t) => t.id === id),
@@ -750,14 +740,14 @@ export default function TasksPage() {
       <Enter tier="panel" at={TASKS_AT.filter}>
         <QuickFilterBar
           categories={categories}
-          selectedIds={filterCategoryIds}
+          selectedIds={filterReady ? filterCategoryIds : []}
           onOpen={() => setIsCategoryModalOpen(true)}
           onClear={() => handleFilterChange([])}
         />
       </Enter>
 
       <SkeletonSwap
-        loading={loading}
+        loading={loading || (!filterReady && !filterError)}
         skeleton={
           <MasonryColumns
             items={[...Array(6)].map((_, i) => ({ id: `skeleton-${i}` }))}
@@ -768,7 +758,15 @@ export default function TasksPage() {
           />
         }
       >
-        {totalCount === 0 ? (
+        {filterError ? (
+          <StatusPanel
+            tone="alert"
+            title="Couldn't load categories"
+            description="Retry to use your saved filter or clear it to see all categories."
+            action={{ label: "Retry categories", onClick: fetchCategories }}
+            secondaryAction={{ label: "Clear category filter", onClick: () => handleFilterChange([]) }}
+          />
+        ) : totalCount === 0 ? (
           <Enter tier="panel" at={TASKS_AT.cards}>
             <StatusPanel
               icon={CheckCircle2}

@@ -5,6 +5,8 @@ import TodosPage from "@/app/(app)/tasks/page"
 import { api, fetchTaskById, setViewerPreference } from "@/lib/api"
 import { ensureFriendNames } from "@/lib/friend-names"
 import { useAuthStore } from "@/store/auth"
+import { readFilter, writeFilter } from "@/utils/category-filter"
+import { resetCategoriesCache } from "@/hooks/use-categories"
 import type { Todo } from "@/types/todo"
 
 const routerMocks = vi.hoisted(() => ({
@@ -64,7 +66,7 @@ vi.mock("@/components/ui/confirm-dialog", () => ({
 }))
 
 vi.mock("@/components/todos/category-filter-modal", () => ({
-  CategoryFilterModal: () => <div />,
+  CategoryFilterModal: ({ isOpen }: { isOpen: boolean }) => isOpen ? <div role="dialog">Filters</div> : null,
 }))
 
 vi.mock("@/lib/api", () => ({
@@ -171,6 +173,61 @@ describe("TodosPage hidden shared task privacy", () => {
       ownerCompleted: false,
     })
     vi.mocked(fetchTaskById).mockResolvedValue(fullTodo)
+  })
+
+  it("shows active tasks when the saved category no longer exists without rewriting the saved selection", async () => {
+    writeFilter("viewer-1", ["removed"])
+    try {
+      render(<TodosPage />)
+      expect(await screen.findByText("Hidden task")).toBeInTheDocument()
+      expect(screen.queryByText("No tasks in the selected categories")).not.toBeInTheDocument()
+      expect(readFilter("viewer-1")).toEqual(["removed"])
+    } finally {
+      writeFilter("viewer-1", [])
+    }
+  })
+
+  it("keeps keyboard navigation off hidden results until the saved filter can be resolved", async () => {
+    resetCategoriesCache()
+    writeFilter("viewer-1", ["cat-1"])
+    const get = vi.mocked(api.get)
+    const initial = get.getMockImplementation()!
+    get.mockImplementation((url, config) =>
+      url === "/categories/api/v1/categories" ? Promise.reject(new Error("Unavailable")) : initial(url, config))
+    try {
+      render(<TodosPage />)
+      const clear = await screen.findByRole("button", { name: "Clear category filter" })
+      expect(screen.queryByText("Hidden task")).not.toBeInTheDocument()
+      expect(fireEvent.keyDown(document.body, { key: "ArrowDown" })).toBe(true)
+      expect(readFilter("viewer-1")).toEqual(["cat-1"])
+      fireEvent.click(clear)
+      expect(await screen.findByText("Hidden task")).toBeInTheDocument()
+      expect(readFilter("viewer-1")).toEqual([])
+    } finally {
+      cleanup()
+      writeFilter("viewer-1", [])
+      resetCategoriesCache()
+    }
+  })
+
+  it("toggles F once per press and leaves typing and other dialogs alone", async () => {
+    render(<TodosPage />)
+    await screen.findByText("Hidden task")
+    const key = { key: "f" }
+    expect(fireEvent.keyDown(document.body, { ...key, isComposing: true })).toBe(true)
+    const other = document.createElement("section")
+    other.setAttribute("role", "dialog")
+    document.body.append(other)
+    try {
+      expect(fireEvent.keyDown(other, key)).toBe(true)
+    } finally {
+      other.remove()
+    }
+    fireEvent.keyDown(document.body, key)
+    fireEvent.keyDown(document.body, { ...key, repeat: true })
+    expect(screen.getByRole("dialog")).toHaveTextContent("Filters")
+    fireEvent.keyDown(document.body, key)
+    expect(screen.queryByRole("dialog")).toBeNull()
   })
 
   it("does not auto-hydrate hidden tasks during initial list load", async () => {

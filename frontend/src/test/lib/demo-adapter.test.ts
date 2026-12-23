@@ -198,6 +198,19 @@ describe("the Author's Note is synthesised, not stored", () => {
 })
 
 describe("mutations really mutate", () => {
+  it("filters completed rows by the viewer's categories before counting and paging", async () => {
+    const first = demo.createTodo({ title: "One", categoryId: "dc-1", isCompleted: true })
+    const second = demo.createTodo({ title: "Two", categoryId: "dc-2", isCompleted: true })
+    demo.createTodo({ title: "Only the author filed it", userId: "another", isPublic: true, categoryId: "dc-1", isCompleted: true })
+    demo.createTodo({ title: "Other", categoryId: "dc-3", isCompleted: true })
+    const read = async (params: Record<string, unknown>) =>
+      (await call("/todos/api/v1/todos", "get", { params: { isCompleted: true, pageSize: 1, ...params } })).data
+    expect(await read({ categoryId: "dc-1" })).toMatchObject({ totalCount: 1, items: [{ id: first.id }] })
+    const categoryIds = ["dc-1", "dc-2", "dc-1"]
+    expect(await read({ categoryIds })).toMatchObject({ totalCount: 2, items: [{ id: second.id }] })
+    expect(await read({ categoryIds, pageNumber: 2 })).toMatchObject({ totalCount: 2, items: [{ id: first.id }] })
+  })
+
   it("a posted comment comes back on the next read", async () => {
     // An optimistic update that is never contradicted proves nothing; a refetch that
     // returns stale data is how a demo quietly diverges from the product.

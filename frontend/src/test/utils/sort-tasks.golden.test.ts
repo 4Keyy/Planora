@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { TodoPriority } from "@/types/todo"
 import { sortTasks } from "@/utils/sort-tasks"
 import { goldenNow, goldenTasks } from "@/test/fixtures/golden-tasks"
+import { restoreTimeZone, setTimeZone } from "@/test/time-zone"
 
 const EXPECTED_IDS = [
   "u-working-overdue", "u-working-today",
@@ -23,9 +24,20 @@ beforeEach(() => {
   vi.setSystemTime(goldenNow())
 })
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  restoreTimeZone()
+})
 
 describe("golden task order", () => {
+  it.each(["Pacific/Kiritimati", "America/Los_Angeles"])("keeps calendar deadlines in %s", zone => {
+    setTimeZone(zone)
+    vi.setSystemTime(goldenNow())
+    const tasks = goldenTasks()
+    expect(tasks.find(task => task.id === "r-tomorrow")?.dueDate).toBe("2026-10-22T00:00:00.000Z")
+    expect(sortTasks(tasks).map(task => task.id)).toEqual(EXPECTED_IDS)
+  })
+
   it("preserves the documented bands, visibility groups and smart order", () => {
     const tasks = goldenTasks()
     const inputIds = tasks.map(task => task.id)

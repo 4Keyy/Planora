@@ -21,7 +21,9 @@ import { LazyEditTodoModal as EditTodoModal } from "@/components/todos/edit-todo
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getTaskWeight } from "@/utils/sort-tasks"
 import { TodoSkeleton } from "@/components/todos/todo-skeleton"
-import { readFilter, writeFilter, readHintSeen, writeHintSeen } from "@/utils/category-filter"
+import { readHintSeen, writeHintSeen } from "@/utils/category-filter"
+import { useCategoryFilter } from "@/hooks/use-category-filter"
+import { canToggleCategoryFilter } from "@/lib/page-shortcuts"
 import { CategoryFilterModal } from "@/components/todos/category-filter-modal"
 import { QuickFilterBar } from "@/components/todos/quick-filter-bar"
 import { DateFilterPopover } from "@/components/todos/date-filter-popover"
@@ -63,19 +65,17 @@ export default function CompletedTasksPage() {
 
   const [todos, setTodos] = useState<Todo[]>([])
   // Shared with every screen and read as soon as the session is restored (`use-categories.ts`).
-  const { categories, reload: fetchCategories } = useCategories(hasHydrated && isAuthenticated)
+  const { categories, status: categoryStatus, reload: fetchCategories } = useCategories(hasHydrated && isAuthenticated)
   const [loading, setLoading] = useState(true)
-  const [loadedUserId, setLoadedUserId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [currentPage, setCurrentPage] = useState(1)
-  const [lastFetchedPage, setLastFetchedPage] = useState(1)
   const [totalCount, setTotalCount] = useState(0)
   const [editingTodo, setEditingTodo] = useState<Todo | null>(null)
   /** `E` opens the editor with the title already in edit mode; `Enter` and a click do not. */
   const [openInTitleEdit, setOpenInTitleEdit] = useState(false)
   const [deletingTodo, setDeletingTodo] = useState<Todo | null>(null)
-  // Category filter — same mechanism + shared persistence as the /tasks page.
-  const [filterCategoryIds, setFilterCategoryIds] = useState<string[]>([])
+  const { ids: filterCategoryIds, change: handleFilterChange, ready, error: categoryError } =
+    useCategoryFilter(user?.userId, categories, categoryStatus)
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false)
   // Completion-date search — a single day or an interval ("when was it roughly finished?"). The
   // shape mirrors the estimated-completion date model (DueRange): a lone target day lives in `end`,
@@ -97,12 +97,6 @@ export default function CompletedTasksPage() {
   useWarmEditor()
   const todosRequest = useRef<AbortController | null>(null)
   const requestEpoch = useRef(0)
-  const queryRef = useRef({ page: currentPage, start: searchStart, end: searchEnd, userId: user?.userId })
-  queryRef.current = { page: currentPage, start: searchStart, end: searchEnd, userId: user?.userId }
-  const loadedUserRef = useRef(loadedUserId)
-  loadedUserRef.current = loadedUserId
-  const loadedCriteria = useRef<{ page: number; start: string; end: string } | null>(null)
-  const hasLoadedTodos = loadedUserId !== null && loadedUserId === user?.userId
 
   // PERF: live mirror for the memoized TodoCard's (possibly stale) handler
   // closures to read from. See the equivalent note on the dashboard.
@@ -116,11 +110,28 @@ export default function CompletedTasksPage() {
     hintDismissedRef.current = seen
   }, [])
 
-  // Hydrate the persisted filter per-user; re-read when the active user changes so a
-  // filter never leaks across accounts while surviving a hard refresh per user.
   useEffect(() => {
-    setFilterCategoryIds(readFilter(user?.userId))
+    setCurrentPage(1)
   }, [user?.userId])
+
+  // A name/color refresh doesn't change the set of GUIDs sent to the server.
+  const categoryKey = filterCategoryIds.join(",")
+  const query = useMemo(() => ready ? {
+    page: currentPage, start: searchStart, end: searchEnd, userId: user?.userId, categoryKey,
+  } : null, [ready, currentPage, searchStart, searchEnd, user?.userId, categoryKey])
+  const queryRef = useRef(query)
+  queryRef.current = query
+  const [loaded, setLoaded] = useState<typeof query>(null)
+  const loadedRef = useRef(loaded)
+  loadedRef.current = loaded
+  const hasLoadedTodos = !!query && loaded?.userId === query.userId && loaded?.categoryKey === categoryKey
+
+  // A catalog update can also remove a selected category while on a later page.
+  const [previousKey, setPreviousKey] = useState(categoryKey)
+  if (previousKey !== categoryKey) {
+    setPreviousKey(categoryKey)
+    setCurrentPage(1)
+  }
 
   useEffect(() => {
     if (hintDismissed) return
@@ -135,10 +146,7 @@ export default function CompletedTasksPage() {
   // Press "F" — toggle the category filter modal (ignored while typing).
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== "f") return
-      if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
-      const target = e.target as HTMLElement
-      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable) return
+      if (!canToggleCategoryFilter(e, isCategoryModalOpen)) return
       e.preventDefault()
       setIsCategoryModalOpen(prev => !prev)
       if (!hintDismissedRef.current) {
@@ -149,12 +157,7 @@ export default function CompletedTasksPage() {
     }
     window.addEventListener("keydown", handler, true)
     return () => window.removeEventListener("keydown", handler, true)
-  }, [])
-
-  const handleFilterChange = useCallback((ids: string[]) => {
-    setFilterCategoryIds(ids)
-    writeFilter(user?.userId, ids)
-  }, [user?.userId])
+  }, [isCategoryModalOpen])
 
   // Picking a completion-date window restarts paging at 1 so results aren't stranded on an
   // out-of-range page; the request effect observes the window and page together.
@@ -172,13 +175,15 @@ export default function CompletedTasksPage() {
 
 
   // Read current criteria even when a memoized card retains an older mutation callback.
-  const fetchCompletedTodos = useCallback(async (page = queryRef.current.page) => {
+  const fetchCompletedTodos = useCallback(async (membershipChanged = false) => {
+    const request = queryRef.current
+    if (!request) return
     const epoch = ++requestEpoch.current
     todosRequest.current?.abort()
     const controller = new AbortController()
     todosRequest.current = controller
-    const { start, end, userId: requestUserId } = queryRef.current
-    const isCurrent = () => !controller.signal.aborted && epoch === requestEpoch.current
+    const { page, start, end, categoryKey } = request
+    const isCurrent = () => !controller.signal.aborted && epoch === requestEpoch.current && request === queryRef.current
     setLoading(true)
     setError(null)
 
@@ -187,14 +192,19 @@ export default function CompletedTasksPage() {
       // utils/completion-window): a single pick lives in `searchEnd`, an interval fills both, and the
       // bounds are widened to the user's local day edges so "20 Jun" matches everything finished that
       // day regardless of the stored UTC time-of-day.
-      const params: Record<string, string | number | boolean> = {
+      const ids = categoryKey ? categoryKey.split(",") : []
+      const params: Record<string, string | number | boolean | string[]> = {
         pageNumber: page,
         pageSize: PAGE_SIZE,
         isCompleted: true,
         ...buildCompletionWindow(start, end),
       }
 
-      const res = await api.get<PagedTodosResponse>("/todos/api/v1/todos", { params, signal: controller.signal })
+      if (ids.length === 1) params.categoryId = ids[0]
+      if (ids.length > 1) params.categoryIds = ids
+      const res = await api.get<PagedTodosResponse>("/todos/api/v1/todos", {
+        params, paramsSerializer: { indexes: null }, signal: controller.signal,
+      })
       if (!isCurrent()) return
 
       const items = res.data.items ?? []
@@ -203,18 +213,16 @@ export default function CompletedTasksPage() {
 
       setTodos(enriched)
       setTotalCount(res.data.totalCount ?? 0)
-      setLastFetchedPage(page)
-      loadedCriteria.current = { page, start, end }
-      setLoadedUserId(requestUserId ?? null)
+      setLoaded(request)
     } catch (err) {
       if (!isCurrent()) return
       console.error("Failed to fetch completed todos:", describeError(err))
       const message = err instanceof Error ? err.message : "Failed to load completed tasks"
-      const previous = loadedCriteria.current
+      const previous = loadedRef.current
       // Keep a failed reconciliation's current results, but never label old results
       // with a new page or date window that failed to load.
-      if (loadedUserRef.current === requestUserId &&
-        previous?.page === page && previous.start === start && previous.end === end) {
+      if (!membershipChanged && previous && previous.userId === request.userId && previous.categoryKey === categoryKey &&
+        previous.page === page && previous.start === start && previous.end === end) {
         addToast({ type: "error", title: "Couldn't refresh completed tasks", description: message })
       } else {
         setError(message)
@@ -236,12 +244,13 @@ export default function CompletedTasksPage() {
       return
     }
 
+    if (!query) return
     void fetchCompletedTodos()
     return () => todosRequest.current?.abort()
-  }, [isAuthenticated, hasHydrated, router, fetchCompletedTodos, clearAuth, currentPage, searchStart, searchEnd])
+  }, [isAuthenticated, hasHydrated, router, fetchCompletedTodos, clearAuth, query])
 
   useEffect(() => {
-    if (loading) return
+    if (loading || error || !query || loaded !== query) return
 
     if (totalCount === 0) {
       if (currentPage !== 1) setCurrentPage(1)
@@ -254,10 +263,10 @@ export default function CompletedTasksPage() {
       return
     }
 
-    if (todos.length === 0 && currentPage > 1 && lastFetchedPage === currentPage) {
+    if (todos.length === 0 && currentPage > 1) {
       setCurrentPage(currentPage - 1)
     }
-  }, [loading, totalCount, currentPage, todos.length, lastFetchedPage])
+  }, [loading, error, query, loaded, totalCount, currentPage, todos.length])
 
   // A viewer reopens THEIR OWN completion (clears CompletedByViewer); the owner reopens the task
   // globally. Either is refused once the AUTHOR has completed the whole task — then it is closed
@@ -275,12 +284,22 @@ export default function CompletedTasksPage() {
     setDeletingTodo(null)
   }
 
+  // Keep the row available for subsequent autosaves while the editor is open.
+  // On close, let the server refill this page and recompute the count.
+  const [categoryEdit, setCategoryEdit] = useState<typeof query>(null)
+  useEffect(() => {
+    if (!categoryEdit || editingTodo) return
+    setCategoryEdit(null)
+    if (categoryEdit === query) void fetchCompletedTodos(true)
+  }, [categoryEdit, editingTodo, query, fetchCompletedTodos])
+
   // Autosave path: keep the modal open and quiet; the in-modal indicator confirms the save, and a
   // failure reaches it.
   const handleUpdate = (todoId: string, payload: UpdateTodoPayload) => actions.save(
     todos.find((t) => t.id === todoId),
     payload,
     (saved, existing) => {
+      if (query?.categoryKey && existing.categoryId !== saved.categoryId) setCategoryEdit(query)
       const authorName = existing.authorName ?? authorNameOf(saved.userId)
       setTodos((prev) => prev.map((t) => (t.id === todoId ? { ...saved, authorName } : t)))
     },
@@ -290,11 +309,12 @@ export default function CompletedTasksPage() {
     todos.find((t) => t.id === todoId),
     viewerCategoryId,
     (fullTask, existing) => {
+      if (query?.categoryKey && existing.categoryId !== viewerCategoryId) setCategoryEdit(query)
       const authorName = existing.authorName ?? authorNameOf(fullTask.userId)
       const enriched = authorName ? { ...fullTask, authorName } : fullTask
       setTodos((prev) => prev.map((t) => (t.id === todoId ? { ...t, ...enriched } : t)))
     },
-  ), [todos, actions, authorNameOf])
+  ), [todos, actions, authorNameOf, query])
 
   // Hiding and opening a task, as every list does it (`useTaskVisibility`).
   const visibility = useTaskVisibility({
@@ -308,10 +328,6 @@ export default function CompletedTasksPage() {
 
   const totalPages = Math.ceil(totalCount / PAGE_SIZE)
 
-  const visibleTodos = useMemo(() => filterCategoryIds.length === 0
-    ? todos
-    : todos.filter(t => filterCategoryIds.includes(t.categoryId ?? "")), [todos, filterCategoryIds])
-
   // ── The keyboard ───────────────────────────────────────────────────────────
   /*
    * The archive's cards answer the same keys as every other list of cards: `J`/`K` move,
@@ -319,7 +335,7 @@ export default function CompletedTasksPage() {
    * same), Delete asks first, as the card's own delete does here. Finished cards show no
    * priority, so the number keys pass them by; and there is no bulk action to select for.
    */
-  const navIds = useMemo(() => visibleTodos.map(t => t.id), [visibleTodos])
+  const navIds = useMemo(() => hasLoadedTodos && !error ? todos.map(t => t.id) : [], [todos, hasLoadedTodos, error])
   const openFromKeys = (id: string, titleEdit: boolean) => {
     const todo = todosRef.current.find(t => t.id === id)
     if (!todo) return
@@ -341,7 +357,7 @@ export default function CompletedTasksPage() {
   })
 
   return (
-    <div className="space-y-8" aria-busy={loading}>
+    <div className="space-y-8" aria-busy={!categoryError && (!query || loading)}>
       <div>
         <Enter tier="chip" at={COMPLETED_AT.back} className="-ml-3 mb-4 w-fit">
           <Button asChild variant="ghost" size="sm">
@@ -354,17 +370,17 @@ export default function CompletedTasksPage() {
         <PageHeader
           entranceAt={COMPLETED_AT.header}
           // The count waits for the first page rather than arrive reading 0.
-          actionsReady={hasLoadedTodos}
+          actionsReady={hasLoadedTodos && !error}
           eyebrow="Archive"
           title="Completed tasks"
           description="Everything you have finished, newest first. Restore a task or copy it to start again."
-          actions={
+          actions={hasLoadedTodos && !error && (
             <div className="flex h-9 items-center gap-2 rounded-full border border-line bg-paper px-3.5">
               <History className="h-4 w-4 text-ink-muted" aria-hidden="true" />
               <span className="text-body-sm font-bold tabular-nums text-ink">{totalCount}</span>
               <span className="text-body-sm font-semibold text-ink-muted">completed</span>
             </div>
-          }
+          )}
         />
       </div>
 
@@ -380,11 +396,11 @@ export default function CompletedTasksPage() {
         <Enter tier="panel" at={COMPLETED_AT.filter} className="relative z-30">
           <QuickFilterBar
             categories={categories}
-            selectedIds={filterCategoryIds}
+            selectedIds={categoryStatus === "ready" ? filterCategoryIds : []}
             onOpen={() => setIsCategoryModalOpen(true)}
             onClear={() => handleFilterChange([])}
             dateControl={
-              totalCount > 0 || hasDateFilter ? (
+              (hasLoadedTodos && totalCount > 0) || hasDateFilter || categoryKey ? (
                 <DateFilterPopover
                   start={searchStart}
                   end={searchEnd}
@@ -397,7 +413,7 @@ export default function CompletedTasksPage() {
         </Enter>
 
       <SkeletonSwap
-        loading={!hasLoadedTodos && !error}
+        loading={!categoryError && !hasLoadedTodos && !error}
         skeleton={
           <MasonryColumns
             items={[...Array(PAGE_SIZE)].map((_, i) => ({ id: `completed-skeleton-${i}` }))}
@@ -408,7 +424,15 @@ export default function CompletedTasksPage() {
           />
         }
       >
-        {error ? (
+        {categoryError ? (
+          <StatusPanel
+            tone="alert"
+            title="Couldn't load categories"
+            description="Retry to use your saved filter or clear it to see all categories."
+            action={{ label: "Retry categories", onClick: fetchCategories }}
+            secondaryAction={{ label: "Clear category filter", onClick: () => handleFilterChange([]) }}
+          />
+        ) : error ? (
           <Enter tier="panel" at={COMPLETED_AT.cards}>
             <StatusPanel
               tone="alert"
@@ -420,7 +444,14 @@ export default function CompletedTasksPage() {
           </Enter>
         ) : totalCount === 0 ? (
           <Enter tier="panel" at={COMPLETED_AT.cards}>
-            {hasDateFilter ? (
+            {categoryKey ? (
+              <StatusPanel
+                icon={CalendarSearch}
+                title="No completed tasks in these categories"
+                description={hasDateFilter ? "Try a wider date range or clear the category filter." : "Choose other categories or clear the filter."}
+                action={{ label: "Show all categories", onClick: () => handleFilterChange([]) }}
+              />
+            ) : hasDateFilter ? (
               <StatusPanel
                 icon={CalendarSearch}
                 title="No tasks finished in this period"
@@ -439,7 +470,7 @@ export default function CompletedTasksPage() {
         ) : (
           <>
             <MasonryColumns
-              items={visibleTodos}
+              items={todos}
               getKey={(todo) => todo.id}
               getItemWeight={getTaskWeight}
               columns={TASK_GRID_COLUMNS}
@@ -473,7 +504,7 @@ export default function CompletedTasksPage() {
 
       {/* Outside the loading branch: the pager stays mounted while the next page loads,
           so the button just pressed keeps keyboard focus instead of unmounting under it. */}
-      {!error ? (
+      {hasLoadedTodos && !error ? (
         <Pagination
           entranceAt={COMPLETED_AT.pager}
           className="pt-4"

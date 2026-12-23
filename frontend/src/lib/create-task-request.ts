@@ -1,5 +1,5 @@
 import type { TitleRequest } from "@/components/todos/create-todo-panel"
-import { isTextEntry } from "@/lib/text-entry"
+export { canHandleCreateShortcut } from "@/lib/page-shortcuts"
 
 export const CREATE_TASK_EVENT = "planora:create-task"
 const PENDING_MAX_AGE_MS = 5000
@@ -19,13 +19,4 @@ export function takeCreateTaskRequest(): TitleRequest | null {
   const held = pending
   pending = null
   return held && Date.now() - held.at <= PENDING_MAX_AGE_MS ? held.request : null
-}
-
-/** Shared by task creation and Categories' page-local C binding. */
-export function canHandleCreateShortcut(event: KeyboardEvent): boolean {
-  if (event.code !== "KeyC" || event.defaultPrevented || event.repeat || event.isComposing) return false
-  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || isTextEntry(event.target)) return false
-  return !Array.from(document.querySelectorAll(
-    "[role='dialog'], [role='alertdialog'], [aria-modal='true'], [role='menu'], [role='listbox']",
-  )).some(element => !element.closest("[hidden], [inert], [aria-hidden='true'], [data-state='closed']"))
 }
