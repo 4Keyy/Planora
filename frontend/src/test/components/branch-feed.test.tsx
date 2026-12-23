@@ -86,12 +86,24 @@ function serve(comments: TodoComment[], subtasks: Todo[] = []) {
   api.fetchSubtasks.mockResolvedValue(subtasks)
 }
 
-/**
- * A message's reply/edit/delete buttons exist only while it is hovered. A plain `user.click`
- * moves the pointer first, and React reads that move as leaving the row — the buttons unmount
- * before the click lands. These flows hover the row themselves and click without moving.
- */
+// Pointer tests position the mouse explicitly before clicking.
 const hoverUser = () => userEvent.setup({ skipHover: true })
+
+function subtaskConversation() {
+  const reply = message({
+    id: "reply", content: "Venue reply", replyToType: "subtask", replyToId: "s-1", replyToPreview: "Original venue",
+  })
+  const child = message({
+    id: "child", content: "Nested answer", replyToType: "comment", replyToId: reply.id,
+    replyToPreview: reply.content, createdAt: "2026-10-26T09:05:00Z",
+  })
+  return [reply, child]
+}
+
+function expectConversationOnce() {
+  expect(screen.getAllByText(/^(Venue reply|Nested answer)$/, { selector: "p" })
+    .map(row => row.textContent)).toEqual(["Venue reply", "Nested answer"])
+}
 
 /**
  * A subtask's delete button stays mounted but parked outside a 50px strip at the card's right
@@ -242,8 +254,9 @@ describe("BranchFeed", () => {
     api.deleteComment.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("You can no longer delete this message"))
     renderFeed()
 
-    await user.hover(await screen.findByText("First"))
-    await user.click(screen.getByRole("button", { name: "Delete message" }))
+    const first = await screen.findByText("First")
+    await user.hover(first)
+    await user.click(within(first.parentElement!).getByRole("button", { name: "Delete message" }))
     await waitFor(() => expect(screen.queryByText("First")).not.toBeInTheDocument())
     expect(api.deleteComment).toHaveBeenCalledWith(TODO_ID, "c-1")
 
@@ -251,6 +264,71 @@ describe("BranchFeed", () => {
     await user.click(screen.getByRole("button", { name: "Delete message" }))
     expect(await screen.findByText("You can no longer delete this message")).toBeInTheDocument()
     expect(screen.getByText("Second")).toBeInTheDocument()
+  })
+
+  it("lets a participant reply from the keyboard without granting management actions", async () => {
+    serve([message()])
+    const user = userEvent.setup()
+    renderFeed({ isOwner: false })
+    await screen.findByText("The draft is ready")
+    const reply = screen.getByRole("button", { name: "Reply" })
+    await tabTo(user, reply)
+    expect(reply).toBeVisible()
+    expect(screen.queryByRole("button", { name: /^(Edit|Delete) message$/ })).toBeNull()
+    await user.keyboard("{Enter}")
+    await waitFor(() => expect(screen.getByPlaceholderText(/Write in branch/)).toHaveFocus())
+    expect(screen.getByRole("button", { name: "Cancel reply" })).toBeInTheDocument()
+  })
+
+  it("lets the author edit a nested reply with Space and keeps its target", async () => {
+    const user = userEvent.setup()
+    serve([message(), message({ id: "mine", content: "Ready", isOwn: true, authorId: ME, replyToType: "comment", replyToId: "c-1" })])
+    api.updateComment.mockResolvedValue({ content: "Ready now" })
+    renderFeed({ isOwner: false })
+    await screen.findByText("Ready")
+    const edit = screen.getByRole("button", { name: "Edit message" })
+    await tabTo(user, edit)
+    expect(edit).toBeVisible()
+    await user.keyboard(" ")
+    expect(screen.getByDisplayValue("Ready")).toHaveFocus()
+    await user.keyboard("{End} now{Enter}")
+    expect(api.updateComment).toHaveBeenCalledWith(TODO_ID, "mine", "Ready now")
+    expect(await screen.findByText("Ready now")).toBeInTheDocument()
+  })
+
+  it("lets the task owner delete another author's message by keyboard but not edit it", async () => {
+    const user = userEvent.setup()
+    serve([message()])
+    renderFeed()
+    await screen.findByText("The draft is ready")
+    expect(screen.queryByRole("button", { name: "Edit message" })).toBeNull()
+    const remove = screen.getByRole("button", { name: "Delete message" })
+    await tabTo(user, remove)
+    expect(remove).toBeVisible()
+    await user.keyboard("{Enter}")
+    expect(api.deleteComment).toHaveBeenCalledWith(TODO_ID, "c-1")
+    await waitFor(() => expect(screen.queryByText("The draft is ready")).toBeNull())
+  })
+
+  it.each(["{Enter}", " "])("leaves only the viewer's work by keyboard (%s) without completing the subtask", async key => {
+    const user = userEvent.setup()
+    const workers = [{ userId: ME, name: "Grace", avatarUrl: null }, { userId: "ada", name: "Ada", avatarUrl: null }]
+    serve([], [subtask({ isWorking: true, workerCount: 2, workers, createdByUserId: "ada" })])
+    const leave = Promise.withResolvers<void>()
+    api.leaveTodo.mockReturnValue(leave.promise)
+    renderFeed({ isOwner: false })
+    await screen.findByText("Grace, Ada")
+    const button = screen.getByRole("button", { name: "Leave subtask" })
+    await tabTo(user, button)
+    expect(screen.getByText("Leave")).toBeVisible()
+    await user.keyboard(key)
+    expect(api.leaveTodo).toHaveBeenCalledExactlyOnceWith("s-1")
+    expect(api.updateSubtask).not.toHaveBeenCalled()
+    expect(api.joinTodo).not.toHaveBeenCalled()
+    expect(screen.queryByRole("button", { name: "Leave subtask" })).toBeNull()
+    await act(async () => leave.resolve())
+    expect(screen.getByText("Ada")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Leave subtask" })).toBeNull()
   })
 
   it("adds a subtask from the + menu and goes back to writing messages", async () => {
@@ -294,6 +372,109 @@ describe("BranchFeed", () => {
 
     expect(await screen.findByText("The subtask was deleted")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Complete subtask" })).toBeInTheDocument()
+  })
+
+  it("keeps a subtask conversation through a failed read, recovery and a deleted quote", async () => {
+    const [reply, child] = subtaskConversation()
+    serve([reply, child], [subtask()])
+    api.fetchSubtasks.mockRejectedValueOnce(new Error("Unavailable"))
+    renderFeed()
+    await screen.findByText("Original venue")
+    expectConversationOnce()
+    expect(screen.getByText("Original venue")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Go to the quoted subtask" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Go to the quoted message" })).toBeEnabled()
+
+    await notifyBranch()
+    expect(await screen.findByText("Book the venue")).toBeInTheDocument()
+    expectConversationOnce()
+    expect(screen.queryByText("Original venue")).toBeNull()
+    serve([reply, child])
+    await notifyBranch()
+    expectConversationOnce()
+    await waitFor(() => expect(screen.queryByText("Book the venue")).toBeNull())
+    expectConversationOnce()
+    expect(screen.queryByText("Deleted")).toBeNull()
+    serve([{ ...reply, replyToDeleted: true }, child])
+    await notifyBranch()
+    expect(await screen.findByText("Deleted")).toBeInTheDocument()
+    expect(screen.getByText("Original venue").closest("button")).toBeDisabled()
+    expectConversationOnce()
+  })
+
+  it("keeps both replies when late reads straddle a successful subtask deletion", async () => {
+    const user = userEvent.setup()
+    const deleting = Promise.withResolvers<void>()
+    const before = Promise.withResolvers<Todo[]>()
+    const during = Promise.withResolvers<Todo[]>()
+    serve(subtaskConversation(), [subtask()])
+    api.deleteSubtask.mockReturnValue(deleting.promise)
+    renderFeed()
+    await screen.findByText("Book the venue")
+    api.fetchSubtasks.mockReturnValueOnce(before.promise).mockReturnValueOnce(during.promise)
+    await notifyBranch()
+    await user.click(screen.getByRole("button", { name: "Delete subtask" }))
+    expectConversationOnce()
+    await waitFor(() => expect(screen.queryByText("Book the venue")).toBeNull())
+    await act(async () => before.resolve([subtask(), subtask({ id: "s-2", title: "From first poll" })]))
+    expect(screen.getByText("From first poll")).toBeInTheDocument()
+    expect(screen.queryByText("Book the venue")).toBeNull()
+    expectConversationOnce()
+    await notifyBranch()
+    await act(async () => deleting.resolve())
+    await act(async () => during.resolve([subtask(), subtask({ id: "s-2", title: "From second poll" })]))
+    expect(screen.getByText("From second poll")).toBeInTheDocument()
+    expect(screen.queryByText("Book the venue")).toBeNull()
+    expectConversationOnce()
+  })
+
+  it.each(["rename", "delete"])("isolates a failed %s from a later successful rename and list changes", async action => {
+    const user = userEvent.setup()
+    const a = subtask()
+    const b = subtask({ id: "s-2", title: "Invites", createdAt: "2026-10-26T08:30:00Z" })
+    const first = Promise.withResolvers<void>()
+    const second = Promise.withResolvers<void>()
+    serve(subtaskConversation(), [a, b, subtask({ id: "removed", title: "Removed elsewhere" })])
+    renderFeed()
+    await screen.findByText(a.title)
+    if (action === "rename") {
+      api.updateSubtask.mockReturnValueOnce(first.promise)
+      await user.dblClick(screen.getByText(a.title))
+      await user.keyboard("Draft{Enter}")
+      expect(api.updateSubtask).toHaveBeenCalledWith(a.id, { title: "Draft" })
+    } else {
+      api.deleteSubtask.mockReturnValueOnce(first.promise)
+      await user.click(within(deleteStripOf(a.title)).getByRole("button", { name: "Delete subtask" }))
+      await waitFor(() => expect(screen.queryByText(a.title)).toBeNull())
+    }
+    api.updateSubtask.mockReturnValueOnce(second.promise)
+    await user.dblClick(screen.getByText(b.title))
+    await user.keyboard("Sent{Enter}")
+    expect(api.updateSubtask).toHaveBeenCalledWith(b.id, { title: "Sent" })
+    const read = Promise.withResolvers<Todo[]>()
+    api.fetchSubtasks.mockReturnValueOnce(read.promise)
+    await notifyBranch()
+    await act(async () => second.resolve())
+    await act(async () => read.resolve([a, b, subtask({ id: "new", title: "Added elsewhere" })]))
+    await act(async () => first.reject(new Error("Write refused")))
+    expect(await screen.findByText("Write refused")).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText("Removed elsewhere")).toBeNull())
+    expect(screen.getByText(a.title)).toBeInTheDocument()
+    expect(screen.getByText("Sent")).toBeInTheDocument()
+    expect(screen.getByText("Added elsewhere")).toBeInTheDocument()
+    expect(screen.queryByText("Original venue")).toBeNull()
+    expectConversationOnce()
+  })
+
+  it("ignores an older subtask list that arrives after a newer list", async () => {
+    const initial = Promise.withResolvers<Todo[]>()
+    api.fetchSubtasks.mockReturnValueOnce(initial.promise).mockResolvedValue([subtask({ title: "Latest venue" })])
+    renderFeed()
+    await notifyBranch()
+    await screen.findByText("Latest venue")
+    await act(async () => initial.resolve([subtask()]))
+    expect(screen.getByText("Latest venue")).toBeInTheDocument()
+    expect(screen.queryByText("Book the venue")).toBeNull()
   })
 
   it("attributes completion to its source when an older open subtask has the same title", async () => {

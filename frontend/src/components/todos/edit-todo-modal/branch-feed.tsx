@@ -1,7 +1,7 @@
 "use client"
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type CSSProperties } from "react"
-import { AnimatePresence, LayoutGroup } from "framer-motion"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type CSSProperties } from "react"
+import { AnimatePresence, LayoutGroup, useIsPresent } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { FIELD_LABEL_CLASS } from "@/components/ui/field-label"
 import { cn } from "@/lib/utils"
@@ -94,6 +94,9 @@ function getSystemEventIcon(content: string): LucideIcon {
 function isSubtaskDone(s: Todo): boolean {
   const st = String(s.status).toLowerCase()
   return st === "done" || st === "completed"
+}
+function compareSubtaskCreation(a: Todo, b: Todo): number {
+  return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0
 }
 // "In work" is GLOBAL and identical for every viewer — derived from the worker rows, not status:
 //  • workers     = WHO took the subtask into work (live identity), shown to everyone;
@@ -205,12 +208,15 @@ type FeedItem =
 // A reply's ultimate thread root: a top-level message ("comment") or a subtask card ("subtask").
 type ThreadRoot = { kind: "comment" | "subtask"; id: string }
 
+// AnimatePresence keeps the previous props during exit. A reply still in the live
+// feed has moved between the rail and a thread and must not also fade out in its old place.
+const LiveMessages = createContext<ReadonlyMap<string, TodoComment>>(new Map())
+
 // Resolves, for every reply, the root its thread hangs from — by walking the reply chain up until
 // it reaches a top-level message or a subtask. Returns:
 //  • repliesByRoot — root key ("c:<id>" / "s:<id>") → its flattened, chronological replies;
-//  • showQuoteById — comment id → whether its quote should render (true iff it answers a reply);
-//  • orphanIds     — replies whose root could not be resolved within the loaded pages.
-function resolveThreads(comments: TodoComment[], byId: Map<string, TodoComment>): {
+//  • orphanIds     — replies whose root isn't on the rail (including a missing subtask).
+function resolveThreads(comments: TodoComment[], byId: Map<string, TodoComment>, cards: ReadonlyMap<string, SubtaskMeta>): {
   repliesByRoot: Map<string, ThreadReply[]>
   orphanIds: Set<string>
 } {
@@ -224,7 +230,7 @@ function resolveThreads(comments: TodoComment[], byId: Map<string, TodoComment>)
 
     let result: ThreadRoot | null
     if (c.replyToType === "subtask") {
-      result = c.replyToId ? { kind: "subtask", id: c.replyToId } : null
+      result = c.replyToId && cards.has(c.replyToId) ? { kind: "subtask", id: c.replyToId } : null
     } else if (c.replyToType === "comment" && c.replyToId) {
       const target = byId.get(c.replyToId)
       if (!target) result = null                          // target on an unloaded page
@@ -304,7 +310,7 @@ function compareBranchComments(a: TodoComment, b: TodoComment): number {
 // nested conversations rather than one flat stream. A subtask's lifecycle system comments are
 // hidden from the rail entirely (creation never shown; completion folded into the icon-less
 // completion reply). Cards anchor on their own creation time; threads hang under their root.
-function buildFeed(comments: TodoComment[], subtasks: Todo[]): FeedItem[] {
+function buildFeed(comments: TodoComment[], subtasks: Todo[]) {
   const completionEvents = comments.filter((c) => c.isSystemComment && /completed a subtask:/i.test(c.content))
 
   const completionBySource = new Map<string, TodoComment>()
@@ -330,8 +336,8 @@ function buildFeed(comments: TodoComment[], subtasks: Todo[]): FeedItem[] {
   }
 
   // Resolve the reply threads once; the result keys each root to its flattened replies.
-  const byId = new Map(comments.map((c) => [c.id, c]))
-  const { repliesByRoot, orphanIds } = resolveThreads(comments, byId)
+  const byId = new Map(comments.filter(c => !c.isSystemComment).map((c) => [c.id, c]))
+  const { repliesByRoot, orphanIds } = resolveThreads(comments, byId, metaById)
 
   type Ev =
     | { time: string; order: number; kind: "comment"; comment: TodoComment }
@@ -375,7 +381,7 @@ function buildFeed(comments: TodoComment[], subtasks: Todo[]): FeedItem[] {
       items.push({ type: "orphan", comment: e.comment })
     }
   }
-  return items
+  return { items, byId }
 }
 
 export function BranchFeed(props: BranchFeedProps) {
@@ -442,6 +448,9 @@ function BranchTimeline({
   const pinBottomRef      = useRef(false)
   // Subtasks currently mid-write — polling must not revert their optimistic state.
   const subtaskPendingRef = useRef<Set<string>>(new Set())
+  // Each list request owns the IDs it must leave alone, even if a write finishes
+  // before the response arrives. A later request supersedes the earlier one.
+  const activeSubtaskRead = useRef<Set<string> | null>(null)
   // System-comment ids hidden client-side after a subtask delete, until the async cascade lands —
   // keeps the deleted subtask's announcement(s) from flickering back via polling/reloads.
   const suppressedCommentIds = useRef<Set<string>>(new Set())
@@ -457,12 +466,14 @@ function BranchTimeline({
   const subtasksLoadedRef = useRef(false)
 
   const setSubtaskBusy = (id: string, on: boolean) => {
-    setSubtaskPending((prev) => {
-      const next = new Set(prev)
-      if (on) next.add(id); else next.delete(id)
-      subtaskPendingRef.current = next
-      return next
-    })
+    const pending = subtaskPendingRef.current
+    if (on) {
+      pending.add(id)
+      activeSubtaskRead.current?.add(id)
+    } else {
+      pending.delete(id)
+    }
+    setSubtaskPending(new Set(pending))
   }
 
   const {
@@ -472,18 +483,23 @@ function BranchTimeline({
   // Fetch the parent's subtasks and merge by id, so server truth flows in (other users' edits,
   // completions, the inherited category) without flickering away an in-flight optimistic change.
   const loadSubtasks = useCallback(async () => {
+    const protectedIds = new Set(subtaskPendingRef.current)
+    activeSubtaskRead.current = protectedIds
     try {
       // Best-effort enrichment + polling — failures are swallowed, so don't log them.
       const list = await fetchSubtasks(todoId, { silent: true })
+      if (activeSubtaskRead.current !== protectedIds) return
       setSubtasks((prev) => {
-        const pending = subtaskPendingRef.current
         const prevById = new Map(prev.map((s) => [s.id, s]))
         const byId = new Map<string, Todo>()
         let changed = false
         for (const s of list) {
           const existing = prevById.get(s.id)
-          // Keep the optimistic copy for rows we're still writing.
-          if (existing && pending.has(s.id)) { byId.set(s.id, existing); continue }
+          // A protected ID absent locally was deleted. Never reinsert it from this read.
+          if (protectedIds.has(s.id)) {
+            if (existing) byId.set(s.id, existing)
+            continue
+          }
           // Refresh on any change a viewer must see — including another participant joining/leaving
           // (so the live "who's working" presence updates) and the viewer's own membership. Compare
           // the worker identity set, not just the count, so a same-count swap still re-renders.
@@ -494,13 +510,14 @@ function BranchTimeline({
           }
           byId.set(s.id, s)
         }
-        // Preserve optimistic-only rows the server hasn't returned yet (just-created).
+        // A read started before a write can also be missing the row entirely.
         for (const s of prev) {
-          if (!byId.has(s.id) && pending.has(s.id)) byId.set(s.id, s)
-          else if (!byId.has(s.id) && !list.some((l) => l.id === s.id)) changed = true
+          if (byId.has(s.id)) continue
+          if (protectedIds.has(s.id)) byId.set(s.id, s)
+          else changed = true
         }
         if (!changed && byId.size === prev.length) return prev
-        return Array.from(byId.values()).sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1))
+        return Array.from(byId.values()).sort(compareSubtaskCreation)
       })
       // Mark the list as having loaded at least once so requestComplete can trust the live count
       // instead of falling back to the parent DTO seed. Set after setSubtasks so any subsequent
@@ -508,6 +525,8 @@ function BranchTimeline({
       subtasksLoadedRef.current = true
     } catch {
       /* a missing/forbidden parent simply yields no subtasks */
+    } finally {
+      if (activeSubtaskRead.current === protectedIds) activeSubtaskRead.current = null
     }
   }, [todoId])
 
@@ -534,6 +553,7 @@ function BranchTimeline({
           const existing = byId.get(c.id)
           if (!existing) { byId.set(c.id, c); changed = true }
           else if (existing.content !== c.content || existing.updatedAt !== c.updatedAt ||
+            !!existing.replyToDeleted !== !!c.replyToDeleted ||
             (existing.sourceSubtaskId ?? null) !== (c.sourceSubtaskId ?? null)) {
             byId.set(c.id, c); changed = true
           }
@@ -789,17 +809,19 @@ function BranchTimeline({
     }
   }
 
-  // Owner-only: rename a subtask (priority is intentionally not part of the subtask UX).
-  const saveSubtaskTitle = async (id: string, title: string) => {
+  const saveSubtaskTitle = async (s: Todo, title: string) => {
+    const { id } = s
     const trimmed = title.trim()
-    if (!trimmed) return
-    const snapshot = subtasks
+    if (!trimmed || subtaskPendingRef.current.has(id)) return
+    setSubtaskBusy(id, true)
     setSubtasks((prev) => prev.map((it) => it.id === id ? { ...it, title: trimmed } : it))
     try {
       await updateSubtask(id, { title: trimmed })
     } catch (e) {
-      setSubtasks(snapshot)
+      setSubtasks(prev => prev.map(it => it.id === id && it.title === trimmed ? { ...it, title: s.title } : it))
       setError(getApiErrorMessage(e))
+    } finally {
+      setSubtaskBusy(id, false)
     }
   }
 
@@ -808,7 +830,6 @@ function BranchTimeline({
     const canManage = isOwner || sameUserId(s.createdByUserId, viewerId)
     if (!canManage || subtaskPendingRef.current.has(s.id)) return
     setSubtaskBusy(s.id, true)
-    const subtasksSnapshot = subtasks
 
     // Suppress only this source's activity until the async cascade lands. Legacy rows have no
     // trustworthy source identity and are preserved by both the client and the server.
@@ -822,7 +843,7 @@ function BranchTimeline({
       await deleteSubtask(s.id)
     } catch (e) {
       related.forEach(c => suppressedCommentIds.current.delete(c.id))
-      setSubtasks(subtasksSnapshot)
+      setSubtasks(prev => prev.some(it => it.id === s.id) ? prev : [...prev, s].sort(compareSubtaskCreation))
       setError(getApiErrorMessage(e))
     } finally {
       setSubtaskBusy(s.id, false)
@@ -950,7 +971,8 @@ function BranchTimeline({
       } else if (composeMode === "subtask") {
         // Subtasks are authored exactly like the description: from the same field. No priority.
         const created = await createSubtask(todoId, { title: content })
-        setSubtasks((prev) => [...prev, created])
+        activeSubtaskRead.current?.add(created.id)
+        setSubtasks(prev => prev.some(it => it.id === created.id) ? prev : [...prev, created])
         setNewContent("")
         // Creating a subtask closes the subtask composer and returns to plain-message mode.
         setComposeMode("text")
@@ -987,7 +1009,7 @@ function BranchTimeline({
     }
   }
 
-  const feed = buildFeed(stream, subtasks)
+  const { items: feed, byId: liveMessages } = buildFeed(stream, subtasks)
 
   // Renders a root's reply sub-branch, wiring the shared branch handlers. A plain element factory
   // (not an inline component) so the stable top-level ReplyThread keeps its children mounted.
@@ -1266,6 +1288,7 @@ function BranchTimeline({
                 to its new place. Without it the rows below snapped up once the exit ended —
                 the same unmeasured change the navbar's name once caused. */}
             <LayoutGroup id="branch-feed">
+            <LiveMessages.Provider value={liveMessages}>
             <AnimatePresence initial={false}>
               {feed.map((item) => {
                 if (item.type === "separator") {
@@ -1291,7 +1314,7 @@ function BranchTimeline({
                       onToggleComplete={() => toggleSubtaskComplete(s)}
                       onToggleWork={() => toggleSubtaskWork(s)}
                       onDelete={() => removeSubtask(s)}
-                      onSaveTitle={(title) => saveSubtaskTitle(s.id, title)}
+                      onSaveTitle={(title) => saveSubtaskTitle(s, title)}
                       onReply={() => startReply({
                         type: "subtask", id: s.id,
                         authorId: s.userId, authorName: s.authorName,
@@ -1309,8 +1332,7 @@ function BranchTimeline({
                 }
 
                 if (item.type === "orphan") {
-                  // A reply whose root is on an unloaded page — shown standalone (with its quote)
-                  // so it is never lost; it rejoins its thread once earlier messages load.
+                  // Keep the snapshot visible until the root is available again.
                   const c = item.comment
                   return (
                     <MessageItem
@@ -1332,7 +1354,7 @@ function BranchTimeline({
                         authorId: c.authorId, authorName: c.authorName,
                         authorAvatarUrl: c.authorAvatarUrl, preview: c.content,
                       })}
-                      onQuoteJump={jumpToQuoted}
+                      onQuoteJump={c.replyToType === "subtask" ? undefined : jumpToQuoted}
                     />
                   )
                 }
@@ -1369,6 +1391,7 @@ function BranchTimeline({
                 ]
               })}
             </AnimatePresence>
+            </LiveMessages.Provider>
             </LayoutGroup>
           </div>
         )}
@@ -2081,8 +2104,10 @@ function SubtaskWorkPresence({
   onHoverChange: (v: boolean) => void
   onLeave: () => void
 }) {
-  const canLeave = viewerWorking && !pending
-  const leaving = canLeave && hovered            // viewer hovering their own chip → show "Leave"
+  const [focused, setFocused] = useState(false)
+  const present = useIsPresent()
+  const canLeave = viewerWorking && !pending && present
+  const leaving = canLeave && (hovered || focused)
   const shown = workers.slice(0, 3)
   const extra = Math.max(workerCount, workers.length) - shown.length
   const label = workersLabel(workers, workerCount)
@@ -2097,9 +2122,9 @@ function SubtaskWorkPresence({
       transition={SPRING_RESPONSIVE}
       onMouseEnter={() => { if (canLeave) onHoverChange(true) }}
       onMouseLeave={() => onHoverChange(false)}
-      onClick={(e) => { if (canLeave) { e.stopPropagation(); onLeave() } }}
       title={canLeave ? "You're working on this — click to leave" : `In work · ${fullList || label}`}
       style={{
+        position: "relative",
         display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0, maxWidth: 188,
         background: leaving ? "linear-gradient(180deg,var(--pl-alert-surface),var(--pl-alert-surface))" : "linear-gradient(180deg,var(--pl-warn-surface),var(--pl-warn-surface))",
         border: `1px solid ${leaving ? "var(--pl-alert-surface)" : "var(--pl-warn-surface)"}`,
@@ -2150,17 +2175,27 @@ function SubtaskWorkPresence({
           {label}
         </span>
         {canLeave && (
-          <span style={{
+          <span aria-hidden="true" style={{
             position: "absolute", inset: 0,
             display: "flex", alignItems: "center", justifyContent: "center",
             color: "var(--pl-alert)", fontSize: 12, fontWeight: 700, letterSpacing: "0.05em",
-            textTransform: "uppercase", opacity: hovered ? 1 : 0,
+            textTransform: "uppercase", opacity: leaving ? 1 : 0,
             transition: "opacity 160ms ease", userSelect: "none",
           }}>
             Leave
           </span>
         )}
       </span>
+      {canLeave && (
+        <button
+          type="button"
+          aria-label="Leave subtask"
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onClick={e => { e.stopPropagation(); onLeave() }}
+          style={{ position: "absolute", inset: 0, zIndex: 4, borderRadius: "inherit", background: "transparent", cursor: "pointer" }}
+        />
+      )}
     </motion.div>
   )
 }
@@ -2195,10 +2230,12 @@ function SubtaskCard({
   subtask, meta, isOwner, done, workerCount, workers, viewerWorking, pending, flash, nodeRef, hasReplies,
   onToggleComplete, onToggleWork, onDelete, onSaveTitle, onReply,
 }: SubtaskCardProps) {
+  const present = useIsPresent()
   const [hovered, setHovered] = useState(false)
   const [deleteHovered, setDeleteHovered] = useState(false)
   // Keyboard focus on the delete button slides its panel in, as the pointer does over the strip.
   const [deleteFocused, setDeleteFocused] = useState(false)
+  const [editFocused, setEditFocused] = useState(false)
   const deleteOpen = deleteHovered || deleteFocused
   const [workPillHovered, setWorkPillHovered] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -2206,7 +2243,7 @@ function SubtaskCard({
   const editInputRef = useRef<HTMLTextAreaElement>(null)
 
   const beginEdit = () => {
-    if (!isOwner) return
+    if (!isOwner || pending) return
     setEditTitle(subtask.title)
     setEditing(true)
   }
@@ -2262,6 +2299,7 @@ function SubtaskCard({
       // every frame. The feed's LayoutGroup closes the gap with a glide once the exit ends.
       layout="position"
       ref={nodeRef}
+      inert={!present}
       className={flash ? "reply-flash" : undefined}
       initial={{ opacity: 0, y: 8, scale: 0.98 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -2411,9 +2449,9 @@ function SubtaskCard({
               OVERLAP this one by 6px and the two would steal each other's taps. The
               utility documents that constraint and this is the row it applies to. */}
           {!editing && isOwner && (
-            <div style={{
+            <div onFocus={() => setEditFocused(true)} onBlur={() => setEditFocused(false)} style={{
               display: "flex", alignItems: "center", gap: 8, flexShrink: 0, marginTop: 1,
-              opacity: hovered && !deleteOpen ? 1 : 0, transition: "opacity 140ms",
+              opacity: editFocused || (hovered && !deleteOpen) ? 1 : 0, transition: "opacity 140ms",
               pointerEvents: hovered && !deleteOpen ? "auto" : "none",
             }}>
               <SubtaskIconButton label="Edit subtask" title="Edit" color="var(--pl-ink-muted)" hoverBg="var(--pl-line)" onClick={beginEdit} disabled={pending}>
@@ -2710,6 +2748,7 @@ function ReplyQuote({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       tabIndex={clickable ? 0 : -1}
+      disabled={!clickable}
       aria-label={clickable
         ? (isSubtask ? "Go to the quoted subtask" : "Go to the quoted message")
         : undefined}
@@ -2810,7 +2849,13 @@ function ReplyThread({
   replies, variant, lineColor, isOwner, editingId, editContent, submitting, flashKey, registerNode,
   onEditStart, onEditCancel, onEditSave, onEditContentChange, onDelete, onReplyTo, onQuoteJump,
 }: ReplyThreadProps) {
-  if (replies.length === 0) return null
+  const present = useIsPresent()
+  const liveMessages = useContext(LiveMessages)
+  if (!replies.length) return null
+  // Keep the registered motion node until AnimatePresence finishes the exit batch.
+  if (!present && replies.some(r => liveMessages.has(r.comment.id))) {
+    return <motion.div layout="position" hidden exit={{ opacity: 0 }} transition={TWEEN_FAST} />
+  }
 
   const isSub = variant === "subtask"
   const line  = lineColor ?? THREAD_LINE
@@ -2945,6 +2990,13 @@ function MessageItem({
   onEditStart, onEditCancel, onEditSave, onEditContentChange, onDelete, onReply, onQuoteJump,
 }: MessageItemProps) {
   const [hovered, setHovered] = useState(false)
+  const [actionsFocused, setActionsFocused] = useState(false)
+  const present = useIsPresent()
+  const liveMessages = useContext(LiveMessages)
+  if (!present && liveMessages.has(c.id)) {
+    return <motion.div layout="position" hidden exit={{ opacity: 0 }} transition={TWEEN_FAST} />
+  }
+  const showActions = hovered || actionsFocused
   const isEditing = editingId === c.id
   const canAct    = c.isOwn || isOwner
   // Default: show the quote whenever this comment is a reply (main rail / orphan). Threads override.
@@ -2953,6 +3005,7 @@ function MessageItem({
   return (
     <motion.div
       ref={nodeRef}
+      inert={!present}
       layout="position" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: TWEEN_FAST }} transition={FEED_ROW_TRANSITION}
       className={flash ? "reply-flash" : undefined}
       onMouseEnter={() => setHovered(true)}
@@ -2962,7 +3015,7 @@ function MessageItem({
         padding: "9px 10px 9px 10px",
         margin: "2px 0",
         borderRadius: 12,
-        background: hovered ? "var(--pl-paper-sunken)" : "transparent",
+        background: showActions ? "var(--pl-paper-sunken)" : "transparent",
         transition: "background 140ms",
       }}
     >
@@ -2986,7 +3039,7 @@ function MessageItem({
       </div>
 
       {/* Header row */}
-      <div style={{ display: "flex", alignItems: "baseline", gap: 7, marginBottom: 3 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 7, marginBottom: 3 }}>
         <span style={{ fontSize: 14, fontWeight: 700, letterSpacing: "-0.01em", color: "var(--pl-ink)" }}>
           {c.authorName}
         </span>
@@ -3006,11 +3059,18 @@ function MessageItem({
           <span style={{ fontSize: 12, color: "var(--pl-ink-muted)", fontStyle: "italic" }}>edited</span>
         )}
 
-        {/* Hover actions — reply is available to everyone with branch access; edit/delete
-            keep their ownership rules. */}
-        {hovered && !isEditing && (
-          <div style={{ marginLeft: "auto", display: "flex", gap: 2 }}>
+        {/* Reserve the actions' place so Tab can reach them without shifting the header. */}
+        {!isEditing && (
+          <div
+            onFocus={() => setActionsFocused(true)}
+            onBlur={() => setActionsFocused(false)}
+            style={{
+              marginLeft: "auto", display: "flex", gap: 2,
+              opacity: showActions ? 1 : 0, pointerEvents: showActions ? "auto" : "none",
+            }}
+          >
             <button
+              type="button"
               onClick={onReply}
               aria-label="Reply"
               title="Reply"
@@ -3026,6 +3086,7 @@ function MessageItem({
             </button>
             {c.isOwn && (
               <button
+                type="button"
                 onClick={() => onEditStart(c.id, c.content)}
                 aria-label="Edit message"
                 title="Edit"
@@ -3042,6 +3103,7 @@ function MessageItem({
             )}
             {canAct && (
               <button
+                type="button"
                 onClick={() => onDelete(c.id)}
                 aria-label="Delete message"
                 title="Delete"
