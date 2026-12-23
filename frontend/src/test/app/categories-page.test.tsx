@@ -1,7 +1,9 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import CategoriesPage from "@/app/(app)/categories/page"
+import { EntranceTimeline } from "@/components/animated/entrance"
+import { tokens } from "@/lib/design-tokens"
 import { api } from "@/lib/api"
 import { forgetOrigin, rememberOrigin, takeOrigin } from "@/lib/shared-origin"
 import { useAuthStore } from "@/store/auth"
@@ -40,10 +42,8 @@ function recordStaleCard() {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks()
   useToastStore.getState().clear()
   forgetOrigin()
-  resetCategoriesCache()
   vi.mocked(api.get).mockResolvedValue({ data: [category] })
   useAuthStore.setState({
     user: { userId: "owner", email: "owner@example.com", firstName: "Owner", lastName: "User" },
@@ -52,8 +52,13 @@ beforeEach(() => {
     refreshTokenExpiresAt: "2099-01-01T00:00:00.000Z",
     roles: ["User"], emailVerified: true, isAuthenticated: true, hasHydrated: true, hasRestoredSession: true,
   })
+  // Restoring the owner after a viewer switch can start a prefetch. Discard that
+  // setup read before each test installs its own list and task counts.
+  resetCategoriesCache()
+  vi.clearAllMocks()
   vi.mocked(api.post).mockResolvedValue({ data: {} })
   vi.mocked(api.put).mockResolvedValue({ data: {} })
+  vi.mocked(api.delete).mockResolvedValue({ data: {} })
 })
 
 afterEach(() => useToastStore.getState().clear())
@@ -87,10 +92,20 @@ describe("Category motion parity", () => {
     await expect(getCachedCategories()).resolves.toEqual([{ id: "home", name: "Home" }])
   })
 
-  it("animates the first loaded grid instead of disabling card entrances", async () => {
+  it("joins the page timeline with the card entrance when the grid loads", async () => {
+    render(<EntranceTimeline><CategoriesPage /></EntranceTimeline>)
+    const name = await screen.findByText("Work")
+    const card = name.closest("[data-category-card]")!.parentElement as HTMLElement
+    expect(card).toHaveClass("enter")
+    expect(card.style.getPropertyValue("--enter-duration")).toBe(`${tokens.motion.entrance.card.duration}ms`)
+    expect(card.style.getPropertyValue("--enter-delay")).toMatch(/^\d+(\.\d+)?ms$/)
+  })
+
+  it("starts the first grid with explicit motion opacity outside a timeline", async () => {
     render(<CategoriesPage />)
     const name = await screen.findByText("Work")
     const card = name.closest("[data-category-card]")!.parentElement as HTMLElement
+    expect(card.style.opacity).not.toBe("")
     expect(Number(card.style.opacity)).toBeLessThan(1)
   })
 
@@ -176,6 +191,74 @@ describe("Category notices", () => {
     await waitFor(() => expect(useToastStore.getState().toasts).toEqual([
       expect.objectContaining({ type: "success", title: "Category created" }),
     ]))
+  })
+})
+
+describe("Category deletion", () => {
+  async function askFromCard(user: ReturnType<typeof userEvent.setup>) {
+    // Both responsive card actions are present in jsdom.
+    const [remove] = await screen.findAllByRole("button", { name: "Delete category Work" })
+    await user.click(remove)
+    return screen.findByRole("dialog", { name: "Delete Category?" })
+  }
+
+  it("explains what happens to tasks and leaves the category intact on cancel or refusal", async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.delete).mockRejectedValueOnce(new Error("offline"))
+    render(<CategoriesPage />)
+
+    const prompt = await askFromCard(user)
+    expect(prompt).toHaveAccessibleDescription(/"Work".*tasks.*uncategorized/i)
+    await user.click(within(prompt).getByRole("button", { name: "Cancel" }))
+    await waitFor(() => expect(prompt).not.toBeInTheDocument())
+    expect(api.delete).not.toHaveBeenCalled()
+
+    const confirmation = await askFromCard(user)
+    await user.click(within(confirmation).getByRole("button", { name: "Delete Category" }))
+    await waitFor(() => expect(useToastStore.getState().toasts).toContainEqual(
+      expect.objectContaining({ type: "error", title: "Couldn't delete category" }),
+    ))
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith("/categories/api/v1/categories/work")
+    await user.click(await screen.findByRole("button", { name: "Edit category Work" }))
+    expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("Projects")
+  })
+
+  it("closes the editor after confirmed deletion and keeps the other category", async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockImplementation(async (url) => {
+      if (url.endsWith("/categories")) return { data: [category, { ...category, id: "home", name: "Home" }] }
+      if (url.endsWith("/category-counts")) return { data: [{ categoryId: "home", openCount: 1 }] }
+      return { data: { items: [], totalCount: 0 } }
+    })
+    render(<CategoriesPage />)
+    await user.click(await screen.findByRole("button", { name: "Edit category Work" }))
+    await user.click(screen.getByRole("button", { name: "Delete" }))
+    const prompt = await screen.findByRole("dialog", { name: "Delete Category?" })
+    await user.click(within(prompt).getByRole("button", { name: "Delete Category" }))
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith("/categories/api/v1/categories/work")
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Edit category Work" })).toBeNull())
+    expect(screen.getByRole("button", { name: "Edit category Home" })).toHaveAccessibleDescription("1 open task")
+  })
+
+  it("does not announce a previous viewer's pending deletion in the next workspace", async () => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<{ data: null }>()
+    vi.mocked(api.delete).mockReturnValueOnce(pending.promise)
+    render(<CategoriesPage />)
+    const prompt = await askFromCard(user)
+    await user.click(within(prompt).getByRole("button", { name: "Delete Category" }))
+    expect(api.delete).toHaveBeenCalledTimes(1)
+
+    vi.mocked(api.get).mockImplementation(async (url) =>
+      url.endsWith("/category-counts") ? { data: [] } : { data: [{ id: "home", name: "Home" }] })
+    act(() => useAuthStore.setState({ user: { ...useAuthStore.getState().user!, userId: "second" } }))
+    await screen.findByRole("button", { name: "Edit category Home" })
+    await act(async () => pending.resolve({ data: null }))
+    expect(screen.getByRole("button", { name: "Edit category Home" })).toBeInTheDocument()
+    expect(useToastStore.getState().toasts).toHaveLength(0)
+    expect(router.refresh).not.toHaveBeenCalled()
   })
 })
 

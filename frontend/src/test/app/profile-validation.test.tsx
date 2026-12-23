@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import ProfilePage from "@/app/(app)/profile/page"
 import { api } from "@/lib/api"
@@ -46,6 +47,36 @@ async function renderProfile() {
 }
 
 describe("profile name validation", () => {
+  it("keeps a corrected name after a failed save and prevents duplicate submissions on retry", async () => {
+    const visitor = userEvent.setup()
+    const retry = Promise.withResolvers<{ data: UserDto }>()
+    vi.mocked(api.put).mockRejectedValueOnce(new Error("offline")).mockReturnValueOnce(retry.promise)
+    await renderProfile()
+    const name = screen.getByLabelText("First name")
+    const save = screen.getByRole("button", { name: "Save changes" })
+    await visitor.clear(name)
+    await visitor.click(save)
+    expect(name).toHaveAttribute("aria-invalid", "true")
+    expect(api.put).not.toHaveBeenCalled()
+
+    await visitor.type(name, "Avery")
+    await visitor.click(save)
+    await waitFor(() => expect(useToastStore.getState().toasts).toContainEqual(
+      expect.objectContaining({ type: "error", title: "Couldn't update profile" }),
+    ))
+    expect(name).not.toHaveAttribute("aria-invalid", "true")
+    expect(name).toHaveValue("Avery")
+    expect(save).toBeEnabled()
+    await visitor.click(save)
+    expect(save).toBeDisabled()
+    await visitor.click(save)
+    expect(api.put).toHaveBeenCalledTimes(2)
+    expect(api.put).toHaveBeenLastCalledWith("/auth/api/v1/users/me", expect.objectContaining({ firstName: "Avery" }))
+    await act(async () => retry.resolve({ data: { ...user, firstName: "Avery" } }))
+    expect(save).toBeEnabled()
+    expect(screen.getByRole("heading", { name: "Avery Morgan" })).toBeInTheDocument()
+  })
+
   it.each([
     ["First name", "Alex1", "Use letters, spaces, hyphens or apostrophes"],
     ["Last name", "Morgan@", "Use letters, spaces, hyphens or apostrophes"],
@@ -102,6 +133,32 @@ describe("avatar upload validation", () => {
     Object.defineProperty(file, "size", { value: size })
     return file
   }
+
+  it("validates dropped photos and blocks a second upload until both pickers are ready again", async () => {
+    const pending = Promise.withResolvers<{ data: UserDto }>()
+    vi.mocked(api.post).mockReturnValueOnce(pending.promise)
+    await renderProfile()
+    const prompt = "Click or drag a photo to upload"
+    const drop = (file: File) => fireEvent.drop(screen.getByText(prompt), { dataTransfer: { files: [file] } })
+    fireEvent.dragOver(screen.getByText(prompt))
+    fireEvent.dragLeave(screen.getByText("Drop to upload"))
+    drop(fileOf("image/png", limit + 1))
+    expect(api.post).not.toHaveBeenCalled()
+    expect(useToastStore.getState().toasts).toContainEqual(
+      expect.objectContaining({ type: "error", description: "Choose a photo up to 5 MiB." }),
+    )
+
+    const photo = fileOf("image/webp")
+    drop(photo)
+    const pickers = screen.getAllByLabelText("Upload profile photo")
+    expect(pickers).toHaveLength(2)
+    for (const picker of pickers) expect(picker).toBeDisabled()
+    drop(fileOf("image/png"))
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect((vi.mocked(api.post).mock.calls[0][1] as FormData).get("file")).toBe(photo)
+    await act(async () => pending.resolve({ data: user }))
+    for (const picker of screen.getAllByLabelText("Upload profile photo")) expect(picker).toBeEnabled()
+  })
 
   it("offers only the server's three media types in both pickers", async () => {
     await renderProfile()

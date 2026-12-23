@@ -5,7 +5,7 @@ import ProfilePage from "@/app/(app)/profile/page"
 import { api } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
-import type { FriendDto, FriendRequestDto, SessionDto, UserDto } from "@/types/auth"
+import type { FriendDto, FriendRequestDto, LoginHistoryPagedDto, SessionDto, UserDto } from "@/types/auth"
 
 // The profile's account and friendship actions, through the real page: each one sends one request
 // to the Auth API and says how it went. Without IntersectionObserver (jsdom) every section loads at
@@ -36,9 +36,13 @@ const friend: FriendDto = {
 }
 
 let twoFactorEnabled = false
+let profile: UserDto
+let events: LoginHistoryPagedDto[]
 
 beforeEach(() => {
   twoFactorEnabled = false
+  profile = me
+  events = []
   router.push.mockReset()
   useToastStore.getState().clear()
   useAuthStore.setState({
@@ -47,9 +51,17 @@ beforeEach(() => {
     user: { userId: me.id, email: me.email, firstName: me.firstName, lastName: me.lastName },
   })
   vi.mocked(api.get).mockReset().mockImplementation(async (url, config) => {
-    if (url === "/auth/api/v1/users/me") return { data: { ...me, twoFactorEnabled } }
+    if (url === "/auth/api/v1/users/me") return { data: { ...profile, twoFactorEnabled } }
     if (url === "/auth/api/v1/users/me/security") return { data: { activeSessionsCount: 2, failedLoginAttempts: 0, twoFactorEnabled } }
     if (url === "/auth/api/v1/users/me/sessions") return { data: sessions }
+    if (url === "/auth/api/v1/users/me/login-history") {
+      const { pageNumber, pageSize } = config?.params as { pageNumber: number; pageSize: number }
+      const end = pageNumber * pageSize
+      return { data: {
+        items: events.slice(end - pageSize, end), totalCount: events.length, pageNumber, pageSize,
+        totalPages: Math.ceil(events.length / pageSize), hasPreviousPage: pageNumber > 1, hasNextPage: end < events.length,
+      } }
+    }
     if (url === "/friendships/requests") return { data: (config?.params as { incoming?: boolean })?.incoming ? [request] : [] }
     if (url === "/friendships") return { data: { items: [friend], totalCount: 1, pageNumber: 1, pageSize: 10 } }
     return { data: { items: [], totalCount: 0, pageNumber: 1, pageSize: 10 } }
@@ -69,6 +81,63 @@ async function renderProfile() {
 }
 
 describe("Profile account actions", () => {
+  it("keeps the photo on a refused removal and restores initials after a successful retry", async () => {
+    const user = userEvent.setup()
+    profile = { ...me, profilePictureUrl: "/avatars/alex.png" }
+    vi.mocked(api.put).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({
+      data: { ...me, profilePictureUrl: null },
+    })
+    await renderProfile()
+    const identity = within(screen.getByRole("region", { name: "Profile" }))
+    const remove = identity.getByRole("button", { name: "Remove" })
+    await user.click(remove)
+    await waitFor(() => expect(toastTitles()).toContain("Couldn't remove avatar"))
+    expect(identity.getByRole("img", { name: "Profile" })).toHaveAttribute("src", expect.stringContaining("/avatars/alex.png"))
+
+    await user.click(remove)
+    expect(api.put).toHaveBeenLastCalledWith("/auth/api/v1/users/me", {
+      firstName: "Alex", lastName: "Morgan", profilePictureUrl: null,
+    })
+    expect(await identity.findByText("AM")).toBeInTheDocument()
+    expect(identity.queryByRole("img", { name: "Profile" })).toBeNull()
+    expect(identity.queryByRole("button", { name: "Remove" })).toBeNull()
+    expect(toastTitles()).toContain("Avatar removed")
+  })
+
+  it("keeps sign-in results on the right page and refreshes the selected page", async () => {
+    const user = userEvent.setup()
+    const success: LoginHistoryPagedDto = {
+      id: "latest", loginAt: "2026-10-25T10:00:00Z", isSuccessful: true, ipAddress: "192.0.2.1",
+      browser: "Firefox", device: "Laptop", location: "Kazan", userAgent: "Desktop",
+    }
+    const failed = {
+      ...success, id: "older", loginAt: "2026-10-24T10:00:00Z", isSuccessful: false, failureReason: "Invalid code",
+      browser: "", device: "", location: "", userAgent: "Mobile client", ipAddress: "192.0.2.2",
+    }
+    events = [...Array.from({ length: 10 }, (_, i) => ({ ...success, id: String(i) })), failed]
+    await renderProfile()
+    const history = within(screen.getByRole("region", { name: "History" }))
+    await history.findByText("Page 1 of 2 · 11 events")
+    expect(history.getAllByText("Success")).toHaveLength(10)
+    expect(history.queryByText("Failed")).toBeNull()
+    expect(history.getByRole("button", { name: "Previous" })).toBeDisabled()
+
+    await user.click(history.getByRole("button", { name: "Next" }))
+    expect(await history.findByText("Page 2 of 2 · 11 events")).toBeInTheDocument()
+    expect(history.getByText("Mobile client · Unknown · 192.0.2.2")).toBeInTheDocument()
+    expect(history.getByText("Failed")).toBeInTheDocument()
+    expect(history.getByText("Reason: Invalid code")).toBeInTheDocument()
+    expect(history.getByRole("button", { name: "Next" })).toBeDisabled()
+
+    events.push({ ...success, id: "oldest", device: "Tablet", loginAt: "2026-10-23T09:00:00Z" })
+    await user.click(history.getByRole("button", { name: "Refresh" }))
+    expect(await history.findByText("Firefox · Tablet · Kazan · 192.0.2.1")).toBeInTheDocument()
+    expect(history.getByText("Page 2 of 2 · 12 events")).toBeInTheDocument()
+    await user.click(history.getByRole("button", { name: "Previous" }))
+    await history.findByText("Page 1 of 2 · 12 events")
+    expect(history.queryByText("Reason: Invalid code")).toBeNull()
+  })
+
   it("discards an avatar upload that completes after the session changes", async () => {
     const user = userEvent.setup()
     const pending = Promise.withResolvers<{ data: UserDto }>()
