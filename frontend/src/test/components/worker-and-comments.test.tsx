@@ -389,6 +389,26 @@ describe("TaskComments", () => {
     await waitFor(() => expect(screen.getByText("Updated content")).toBeInTheDocument())
   })
 
+  it.each(["another row", "the same row"])("keeps a newer draft on %s after an earlier save", async target => {
+    const first = baseComment({ isOwn: true })
+    const second = baseComment({ id: "c2", isOwn: true, content: "Second comment" })
+    mockFetch.mockResolvedValueOnce({ items: [first, second], totalCount: 2 })
+    let finish!: (comment: TodoComment) => void
+    mockUpdate.mockReturnValueOnce(new Promise<TodoComment>(resolve => { finish = resolve }))
+    render(<TaskComments todoId="todo-1" isOwner={false} canComment />)
+    const buttons = await screen.findAllByRole("button", { name: "Edit" })
+    fireEvent.click(buttons[0])
+    const editor = screen.getAllByRole("textbox")[0]
+    fireEvent.change(editor, { target: { value: "First update" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    expect(mockUpdate).toHaveBeenCalledWith("todo-1", first.id, "First update")
+    if (target === "another row") fireEvent.click(screen.getByRole("button", { name: "Edit" }))
+    fireEvent.change(screen.getAllByRole("textbox")[0], { target: { value: "Still writing" } })
+    await act(async () => finish({ ...first, content: "First update" }))
+    expect(screen.getByDisplayValue("Still writing")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled()
+  })
+
   it("cancels edit on Cancel button click", async () => {
     mockFetch.mockResolvedValueOnce({
       items: [baseComment({ isOwn: true })],

@@ -285,6 +285,7 @@ function Stage({
           hinting={hint && i === 0 && !selected.includes(seat.id)}
           wobble={wobble}
           reduce={reduce}
+          onScreen={onScreen}
           clock={clock}
           cx={cx}
           cy={cy}
@@ -317,6 +318,7 @@ function Seat({
   hinting,
   wobble,
   reduce,
+  onScreen,
   clock,
   cx,
   cy,
@@ -330,6 +332,7 @@ function Seat({
   hinting: boolean
   wobble: number
   reduce: boolean
+  onScreen: boolean
   clock: MotionValue<number>
   cx: MotionValue<number>
   cy: MotionValue<number>
@@ -350,7 +353,7 @@ function Seat({
     <>
       {width > 0 && (
         <svg className="pointer-events-none absolute inset-0 overflow-visible" width={width} height={STAGE_HEIGHT} fill="none">
-          <AudienceLink cx={cx} cy={cy} sx={sx} sy={sy} fromEdge={RING_EDGE} toEdge={SEAT_EDGE} on={on} reduce={reduce} seed={seed} />
+          <AudienceLink cx={cx} cy={cy} sx={sx} sy={sy} fromEdge={RING_EDGE} toEdge={SEAT_EDGE} on={on} reduce={reduce} seed={seed} pulse={onScreen} />
         </svg>
       )}
       <motion.div

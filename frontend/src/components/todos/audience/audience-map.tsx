@@ -857,6 +857,7 @@ function Stage({
                 on={on}
                 locked={full && !on}
                 faint={allFriends}
+                inView={inView}
                 reduce={reduce}
                 readOnly={readOnly}
                 interactive={interactive}
@@ -1118,6 +1119,7 @@ function Seat({
   on,
   locked,
   faint,
+  inView,
   reduce,
   readOnly,
   interactive,
@@ -1134,6 +1136,7 @@ function Seat({
   on: boolean
   locked: boolean
   faint: boolean
+  inView: boolean
   reduce: boolean
   readOnly: boolean
   interactive: boolean
@@ -1199,7 +1202,7 @@ function Seat({
           on={on}
           reduce={reduce}
           seed={seed}
-          pulse={!faint && slot.orbit === 0}
+          pulse={inView && !faint && slot.orbit === 0}
           faint={faint}
         />
       </svg>

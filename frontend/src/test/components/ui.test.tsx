@@ -41,7 +41,9 @@ describe("Button", () => {
       // width and reflow the row around it while the request is in flight.
       const label = screen.getByText("Save changes")
       expect(label).toBeInTheDocument()
-      expect(label).toHaveClass("invisible")
+      expect(label).toHaveClass("opacity-0")
+      expect(label).not.toHaveClass("invisible")
+      expect(screen.getByRole("button")).toHaveAccessibleName("Save changes")
     })
 
     it("stays interactive and shows no spinner when not loading", () => {

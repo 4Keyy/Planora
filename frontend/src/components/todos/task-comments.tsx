@@ -38,8 +38,9 @@ function CommentThread({ todoId, isOwner, canComment, refreshKey }: TaskComments
     useCommentPages(todoId)
   const [submitting, setSubmitting] = useState(false)
   const [newContent, setNewContent] = useState("")
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [editContent, setEditContent] = useState("")
+  const [draft, setDraft] = useState<{ id: string; content: string } | null>(null)
+  const editingId = draft?.id
+  const editContent = draft?.content ?? ""
   const [error, setError] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
@@ -80,7 +81,8 @@ function CommentThread({ todoId, isOwner, canComment, refreshKey }: TaskComments
     try {
       const updated = await updateComment(todoId, id, content)
       setTimeline(prev => ({ ...prev, items: prev.items.map(c => c.id === id ? updated : c) }))
-      setEditingId(null)
+      // An earlier save must not close a newer edit, even on the same row.
+      setDraft(current => current === draft ? null : current)
     } catch (e) {
       setError(getApiErrorMessage(e))
     } finally {
@@ -135,7 +137,7 @@ function CommentThread({ todoId, isOwner, canComment, refreshKey }: TaskComments
               {isOwner && editingId !== genesis.id && (
                 <div className="flex items-center gap-1">
                   <button
-                    onClick={() => { setEditingId(genesis.id); setEditContent(genesis.content) }}
+                    onClick={() => setDraft({ id: genesis.id, content: genesis.content })}
                     className="touch-target text-ink-subtle hover:text-accent transition-colors p-0.5 rounded"
                     aria-label="Edit description"
                     title="Edit description"
@@ -160,14 +162,14 @@ function CommentThread({ todoId, isOwner, canComment, refreshKey }: TaskComments
             <div className="flex flex-col gap-2">
               <Textarea
                 value={editContent}
-                onChange={(e) => setEditContent(e.target.value)}
+                onChange={(e) => setDraft({ id: genesis.id, content: e.target.value })}
                 className="text-body-sm min-h-[80px] resize-none bg-paper/70 border-line-strong rounded-lg leading-relaxed"
                 maxLength={TASK_DESCRIPTION_MAX}
                 // eslint-disable-next-line jsx-a11y/no-autofocus -- the edit box replaces the text the person chose to edit, and focus follows it
                 autoFocus
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) handleEditSave(genesis.id)
-                  if (e.key === "Escape") setEditingId(null)
+                  if (e.key === "Escape") setDraft(null)
                 }}
               />
               <div className="flex items-center justify-between gap-2">
@@ -188,7 +190,7 @@ function CommentThread({ todoId, isOwner, canComment, refreshKey }: TaskComments
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => setEditingId(null)}
+                    onClick={() => setDraft(null)}
                   >
                     Cancel
                   </Button>
@@ -258,21 +260,21 @@ function CommentThread({ todoId, isOwner, canComment, refreshKey }: TaskComments
                   <div className="flex flex-col gap-1 mt-1">
                     <Textarea
                       value={editContent}
-                      onChange={(e) => setEditContent(e.target.value)}
+                      onChange={(e) => setDraft({ id: c.id, content: e.target.value })}
                       className="text-caption min-h-[60px] resize-none"
                       maxLength={COMMENT_MAX}
                       // eslint-disable-next-line jsx-a11y/no-autofocus -- the edit box replaces the text the person chose to edit, and focus follows it
                       autoFocus
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) handleEditSave(c.id)
-                        if (e.key === "Escape") setEditingId(null)
+                        if (e.key === "Escape") setDraft(null)
                       }}
                     />
                     <div className="flex gap-1.5">
                       <Button size="sm" onClick={() => handleEditSave(c.id)} disabled={submitting}>
                         Save
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setEditingId(null)}>
+                      <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>
                         Cancel
                       </Button>
                     </div>
@@ -282,10 +284,10 @@ function CommentThread({ todoId, isOwner, canComment, refreshKey }: TaskComments
                 )}
 
                 {(c.isOwn || isOwner) && editingId !== c.id && (
-                  <div className="flex gap-1 mt-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="flex gap-1 mt-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
                     {c.isOwn && (
                       <button
-                        onClick={() => { setEditingId(c.id); setEditContent(c.content) }}
+                        onClick={() => setDraft({ id: c.id, content: c.content })}
                         className="text-caption text-ink-muted hover:text-ink flex items-center gap-0.5"
                       >
                         <Pencil className="h-2.5 w-2.5" /> Edit

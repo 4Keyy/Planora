@@ -55,6 +55,27 @@ beforeEach(() => {
 })
 
 describe("the audience map", () => {
+  it("pauses travelling lights outside the viewport without removing the connection", () => {
+    let report!: (entries: { isIntersecting: boolean }[]) => void
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(cb: typeof report) { report = cb }
+      observe() {}
+      disconnect() {}
+    })
+    try {
+      const { container } = render(<Harness start={{ mode: "friends", ids: ["ada"] }} />)
+      const circles = () => container.querySelectorAll("svg circle").length
+      const idle = circles()
+      act(() => report([{ isIntersecting: true }]))
+      expect(circles()).toBe(idle + 2)
+      act(() => report([{ isIntersecting: false }]))
+      expect(circles()).toBe(idle)
+      expect(chip("Ada Friend")).toHaveAttribute("aria-pressed", "true")
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("starts with only you in the ring, and nobody's face on the seats", () => {
     render(<Harness />)
     expect(screen.getByText("Only you can see this.")).toBeInTheDocument()

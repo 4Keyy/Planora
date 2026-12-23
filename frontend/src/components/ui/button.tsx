@@ -102,8 +102,8 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
             data-testid="button-spinner"
           />
         )}
-        {/* The label keeps its box so the button never resizes mid-action. */}
-        <span className={cn("inline-flex items-center gap-2", loading && "invisible")}>
+        {/* Keep the label in the accessibility tree and reserve its original dimensions. */}
+        <span className={cn("inline-flex items-center gap-2", loading && "opacity-0")}>
           {children}
         </span>
       </button>
