@@ -1,358 +1,375 @@
 <#
 .SYNOPSIS
-    PidManager - Process ID lifecycle management for Planora services.
-
+    Track this checkout's host services. A PID is diagnostic, never authority.
 .DESCRIPTION
-    Manages .pid files under the .pids/ directory at the project root.
-    Used by start/stop scripts to track which processes belong to this project
-    and to support graceful, ordered shutdown.
-
-    Typical usage:
-        Import-Module "$PSScriptRoot/PidManager.psm1"
-        Initialize-PidDirectory
-        Write-ServicePid  -ServiceName "auth-api"  -ProcessId 12345
-        Stop-AllServices
+    The launcher retains one Windows job handle per service. Assign the waiting
+    wrapper before it can spawn dotnet/npm. Children inherit job membership.
+    Closing the last handle also cleans up an interrupted launcher.
 #>
-
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$script:checkout = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$script:services = @('frontend', 'api-gateway', 'realtime-api', 'messaging-api',
+    'collaboration-api', 'todo-api', 'category-api', 'auth-api')
+$script:owned = @{}
 
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
+# Windows PowerShell 5.1 does not expose process-tree handles. Keep the native
+# boundary small: no PID-based process opening or termination here.
+function Initialize-JobApi {
+    if ('Planora.LauncherJobs' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
-function Get-PidDirectory {
-    <#
-    .SYNOPSIS Internal - returns the absolute path to the .pids/ directory.
-    #>
-    # Walk up from this module's location to find the project root
-    # (the directory that contains docker-compose.yml).
-    $dir = $PSScriptRoot
-    for ($i = 0; $i -lt 5; $i++) {
-        if (Test-Path (Join-Path $dir 'docker-compose.yml')) {
-            return (Join-Path $dir '.pids')
+namespace Planora {
+    public static class LauncherJobs {
+        const uint Query = 4, Terminate = 8, KillOnClose = 0x2000;
+        [StructLayout(LayoutKind.Sequential)]
+        struct Limits {
+            public long PerProcess, PerJob;
+            public uint Flags;
+            public UIntPtr MinWorkingSet, MaxWorkingSet;
+            public uint ProcessLimit;
+            public UIntPtr Affinity;
+            public uint Priority, Scheduling;
         }
-        $dir = Split-Path $dir -Parent
+        [StructLayout(LayoutKind.Sequential)]
+        struct ExtendedLimits {
+            public Limits Basic;
+            public ulong ReadOps, WriteOps, OtherOps, ReadBytes, WriteBytes, OtherBytes;
+            public UIntPtr ProcessMemory, JobMemory, PeakProcess, PeakJob;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct Accounting {
+            public long User, Kernel, PeriodUser, PeriodKernel;
+            public uint Faults, Total, Active, Terminated;
+        }
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern SafeFileHandle CreateJobObject(IntPtr security, string name);
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern SafeFileHandle OpenJobObject(uint access, bool inherit, string name);
+        [DllImport("kernel32.dll", SetLastError=true)]
+        static extern bool SetInformationJobObject(SafeFileHandle job, int kind, ref ExtendedLimits data, int size);
+        [DllImport("kernel32.dll", SetLastError=true)]
+        static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, out Accounting data, int size, IntPtr needed);
+        [DllImport("kernel32.dll", SetLastError=true)]
+        static extern bool AssignProcessToJobObject(SafeFileHandle job, IntPtr process);
+        [DllImport("kernel32.dll", SetLastError=true)]
+        static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
+
+        public static SafeFileHandle Create(string name, IntPtr wrapper) {
+            var job = CreateJobObject(IntPtr.Zero, name);
+            int error = Marshal.GetLastWin32Error();
+            try {
+                if (job.IsInvalid || error == 183) throw new Win32Exception(error);
+                var limits = new ExtendedLimits();
+                limits.Basic.Flags = KillOnClose;
+                if (!SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(limits)) ||
+                    !AssignProcessToJobObject(job, wrapper)) throw new Win32Exception();
+                return job;
+            } catch { job.Dispose(); throw; }
+        }
+        public static SafeFileHandle Open(string name) {
+            var job = OpenJobObject(Query | Terminate, false, name);
+            int error = Marshal.GetLastWin32Error();
+            if (!job.IsInvalid) return job;
+            job.Dispose();
+            if (error == 2) return null; // ERROR_FILE_NOT_FOUND only
+            throw new Win32Exception(error);
+        }
+        public static uint Count(SafeFileHandle job) {
+            Accounting data;
+            if (!QueryInformationJobObject(job, 1, out data, Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero))
+                throw new Win32Exception();
+            return data.Active;
+        }
+        public static void Stop(SafeFileHandle job) {
+            if (!TerminateJobObject(job, 1)) throw new Win32Exception();
+        }
     }
-    # Fallback: place .pids/ next to the scripts/ folder
-    return (Join-Path $PSScriptRoot '..\\.pids')
+}
+'@
 }
 
-function Get-PidFilePath {
-    param([Parameter(Mandatory)][string]$ServiceName)
-    return Join-Path (Get-PidDirectory) "$ServiceName.pid"
-}
+function Get-PidDirectory { Join-Path $script:checkout '.pids' }
 
-# ---------------------------------------------------------------------------
-# Public functions
-# ---------------------------------------------------------------------------
+function Get-PidFilePath([string]$ServiceName) {
+    if ($ServiceName -cnotin $script:services) { throw 'Unknown Planora service.' }
+    Join-Path (Get-PidDirectory) "$ServiceName.pid"
+}
 
 function Initialize-PidDirectory {
-    <#
-    .SYNOPSIS
-        Creates the .pids/ directory if it does not already exist.
-    .EXAMPLE
-        Initialize-PidDirectory
-    #>
-    $pidDir = Get-PidDirectory
-    if (-not (Test-Path $pidDir)) {
-        New-Item -ItemType Directory -Path $pidDir -Force | Out-Null
-        Write-Verbose "[PidManager] Created pid directory: $pidDir"
+    $dir = [IO.Directory]::CreateDirectory((Get-PidDirectory))
+    if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Refusing redirected PID directory.' }
+}
+
+function Enter-PidLock {
+    Initialize-PidDirectory
+    $path = Join-Path (Get-PidDirectory) '.manager.pid.lock'
+    # A competing launcher must retry rather than act on an obsolete record.
+    return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None')
+}
+
+function Get-JobName($Record) {
+    # Recompute from the whole identity. Never open a job name supplied by a file.
+    $parts = @($Record.Checkout.ToUpperInvariant(), $Record.Mode, $Record.Service,
+        $Record.RunId, $Record.ProcessId, $Record.StartTicks, $Record.Image)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($parts -join [char]0)))
+        return 'Global\Planora-' + [BitConverter]::ToString($hash).Replace('-', '')
+    } finally { $sha.Dispose() }
+}
+
+function Assert-ServiceRecord($Record, [string]$ServiceName) {
+    # Avoid PowerShell's array comparisons and implicit string/number conversions
+    # when consuming JSON. Only the canonical job name may reach OpenJobObject.
+    if ($Record -isnot [pscustomobject] -or ($Record.Version -isnot [int] -and $Record.Version -isnot [long]) -or
+        $Record.Version -ne 1 -or $Record.Service -isnot [string] -or
+        -not $Record.Service.Equals($ServiceName, [StringComparison]::Ordinal) -or
+        $Record.Checkout -isnot [string] -or -not $Record.Checkout.Equals($script:checkout, [StringComparison]::OrdinalIgnoreCase) -or
+        $Record.Mode -isnot [string] -or $Record.Mode -cnotin @('Local', 'Docker') -or
+        ($Record.Mode -eq 'Docker' -and $ServiceName -ne 'frontend') -or
+        $Record.RunId -isnot [string] -or $Record.RunId -cnotmatch '\A[a-f0-9]{32}\z' -or
+        ($Record.ProcessId -isnot [int] -and $Record.ProcessId -isnot [long]) -or [int]$Record.ProcessId -le 4 -or
+        $Record.StartTicks -isnot [long] -or $Record.StartTicks -le 0 -or
+        $Record.Image -isnot [string] -or $Record.Image -notmatch '\A[A-Z]:\\.+\\powershell\.exe\z' -or
+        $Record.Group -isnot [string] -or -not $Record.Group.Equals((Get-JobName $Record), [StringComparison]::Ordinal)) {
+        throw "Invalid or foreign PID record for '$ServiceName'."
     }
 }
 
-function Write-ServicePid {
-    <#
-    .SYNOPSIS
-        Writes a process ID to .pids/<ServiceName>.pid.
-    .PARAMETER ServiceName
-        Logical service name (e.g. 'auth-api', 'todo-api').
-    .PARAMETER ProcessId
-        The OS process ID of the service process.
-    .EXAMPLE
-        Write-ServicePid -ServiceName 'auth-api' -ProcessId 12345
-    #>
-    param(
-        [Parameter(Mandatory)][string]$ServiceName,
-        [Parameter(Mandatory)][int]$ProcessId
-    )
-    Initialize-PidDirectory
-    $pidFile = Get-PidFilePath -ServiceName $ServiceName
-    Set-Content -Path $pidFile -Value $ProcessId -Encoding UTF8
-    Write-Verbose "[PidManager] Wrote PID $ProcessId to $pidFile"
+function Read-ServiceRecord([string]$ServiceName) {
+    $path = Get-PidFilePath $ServiceName
+    try { $attributes = [IO.File]::GetAttributes($path) }
+    catch [IO.FileNotFoundException] { return $null }
+    catch [IO.DirectoryNotFoundException] { return $null }
+    if ($attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Refusing redirected PID record.' }
+    $json = [IO.File]::ReadAllText($path).Trim()
+    if (-not $json.StartsWith('{')) {
+        throw "Unverified legacy PID for '$ServiceName'. Inspect the old launcher and archive the record manually."
+    }
+    try { $record = ConvertFrom-Json -InputObject $json -ErrorAction Stop }
+    catch { throw "Unreadable PID record for '$ServiceName'." }
+    Assert-ServiceRecord $record $ServiceName
+    return $record
 }
 
 function Read-ServicePid {
-    <#
-    .SYNOPSIS
-        Returns the PID stored in .pids/<ServiceName>.pid, or $null if the file is missing.
-    .PARAMETER ServiceName
-        Logical service name.
-    .OUTPUTS
-        [int] or $null
-    .EXAMPLE
-        $pid = Read-ServicePid -ServiceName 'auth-api'
-    #>
-    param(
-        [Parameter(Mandatory)][string]$ServiceName
-    )
-    $pidFile = Get-PidFilePath -ServiceName $ServiceName
-    if (-not (Test-Path $pidFile)) {
-        return $null
-    }
-    $raw = Get-Content -Path $pidFile -Raw -Encoding UTF8
-    $trimmed = $raw.Trim()
-    if ($trimmed -match '^\d+$') {
-        return [int]$trimmed
-    }
-    Write-Warning "[PidManager] PID file '$pidFile' contains non-numeric data: '$trimmed'"
-    return $null
+    param([Parameter(Mandatory)][string]$ServiceName)
+    $record = Read-ServiceRecord $ServiceName
+    if ($null -ne $record) { return [int]$record.ProcessId }
 }
 
-function Stop-ServiceByPid {
-    <#
-    .SYNOPSIS
-        Stops a service identified by its .pid file.
+function Write-ServicePid($Record) {
+    $path = Get-PidFilePath $Record.Service
+    $temp = "$path.$($Record.RunId).tmp"
+    $stream = [IO.File]::Open($temp, 'CreateNew', 'Write', 'None')
+    try {
+        try {
+            $bytes = [Text.Encoding]::UTF8.GetBytes(($Record | ConvertTo-Json -Compress))
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.Flush($true)
+        } finally { $stream.Dispose() }
+        [IO.File]::Move($temp, $path)
+    } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
+}
 
-    .DESCRIPTION
-        1. Reads the PID from .pids/<ServiceName>.pid.
-        2. Verifies the process is still alive.
-        3. Sends SIGTERM (graceful stop via Stop-Process).
-        4. Waits up to $GracePeriodSeconds; if still alive and -Force is set,
-           sends SIGKILL (forceful termination).
-        5. Removes the .pid file on success.
-        Returns $true if the service was stopped, $false if the process was
-        not found (i.e. already dead or never started).
+function New-WrapperStartInfo($Command, $WorkingDirectory) {
+    $psi = [Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    $psi.WorkingDirectory = $WorkingDirectory
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
+    # One byte avoids console code pages/BOMs. EOF, read errors and a failed
+    # assignment cannot fall through to the workload. Preserve nested quotes.
+    # Encoded Windows PowerShell writes module-loading progress as CLIXML to the
+    # parent's stderr. Keep real errors visible without polluting the launch log.
+    $gate = "if ([Console]::OpenStandardInput().ReadByte() -eq 1) { `$ProgressPreference = 'SilentlyContinue'; $Command } else { exit 1 }"
+    $psi.Arguments = '-NoLogo -NoProfile -NonInteractive -EncodedCommand ' +
+        [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($gate))
+    return $psi
+}
 
-    .PARAMETER ServiceName
-        Logical service name.
-    .PARAMETER Force
-        If set, forcefully kills the process after the grace period expires.
-    .PARAMETER GracePeriodSeconds
-        Seconds to wait for the process to exit before force-killing.
-        Default: 10 seconds.
-    .OUTPUTS
-        [bool]
-    .EXAMPLE
-        Stop-ServiceByPid -ServiceName 'todo-api' -Force
-    #>
+function New-ServiceWrapper($StartInfo) { [Diagnostics.Process]::Start($StartInfo) }
+
+function New-ServiceGroup($Name, $Wrapper) {
+    [Planora.LauncherJobs]::Create($Name, $Wrapper.Handle)
+}
+function Open-ServiceGroup($Name) {
+    Initialize-JobApi
+    [Planora.LauncherJobs]::Open($Name)
+}
+function Get-GroupCount($Group) { [Planora.LauncherJobs]::Count($Group) }
+function Stop-ServiceGroup($Group) { [Planora.LauncherJobs]::Stop($Group) }
+
+function Start-TrackedService {
     param(
         [Parameter(Mandatory)][string]$ServiceName,
-        [switch]$Force,
-        [int]$GracePeriodSeconds = 10,
-        [switch]$Quiet
+        [Parameter(Mandatory)][ValidateSet('Local', 'Docker')][string]$Mode,
+        [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$RunId,
+        [Parameter(Mandatory)][string]$Command,
+        [Parameter(Mandatory)][string]$WorkingDirectory
     )
-
-    $storedPid = Read-ServicePid -ServiceName $ServiceName
-    if ($null -eq $storedPid) {
-        Write-Verbose "[PidManager] No PID file for '$ServiceName' - skipping."
-        return $false
-    }
-
-    $process = $null
+    $lock = Enter-PidLock
+    $wrapper = $null
+    $group = $null
     try {
-        $process = Get-Process -Id $storedPid -ErrorAction SilentlyContinue
-    } catch {
-        # Process.GetProcessById throws if the process does not exist
-    }
-
-    if ($null -eq $process -or $process.HasExited) {
-        if ($Quiet) {
-            Write-Verbose "[PidManager] Process $storedPid ('$ServiceName') is no longer running. Cleaning up stale PID file."
-        } else {
-            Write-Warning "[PidManager] Process $storedPid ('$ServiceName') is no longer running. Cleaning up stale PID file."
+        if ($null -ne (Read-ServiceRecord $ServiceName) -or $script:owned.ContainsKey($ServiceName)) {
+            throw "Already tracked: $ServiceName"
         }
-        Remove-PidFile -ServiceName $ServiceName
-        return $false
+        Initialize-JobApi
+        $wrapper = New-ServiceWrapper (New-WrapperStartInfo $Command $WorkingDirectory)
+        $record = [pscustomobject]@{
+            Version = 1
+            Checkout = $script:checkout
+            Mode = $Mode
+            Service = $ServiceName
+            RunId = $RunId
+            ProcessId = $wrapper.Id
+            StartTicks = $wrapper.StartTime.ToUniversalTime().Ticks
+            Image = $wrapper.MainModule.FileName
+            Group = ''
+        }
+        $record.Group = Get-JobName $record
+        Assert-ServiceRecord $record $ServiceName
+        $group = New-ServiceGroup $record.Group $wrapper
+        if ($null -eq $group) { throw 'Missing job handle.' }
+        Write-ServicePid $record
+        $current = Read-ServiceRecord $ServiceName
+        if ($null -eq $current -or $current.Group -cne $record.Group) { throw 'PID record changed during startup.' }
+        $wrapper.StandardInput.BaseStream.WriteByte(1)
+        $wrapper.StandardInput.BaseStream.Flush()
+        $script:owned[$ServiceName] = @{ Record = $record; Handle = $group }
+        $group = $null
+        return $record.ProcessId
+    } finally {
+        try {
+            if ($null -ne $group) { $group.Dispose() }
+            if ($null -ne $wrapper) {
+                try { $wrapper.StandardInput.Close() } finally { $wrapper.Dispose() }
+            }
+        } finally { $lock.Dispose() }
     }
+}
 
-    Write-Host "[PidManager] Stopping '$ServiceName' (PID $storedPid)..." -ForegroundColor Yellow
+function Test-GroupActive($Group) {
+    $count = Get-GroupCount $Group
+    if (($count -isnot [uint32] -and $count -isnot [int]) -or $count -lt 0) {
+        throw 'Cannot confirm job membership count.'
+    }
+    return $count -gt 0
+}
 
-    # Attempt graceful shutdown
+function Stop-RecordedService($ServiceName, $Mode, $RunId, $Force, $GracePeriodSeconds) {
+    $group = $null
     try {
-        $process.CloseMainWindow() | Out-Null
-    } catch {
-        # Process may not have a main window (console process) - fall through to Stop-Process
-    }
-
-    # Wait for graceful exit
-    $deadline = [datetime]::UtcNow.AddSeconds($GracePeriodSeconds)
-    while (-not $process.HasExited -and [datetime]::UtcNow -lt $deadline) {
-        Start-Sleep -Milliseconds 500
-        try { $process.Refresh() } catch { break }
-    }
-
-    if (-not $process.HasExited) {
-        if ($Force) {
-            if ($Quiet) {
-                Write-Host "[PidManager] '$ServiceName' did not exit within ${GracePeriodSeconds}s - force-stopping PID $storedPid." -ForegroundColor Yellow
-            } else {
-                Write-Warning "[PidManager] '$ServiceName' did not exit within ${GracePeriodSeconds}s - force-killing PID $storedPid."
-            }
-            try {
-                Stop-Process -Id $storedPid -Force -ErrorAction SilentlyContinue
-            } catch {
-                if ($Quiet) {
-                    Write-Verbose ("[PidManager] Could not force-stop PID {0}: {1}" -f $storedPid, $_)
-                } else {
-                    Write-Warning ("[PidManager] Could not force-kill PID {0}: {1}" -f $storedPid, $_)
-                }
-            }
-        } else {
-            Write-Warning "[PidManager] '$ServiceName' (PID $storedPid) is still running after ${GracePeriodSeconds}s. Use -Force to kill."
-            return $false
+        $record = Read-ServiceRecord $ServiceName
+        $localJob = $script:owned[$ServiceName]
+        if ($null -ne $localJob -and ($null -eq $record -or $record.Group -cne $localJob.Record.Group)) {
+            # A separate -Stop may already have drained our job. A lost
+            # record alone is not evidence that the original tree exited.
+            if (Test-GroupActive $localJob.Handle) { return 'Failed' }
+            $localJob.Handle.Dispose()
+            $script:owned.Remove($ServiceName)
         }
-    }
+        if ($null -eq $record) { return 'NotFound' }
+        if (($Mode -and $Mode -ne $record.Mode) -or ($RunId -and $RunId -ne $record.RunId)) {
+            return 'Skipped'
+        }
+        $group = Open-ServiceGroup $record.Group
+        if ($null -eq $group -and $script:owned.ContainsKey($ServiceName)) { return 'Failed' }
+        if ($null -ne $group -and (Test-GroupActive $group)) {
+            if (-not $Force) { return 'Failed' }
+            $current = Read-ServiceRecord $ServiceName
+            if ($null -eq $current -or $current.Group -cne $record.Group) { return 'Failed' }
+            Stop-ServiceGroup $group
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            while (Test-GroupActive $group) {
+                if ($watch.Elapsed.TotalSeconds -ge $GracePeriodSeconds) { return 'Failed' }
+                Start-Sleep -Milliseconds 100
+            }
+        }
 
-    Remove-PidFile -ServiceName $ServiceName
-    Write-Host "[PidManager] '$ServiceName' stopped." -ForegroundColor Green
-    return $true
+        # A missing kill-on-close job is already gone. Access denied throws.
+        $current = Read-ServiceRecord $ServiceName
+        if ($null -eq $current -or $current.Group -cne $record.Group) { return 'Failed' }
+        [IO.File]::Delete((Get-PidFilePath $ServiceName))
+        if ($script:owned.ContainsKey($ServiceName)) {
+            $script:owned[$ServiceName].Handle.Dispose()
+            $script:owned.Remove($ServiceName)
+        }
+        if ($null -eq $group) { return 'NotFound' }
+        return 'Stopped'
+    } finally {
+        if ($null -ne $group) { $group.Dispose() }
+    }
 }
 
 function Stop-AllServices {
-    <#
-    .SYNOPSIS
-        Stops all services that have active .pid files, in reverse alphabetical order.
-
-    .DESCRIPTION
-        Reads every *.pid file in the .pids/ directory and stops each process
-        gracefully (then forcefully if -Force is set). Returns a hashtable mapping
-        each service name to 'Stopped', 'NotFound', or 'Failed'.
-
-    .PARAMETER Force
-        Force-kill services that do not exit within the grace period.
-    .PARAMETER GracePeriodSeconds
-        Grace period per service. Default: 10 seconds.
-    .OUTPUTS
-        [hashtable]  Keys = service names, Values = 'Stopped' | 'NotFound' | 'Failed'
-    .EXAMPLE
-        $results = Stop-AllServices -Force
-        $results | Format-Table
-    #>
     param(
-        [switch]$Force,
-        [int]$GracePeriodSeconds = 10,
-        [switch]$Quiet
+        [switch]$Force, [int]$GracePeriodSeconds = 10, [switch]$Quiet,
+        [string[]]$ServiceNames = $script:services,
+        [string]$Mode, [string]$RunId
     )
-
-    $pidDir = Get-PidDirectory
     $results = @{}
-
-    if (-not (Test-Path $pidDir)) {
-        Write-Verbose "[PidManager] No .pids/ directory found - nothing to stop."
+    # Hold the same checkout lock for the entire batch so another start
+    # cannot publish a new generation between two services being stopped.
+    try { $lock = Enter-PidLock } catch {
+        Write-Warning "[PidManager] Cannot lock PID directory: $($_.Exception.Message)"
+        foreach ($service in $ServiceNames) { $results[$service] = 'Failed' }
         return $results
     }
-
-    $pidFiles = @(Get-ChildItem -Path $pidDir -Filter '*.pid' -ErrorAction SilentlyContinue)
-    if ($pidFiles.Count -eq 0) {
-        Write-Host "[PidManager] No services are tracked. Nothing to stop." -ForegroundColor Cyan
-        return $results
-    }
-
-    # Stop in reverse order (reverse alphabetical approximates reverse start-order
-    # when services are named consistently; the launch script can use a fixed order list).
-    $serviceNames = $pidFiles | Select-Object -ExpandProperty BaseName | Sort-Object -Descending
-
-    foreach ($svc in $serviceNames) {
-        try {
-            $stopped = Stop-ServiceByPid -ServiceName $svc -Force:$Force -GracePeriodSeconds $GracePeriodSeconds -Quiet:$Quiet
-            $results[$svc] = if ($stopped) { 'Stopped' } else { 'NotFound' }
-        } catch {
-            Write-Warning "[PidManager] Error stopping '$svc': $_"
-            $results[$svc] = 'Failed'
+    try {
+        foreach ($service in $ServiceNames) {
+            try {
+                $results[$service] = Stop-RecordedService $service $Mode $RunId $Force $GracePeriodSeconds
+            } catch {
+                Write-Warning "[PidManager] Cannot verify shutdown of '$service': $($_.Exception.Message)"
+                $results[$service] = 'Failed'
+            }
+            if ($results[$service] -eq 'Failed' -and -not $Quiet) {
+                Write-Warning "[PidManager] '$service' shutdown incomplete. Inspect the launcher and PID record before retrying."
+            }
         }
-    }
-
+    } finally { $lock.Dispose() }
     return $results
 }
 
+function Stop-LauncherServices {
+    param([Parameter(Mandatory)][string[]]$ServiceNames, [string]$Mode, [string]$RunId)
+    $results = Stop-AllServices -ServiceNames $ServiceNames -Mode $Mode -RunId $RunId -Force -GracePeriodSeconds 8
+    foreach ($service in $ServiceNames) {
+        if ($results[$service] -notin @('NotFound', 'Stopped', 'Skipped')) { return $false }
+    }
+    return $true
+}
+
+function Stop-ServiceByPid {
+    param([Parameter(Mandatory)][string]$ServiceName, [switch]$Force,
+        [int]$GracePeriodSeconds = 10, [switch]$Quiet)
+    $result = Stop-AllServices -ServiceNames @($ServiceName) -Force:$Force -GracePeriodSeconds $GracePeriodSeconds -Quiet:$Quiet
+    return $result[$ServiceName] -eq 'Stopped'
+}
+
 function Get-RunningServices {
-    <#
-    .SYNOPSIS
-        Returns a list of services that have active .pid files where the process is still alive.
-
-    .OUTPUTS
-        [PSCustomObject[]]  Each object has: ServiceName, Pid, ProcessName, IsAlive
-    .EXAMPLE
-        Get-RunningServices | Format-Table
-    #>
-    $pidDir = Get-PidDirectory
-    $running = @()
-
-    if (-not (Test-Path $pidDir)) {
-        return $running
-    }
-
-    foreach ($file in Get-ChildItem -Path $pidDir -Filter '*.pid' -ErrorAction SilentlyContinue) {
-        $svcName = $file.BaseName
-        $storedPid = Read-ServicePid -ServiceName $svcName
-
-        $isAlive = $false
-        $procName = '(unknown)'
-
-        if ($null -ne $storedPid) {
-            try {
-                $proc = Get-Process -Id $storedPid -ErrorAction SilentlyContinue
-                if ($null -ne $proc -and -not $proc.HasExited) {
-                    $isAlive = $true
-                    $procName = $proc.ProcessName
-                }
-            } catch {}
-        }
-
-        $running += [PSCustomObject]@{
-            ServiceName = $svcName
-            Pid         = $storedPid
-            ProcessName = $procName
-            IsAlive     = $isAlive
-        }
-    }
-
-    return $running
-}
-
-function Clear-PidDirectory {
-    <#
-    .SYNOPSIS
-        Removes all .pid files from the .pids/ directory.
-        Call this on a clean start to discard any stale state from a previous session.
-    .EXAMPLE
-        Clear-PidDirectory
-    #>
-    $pidDir = Get-PidDirectory
-    if (-not (Test-Path $pidDir)) {
-        Write-Verbose "[PidManager] No .pids/ directory to clear."
-        return
-    }
-
-    $count = 0
-    foreach ($file in Get-ChildItem -Path $pidDir -Filter '*.pid' -ErrorAction SilentlyContinue) {
-        Remove-Item -Path $file.FullName -Force -ErrorAction SilentlyContinue
-        $count++
-    }
-
-    Write-Verbose "[PidManager] Cleared $count PID file(s) from $pidDir"
-}
-
-# ---------------------------------------------------------------------------
-# Private helper - not exported
-# ---------------------------------------------------------------------------
-
-function Remove-PidFile {
-    param([Parameter(Mandatory)][string]$ServiceName)
-    $pidFile = Get-PidFilePath -ServiceName $ServiceName
-    if (Test-Path $pidFile) {
-        Remove-Item -Path $pidFile -Force -ErrorAction SilentlyContinue
-        Write-Verbose "[PidManager] Removed PID file: $pidFile"
+    foreach ($service in $script:services) {
+        $record = Read-ServiceRecord $service
+        if ($null -eq $record) { continue }
+        $group = Open-ServiceGroup $record.Group
+        try {
+            [pscustomobject]@{
+                ServiceName = $service
+                Pid = $record.ProcessId
+                ProcessName = [IO.Path]::GetFileNameWithoutExtension($record.Image)
+                IsAlive = $null -ne $group -and (Test-GroupActive $group)
+            }
+        } finally { if ($null -ne $group) { $group.Dispose() } }
     }
 }
 
-Export-ModuleMember -Function @(
-    'Initialize-PidDirectory',
-    'Write-ServicePid',
-    'Read-ServicePid',
-    'Stop-ServiceByPid',
-    'Stop-AllServices',
-    'Get-RunningServices',
-    'Clear-PidDirectory'
-)
+Export-ModuleMember -Function 'Initialize-PidDirectory', 'Start-TrackedService', 'Read-ServicePid',
+    'Stop-ServiceByPid', 'Stop-AllServices', 'Stop-LauncherServices', 'Get-RunningServices'

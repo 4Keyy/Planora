@@ -253,18 +253,26 @@ across every run, including `-Clean`.
 
 | Flag | Effect |
 |---|---|
-| *(none)* | Stop any prior run, rebuild the solution, start the whole stack. |
+| *(none)* | Stop verified host jobs in this checkout, check required ports, rebuild the solution and start the stack. |
 | `-Clean` | Wipe `bin`/`obj`/`.next`, `dotnet restore`, rebuild infra images `--no-cache`. Data preserved. |
 | `-SkipBuild` | Skip `dotnet build`; start from existing output (`--no-build`). |
-| `-SkipFrontend` | Start the backend + gateway only. |
+| `-SkipFrontend` | Start the backend + gateway only. Leave any running frontend and its build directory alone. |
 | `-NoBrowser` | Do not open the browser when the frontend is ready. |
 | `-Lan` | Open **and verify** the firewall for `3000` + `5132`, actively self-test reachability, and print a **READY** verdict (see below). |
 | `-Prod` | Everything `-Lan` does, in a production configuration: Release backend builds, `ASPNETCORE_ENVIRONMENT=Production`, the Redis-backed distributed rate limiter, and `next build` + `next start` instead of the dev server. A local run terminates no TLS, so it serves plain HTTP and sets `Security__RequireHttps=false` to keep the auth cookies usable. |
 | `-ExitAfterHealthCheck` | Start, verify every `/health`, then shut down (CI / smoke test). |
-| `-Stop` | Stop everything this launcher started and free the ports. Infra/volumes untouched. |
+| `-Stop` | Stop this checkout's tracked Local jobs. Infrastructure and volumes stay in place. |
 
 `Start-Planora-Docker.ps1` takes `-Clean`, `-SkipFrontend`, `-NoBrowser`, `-ExitAfterHealthCheck`,
-`-Stop`, and `-Help`; `-SkipBuild`, `-Lan`, and `-Prod` belong to the local launcher only.
+`-Stop`, and `-Help`. Only the local launcher accepts `-SkipBuild`, `-Lan` and `-Prod`.
+Docker `-Stop` stops the tracked Docker frontend and runs Compose down, preserving volumes.
+Host cleanup failures and failed Compose shutdowns return a nonzero exit code.
+Ctrl+C and `-ExitAfterHealthCheck` stop the current run's Windows jobs and leave containers running.
+
+The launchers track Windows Job Objects per run. They never stop a process just because
+it owns a port. A busy or unverifiable required host port blocks startup. A legacy numeric
+`.pids/<service>.pid` also blocks the affected operation. Verify that the previous run
+has exited before archiving its record. A PID by itself cannot establish ownership.
 
 Logs land in `.\logs` (a transcript plus a file per service); each start of either launcher removes
 the ones older than 14 days. The companion

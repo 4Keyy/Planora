@@ -18,8 +18,8 @@
     Database volumes are NOT touched.
 
 .PARAMETER ExitAfterHealthCheck
-    Start everything, verify health endpoints, then shut down. Intended for
-    CI / smoke tests. Exit code is non-zero if any service failed its check.
+    Verify health and stop this run's host frontend. Containers stay running.
+    Failed checks or incomplete host shutdown return a non-zero exit code.
 
 .PARAMETER SkipFrontend
     Start the Docker stack only; do not launch the host Next.js frontend.
@@ -28,8 +28,8 @@
     Do not open the browser automatically once the frontend is healthy.
 
 .PARAMETER Stop
-    Stop the host frontend this launcher started and run `docker compose down`
-    (containers + network only). Data volumes are preserved. Then exit.
+    Stop this checkout's tracked Docker frontend and run docker compose down.
+    Preserve data volumes. Report host failures and propagate a failed Compose exit.
 
 .PARAMETER Help
     Print usage and exit without starting anything.
@@ -104,7 +104,7 @@ function Show-Usage {
     Write-Host "  -Clean                 docker compose down + rebuild all images (data preserved)."
     Write-Host "  -SkipFrontend          Start the Docker stack only."
     Write-Host "  -NoBrowser             Do not open the browser when the frontend is ready."
-    Write-Host "  -ExitAfterHealthCheck  Start, verify health, then shut down (CI / smoke test)."
+    Write-Host "  -ExitAfterHealthCheck  Verify health, stop the host frontend and keep containers running."
     Write-Host "  -Stop                  Stop the host frontend + 'docker compose down', then exit."
     Write-Host "  -Help                  Show this help and exit."
     Write-Host ""
@@ -144,10 +144,6 @@ $ServiceDefs = [ordered]@{
 # Compose service names: application tier, and the full set including infra.
 $AppServices = @($ServiceDefs.Keys)
 $AllServices = @("postgres", "redis", "rabbitmq") + $AppServices
-
-# Host ports a previous *local* launcher run may have left bound, cleaned up so a
-# Docker run after a local run does not collide. Includes the frontend port.
-$HostCleanupPorts = @(5030, 5031, 5060, 5100, 5101, 5281, 5282, 5058, 5032, 5132, $FrontendPort)
 
 # ---------------------------------------------------------------------------
 #  -Help: print usage and exit before any side effects (no log file created)
@@ -212,7 +208,7 @@ function Import-EnvFile {
 
     # SECURITY: secrets are loaded into THIS process's environment block only.
     # docker compose reads them from the same .env file for the containers, and
-    # the host frontend (started with Start-Process) inherits this block - so no
+    # the tracked host frontend inherits this block - so no
     # secret is ever placed on a child process command line or in the transcript.
     Get-Content $envFile | ForEach-Object {
         if ($_ -match '^\s*([^#=]+?)\s*=\s*(.*)\s*$') {
@@ -314,34 +310,21 @@ function Invoke-PreflightChecks {
 }
 
 # ---------------------------------------------------------------------------
-#  Stop host Planora processes (frontend + any stray local .NET services)
+#  Switching from Local also needs the tracked .NET jobs to release their ports.
 # ---------------------------------------------------------------------------
 function Stop-PlanoraProcesses {
-    Write-Step "Stopping existing host Planora processes..."
-    $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
-
-    # Phase 1: stop via PID files (targeted, safe)
-    $null = Stop-AllServices -Force -GracePeriodSeconds 8 -Quiet
-
-    # Phase 2: port-based fallback for host processes not tracked by PID files
-    # (e.g. a previous local-launcher run). Docker-published ports are owned by
-    # the Docker backend, not flagged IsPlanora, so containers are never killed.
-    foreach ($port in $HostCleanupPorts) {
-        $owner = Get-PortOwner -Port $port
-        if ($owner -and $owner.IsPlanora) {
-            Write-Info "Stopping PID $($owner.Pid) ($($owner.ProcessName)) on port $port"
-            Stop-Process -Id $owner.Pid -Force -ErrorAction SilentlyContinue
-        }
+    Write-Step "Stopping tracked host Planora processes..."
+    $services = @($ServiceDefs.Keys)
+    [array]::Reverse($services)
+    if (-not $SkipFrontend) { $services = @('frontend') + $services }
+    if (-not [object]::Equals((Stop-LauncherServices -ServiceNames $services), $true)) { return $false }
+    if ($SkipFrontend) { return $true }
+    try {
+        return [object]::Equals((Wait-PortFree -Port $FrontendPort -ServiceName "frontend" -TimeoutSeconds 15), $true)
+    } catch {
+        Write-Fail $_
+        return $false
     }
-
-    # Wait for the frontend port to be free before relaunching it
-    $null = Wait-PortFree -Port $FrontendPort -ServiceName "frontend" -TimeoutSeconds 15
-
-    # Clean up stale PID files
-    Clear-PidDirectory
-
-    $elapsed = [Math]::Round($stepTimer.Elapsed.TotalSeconds, 1)
-    Write-OK "Host processes stopped ($($elapsed)s)"
 }
 
 # ---------------------------------------------------------------------------
@@ -457,15 +440,10 @@ function Wait-AppContainersReady {
 function Start-Frontend {
     Write-Step "Starting Next.js frontend (host)..."
 
-    if (-not (Test-Path $FrontendDir)) {
-        Write-Warn "Frontend directory not found at $FrontendDir - skipping"
-        return
-    }
+    if (-not (Test-Path -LiteralPath $FrontendDir)) { throw "Missing frontend directory $FrontendDir" }
     $npmExe = Get-NpmExecutable
-    if (-not $npmExe) {
-        Write-Warn "npm not found - skipping frontend"
-        return
-    }
+    if (-not $npmExe) { throw 'Cannot start frontend: npm not found.' }
+    $npmArg = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($npmExe)
 
     $ts     = Get-Date -Format "yyyy-MM-dd_HH-mm-ss"
     $fLog   = Join-Path $LogDir "frontend-$ts.log"
@@ -473,34 +451,25 @@ function Start-Frontend {
     $nextBin = Join-Path $nmPath ".bin/next.cmd"
     $nextRuntimeBin = Join-Path $nmPath "next/dist/bin/next"
 
-    $installPart = if (-not (Test-Path $nextBin) -or -not (Test-Path $nextRuntimeBin)) {
+    $installPart = if (-not (Test-Path -LiteralPath $nextBin) -or -not (Test-Path -LiteralPath $nextRuntimeBin)) {
         'if (Test-Path "node_modules/next") { Remove-Item -LiteralPath "node_modules/next" -Recurse -Force }; ' +
         'if (Test-Path "node_modules/.bin/next") { Remove-Item -LiteralPath "node_modules/.bin/next" -Force }; ' +
         'if (Test-Path "node_modules/.bin/next.cmd") { Remove-Item -LiteralPath "node_modules/.bin/next.cmd" -Force }; ' +
         'if (Test-Path "node_modules/.bin/next.ps1") { Remove-Item -LiteralPath "node_modules/.bin/next.ps1" -Force }; ' +
-        '& "' + $npmExe + '" install --no-fund --no-audit; '
+        "& '$npmArg' install --no-fund --no-audit; if (`$LASTEXITCODE -ne 0) { exit 1 }; "
     } else {
         ""
     }
 
     # SECURITY: no secrets on the command line - the child inherits this process's
     # environment block (loaded by Import-EnvFile) automatically.
-    $cmd = $installPart + 'npm run dev -- -H 0.0.0.0 2>&1 | Tee-Object -FilePath "' + $fLog + '"'
+    $logArg = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($fLog)
+    $cmd = "& { $installPart & '$npmArg' run dev -- -H 0.0.0.0 } 2>&1 | Tee-Object -LiteralPath '$logArg' | Out-Null"
 
-    $proc = Start-Process powershell `
-        -ArgumentList @("-NoProfile", "-NonInteractive", "-Command", $cmd) `
-        -WorkingDirectory $FrontendDir `
-        -PassThru `
-        -WindowStyle Hidden
-
-    if ($proc) {
-        Write-ServicePid -ServiceName "frontend" -ProcessId $proc.Id
-        Write-OK "Frontend starting (PID $($proc.Id), port $FrontendPort)"
-        Write-Info "Log: $fLog"
-    } else {
-        $Failures.Add("frontend: Start-Process returned null")
-        Write-Fail "Frontend failed to start"
-    }
+    $wrapperId = Start-TrackedService -ServiceName 'frontend' -Mode Docker -RunId $script:LaunchId -Command $cmd -WorkingDirectory $FrontendDir
+    if ($wrapperId -isnot [int] -or $wrapperId -le 4) { throw 'Cannot confirm frontend launch.' }
+    Write-OK "Frontend starting (PID $wrapperId, port $FrontendPort)"
+    Write-Info "Log: $fLog"
 }
 
 # ---------------------------------------------------------------------------
@@ -629,44 +598,63 @@ function Show-Summary {
 # ---------------------------------------------------------------------------
 function Stop-DockerStack {
     Write-Step "Stopping Docker stack (docker compose down, volumes preserved)..."
-    $null = docker compose -f $ComposeFile down --remove-orphans 2>&1
-    if ($LASTEXITCODE -eq 0) {
-        Write-OK "Containers and network removed (data volumes intact)"
-    } else {
-        Write-Warn "docker compose down reported warnings (continuing)"
+    $script:ComposeExitCode = 1
+    try {
+        $null = Get-Command docker -ErrorAction Stop
+        # A failed invocation can leave a previous native command's zero intact.
+        $global:LASTEXITCODE = $null
+        $null = docker compose -f $ComposeFile down --remove-orphans 2>&1
+        $invoked = $?
+        $code = $global:LASTEXITCODE
+        if ($code -isnot [int] -or (-not $invoked -and $code -eq 0)) {
+            Write-Fail "Cannot confirm docker compose down. Check the Docker CLI and current context."
+            return $false
+        }
+        if ($code -ne 0) {
+            $script:ComposeExitCode = $code
+            Write-Fail "docker compose down failed (exit $code). Check the daemon and current context, then retry -Stop."
+            return $false
+        }
+        Write-OK "docker compose down returned 0 (data volumes preserved)."
+        return $true
+    } catch {
+        Write-Fail "Could not run docker compose down. Check the Docker CLI and current context."
+        return $false
     }
 }
 
-# ---------------------------------------------------------------------------
-#  Graceful shutdown (Ctrl+C): stop the host frontend; containers keep running
-# ---------------------------------------------------------------------------
-$global:ShuttingDown = $false
+$script:LaunchId = [guid]::NewGuid().ToString('N')
+$script:ShutdownResult = $null
 
 function Invoke-GracefulShutdown {
-    if ($global:ShuttingDown) { return }
-    $global:ShuttingDown = $true
-    Write-Host ""
-    Write-Step "Shutting down Planora frontend (Docker)..."
-
-    # Stop the locally-running frontend on its port first, then by PID file.
-    $owner = Get-PortOwner -Port $FrontendPort
-    if ($owner -and $owner.IsPlanora) {
-        Stop-Process -Id $owner.Pid -Force -ErrorAction SilentlyContinue
+    param([switch]$ExplicitStop)
+    if ($null -ne $script:ShutdownResult) { return $script:ShutdownResult }
+    $script:ShutdownResult = $false
+    Write-Step "Stopping tracked Planora frontend..."
+    $run = if ($ExplicitStop) { '' } else { $script:LaunchId }
+    $hostOk = $false
+    try {
+        if ($ExplicitStop -or -not $SkipFrontend) {
+            $hostOk = Stop-LauncherServices -Mode Docker -RunId $run -ServiceNames @('frontend')
+        } else {
+            $hostOk = $true
+        }
+    } catch {
+        Write-Fail "Host shutdown failed: $_"
     }
-    $null = Stop-ServiceByPid -ServiceName "frontend" -Force -GracePeriodSeconds 5 -Quiet
-
-    # Clear PID files
-    Clear-PidDirectory
-
-    Write-OK "Host frontend stopped"
-    Write-Info "Docker containers are still running. To stop them:"
-    Write-Info "  .\Start-Planora-Docker.ps1 -Stop   (or)   docker compose -f `"$ComposeFile`" down"
-    Write-Host ""
-
+    # Always attempt both halves of -Stop. Ctrl+C keeps containers running.
+    $stackOk = $true
+    if ($ExplicitStop) { $stackOk = Stop-DockerStack }
+    $script:ShutdownResult = [object]::Equals($hostOk, $true) -and [object]::Equals($stackOk, $true)
+    if ($script:ShutdownResult) {
+        if ($ExplicitStop) { Write-OK "Shutdown complete for the tracked Docker frontend and Compose project." }
+        else { Write-OK "Shutdown complete for this run's host jobs. Containers were left running." }
+    } else {
+        Write-Fail "Shutdown incomplete. Check the errors above before retrying."
+    }
     try { Stop-Transcript | Out-Null } catch {}
+    return $script:ShutdownResult
 }
-
-$null = Register-EngineEvent PowerShell.Exiting -Action { Invoke-GracefulShutdown }
 
 # ===========================================================================
 #  ENTRY POINT
@@ -689,18 +677,8 @@ try {
 
 # -- -Stop: stop host frontend + Docker stack, then exit ---------------------
 if ($Stop) {
-    $global:ShuttingDown = $true   # prevent the exit handler from re-running the frontend-only path
-    Write-Step "Stopping the host frontend..."
-    $owner = Get-PortOwner -Port $FrontendPort
-    if ($owner -and $owner.IsPlanora) {
-        Stop-Process -Id $owner.Pid -Force -ErrorAction SilentlyContinue
-    }
-    $null = Stop-ServiceByPid -ServiceName "frontend" -Force -GracePeriodSeconds 5 -Quiet
-    Clear-PidDirectory
-    Stop-DockerStack
-    Write-OK "Shutdown complete"
-    try { Stop-Transcript | Out-Null } catch {}
-    exit 0
+    if (Invoke-GracefulShutdown -ExplicitStop) { exit 0 }
+    exit $script:ComposeExitCode
 }
 
 # Load .env into process environment so JWT_SECRET etc. are available
@@ -721,7 +699,11 @@ if (-not $preOk) {
 # -- Step 2: Stop existing host processes ------------------------------------
 Write-Host ""
 $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
-Stop-PlanoraProcesses
+if (-not (Stop-PlanoraProcesses)) {
+    Write-Fail "Cannot start: host cleanup or port verification failed."
+    try { Stop-Transcript | Out-Null } catch {}
+    exit 1
+}
 
 # -- Step 3: Clean rebuild (if -Clean) ---------------------------------------
 if ($Clean) {
@@ -729,17 +711,14 @@ if ($Clean) {
     Write-Step "CLEAN mode - stopping containers and rebuilding images (data preserved)..."
     $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
 
-    Write-Info "docker compose down (containers only, volumes intact)..."
-    $null = docker compose -f $ComposeFile down --remove-orphans 2>&1
-    if ($LASTEXITCODE -eq 0) {
-        Write-OK "Containers removed"
-    } else {
-        Write-Warn "docker compose down had warnings (continuing)"
+    if (-not (Stop-DockerStack)) {
+        try { Stop-Transcript | Out-Null } catch {}
+        exit $script:ComposeExitCode
     }
 
     # Clear frontend .next cache
     $nextDir = Join-Path $FrontendDir ".next"
-    if (Test-Path $nextDir) {
+    if (-not $SkipFrontend -and (Test-Path $nextDir)) {
         try {
             Remove-Item -Path $nextDir -Recurse -Force -ErrorAction Stop
             Write-OK "Removed frontend/.next"
@@ -798,55 +777,56 @@ Wait-AppContainersReady
 # -- Step 8: Show updated container state ------------------------------------
 Show-ContainerStatus
 
-# -- Step 9: Start frontend on the host --------------------------------------
-if ($SkipFrontend) {
-    Write-Host ""
-    Write-Warn "SkipFrontend specified - frontend will not be started"
-} else {
-    Write-Host ""
-    $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
-    Start-Frontend
-    $elapsed = [Math]::Round($stepTimer.Elapsed.TotalSeconds, 1)
-    Write-OK "Frontend launch triggered ($($elapsed)s)"
-}
-
-# -- Step 10: Wait for all health endpoints ----------------------------------
-Write-Host ""
-$healthResults = Invoke-AllHealthChecks
-
-# -- Step 11: Open browser (if frontend is healthy) --------------------------
-$frontendHealthy = $healthResults | Where-Object { $_.ServiceName -eq "frontend" -and $_.Status -eq "Healthy" }
-if ($frontendHealthy -and -not $ExitAfterHealthCheck -and -not $NoBrowser -and -not $SkipFrontend) {
-    try { Start-Process "http://localhost:3000" | Out-Null } catch {}
-}
-
-# -- Step 12: Print summary --------------------------------------------------
-$totalSecs = $totalTimer.Elapsed.TotalSeconds
-Show-Summary -HealthResults $healthResults -TotalSeconds $totalSecs
-
-if ($Failures.Count -gt 0) {
-    Write-Warn "Completed with $($Failures.Count) issue(s):"
-    $Failures | Sort-Object -Unique | ForEach-Object { Write-Warn "  - $_" }
-    Write-Info "Tip: run with -Clean to rebuild all images from scratch"
-    Write-Info "Tip: docker compose -f docker-compose.yml logs -f <service-name>"
-} else {
-    Write-OK "All systems healthy. Planora is running in Docker mode."
-}
-
-if ($ExitAfterHealthCheck) {
-    Write-Info "ExitAfterHealthCheck specified; shutting down the frontend after verification."
-    $exitCode = if ($Failures.Count -gt 0) { 1 } else { 0 }
-    Invoke-GracefulShutdown
-    exit $exitCode
-}
-
-Write-Host ""
-Write-Info "Press Ctrl+C to stop the frontend. Docker containers will keep running."
-Write-Host ""
-
+$exitCode = 0
 try {
-    # Keep the script alive so Ctrl+C triggers graceful shutdown
-    while ($true) { Start-Sleep -Seconds 5 }
+    # -- Step 9: Start frontend on the host --------------------------------------
+    if ($SkipFrontend) {
+        Write-Host ""
+        Write-Warn "SkipFrontend specified - frontend will not be started"
+    } else {
+        Write-Host ""
+        $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
+        Start-Frontend
+        $elapsed = [Math]::Round($stepTimer.Elapsed.TotalSeconds, 1)
+        Write-OK "Frontend launch triggered ($($elapsed)s)"
+    }
+
+    # -- Step 10: Wait for all health endpoints ----------------------------------
+    Write-Host ""
+    $healthResults = Invoke-AllHealthChecks
+
+    # -- Step 11: Open browser (if frontend is healthy) --------------------------
+    $frontendHealthy = $healthResults | Where-Object { $_.ServiceName -eq "frontend" -and $_.Status -eq "Healthy" }
+    if ($frontendHealthy -and -not $ExitAfterHealthCheck -and -not $NoBrowser -and -not $SkipFrontend) {
+        try { Start-Process "http://localhost:3000" | Out-Null } catch {}
+    }
+
+    # -- Step 12: Print summary --------------------------------------------------
+    $totalSecs = $totalTimer.Elapsed.TotalSeconds
+    Show-Summary -HealthResults $healthResults -TotalSeconds $totalSecs
+
+    if ($Failures.Count -gt 0) {
+        Write-Warn "Completed with $($Failures.Count) issue(s):"
+        $Failures | Sort-Object -Unique | ForEach-Object { Write-Warn "  - $_" }
+        Write-Info "Tip: run with -Clean to rebuild all images from scratch"
+        Write-Info "Tip: docker compose -f docker-compose.yml logs -f <service-name>"
+    } else {
+        Write-OK "All systems healthy. Planora is running in Docker mode."
+    }
+
+    if ($ExitAfterHealthCheck) {
+        Write-Info "Health verification finished. Stopping this run's host jobs."
+        if ($Failures.Count -gt 0) { $exitCode = 1 }
+    } else {
+        Write-Host ""
+        Write-Info "Press Ctrl+C to stop the frontend. Docker containers will keep running."
+        Write-Host ""
+        while ($true) { Start-Sleep -Seconds 5 }
+    }
+} catch {
+    Write-Fail "Host launch or verification failed: $_"
+    $exitCode = 1
 } finally {
-    Invoke-GracefulShutdown
+    if (-not (Invoke-GracefulShutdown)) { $exitCode = 1 }
 }
+exit $exitCode

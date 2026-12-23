@@ -15,8 +15,7 @@
                             Node, npm, the Docker engine (auto-starts Docker Desktop and waits
                             up to 60s), and a valid .env with a >=32-char JWT_SECRET.
       1b. LAN setup       - only with -Lan (see that parameter).
-      2.  Stop existing   - kills any prior Planora processes (PID files first, then a
-                            port-based sweep) and frees their ports.
+      2.  Stop existing   - stop tracked jobs in this checkout, then verify required ports.
       3.  Clean           - only with -Clean (see that parameter).
       4.  Infrastructure  - `docker compose up -d postgres redis rabbitmq`, then waits for
                             each container's health check.
@@ -48,16 +47,14 @@
     are rewritten to the host-mapped localhost ports.
 
     Logs & lifecycle: a transcript plus per-service logs are written under .\logs (each start
-    removes the ones older than 14 days); process IDs are tracked in PID files. The script
-    stays in the foreground - press Ctrl+C for a graceful shutdown that stops the frontend,
-    then the services in reverse start order, and clears the PID files (infrastructure
-    containers and data volumes are left running/intact).
+    removes the ones older than 14 days). Ctrl+C stops this run's tracked Windows jobs
+    in reverse order. Unverified records are retained. Infrastructure stays running.
 
     Requirements: Windows PowerShell 5.1+ or PowerShell 7+, Docker Desktop, Node.js + npm,
     and a .NET 10 SDK (auto-installed locally if missing).
 
 .PARAMETER Clean
-    Kill processes, wipe all bin/obj/.next build artifacts, run `dotnet restore`, rebuild the
+    Stop tracked jobs, wipe bin/obj/.next build artifacts, run `dotnet restore`, rebuild the
     infrastructure Docker images with --no-cache, then start everything. Forces a fully clean
     build. Database volumes are NOT touched - application data is preserved.
 
@@ -76,9 +73,8 @@
     (--no-build). Fastest option when only restarting unchanged binaries.
 
 .PARAMETER Stop
-    Stop every Planora process this launcher started (backend services and the
-    frontend), free their ports, and clear stale PID files. Infrastructure
-    containers and all data volumes are left untouched.
+    Stop verified Local jobs in this checkout. Unverified records are retained
+    and reported as failures. Infrastructure containers and volumes are untouched.
 
 .PARAMETER Lan
     Share the running app on the local Wi-Fi/LAN - and PROVE it works before claiming success.
@@ -140,7 +136,7 @@
 
 .EXAMPLE
     .\Start-Planora-Local.ps1 -Stop
-    Stop everything this launcher started and free the ports. Infra containers/volumes are left intact.
+    Stop this checkout's tracked Local jobs. Infra containers/volumes are left intact.
 
 .NOTES
     - All shell behaviour is Windows PowerShell-compatible.
@@ -304,7 +300,7 @@ function Show-Usage {
     Write-Host "${BOLD}Planora Local Launcher${RESET}"
     Write-Host "  Runs the full stack on Windows: PostgreSQL/Redis/RabbitMQ in Docker, and every"
     Write-Host "  .NET service + the API gateway + the Next.js frontend as host processes."
-    Write-Host "  Health-gated startup; Ctrl+C performs a graceful shutdown. Data volumes are preserved."
+    Write-Host "  Health-gated startup; Ctrl+C stops this run's tracked jobs. Data volumes are preserved."
     Write-Host ""
     Write-Host "${BOLD}USAGE${RESET}"
     Write-Host "  .\Start-Planora-Local.ps1 [-Clean] [-SkipBuild] [-SkipFrontend] [-NoBrowser]"
@@ -319,7 +315,7 @@ function Show-Usage {
     Write-Host "  -Prod                  Like -Lan, but production config: Release build, Production env, a real"
     Write-Host "                         Next.js build (next build + start), and Redis-backed rate limiting."
     Write-Host "  -ExitAfterHealthCheck  Start, verify every health endpoint, then shut down (CI / smoke test)."
-    Write-Host "  -Stop                  Stop everything this launcher started and free the ports, then exit."
+    Write-Host "  -Stop                  Stop verified Local jobs in this checkout, then exit."
     Write-Host "  -Help                  Show this help and exit (no log file created)."
     Write-Host ""
     Write-Host "${BOLD}URLS${RESET}  (default ports)"
@@ -408,7 +404,7 @@ $FrontendPort = 3000
 # Derived, single-source-of-truth port lists (no hand-maintained duplicates).
 $ServiceRestPorts = @($ServiceDefs.Values | ForEach-Object { $_.Port })
 $ServiceGrpcPorts = @(foreach ($d in $ServiceDefs.Values) { if ($d.Contains('GrpcPort')) { $d.GrpcPort } })
-# Every port the launcher owns - used by stop/cleanup fallbacks to find orphans.
+# Ports required before starting the host services. Never use these to select a process.
 $AllPlanoraPorts  = @($ServiceRestPorts + $ServiceGrpcPorts + $FrontendPort)
 # Port -> human-readable owner, so a conflict can be reported as "todo-api (gRPC)" and not "5101".
 $PortServiceNames = @{}
@@ -419,7 +415,7 @@ foreach ($svcName in $ServiceDefs.Keys) {
     }
 }
 $PortServiceNames[$FrontendPort] = "frontend"
-# Service names in reverse startup order, for graceful shutdown.
+# Service names in reverse startup order for job termination.
 $ShutdownOrder    = @($ServiceDefs.Keys) ; [array]::Reverse($ShutdownOrder)
 
 # ---------------------------------------------------------------------------
@@ -467,68 +463,6 @@ function Import-LauncherModules {
             throw "Failed to import helper module '$($module.Name)' from '$($module.Path)': $($_.Exception.Message)"
         }
     }
-}
-
-# ---------------------------------------------------------------------------
-#  Native commands that must not hang the launcher
-# ---------------------------------------------------------------------------
-
-# Runs a native command with a hard time limit. `& exe ... 2>&1 | Out-Null` waits for its
-# output streams to close, not for the process to exit, so a command that hangs - or one whose
-# streams a long-lived child inherited - stalls the launcher forever with nothing on screen.
-# Here the output is drained asynchronously, the process itself is awaited, and on timeout its
-# whole tree is killed. Returns @{ ExitCode; TimedOut; Output }.
-function Invoke-NativeWithTimeout {
-    param(
-        [Parameter(Mandatory)][string]$FilePath,
-        [string[]]$Arguments = @(),
-        [int]$TimeoutSeconds = 30
-    )
-
-    $psi = [System.Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = $FilePath
-    $psi.Arguments = ($Arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-
-    $proc = [System.Diagnostics.Process]::Start($psi)
-    $stdout = $proc.StandardOutput.ReadToEndAsync()
-    $stderr = $proc.StandardError.ReadToEndAsync()
-
-    if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
-        # taskkill /T works on Windows PowerShell 5.1 too, where Process.Kill($true) does not exist.
-        & taskkill.exe /PID $proc.Id /T /F 2>&1 | Out-Null
-        return @{ ExitCode = -1; TimedOut = $true; Output = "" }
-    }
-
-    # Streams a surviving child still holds must not block us either: take what has arrived.
-    $null = [System.Threading.Tasks.Task]::WaitAll(@($stdout, $stderr), 2000)
-    $text = (@($stdout, $stderr) | Where-Object { $_.IsCompleted } | ForEach-Object { $_.Result }) -join "`n"
-    return @{ ExitCode = $proc.ExitCode; TimedOut = $false; Output = $text }
-}
-
-# The SDK's build servers (Roslyn's VBCSCompiler, MSBuild worker nodes, the Razor server) are
-# disposable: the next build starts fresh ones. When `dotnet build-server shutdown` cannot reach
-# a wedged one over its named pipe, stop them directly - they would otherwise keep the bin/
-# folders locked and the build below would fail with MSB3021/MSB3027.
-function Stop-DotnetBuildServers {
-    $servers = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-        $_.Name -eq 'VBCSCompiler.exe' -or (
-            $_.Name -eq 'dotnet.exe' -and $_.CommandLine -and (
-                $_.CommandLine -match 'VBCSCompiler\.dll' -or
-                $_.CommandLine -match 'MSBuild\.dll.*(/nodemode|-nodemode|/nodeReuse|-nodeReuse)' -or
-                $_.CommandLine -match 'rzc\.dll.*server' -or
-                $_.CommandLine -match 'Microsoft\.NET\.Sdk\.Razor\.Tool'
-            )
-        )
-    }
-    foreach ($server in $servers) {
-        Write-Info "Stopping stuck build server PID $($server.ProcessId) ($($server.Name))"
-        Stop-Process -Id $server.ProcessId -Force -ErrorAction SilentlyContinue
-    }
-    return @($servers).Count
 }
 
 function Get-NpmExecutable {
@@ -887,74 +821,23 @@ function Invoke-PreflightChecks {
 # ---------------------------------------------------------------------------
 function Stop-PlanoraProcesses {
     Write-Step "Stopping existing Planora processes..."
-    $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
+    $services = if ($SkipFrontend) { $ShutdownOrder } else { @('frontend') + $ShutdownOrder }
+    if (-not [object]::Equals((Stop-LauncherServices -ServiceNames $services), $true)) { return $false }
 
-    # Phase 1: stop via PID files (targeted, safe)
-    $null = Stop-AllServices -Force -GracePeriodSeconds 8 -Quiet
-
-    # Phase 2: port-based fallback for anything not in PID files
+    # Port occupancy never authorizes process termination. Do not shut down
+    # shared SDK build servers belonging to other checkouts.
     foreach ($port in $AllPlanoraPorts) {
-        $owner = Get-PortOwner -Port $port -RepoRoot $RepoRoot
-        if ($owner -and $owner.IsPlanora) {
-            Write-Info "Stopping PID $($owner.Pid) ($($owner.ProcessName)) on port $port"
-            Stop-Process -Id $owner.Pid -Force -ErrorAction SilentlyContinue
+        if ($SkipFrontend -and $port -eq $FrontendPort) { continue }
+        try {
+            if (-not [object]::Equals((Wait-PortFree -Port $port -ServiceName $PortServiceNames[$port] -TimeoutSeconds 15), $true)) {
+                Write-Fail "Port $port is still unavailable."
+                return $false
+            }
+        } catch {
+            Write-Fail $_
+            return $false
         }
     }
-
-    # Shut down .NET build servers to release file locks. Time-limited: a build server that
-    # stops answering on its pipe used to hang the launcher at this line indefinitely.
-    $dotnetCmd = Get-Command dotnet -ErrorAction SilentlyContinue
-    if ($dotnetCmd) {
-        Write-Info "Shutting down .NET build servers..."
-        $shutdown = Invoke-NativeWithTimeout -FilePath $dotnetCmd.Source -Arguments @('build-server', 'shutdown') -TimeoutSeconds 20
-        if ($shutdown.TimedOut) {
-            Write-Warn "dotnet build-server shutdown did not finish in 20s - stopping the build servers directly."
-            $stopped = Stop-DotnetBuildServers
-            if ($stopped -eq 0) { Write-Info "No build server processes were left running." }
-        } elseif ($shutdown.ExitCode -ne 0) {
-            Write-Warn "dotnet build-server shutdown exited with code $($shutdown.ExitCode) - continuing."
-        }
-    }
-
-    # Wait for every port this launcher owns (REST + gRPC + frontend) to be free.
-    #
-    # A port still occupied here belongs to a process phase 1/2 deliberately did NOT kill -
-    # a foreign application, not a stale Planora run. Starting anyway is not an option: on
-    # Windows a second Kestrel can bind an already-bound port instead of failing with
-    # EADDRINUSE, after which the OS hands incoming connections to whichever socket it
-    # pleases. The service then logs "started successfully" while the gateway's requests are
-    # answered by the OTHER application - every call comes back 404 from a server that has
-    # never heard of the route. Abort with the squatter named instead of shipping that ghost.
-    $portsToCheck = if ($SkipFrontend) { @($AllPlanoraPorts | Where-Object { $_ -ne $FrontendPort }) } else { $AllPlanoraPorts }
-    $blocked = [System.Collections.Generic.List[string]]::new()
-    foreach ($port in $portsToCheck) {
-        $svcLabel = if ($PortServiceNames.ContainsKey($port)) { $PortServiceNames[$port] } else { "port $port" }
-        if (Wait-PortFree -Port $port -ServiceName $svcLabel -TimeoutSeconds 15) { continue }
-
-        $owner = Get-PortOwner -Port $port -RepoRoot $RepoRoot
-        if ($null -ne $owner) {
-            $blocked.Add("$port ($svcLabel) <- $($owner.ProcessName) PID $($owner.Pid) [$($owner.ExecutablePath)]")
-        } else {
-            # No owning process - usually a socket still in TIME_WAIT from the run we just
-            # stopped. That resolves on its own and must not block a legitimate restart.
-            Write-Warn "Port $port ($svcLabel) is not free yet, but no owning process was found - continuing."
-        }
-    }
-
-    if ($blocked.Count -gt 0) {
-        Write-Fail "Port(s) held by a process that is not part of Planora:"
-        foreach ($line in $blocked) { Write-Info "  $line" }
-        Write-Info "Stop that application (or change its port) and re-run this script."
-        Write-Info "To free a port by force:  Stop-Process -Id <PID> -Force"
-        $Failures.Add("Port conflict: $($blocked -join '; ')")
-        return $false
-    }
-
-    # Clean up stale PID files now that everything is stopped
-    Clear-PidDirectory
-
-    $elapsed = [Math]::Round($stepTimer.Elapsed.TotalSeconds, 1)
-    Write-OK "All Planora processes stopped ($($elapsed)s)"
     return $true
 }
 
@@ -990,7 +873,7 @@ function Remove-BuildArtifacts {
 
     # Clear frontend .next cache
     $nextDir = Join-Path $FrontendDir ".next"
-    if (Test-Path $nextDir) {
+    if (-not $SkipFrontend -and (Test-Path $nextDir)) {
         try {
             Remove-Item -Path $nextDir -Recurse -Force -ErrorAction Stop
             Write-OK "Removed frontend/.next"
@@ -1075,7 +958,7 @@ function Import-EnvFile {
     if (-not (Test-Path $envFile)) { return }
 
     # SECURITY: load every secret into the *parent* process environment block only.
-    # Child service processes (dotnet run, npm) are launched with Start-Process and
+    # Tracked child service processes (dotnet run, npm)
     # inherit this block automatically — so secrets never appear on a child process
     # command line (visible via Get-CimInstance Win32_Process) nor in the transcript.
     Get-Content $envFile | ForEach-Object {
@@ -1180,10 +1063,7 @@ function Start-DotnetService {
     )
 
     $projectPath = Join-Path $RepoRoot $ProjectRelPath
-    if (-not (Test-Path $projectPath)) {
-        Write-Warn "$($Name): project file not found at $projectPath - skipping"
-        return
-    }
+    if (-not (Test-Path -LiteralPath $projectPath)) { throw "$($Name): missing project $projectPath" }
 
     $ts      = Get-Date -Format "yyyy-MM-dd_HH-mm-ss"
     $svcLog  = Join-Path $LogDir "$Name-$ts.log"
@@ -1192,37 +1072,24 @@ function Start-DotnetService {
     # (JWT secret, gRPC key, RabbitMQ creds, Redis connection, ASP.NET env)
     # were loaded into this process's environment block by Import-EnvFile and
     # are inherited automatically by the child process below.
-    $cmd = 'dotnet run --project "' + $projectPath + '" -c ' + $BuildConfiguration + ' --no-launch-profile --no-build 2>&1 | Tee-Object -FilePath "' + $svcLog + '"'
+    $projectArg = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($projectPath)
+    $logArg = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($svcLog)
+    $cmd = "dotnet run --project '$projectArg' -c $BuildConfiguration --no-launch-profile --no-build 2>&1 | Tee-Object -LiteralPath '$logArg' | Out-Null"
 
-    $proc = Start-Process powershell `
-        -ArgumentList @("-NoProfile", "-NonInteractive", "-Command", $cmd) `
-        -WorkingDirectory $RepoRoot `
-        -PassThru `
-        -WindowStyle Hidden
-
-    if ($proc) {
-        Write-ServicePid -ServiceName $Name -ProcessId $proc.Id
-        Write-OK "$Name starting (PID $($proc.Id), port $Port)"
-        Write-Info "Log: $svcLog"
-    } else {
-        $Failures.Add("$($Name): Start-Process returned null")
-        Write-Fail "$Name failed to start"
-    }
+    $wrapperId = Start-TrackedService -ServiceName $Name -Mode Local -RunId $script:LaunchId -Command $cmd -WorkingDirectory $RepoRoot
+    if ($wrapperId -isnot [int] -or $wrapperId -le 4) { throw "Cannot confirm launch of $Name." }
+    Write-OK "$Name starting (PID $wrapperId, port $Port)"
+    Write-Info "Log: $svcLog"
 }
 
 # ---------------------------------------------------------------------------
 #  Start the Next.js frontend
 # ---------------------------------------------------------------------------
 function Start-Frontend {
-    if (-not (Test-Path $FrontendDir)) {
-        Write-Warn "Frontend directory not found at $FrontendDir - skipping"
-        return
-    }
+    if (-not (Test-Path -LiteralPath $FrontendDir)) { throw "Missing frontend directory $FrontendDir" }
     $npmExe = Get-NpmExecutable
-    if (-not $npmExe) {
-        Write-Warn "npm not found - skipping frontend"
-        return
-    }
+    if (-not $npmExe) { throw 'Cannot start frontend: npm not found.' }
+    $npmArg = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($npmExe)
 
     $ts     = Get-Date -Format "yyyy-MM-dd_HH-mm-ss"
     $fLog   = Join-Path $LogDir "frontend-$ts.log"
@@ -1230,12 +1097,12 @@ function Start-Frontend {
     $nextBin = Join-Path $nmPath ".bin/next.cmd"
     $nextRuntimeBin = Join-Path $nmPath "next/dist/bin/next"
 
-    $installPart = if (-not (Test-Path $nextBin) -or -not (Test-Path $nextRuntimeBin)) {
+    $installPart = if (-not (Test-Path -LiteralPath $nextBin) -or -not (Test-Path -LiteralPath $nextRuntimeBin)) {
         'if (Test-Path "node_modules/next") { Remove-Item -LiteralPath "node_modules/next" -Recurse -Force }; ' +
         'if (Test-Path "node_modules/.bin/next") { Remove-Item -LiteralPath "node_modules/.bin/next" -Force }; ' +
         'if (Test-Path "node_modules/.bin/next.cmd") { Remove-Item -LiteralPath "node_modules/.bin/next.cmd" -Force }; ' +
         'if (Test-Path "node_modules/.bin/next.ps1") { Remove-Item -LiteralPath "node_modules/.bin/next.ps1" -Force }; ' +
-        '& "' + $npmExe + '" install --no-fund --no-audit; '
+        "& '$npmArg' install --no-fund --no-audit; if (`$LASTEXITCODE -ne 0) { exit 1 }; "
     } else {
         ""
     }
@@ -1246,28 +1113,19 @@ function Start-Frontend {
     # production build here. The run sequence is grouped so its full output (build + serve) is logged.
     $runPart = if ($Prod) {
         "Write-Host '[prod] Building the Next.js production bundle (this can take a minute)...'; " +
-        "npm run build; " +
-        "if (`$LASTEXITCODE -eq 0) { npm run start -- -H 0.0.0.0 -p $FrontendPort } " +
+        "& '$npmArg' run build; " +
+        "if (`$LASTEXITCODE -eq 0) { & '$npmArg' run start -- -H 0.0.0.0 -p $FrontendPort } " +
         "else { Write-Host '[prod] next build FAILED - see the log above'; exit 1 }"
     } else {
-        "npm run dev -- -H 0.0.0.0"
+        "& '$npmArg' run dev -- -H 0.0.0.0"
     }
-    $cmd = "cd frontend; $installPart & { $runPart } 2>&1 | Tee-Object -FilePath ""$fLog"""
+    $logArg = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($fLog)
+    $cmd = "& { $installPart $runPart } 2>&1 | Tee-Object -LiteralPath '$logArg' | Out-Null"
 
-    $proc = Start-Process powershell `
-        -ArgumentList @("-NoProfile", "-Command", $cmd) `
-        -WorkingDirectory $PSScriptRoot `
-        -WindowStyle Hidden `
-        -PassThru
-
-    if ($proc) {
-        Write-ServicePid -ServiceName "frontend" -ProcessId $proc.Id
-        Write-OK "Frontend starting (PID $($proc.Id), port $FrontendPort)"
-        Write-Info "Log: $fLog"
-    } else {
-        $Failures.Add("frontend: Start-Process returned null")
-        Write-Fail "Frontend failed to start"
-    }
+    $wrapperId = Start-TrackedService -ServiceName 'frontend' -Mode Local -RunId $script:LaunchId -Command $cmd -WorkingDirectory $FrontendDir
+    if ($wrapperId -isnot [int] -or $wrapperId -le 4) { throw 'Cannot confirm frontend launch.' }
+    Write-OK "Frontend starting (PID $wrapperId, port $FrontendPort)"
+    Write-Info "Log: $fLog"
 }
 
 # ---------------------------------------------------------------------------
@@ -1360,57 +1218,38 @@ function Show-Summary {
     Write-Host "${CYAN}  +${border}+${RESET}"
     Write-Host ""
     Write-Info "Log file: $LogFile"
-    Write-Info "Ctrl+C to stop all services"
+    Write-Info "Ctrl+C to stop this run's host services"
     Write-Host ""
 }
 
 # ---------------------------------------------------------------------------
 #  Graceful shutdown
 # ---------------------------------------------------------------------------
-$global:ShuttingDown = $false
+$script:LaunchId = [guid]::NewGuid().ToString('N')
+$script:ShutdownResult = $null
 
 function Invoke-GracefulShutdown {
-    if ($global:ShuttingDown) { return }
-    $global:ShuttingDown = $true
-    Write-Host ""
-    Write-Step "Shutting down Planora (Local)..."
-
-    # dotnet run/npm are launched through wrapper PowerShell processes. Stop the
-    # real service processes on their ports first so the wrappers can exit cleanly.
-    foreach ($port in $AllPlanoraPorts) {
-        $owner = Get-PortOwner -Port $port -RepoRoot $RepoRoot
-        if ($owner -and $owner.IsPlanora) {
-            Write-Info "Stopping service PID $($owner.Pid) ($($owner.ProcessName)) on port $port"
-            Stop-Process -Id $owner.Pid -Force -ErrorAction SilentlyContinue
-        }
+    param([switch]$ExplicitStop)
+    if ($null -ne $script:ShutdownResult) { return $script:ShutdownResult }
+    $script:ShutdownResult = $false
+    Write-Step "Stopping tracked Planora services..."
+    $run = if ($ExplicitStop) { '' } else { $script:LaunchId }
+    $hostOk = $false
+    try {
+        $services = if ($ExplicitStop -or -not $SkipFrontend) { @('frontend') + $ShutdownOrder } else { $ShutdownOrder }
+        $hostOk = Stop-LauncherServices -Mode Local -RunId $run -ServiceNames $services
+    } catch {
+        Write-Fail "Host shutdown failed: $_"
     }
-    Start-Sleep -Seconds 2
-
-    # Stop frontend wrapper first
-    $null = Stop-ServiceByPid -ServiceName "frontend" -Force -GracePeriodSeconds 2 -Quiet
-
-    # Stop .NET services in reverse startup order (derived from $ServiceDefs)
-    foreach ($name in $ShutdownOrder) {
-        $null = Stop-ServiceByPid -ServiceName $name -Force -GracePeriodSeconds 2 -Quiet
+    $script:ShutdownResult = [object]::Equals($hostOk, $true)
+    if ($script:ShutdownResult) {
+        Write-OK "Shutdown complete for the targeted Local jobs."
+    } else {
+        Write-Fail "Shutdown incomplete. Check the errors above before retrying."
     }
-
-    # Final port-based fallback for anything that survived wrapper shutdown.
-    foreach ($port in $AllPlanoraPorts) {
-        $owner = Get-PortOwner -Port $port -RepoRoot $RepoRoot
-        if ($owner -and $owner.IsPlanora) {
-            Write-Info "Stopping leftover PID $($owner.Pid) ($($owner.ProcessName)) on port $port"
-            Stop-Process -Id $owner.Pid -Force -ErrorAction SilentlyContinue
-        }
-    }
-
-    # Clear any remaining PID files
-    Clear-PidDirectory
-
-    Write-OK "Shutdown complete"
     try { Stop-Transcript | Out-Null } catch {}
+    return $script:ShutdownResult
 }
-
-$null = Register-EngineEvent PowerShell.Exiting -Action { Invoke-GracefulShutdown }
 
 # ===========================================================================
 #  ENTRY POINT
@@ -1440,8 +1279,8 @@ try {
 
 # -- -Stop: tear down everything this launcher started, then exit ------------
 if ($Stop) {
-    Invoke-GracefulShutdown
-    exit 0
+    if (Invoke-GracefulShutdown -ExplicitStop) { exit 0 }
+    exit 1
 }
 
 # -- Step 1: Preflight -------------------------------------------------------
@@ -1498,7 +1337,7 @@ if ($Lan) {
 Write-Host ""
 $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
 if (-not (Stop-PlanoraProcesses)) {
-    Write-Fail "Cannot start: a Planora port is taken by another application (see above)."
+    Write-Fail "Cannot start: host cleanup or port verification failed."
     try { Stop-Transcript | Out-Null } catch {}
     exit 1
 }
@@ -1550,141 +1389,142 @@ if ($SkipBuild) {
     }
 }
 
-# -- Step 6: Start .NET backend services -------------------------------------
-Write-Host ""
-Write-Step "Starting .NET backend services..."
-$stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
-
-foreach ($name in $ServiceDefs.Keys) {
-    $def = $ServiceDefs[$name]
-    Start-DotnetService -Name $name -ProjectRelPath $def.Project -Port $def.Port -HealthPath $def.HealthPath
-}
-
-$elapsed = [Math]::Round($stepTimer.Elapsed.TotalSeconds, 1)
-Write-OK "All .NET service processes launched ($($elapsed)s)"
-
-# -- Step 7: Start frontend --------------------------------------------------
-if ($SkipFrontend) {
-    Write-Host ""
-    Write-Warn "SkipFrontend specified - frontend will not be started"
-} else {
-    Write-Host ""
-    Write-Step "Starting Next.js frontend..."
-    $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
-    Start-Frontend
-    $elapsed = [Math]::Round($stepTimer.Elapsed.TotalSeconds, 1)
-    Write-OK "Frontend launch triggered ($($elapsed)s)"
-}
-
-# -- Step 8: Wait for health endpoints ---------------------------------------
-Write-Host ""
-$healthResults = Invoke-AllHealthChecks
-
-# -- Step 9: Open browser (if frontend is healthy) ---------------------------
-$frontendHealthy = $healthResults | Where-Object { $_.ServiceName -eq "frontend" -and $_.Status -eq "Healthy" }
-if ($frontendHealthy -and -not $ExitAfterHealthCheck -and -not $NoBrowser -and -not $SkipFrontend) {
-    try { Start-Process "http://localhost:3000" | Out-Null } catch {}
-}
-
-# -- Step 10: Print summary ---------------------------------------------------
-$totalSecs = $totalTimer.Elapsed.TotalSeconds
-Show-Summary -HealthResults $healthResults -TotalSeconds $totalSecs
-
-# -- Step 10b: LAN share verdict ---------------------------------------------
-# After the stack is healthy, actively PROVE what a remote device needs and print one trustworthy
-# verdict: firewall open (verified), both servers bound to all interfaces, and the LAN IP itself
-# answering a real TCP connection. The only blocker outside the script's reach is a strict-route VPN
-# on the host - and the verdict names it precisely (and the one toggle) when it is what's in the way.
-if ($Lan -and $script:LanShareIp) {
-    $GatewayPort = $ServiceDefs["api-gateway"].Port
-    $shareUrl    = "http://$($script:LanShareIp):$FrontendPort"
-    $feBind      = Test-PortListensOnLan -Port $FrontendPort
-    $gwBind      = Test-PortListensOnLan -Port $GatewayPort
-    $feReach     = Test-TcpConnect -ComputerName $script:LanShareIp -Port $FrontendPort
-    $gwReach     = Test-TcpConnect -ComputerName $script:LanShareIp -Port $GatewayPort
-    $tunAdapters = @(Get-TunDefaultRouteAdapters)
-
-    $ready = $script:LanFirewallOpen -and $feBind -and $gwBind -and $feReach -and $gwReach
-    $color = if ($ready) { $GREEN } else { $YELLOW }
-    $border = "=" * 58
-
-    Write-Host ""
-    Write-Host "${color}  +${border}+${RESET}"
-    $title = if ($ready) { "  READY - share on your Wi-Fi / LAN" } else { "  LAN share - one thing to fix" }
-    Write-Host "${color}  |${BOLD}$($title.PadRight(58))${RESET}${color}|${RESET}"
-    Write-Host "${color}  +${border}+${RESET}"
-    Write-Host "${color}  |${RESET}$(("  Open this on the other device:").PadRight(58))${color}|${RESET}"
-    Write-Host "${color}  |${BOLD}$("    $shareUrl".PadRight(58))${RESET}${color}|${RESET}"
-    Write-Host "${color}  +${border}+${RESET}"
-    Write-Host ""
-
-    # Per-check evidence - each line is an independently verified fact, never an assumption.
-    if ($script:LanFirewallOpen) { Write-OK "Firewall open + verified (inbound TCP $FrontendPort, $GatewayPort, LocalSubnet)" }
-    else { Write-Fail "Firewall CLOSED (inbound $FrontendPort/$GatewayPort)" }
-    if ($feBind -and $gwBind) { Write-OK "Frontend + gateway bound to all interfaces ($FrontendPort, $GatewayPort)" }
-    else { Write-Warn "Not bound on the LAN yet (frontend ${FrontendPort}: $feBind, gateway ${GatewayPort}: $gwBind)" }
-    if ($feReach -and $gwReach) { Write-OK "LAN address answers a real TCP connection on both ports" }
-    else { Write-Warn "LAN address did NOT answer (frontend reach: $feReach, gateway reach: $gwReach)" }
-    if ($tunAdapters.Count -gt 0) { Write-Info "VPN/TUN holding the default route: $($tunAdapters -join ', ')" }
-
-    Write-Host ""
-
-    # One decisive, actionable verdict.
-    if ($ready) {
-        Write-OK "Everything on THIS machine is verified working. Open the URL above on the other device."
-        Write-Info "The page auto-targets the gateway on the same host - nothing to set up on their end."
-        if ($tunAdapters.Count -gt 0) {
-            Write-Info "A VPN/TUN ($($tunAdapters -join ', ')) is active but the LAN IP answers locally. If the other"
-            Write-Info "device still cannot connect, the VPN is filtering LAN traffic: turn on its 'Allow LAN /"
-            Write-Info "Bypass LAN' setting, or stop it while sharing."
-        }
-        Write-Info "Still nothing? The router may isolate clients (guest / AP isolation) - use a normal Wi-Fi,"
-        Write-Info "ensure the other device has no VPN of its own, and open the EXACT URL above (the IP changes)."
-    }
-    elseif (-not $script:LanFirewallOpen) {
-        Write-Fail "Blocked by the Windows Firewall - other devices are refused before reaching the app."
-        $manualCmd = "New-NetFirewallRule -DisplayName '$($script:LanFirewallRuleName)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $FrontendPort,$GatewayPort -Profile Any -RemoteAddress LocalSubnet"
-        Write-Info "Open an elevated PowerShell (Win+X -> 'Terminal (Admin)'), run this once, then re-run -Lan:"
-        Write-Info "  $manualCmd"
-    }
-    elseif (-not ($feBind -and $gwBind)) {
-        Write-Warn "The servers are not bound to the LAN yet - they may still be finishing startup."
-        Write-Info "Give it a few seconds and refresh, or re-run -Lan; if it persists, check .\logs."
-    }
-    else {
-        # Firewall open + bound, but the LAN IP itself does not answer on this host: a strict-route
-        # VPN is capturing the LAN subnet. This is the only blocker -Lan cannot remove from the host.
-        Write-Fail "Your VPN is intercepting the LAN address - the app is healthy but the LAN IP is blackholed."
-        if ($tunAdapters.Count -gt 0) { Write-Info "Culprit: the VPN/TUN adapter '$($tunAdapters -join ', ')' on this PC." }
-        Write-Info "Fix (either one makes it work immediately):"
-        Write-Info "  - turn ON 'Allow LAN' / 'Bypass LAN' (split-tunnel) in your VPN client, or"
-        Write-Info "  - stop the VPN while you share - inbound then reaches your Wi-Fi adapter directly."
-    }
-    Write-Host ""
-}
-
-if ($Failures.Count -gt 0) {
-    Write-Warn "Completed with $($Failures.Count) issue(s):"
-    $Failures | Sort-Object -Unique | ForEach-Object { Write-Warn "  - $_" }
-    Write-Info "Tip: run with -Clean to wipe build artifacts and rebuild from scratch"
-} else {
-    Write-OK "All systems healthy. Planora is running in local mode."
-}
-
-if ($ExitAfterHealthCheck) {
-    Write-Info "ExitAfterHealthCheck specified; shutting down after verification."
-    $exitCode = if ($Failures.Count -gt 0) { 1 } else { 0 }
-    Invoke-GracefulShutdown
-    exit $exitCode
-}
-
-Write-Host ""
-Write-Info "Press Ctrl+C to stop all services and exit."
-Write-Host ""
-
+$exitCode = 0
 try {
-    # Keep the script alive so Ctrl+C triggers graceful shutdown
-    while ($true) { Start-Sleep -Seconds 5 }
+    # -- Step 6: Start .NET backend services -------------------------------------
+    Write-Host ""
+    Write-Step "Starting .NET backend services..."
+    $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
+
+    foreach ($name in $ServiceDefs.Keys) {
+        $def = $ServiceDefs[$name]
+        Start-DotnetService -Name $name -ProjectRelPath $def.Project -Port $def.Port -HealthPath $def.HealthPath
+    }
+
+    $elapsed = [Math]::Round($stepTimer.Elapsed.TotalSeconds, 1)
+    Write-OK "All .NET service processes launched ($($elapsed)s)"
+
+    # -- Step 7: Start frontend --------------------------------------------------
+    if ($SkipFrontend) {
+        Write-Host ""
+        Write-Warn "SkipFrontend specified - frontend will not be started"
+    } else {
+        Write-Host ""
+        Write-Step "Starting Next.js frontend..."
+        $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
+        Start-Frontend
+        $elapsed = [Math]::Round($stepTimer.Elapsed.TotalSeconds, 1)
+        Write-OK "Frontend launch triggered ($($elapsed)s)"
+    }
+
+    # -- Step 8: Wait for health endpoints ---------------------------------------
+    Write-Host ""
+    $healthResults = Invoke-AllHealthChecks
+
+    # -- Step 9: Open browser (if frontend is healthy) ---------------------------
+    $frontendHealthy = $healthResults | Where-Object { $_.ServiceName -eq "frontend" -and $_.Status -eq "Healthy" }
+    if ($frontendHealthy -and -not $ExitAfterHealthCheck -and -not $NoBrowser -and -not $SkipFrontend) {
+        try { Start-Process "http://localhost:3000" | Out-Null } catch {}
+    }
+
+    # -- Step 10: Print summary ---------------------------------------------------
+    $totalSecs = $totalTimer.Elapsed.TotalSeconds
+    Show-Summary -HealthResults $healthResults -TotalSeconds $totalSecs
+
+    # -- Step 10b: LAN share verdict ---------------------------------------------
+    # After the stack is healthy, actively PROVE what a remote device needs and print one trustworthy
+    # verdict: firewall open (verified), both servers bound to all interfaces, and the LAN IP itself
+    # answering a real TCP connection. The only blocker outside the script's reach is a strict-route VPN
+    # on the host - and the verdict names it precisely (and the one toggle) when it is what's in the way.
+    if ($Lan -and $script:LanShareIp) {
+        $GatewayPort = $ServiceDefs["api-gateway"].Port
+        $shareUrl    = "http://$($script:LanShareIp):$FrontendPort"
+        $feBind      = Test-PortListensOnLan -Port $FrontendPort
+        $gwBind      = Test-PortListensOnLan -Port $GatewayPort
+        $feReach     = Test-TcpConnect -ComputerName $script:LanShareIp -Port $FrontendPort
+        $gwReach     = Test-TcpConnect -ComputerName $script:LanShareIp -Port $GatewayPort
+        $tunAdapters = @(Get-TunDefaultRouteAdapters)
+
+        $ready = $script:LanFirewallOpen -and $feBind -and $gwBind -and $feReach -and $gwReach
+        $color = if ($ready) { $GREEN } else { $YELLOW }
+        $border = "=" * 58
+
+        Write-Host ""
+        Write-Host "${color}  +${border}+${RESET}"
+        $title = if ($ready) { "  READY - share on your Wi-Fi / LAN" } else { "  LAN share - one thing to fix" }
+        Write-Host "${color}  |${BOLD}$($title.PadRight(58))${RESET}${color}|${RESET}"
+        Write-Host "${color}  +${border}+${RESET}"
+        Write-Host "${color}  |${RESET}$(("  Open this on the other device:").PadRight(58))${color}|${RESET}"
+        Write-Host "${color}  |${BOLD}$("    $shareUrl".PadRight(58))${RESET}${color}|${RESET}"
+        Write-Host "${color}  +${border}+${RESET}"
+        Write-Host ""
+
+        # Per-check evidence - each line is an independently verified fact, never an assumption.
+        if ($script:LanFirewallOpen) { Write-OK "Firewall open + verified (inbound TCP $FrontendPort, $GatewayPort, LocalSubnet)" }
+        else { Write-Fail "Firewall CLOSED (inbound $FrontendPort/$GatewayPort)" }
+        if ($feBind -and $gwBind) { Write-OK "Frontend + gateway bound to all interfaces ($FrontendPort, $GatewayPort)" }
+        else { Write-Warn "Not bound on the LAN yet (frontend ${FrontendPort}: $feBind, gateway ${GatewayPort}: $gwBind)" }
+        if ($feReach -and $gwReach) { Write-OK "LAN address answers a real TCP connection on both ports" }
+        else { Write-Warn "LAN address did NOT answer (frontend reach: $feReach, gateway reach: $gwReach)" }
+        if ($tunAdapters.Count -gt 0) { Write-Info "VPN/TUN holding the default route: $($tunAdapters -join ', ')" }
+
+        Write-Host ""
+
+        # One decisive, actionable verdict.
+        if ($ready) {
+            Write-OK "Everything on THIS machine is verified working. Open the URL above on the other device."
+            Write-Info "The page auto-targets the gateway on the same host - nothing to set up on their end."
+            if ($tunAdapters.Count -gt 0) {
+                Write-Info "A VPN/TUN ($($tunAdapters -join ', ')) is active but the LAN IP answers locally. If the other"
+                Write-Info "device still cannot connect, the VPN is filtering LAN traffic: turn on its 'Allow LAN /"
+                Write-Info "Bypass LAN' setting, or stop it while sharing."
+            }
+            Write-Info "Still nothing? The router may isolate clients (guest / AP isolation) - use a normal Wi-Fi,"
+            Write-Info "ensure the other device has no VPN of its own, and open the EXACT URL above (the IP changes)."
+        }
+        elseif (-not $script:LanFirewallOpen) {
+            Write-Fail "Blocked by the Windows Firewall - other devices are refused before reaching the app."
+            $manualCmd = "New-NetFirewallRule -DisplayName '$($script:LanFirewallRuleName)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $FrontendPort,$GatewayPort -Profile Any -RemoteAddress LocalSubnet"
+            Write-Info "Open an elevated PowerShell (Win+X -> 'Terminal (Admin)'), run this once, then re-run -Lan:"
+            Write-Info "  $manualCmd"
+        }
+        elseif (-not ($feBind -and $gwBind)) {
+            Write-Warn "The servers are not bound to the LAN yet - they may still be finishing startup."
+            Write-Info "Give it a few seconds and refresh, or re-run -Lan; if it persists, check .\logs."
+        }
+        else {
+            # Firewall open + bound, but the LAN IP itself does not answer on this host: a strict-route
+            # VPN is capturing the LAN subnet. This is the only blocker -Lan cannot remove from the host.
+            Write-Fail "Your VPN is intercepting the LAN address - the app is healthy but the LAN IP is blackholed."
+            if ($tunAdapters.Count -gt 0) { Write-Info "Culprit: the VPN/TUN adapter '$($tunAdapters -join ', ')' on this PC." }
+            Write-Info "Fix (either one makes it work immediately):"
+            Write-Info "  - turn ON 'Allow LAN' / 'Bypass LAN' (split-tunnel) in your VPN client, or"
+            Write-Info "  - stop the VPN while you share - inbound then reaches your Wi-Fi adapter directly."
+        }
+        Write-Host ""
+    }
+
+    if ($Failures.Count -gt 0) {
+        Write-Warn "Completed with $($Failures.Count) issue(s):"
+        $Failures | Sort-Object -Unique | ForEach-Object { Write-Warn "  - $_" }
+        Write-Info "Tip: run with -Clean to wipe build artifacts and rebuild from scratch"
+    } else {
+        Write-OK "All systems healthy. Planora is running in local mode."
+    }
+
+    if ($ExitAfterHealthCheck) {
+        Write-Info "Health verification finished. Stopping this run's host jobs."
+        if ($Failures.Count -gt 0) { $exitCode = 1 }
+    } else {
+        Write-Host ""
+        Write-Info "Press Ctrl+C to stop this run's host services and exit."
+        Write-Host ""
+        while ($true) { Start-Sleep -Seconds 5 }
+    }
+} catch {
+    Write-Fail "Host launch or verification failed: $_"
+    $exitCode = 1
 } finally {
-    Invoke-GracefulShutdown
+    if (-not (Invoke-GracefulShutdown)) { $exitCode = 1 }
 }
+exit $exitCode
