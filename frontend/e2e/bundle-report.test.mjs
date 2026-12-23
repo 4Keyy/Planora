@@ -51,6 +51,30 @@ test('merges multiple manifests for the same public route without counting share
   assert.equal(report.routes[1].chunks, 2)
 })
 
+test('counts compact Next manifests without evaluating them or counting server chunks', async (t) => {
+  const { root, put } = await fixture(t)
+  const manifest = 'server/app/page_client-reference-manifest.js'
+  await put(manifest, `(() => {
+    const p0 = "/_next/static/chunks/", p1 = "server/chunks/ssr/", p12 = "static/chunks/";
+    const s = [p0+"shared.js", p1+"server.js", p12+"tasks.js", p12+"shared.js", p0+"styles.css"];
+    throw new Error("never execute a manifest");
+  })()`)
+  const report = await collectBundleReport(root)
+  assert.equal(report.routes[0].chunks, 2)
+  assert.equal(report.routes[0].gzipBytes, report.routes[1].gzipBytes)
+  await put(manifest, 'const p0 = "/_next/static/chunks/"; const s = [p0+"../other.js"];')
+  await assert.rejects(collectBundleReport(root), /Unsafe chunk/)
+})
+
+test('fails a zero-chunk report for a budgeted page but permits a metadata-only route', async (t) => {
+  const { root, put } = await fixture(t)
+  await put('server/app/page_client-reference-manifest.js', 'globalThis.__RSC_MANIFEST["/page"] = {}')
+  const report = await collectBundleReport(root)
+  const budget = { version: 1, totalGzipKB: 500, routes: { '/': 100, '/tasks': 200 } }
+  assert.match(checkBudget(report, budget)[0], /no client chunks/)
+  assert.deepEqual(checkBudget(report, { ...budget, routes: { '/': 0, '/tasks': 200 } }), [])
+})
+
 test('fails on absent manifests, missing chunks and path traversal', async (t) => {
   const { root, put } = await fixture(t)
   await assert.rejects(collectBundleReport(path.join(root, 'missing')), /manifest|ENOENT/)

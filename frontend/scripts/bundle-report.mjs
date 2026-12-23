@@ -22,6 +22,19 @@ function publicRoute(manifest, appDirectory, source) {
     && !part.startsWith('@')).filter((part, index, parts) => !(['page', 'route'].includes(part) && index === parts.length - 1)).join('/')
 }
 
+function* clientChunks(source) {
+  // Next can intern common paths into prefix constants. Parse only literal client
+  // prefixes and filenames. The same table also contains server-only SSR entries.
+  const prefixes = new Set()
+  for (const match of source.matchAll(/\b(p\d+)\s*=\s*["'](?:\/_next\/)?static\/chunks\/["']/g)) {
+    prefixes.add(match[1])
+  }
+  for (const match of source.matchAll(/\b(p\d+)\s*\+\s*["']([^"'\\\s?#]+\.js)["']/g)) {
+    if (prefixes.has(match[1])) yield 'static/chunks/' + match[2]
+  }
+  for (const match of source.matchAll(/static\/chunks\/[^"'\\\s?#]+\.js/g)) yield match[0]
+}
+
 export async function collectBundleReport(buildDirectory) {
   const root = path.resolve(buildDirectory)
   const appDirectory = path.join(root, 'server', 'app')
@@ -33,8 +46,7 @@ export async function collectBundleReport(buildDirectory) {
     const source = await readFile(manifest, 'utf8')
     const route = publicRoute(manifest, appDirectory, source)
     const chunks = byRoute.get(route) ?? new Set()
-    for (const match of source.matchAll(/static\/chunks\/[^"'\\\s?#]+\.js/g)) {
-      const chunk = match[0]
+    for (const chunk of clientChunks(source)) {
       if (chunk.split('/').some((segment) => segment === '..' || segment === '.')) {
         throw new Error(`Unsafe chunk path in ${manifest}: ${chunk}`)
       }
@@ -93,8 +105,9 @@ export function checkBudget(report, budget) {
     if (bytes > limit * KB) failures.push(`${label}: ${(bytes / KB).toFixed(2)} KB gzip exceeds ${limit} KB`)
   }
   compare('Static JS + CSS total', report.static.gzipBytes, budget.totalGzipKB)
-  for (const { route, gzipBytes } of report.routes) {
+  for (const { route, chunks, gzipBytes } of report.routes) {
     if (!Object.hasOwn(budget.routes, route)) failures.push(`${route}: missing route budget`)
+    else if (!chunks && budget.routes[route] > 0) failures.push(`${route}: no client chunks found for a budgeted page`)
     else compare(route, gzipBytes, budget.routes[route])
   }
   for (const route of Object.keys(budget.routes)) {

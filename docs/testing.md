@@ -546,7 +546,11 @@ Pop-Location
 ```
 
 `bundle-budget.json` sets each route and the unique static JS/CSS gzip total to this
-baseline plus 5%, rounded up to 0.01 KB. Missing/new routes and exceeded limits exit 1.
+baseline plus 5%, rounded up to 0.01 KB. The report reads both literal chunk paths
+and the compact prefix tables emitted by Next.js 16.5 without executing manifests.
+A route with a positive budget must have at least one client chunk. Only metadata
+such as `/manifest.webmanifest` has a zero budget. Missing or new routes, empty
+page reports and exceeded limits exit 1.
 CI runs the check after the frontend build with `continue-on-error: true` during this
 initial advisory stage. Refresh budgets only after reviewing an intentional size change.
 
