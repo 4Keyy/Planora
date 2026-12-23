@@ -496,8 +496,13 @@ export function CreateTodoPanel({
       : "Private task"
 
   const handleDeleteCategory = async (id: string) => {
-    await onDeleteCategory(id)
-    if (categoryId === id) setCategoryId(undefined)
+    setFormError(null)
+    try {
+      await onDeleteCategory(id)
+      setCategoryId(current => current === id ? undefined : current)
+    } catch {
+      setFormError("Couldn't delete category. Please try again.")
+    }
   }
 
   return (
@@ -793,6 +798,7 @@ export function CreateTodoPanel({
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -6, scale: 0.98 }}
                     transition={TWEEN_FAST}
+                    role="alert"
                     className="rounded-lg border border-alert-surface bg-alert-surface px-3 py-2.5 text-center text-caption font-bold text-alert"
                   >
                     {formError}

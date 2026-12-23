@@ -482,23 +482,20 @@ export default function TasksPage() {
   )
 
   const handleCreate = async (payload: CreateTodoPayload) => {
-    try {
-      const res = await api.post<ApiResponse<Todo>>("/todos/api/v1/todos", payload)
-      setIsCreateOpen(false)
-      addToast({ type: "success", title: "Task created" })
-      // Show the new task immediately, then reconcile against the server in the
-      // background so the list never blanks out behind a skeleton.
-      const created = parseApiResponse<Todo>(res.data)
-      if (created?.id) {
-        const [enriched] = await enrichTodosWithAuthorNames([created])
-        setTodos((prev) => prev.some((t) => t.id === created.id) ? prev : [enriched, ...prev])
-      }
-      // Reconcile in the background — don't block the create panel's field reset on the refetch.
-      void fetchActiveTodos({ silent: true })
-    } catch (error) {
+    const res = await api.post<ApiResponse<Todo>>("/todos/api/v1/todos", payload).catch(error => {
       console.error("Failed to create todo:", describeError(error))
       addToast({ type: "error", title: "Couldn't create task" })
+      // The panel keeps the draft only when submission rejects.
+      throw error
+    })
+    setIsCreateOpen(false)
+    addToast({ type: "success", title: "Task created" })
+    // The viewer is the author. No friend lookup is needed for their own new task.
+    const created = parseApiResponse<Todo>(res.data)
+    if (created?.id) {
+      setTodos(prev => prev.some(t => t.id === created.id) ? prev : [created, ...prev])
     }
+    void fetchActiveTodos({ silent: true })
   }
 
   /**
@@ -731,9 +728,7 @@ export default function TasksPage() {
           onCreateCategory={fetchCategories}
           onDeleteCategory={async (id) => {
             await api.delete(`/categories/api/v1/categories/${id}`)
-            await fetchCategories()
-            await fetchActiveTodos()
-            await fetchCompletedPreview()
+            void Promise.all([fetchCategories(), fetchActiveTodos({ silent: true }), fetchCompletedPreview()])
           }}
         />
       </Enter>

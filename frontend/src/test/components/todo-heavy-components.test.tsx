@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -906,6 +906,33 @@ describe("CreateTodoPanel", () => {
     clear.focus()
     await userEvent.keyboard("{Enter}")
     expect(screen.getByRole("button", { name: "Due date" })).toHaveTextContent("No date")
+  })
+
+  it.each(["failed", "changed"])("keeps the selection after a %s category deletion", async outcome => {
+    const user = userEvent.setup()
+    let finish!: () => void
+    const submit = vi.fn().mockResolvedValue(undefined)
+    const pending = new Promise<void>((resolve, reject) => {
+      finish = () => outcome === "failed" ? reject(new Error("offline")) : resolve()
+    })
+    render(
+      <CreateTodoPanel isOpen onToggle={vi.fn()} categories={categories}
+        onSubmit={submit} onCreateCategory={vi.fn()} onDeleteCategory={() => pending} />,
+    )
+    const trigger = screen.getByRole("button", { name: "Category" })
+    await user.click(trigger)
+    await user.click(await screen.findByText("Work"))
+    await user.click(trigger)
+    await user.click(await screen.findByRole("button", { name: "Delete Work" }))
+    if (outcome === "changed") await user.click(await screen.findByText("Home"))
+    await act(async () => finish())
+    if (outcome === "failed") {
+      expect(await screen.findByText("Couldn't delete category. Please try again.")).toBeInTheDocument()
+    }
+    expect(trigger).toHaveTextContent(outcome === "failed" ? "Work" : "Home")
+    fireEvent.change(screen.getByPlaceholderText("What needs to be done?"), { target: { value: "Try again" } })
+    await user.click(screen.getByRole("button", { name: "Create task" }))
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ categoryId: outcome === "failed" ? "cat-1" : "cat-2" }))
   })
 
   it("clears the selected category when it is deleted from the popover list", async () => {

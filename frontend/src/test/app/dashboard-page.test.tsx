@@ -53,9 +53,9 @@ vi.mock("@/components/todos/todo-card", () => ({
 }))
 
 // `CreateTodoPanel` is the page's one `next/dynamic` import.
-const panel = vi.hoisted(() => ({ props: undefined as undefined | { isOpen: boolean; onSubmit: (payload: CreateTodoPayload) => Promise<void> } }))
+const panel = vi.hoisted(() => ({ props: undefined as undefined | { isOpen: boolean; onDeleteCategory: (id: string) => Promise<void>; onSubmit: (payload: CreateTodoPayload) => Promise<void> } }))
 vi.mock("next/dynamic", () => ({
-  default: () => function CreatePanel(props: { isOpen: boolean; onSubmit: (payload: CreateTodoPayload) => Promise<void> }) {
+  default: () => function CreatePanel(props: { isOpen: boolean; onDeleteCategory: (id: string) => Promise<void>; onSubmit: (payload: CreateTodoPayload) => Promise<void> }) {
     panel.props = props
     return <div data-testid="create-panel" data-open={String(props.isOpen)} />
   },
@@ -422,6 +422,14 @@ describe("Dashboard", () => {
     expect(toastTitles()).toContain("Task duplicated")
     await expect(editor.props!.onDuplicate!()).rejects.toThrow()
     expect(toastTitles()).toContain("Couldn't duplicate task")
+  })
+
+  it("leaves a failed category deletion visible to the create panel", async () => {
+    active = [task()]
+    render(<DashboardPage />)
+    await screen.findByRole("article", { name: "Write the report" })
+    vi.mocked(api.delete).mockRejectedValueOnce(new Error("offline"))
+    await expect(panel.props!.onDeleteCategory("cat-1")).rejects.toThrow("offline")
   })
 
   it("deletes a category from the editor and reads everything again", async () => {

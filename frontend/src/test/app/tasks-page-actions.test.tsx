@@ -252,7 +252,9 @@ describe("Tasks page actions", () => {
     expect(toastTitles()).toContain("Task created")
 
     vi.mocked(api.post).mockRejectedValueOnce(new Error("Title is required"))
-    await act(() => panel.onSubmit!({ title: "" } as CreateTodoPayload))
+    await act(async () => {
+      await expect(panel.onSubmit!({ title: "" } as CreateTodoPayload)).rejects.toThrow("Title is required")
+    })
     expect(toastTitles()).toContain("Couldn't create task")
   })
 

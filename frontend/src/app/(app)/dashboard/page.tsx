@@ -592,11 +592,8 @@ export default function DashboardPage() {
   }, [])
 
   const handleDeleteCategory = async (categoryId: string) => {
-    try {
-      await api.delete(`/categories/api/v1/categories/${categoryId}`)
-      await fetchCategories()
-      await Promise.all([fetchTodos(), fetchStats()])
-    } catch { }
+    await api.delete(`/categories/api/v1/categories/${categoryId}`)
+    void Promise.all([fetchCategories(), fetchTodos(undefined, { silent: true }), fetchStats()])
   }
 
   // ── The keyboard ───────────────────────────────────────────────────────────
