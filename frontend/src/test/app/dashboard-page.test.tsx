@@ -398,6 +398,30 @@ describe("Dashboard", () => {
     await waitFor(() => expect(toastTitles()).toContain("Couldn't save changes"))
   })
 
+  it("reflects taking and leaving work without reopening the editor", async () => {
+    const user = userEvent.setup()
+    const shared = task({ id: "f-1", userId: FRIEND, title: "Their task", isPublic: true })
+    active = [task(), shared]
+    vi.mocked(api.put).mockResolvedValue({ data: null })
+    vi.mocked(joinTodo).mockResolvedValue({ ...shared, isWorking: true, workerCount: 1 })
+    vi.mocked(leaveTodo).mockResolvedValue(undefined)
+    render(<DashboardPage />)
+    const edit = async (name: string) => {
+      await user.click(within(await screen.findByRole("article", { name })).getByRole("button", { name: "Edit" }))
+    }
+    await edit("Write the report")
+    await act(() => editor.props!.onStartWork!())
+    expect(editor.props!.todo.status).toBe("In Progress")
+    await act(() => editor.props!.onLeave!())
+    expect(editor.props!.todo.status).toBe("Todo")
+    await edit("Their task")
+    await act(() => editor.props!.onStartWork!())
+    expect(editor.props!.todo.isWorking).toBe(true)
+    await act(() => editor.props!.onLeave!())
+    expect(editor.props!.todo.isWorking).toBe(false)
+    expect(editor.props!.todo.workerCount).toBe(0)
+  })
+
   it("saves the viewer's own category, leaves, and duplicates from the editor", async () => {
     const user = userEvent.setup()
     const theirs = task({ id: "f-1", userId: FRIEND, title: "Their task", isPublic: true, isWorking: true, workerCount: 1 })

@@ -85,6 +85,11 @@ export interface WorkWording {
   leaveFailed?: string
 }
 
+// A slow response can reach the same editor after it has opened a different task.
+function workPatch(id: string, patch: (current: Todo) => Todo) {
+  return (current: Todo) => current.id === id ? patch(current) : current
+}
+
 /** Work started: the owner moved the task into work, or the viewer joined it as a worker. */
 export type StartedWork = {
   todo: Todo
@@ -277,7 +282,7 @@ export function useTaskActions(options: TaskActionsOptions): TaskActions {
       if (isTodoOwner(todo, viewerId)) {
         try {
           const updated = await putStatus(todo, "inProgress")
-          await apply({ todo, via: "status", updated, patch: (t) => ({ ...t, status: "In Progress" }) })
+          await apply({ todo, via: "status", updated, patch: workPatch(todo.id, (t) => ({ ...t, status: "In Progress" })) })
         } catch (error) {
           fail(startFailed, error)
           return
@@ -285,7 +290,7 @@ export function useTaskActions(options: TaskActionsOptions): TaskActions {
       } else {
         try {
           const updated = await joinTodo(todo.id)
-          await apply({ todo, via: "worker", updated, patch: (t) => ({ ...t, ...updated }) })
+          await apply({ todo, via: "worker", updated, patch: workPatch(todo.id, (t) => ({ ...t, ...updated })) })
         } catch (error) {
           if (!work.explainFull || statusOf(error) !== 409) {
             fail(work.joinFailed ?? startFailed, error)
@@ -313,13 +318,13 @@ export function useTaskActions(options: TaskActionsOptions): TaskActions {
       try {
         if (owner) {
           const updated = await putStatus(todo, "todo")
-          await apply({ todo, via: "status", updated, patch: (t) => ({ ...t, status: "Todo" }) })
+          await apply({ todo, via: "status", updated, patch: workPatch(todo.id, (t) => ({ ...t, status: "Todo" })) })
         } else {
           await leaveTodo(todo.id)
           await apply({
             todo,
             via: "worker",
-            patch: (t) => ({ ...t, isWorking: false, workerCount: Math.max(0, (t.workerCount ?? 1) - 1) }),
+            patch: workPatch(todo.id, (t) => ({ ...t, isWorking: false, workerCount: Math.max(0, (t.workerCount ?? 1) - 1) })),
           })
         }
       } catch (error) {

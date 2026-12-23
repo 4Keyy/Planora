@@ -61,6 +61,19 @@ beforeEach(() => {
 })
 
 describe("Branch page edges", () => {
+  it("ignores an earlier task that finishes loading after navigation", async () => {
+    let finish!: (value: Todo) => void
+    vi.mocked(fetchTaskById).mockReturnValueOnce(new Promise<Todo>(resolve => { finish = resolve }))
+      .mockResolvedValueOnce({ ...task, id: "t-2", title: "New branch" })
+    const { rerender } = render(<BranchPage />)
+    await waitFor(() => expect(fetchTaskById).toHaveBeenCalledTimes(1))
+    route.params = { id: "t-2" }
+    rerender(<BranchPage />)
+    await screen.findByRole("region", { name: "Editing New branch" })
+    await act(async () => finish(task))
+    expect(screen.getByRole("region", { name: "Editing New branch" })).toBeVisible()
+  })
+
   it("asks for no task when the address names none", async () => {
     route.params = {}
     render(<BranchPage />)

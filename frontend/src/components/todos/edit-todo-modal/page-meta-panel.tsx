@@ -7,6 +7,7 @@ import { DateCalendar }      from "./popovers/date"
 import { CategoryPopover }   from "./popovers/category"
 import { VisibilityPanel } from "./popovers/visibility"
 import { ICON_MAP }          from "@/lib/icon-map"
+import type { CategoryListStatus } from "@/hooks/use-categories"
 import { Category }          from "@/types/category"
 import { FriendDto }         from "@/types/auth"
 import {
@@ -28,6 +29,8 @@ interface PageMetaPanelProps {
   categoryId: string | null
   onCategoryChange: (v: string | null) => void
   categories: Category[]
+  categoryStatus: CategoryListStatus
+  retryCategories: () => void
   onCreateCategory: () => Promise<void>
   canEditCategory: boolean
   authorCategoryName?: string | null
@@ -109,7 +112,7 @@ function MetaButton({ onClick, isOpen, muted, label, popover, containerRef }: Me
 export function PageMetaPanel({
   priority, onPriorityChange,
   dueDate, dueDateStart, onDueRangeChange,
-  categoryId, onCategoryChange, categories, onCreateCategory, canEditCategory,
+  categoryId, onCategoryChange, categories, categoryStatus, retryCategories, onCreateCategory, canEditCategory,
   authorCategoryName, authorCategoryColor, authorCategoryIcon,
   isOwner,
   visMode, onVisModeChange, sharedIds, onSharedIdsChange, allFriends, allFriendsIds, friends,
@@ -209,6 +212,8 @@ export function PageMetaPanel({
               value={categoryId}
               onChange={onCategoryChange}
               categories={categories}
+              status={categoryStatus}
+              onRetry={retryCategories}
               onCreateCategory={onCreateCategory}
               containerRef={categoryRef as RefObject<HTMLElement | null>}
               canEdit={canEditCategory}

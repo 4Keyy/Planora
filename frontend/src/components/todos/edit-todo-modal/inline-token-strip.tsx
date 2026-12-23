@@ -8,6 +8,7 @@ import { CategoryPopover }   from "./popovers/category"
 import { VisibilityPopover } from "./popovers/visibility"
 import { RedactionBadge } from "@/components/ui/redaction-badge"
 import { ICON_MAP }          from "@/lib/icon-map"
+import type { CategoryListStatus } from "@/hooks/use-categories"
 import { Category }          from "@/types/category"
 import { FriendDto }         from "@/types/auth"
 import {
@@ -28,6 +29,8 @@ interface InlineTokenStripProps {
   categoryId: string | null
   onCategoryChange: (v: string | null) => void
   categories: Category[]
+  categoryStatus: CategoryListStatus
+  retryCategories: () => void
   onCreateCategory: () => Promise<void>
   canEditCategory: boolean
   authorCategoryName?: string | null
@@ -102,7 +105,7 @@ function InlineToken({ onClick, isOpen, label, popover, containerRef, muted }: I
 export function InlineTokenStrip({
   priority, onPriorityChange,
   dueDate, dueDateStart, onDueRangeChange,
-  categoryId, onCategoryChange, categories, onCreateCategory, canEditCategory,
+  categoryId, onCategoryChange, categories, categoryStatus, retryCategories, onCreateCategory, canEditCategory,
   authorCategoryName, authorCategoryColor, authorCategoryIcon,
   isOwner,
   visMode, onVisModeChange, sharedIds, onSharedIdsChange, allFriends, allFriendsIds, friends,
@@ -264,6 +267,8 @@ export function InlineTokenStrip({
             value={categoryId}
             onChange={onCategoryChange}
             categories={categories}
+            status={categoryStatus}
+            onRetry={retryCategories}
             onCreateCategory={onCreateCategory}
             containerRef={categoryRef as RefObject<HTMLElement | null>}
             canEdit={canEditCategory}

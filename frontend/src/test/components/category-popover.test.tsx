@@ -67,6 +67,21 @@ describe("CategoryPopover", () => {
     view.rerender(<Harness list={[]} status="ready" />)
     expect(screen.getByText("No categories yet")).toBeInTheDocument()
   })
+  it("keeps the preview searchable without selecting, clearing or deleting", async () => {
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    render(<Harness value="c-work" canEdit={false} onChange={onChange} onDeleteCategory={vi.fn()} />)
+    for (const name of ["Travel", "No category"]) {
+      const tile = screen.getByRole("button", { name })
+      expect(tile).toBeDisabled()
+      await user.click(tile)
+    }
+    expect(screen.queryByRole("button", { name: /Delete/ })).toBeNull()
+    await user.type(screen.getByRole("searchbox"), "Travel{Enter}")
+    expect(onChange).not.toHaveBeenCalled()
+    expect(screen.getByRole("button", { name: "Trigger" })).toHaveAttribute("aria-expanded", "true")
+  })
+
   it("shows every category as a tile, the chosen one pressed, and No category last", () => {
     render(<Harness value="c-travel" />)
     expect(tileNames()).toEqual(["Work", "Travel", "Café visits", "Network", "No category"])

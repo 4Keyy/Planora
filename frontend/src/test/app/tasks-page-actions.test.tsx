@@ -304,14 +304,18 @@ describe("Tasks page actions", () => {
     const mine = await openEditor("Write the report")
     await user.click(within(mine).getByRole("button", { name: "Start" }))
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { status: "inProgress" }))
+    await waitFor(() => expect(editor.props!.todo.status).toBe("In Progress"))
     await user.click(within(mine).getByRole("button", { name: "Stop" }))
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { status: "todo" }))
 
+    await waitFor(() => expect(editor.props!.todo.status).toBe("Todo"))
     const theirs = await openEditor("Their task")
     await user.click(within(theirs).getByRole("button", { name: "Start" }))
     await waitFor(() => expect(joinTodo).toHaveBeenCalledWith("f-1"))
+    await waitFor(() => expect(editor.props!.todo.isWorking).toBe(true))
     await user.click(within(theirs).getByRole("button", { name: "Stop" }))
     await waitFor(() => expect(leaveTodo).toHaveBeenCalledWith("f-1"))
+    await waitFor(() => expect(editor.props!.todo.isWorking).toBe(false))
   })
 
   it("explains a full task when joining from its card, and reads it again", async () => {

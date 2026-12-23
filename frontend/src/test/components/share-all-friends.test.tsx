@@ -14,6 +14,10 @@ const fixture = vi.hoisted(() => ({
   baseline: null as UpdateTodoPayload | null,
 }))
 
+vi.mock("@/hooks/use-categories", () => ({
+  ensureCategories: vi.fn(),
+  useCategories: () => ({ status: "ready", reload: vi.fn() }),
+}))
 vi.mock("@/hooks/use-friends", () => ({ useFriends: () => fixture.friends }))
 // The map orders friends by closeness. Unmocked, its request fails in jsdom, the client's
 // refresh fails after it and signs the store out — the editor then stops being the owner's,
@@ -170,6 +174,34 @@ describe("Share auto-selects All friends", () => {
     editor(todo({ isPublic: true, sharedWithUserIds: ["friend-1"] }))
     expect(await screen.findByRole("button", { name: "Share with Ada Friend" })).toHaveAttribute("aria-pressed", "true")
     expect(screen.getByRole("button", { name: "Share with Grace Friend" })).toHaveAttribute("aria-pressed", "false")
+    expect(screen.getByText("You and Ada can see this.")).toBeInTheDocument()
+  })
+
+  it.each([{ ids: [] }, { ids: ["gone"] }])("keeps an empty intersection for a saved circle $ids", ({ ids }) => {
+    const { onSave } = editor(todo({ isPublic: true, sharedWithUserIds: ids }), "page")
+    for (const name of ["Ada", "Grace"]) {
+      expect(screen.getByRole("button", { name: `Share with ${name} Friend` })).toHaveAttribute("aria-pressed", "false")
+    }
+    expect(screen.queryByText("All your friends can see this.")).toBeNull()
+    expect(onSave).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: "Share with Grace Friend" }))
+    expect(fixture.ownerPayload).toMatchObject(directPayload(["friend-2"]))
+  })
+
+  it("adds the only current friend when the saved circle is empty", async () => {
+    fixture.friends = [friends[0]]
+    const { onSave } = editor(todo({ isPublic: true, sharedWithUserIds: [] }))
+    const chip = await screen.findByRole("button", { name: "Share with Ada Friend" })
+    expect(chip).toHaveAttribute("aria-pressed", "false")
+    fireEvent.click(chip)
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining(directPayload(["friend-1"]))))
+  })
+
+  it("never substitutes a viewer's contacts for the owner's hidden circle", () => {
+    editor(todo({ userId: "someone-else", isPublic: true, sharedWithUserIds: [] }), "page")
+    expect(screen.getByText("Its owner shared it with all their friends.")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Share with Ada/ })).toBeNull()
+    expect(screen.queryByText("Grace Friend")).toBeNull()
   })
 
   it("lets the only friend out of All friends, which leaves the task private", async () => {

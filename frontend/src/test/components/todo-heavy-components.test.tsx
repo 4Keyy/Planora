@@ -1077,7 +1077,7 @@ describe("EditTodoModal", () => {
     const onSave = vi.fn().mockResolvedValue(undefined)
     render(
       <EditTodoModal
-        todo={baseTodo({ isPublic: true, sharedWithUserIds: [] })}
+        todo={baseTodo({ isPublic: true, sharedWithUserIds: ["friend-1"] })}
         categories={categories}
         onClose={vi.fn()}
         onSave={onSave}
@@ -1088,7 +1088,7 @@ describe("EditTodoModal", () => {
     )
     // The token says what the save will write: all friends, never "public".
     await user.click(screen.getByRole("button", { name: /all friends/i }))
-    // On the audience map every friend of an All friends task is in; pressing one lets them out.
+    // Ada belongs to the saved audience. Pressing her lets her out.
     await user.click(await screen.findByRole("button", { name: "Share with Ada Lovelace" }))
     await waitFor(() => expect(onSave).toHaveBeenCalled(), { timeout: 2000 })
     expect(onSave).toHaveBeenLastCalledWith(

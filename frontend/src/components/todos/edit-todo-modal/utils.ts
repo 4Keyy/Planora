@@ -1,3 +1,4 @@
+import { calendarDayOf, daysBetween, localDay } from "@/lib/calendar-date"
 import { EMPTY_GUID } from "@/types/todo"
 
 // Priority levels. There is deliberately no colour here: five hues collapse under
@@ -45,9 +46,10 @@ export const EN_DAYS_SHORT   = ["Mo","Tu","We","Th","Fr","Sa","Su"]
 export function formatDatePretty(isoDate: string): string {
   if (!isoDate) return ""
   const d = new Date(isoDate)
-  const day   = d.getDate()
-  const month = EN_MONTHS_SHORT[d.getMonth()]
-  const year  = d.getFullYear()
+  if (Number.isNaN(d.getTime())) return ""
+  const day   = d.getUTCDate()
+  const month = EN_MONTHS_SHORT[d.getUTCMonth()]
+  const year  = d.getUTCFullYear()
   const now   = new Date()
   if (year === now.getFullYear()) return `${day} ${month}`
   return `${day} ${month} ${year}`
@@ -104,14 +106,15 @@ export function formatDueRange(start: string | null | undefined, end: string | n
   const s = new Date(start)
   const e = new Date(end)
   // Collapse the shared month/year: "20 – 25 Jun" reads cleaner than "20 Jun – 25 Jun".
-  const sameMonth = s.getMonth() === e.getMonth() && s.getFullYear() === e.getFullYear()
-  if (sameMonth) return `${s.getDate()} – ${formatDatePretty(end)}`
+  const sameMonth = s.getUTCMonth() === e.getUTCMonth() && s.getUTCFullYear() === e.getUTCFullYear()
+  if (sameMonth) return `${s.getUTCDate()} – ${formatDatePretty(end)}`
   return `${formatDatePretty(start)} – ${formatDatePretty(end)}`
 }
 
 export function formatRelativeDay(isoDate: string): string {
-  const diff = new Date(isoDate).getTime() - Date.now()
-  const days = Math.round(diff / 86_400_000)
+  const due = calendarDayOf(isoDate)
+  if (!due) return ""
+  const days = daysBetween(localDay(), due)
   if (days === 0)  return "today"
   if (days === 1)  return "tomorrow"
   if (days === -1) return "yesterday"

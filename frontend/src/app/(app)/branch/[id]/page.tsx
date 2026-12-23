@@ -20,8 +20,13 @@ import { MissingTaskScene } from "@/components/errors/scenes"
 export default function BranchPage() {
   const params = useParams<{ id: string }>()
   const todoId = params?.id
-  const router = useRouter()
   const viewerId = useAuthStore((s) => s.user?.userId)
+  // Route changes can reuse the page. A late read or work response belongs to its original editor.
+  return <BranchSession key={JSON.stringify([viewerId, todoId])} todoId={todoId} viewerId={viewerId} />
+}
+
+function BranchSession({ todoId, viewerId }: { todoId?: string; viewerId?: string }) {
+  const router = useRouter()
 
   const [todo, setTodo] = useState<Todo | null>(null)
   // Shared with every screen and read as soon as the session is restored (`use-categories.ts`).

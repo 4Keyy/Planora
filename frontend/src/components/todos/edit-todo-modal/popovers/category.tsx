@@ -156,6 +156,7 @@ export function CategoryPopover({
   const searchRef = useRef<HTMLInputElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
 
+  if (creating && !canEdit) setCreating(false)
   if (localCats !== categories && !creating) setLocalCats(categories)
   // Every opening starts from the whole list. Reset as it opens, not as it closes: the sheet
   // stays on screen while it folds away, and must not change under the fold.
@@ -181,6 +182,7 @@ export function CategoryPopover({
   }
 
   const selectCategory = (id: string | null) => {
+    if (!canEdit) return
     onChange(id)
     onClose()
     focusTrigger()
@@ -207,7 +209,7 @@ export function CategoryPopover({
   }
 
   /* The tiles in grid order, for the arrow keys. */
-  const tiles = () => Array.from(gridRef.current?.querySelectorAll<HTMLButtonElement>("[data-category-tile]") ?? [])
+  const tiles = () => Array.from(gridRef.current?.querySelectorAll<HTMLButtonElement>("[data-category-tile]:enabled") ?? [])
 
   /*
    * Keys, while the list is on screen. Capture phase on the window, as the create form's
@@ -421,6 +423,7 @@ export function CategoryPopover({
                           name={cat.name}
                           color={cat.color?.trim() || NO_COLOUR}
                           icon={(cat.icon && ICON_MAP[cat.icon]) || Folder}
+                          disabled={!canEdit}
                           selected={value === cat.id}
                           haloId={haloGroup}
                           reduce={reduce}
@@ -428,7 +431,7 @@ export function CategoryPopover({
                           label={<Highlighted name={cat.name} start={start} length={folded.length} />}
                         />
                         {/* Sibling (not nested) delete control — a button inside a button is invalid HTML. */}
-                        {onDeleteCategory && (
+                        {canEdit && onDeleteCategory && (
                           <button
                             type="button"
                             aria-label={`Delete ${cat.name}`}
@@ -445,6 +448,7 @@ export function CategoryPopover({
                         <CategoryTile
                           name="No category"
                           color={NO_COLOUR}
+                          disabled={!canEdit}
                           selected={value === null}
                           haloId={haloGroup}
                           reduce={reduce}
@@ -488,6 +492,7 @@ interface CategoryTileProps {
   color: string
   icon?: typeof Folder
   selected: boolean
+  disabled: boolean
   /** The ring is one element per sheet, so it travels from the old choice to the new one. */
   haloId: string
   reduce: boolean
@@ -501,14 +506,15 @@ interface CategoryTileProps {
  * tile itself only when it matters — warm under the pointer or the keyboard, ringed and checked
  * when chosen — so a sheet of a dozen colours stays calm until one is pointed at.
  */
-function CategoryTile({ name, label, color, icon: Glyph, selected, haloId, reduce, onSelect, none }: CategoryTileProps) {
+function CategoryTile({ name, label, color, icon: Glyph, selected, disabled, haloId, reduce, onSelect, none }: CategoryTileProps) {
   return (
     <motion.button
       type="button"
       data-category-tile=""
+      disabled={disabled}
       aria-pressed={selected}
       title={name.length > 16 ? name : undefined}
-      whileTap={TAP_PRESS}
+      whileTap={disabled ? undefined : TAP_PRESS}
       onClick={onSelect}
       style={{ "--cat": color } as CSSProperties}
       className={cn(

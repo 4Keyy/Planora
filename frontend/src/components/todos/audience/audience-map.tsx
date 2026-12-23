@@ -105,7 +105,7 @@ export interface AudienceMapProps {
   sharedIds: string[]
   /** Shared with every friend (the server's `IsPublic`). */
   allFriends: boolean
-  /** The circle an All friends task was frozen with, when known; otherwise every current friend. */
+  /** A saved circle may be empty. Only a fresh selection uses the entire current list. */
   allFriendsIds?: readonly string[] | null
   onModeChange: (mode: "private" | "friends") => void
   onSharedIdsChange: (ids: string[]) => void
@@ -138,18 +138,20 @@ export function AudienceMap({
 }: AudienceMapProps) {
   const reduce = useReducedMotion() ?? false
   const labelId = useId()
-  const affinity = useFriendAffinity(friends.length > 0)
+  const hiddenCircle = readOnly && allFriends
+  const affinity = useFriendAffinity(!hiddenCircle && friends.length > 0)
   const ranked = useMemo(() => rankByAffinity(friends, affinity), [friends, affinity])
 
   /** Who is in, as the seats show it. */
   const inIds = useMemo(() => {
     if (allFriends) {
+      if (hiddenCircle) return []
+      if (allFriendsIds == null) return friends.map((f) => f.id)
       const known = new Set(friends.map((f) => f.id))
-      const frozen = (allFriendsIds ?? []).filter((id) => known.has(id))
-      return frozen.length > 0 ? frozen : friends.map((f) => f.id)
+      return allFriendsIds.filter((id) => known.has(id))
     }
     return mode === "private" ? [] : sharedIds
-  }, [allFriends, allFriendsIds, friends, mode, sharedIds])
+  }, [allFriends, allFriendsIds, friends, hiddenCircle, mode, sharedIds])
   const inSet = useMemo(() => new Set(inIds), [inIds])
   const inPeople = ranked.filter((f) => inSet.has(f.id))
 
@@ -201,14 +203,22 @@ export function AudienceMap({
     onModeChange("private")
   }
 
+  // Public viewer DTOs omit the owner's circle. Even unselected seats would name the viewer's friends.
+  if (hiddenCircle) {
+    return (
+      <div>
+        <p className="text-body font-bold text-ink">Its owner shared it with all their friends.</p>
+        <p className="mt-3 text-caption text-ink-muted">Only the task&rsquo;s owner can change who sees it.</p>
+      </div>
+    )
+  }
+
   const audience = allFriends ? "public" : inIds.length > 0 ? "shared" : "private"
   const sentence = readOnly
-    ? allFriends
-      ? "Its owner shared it with all their friends."
-      : inIds.length > 0
-        ? `Its owner shared it with ${inIds.length} ${inIds.length === 1 ? "person" : "people"} you know.`
-        : "Only its owner can see this."
-    : audienceSentence(inPeople.map((p) => firstName(p)), allFriends)
+    ? inIds.length > 0
+      ? `Its owner shared it with ${inIds.length} ${inIds.length === 1 ? "person" : "people"} you know.`
+      : "Only its owner can see this."
+    : audienceSentence(inPeople.map((p) => firstName(p)), allFriends && allFriendsIds == null)
 
   const limitNote = readOnly
     ? null

@@ -9,6 +9,7 @@ import { ModalPortal }      from "@/components/ui/modal-portal"
 import { useAutosave }      from "@/hooks/use-autosave"
 import { useFocusTrap }     from "@/hooks/use-focus-trap"
 import { useAuthStore }     from "@/store/auth"
+import { useCategories } from "@/hooks/use-categories"
 import { useFriends }       from "@/hooks/use-friends"
 import { DURATION_FAST, DURATION_UI, EASE_STANDARD, SPRING_LAYOUT, TWEEN_FAST } from "@/lib/animations"
 import { editorDialogRect, originTransform, takeOrigin } from "@/lib/shared-origin"
@@ -113,6 +114,8 @@ export function TodoEditor({
   const canManageViewerCategory = !isOwner && isFriendVisible
   const canEditCategory  = isOwner || canManageViewerCategory
   const friends          = useFriends(true)
+  // The page starts the shared read. Subscribe to its status without starting another one.
+  const { status: categoryStatus, reload: retryCategories } = useCategories(false)
 
   // ── State ──────────────────────────────────────────────────────────────────
   const [title,        setTitle]        = useState(todo.title)
@@ -161,7 +164,7 @@ export function TodoEditor({
    * there are now, which is what the save will freeze.
    */
   const frozenCircleOf = (current: Todo) =>
-    current.isPublic && (current.sharedWithUserIds?.length ?? 0) > 0 ? (current.sharedWithUserIds ?? null) : null
+    current.isPublic ? (current.sharedWithUserIds ?? []) : null
   const [allFriendsIds, setAllFriendsIds] = useState<string[] | null>(() => frozenCircleOf(todo))
   const changeVisMode = useCallback((mode: "private" | "friends") => {
     setVisMode(mode)
@@ -186,11 +189,30 @@ export function TodoEditor({
     ? (statusKey === "done" || statusKey === "completed")
     : (todo.isCompletedByViewer ?? false)
 
-  // Optimistic working state so the compose-panel toggle and the pill flip instantly,
-  // before the parent's refetch propagates back through the `todo` prop. Reset per task.
-  const [workOverride, setWorkOverride] = useState<boolean | null>(null)
-  useEffect(() => { setWorkOverride(null) }, [todo.id])
-  const effectiveInProgress = workOverride ?? inProgress
+  // A work callback can resolve after reporting a refusal. Only the task supplied by the
+  // page confirms the result. Share one pending operation between the pill and the feed.
+  const [pendingWork, setPendingWork] = useState<boolean | null>(null)
+  const workRequest = useRef<symbol | null>(null)
+  useLayoutEffect(() => {
+    setPendingWork(null)
+    return () => { workRequest.current = null }
+  }, [todo.id])
+  const effectiveInProgress = pendingWork ?? inProgress
+
+  const changeWork = async (next: boolean, action: () => Promise<void>) => {
+    if (workRequest.current) return
+    const request = Symbol()
+    workRequest.current = request
+    setPendingWork(next)
+    try {
+      await action()
+    } finally {
+      if (workRequest.current === request) {
+        workRequest.current = null
+        setPendingWork(null)
+      }
+    }
+  }
 
 
   /**
@@ -432,10 +454,11 @@ export function TodoEditor({
         variant="ghost"
         size="sm"
         className="px-3"
-        onClick={async (e) => {
+        disabled={pendingWork !== null}
+        onClick={(e) => {
           e.stopPropagation()
-          setWorkOverride(false)
-          await onLeave()
+          // The page reports the error. This button has no BranchFeed action boundary.
+          void changeWork(false, onLeave).catch(() => undefined)
         }}
       >
         Leave
@@ -454,8 +477,8 @@ export function TodoEditor({
       isCompleted={isCompleted}
       ownerCompleted={todo.ownerCompleted ?? false}
       openSubtaskCount={todo.openSubtaskCount}
-      onStartWork={onStartWork ? async () => { setWorkOverride(true); await onStartWork() } : undefined}
-      onStopWork={onLeave ? async () => { setWorkOverride(false); await onLeave() } : undefined}
+      onStartWork={onStartWork ? () => changeWork(true, onStartWork) : undefined}
+      onStopWork={onLeave ? () => changeWork(false, onLeave) : undefined}
       // The modal closes after complete/duplicate; the page stays (duplicate navigates itself).
       onCompleteTask={onCompleteTask ? async () => { await onCompleteTask(); onClose?.() } : undefined}
       onDuplicate={onDuplicate ? async () => { await onDuplicate(); onClose?.() } : undefined}
@@ -470,7 +493,7 @@ export function TodoEditor({
       setDueDate(end ?? "")
     },
     categoryId, onCategoryChange: setCategoryId,
-    categories, onCreateCategory, canEditCategory,
+    categories, categoryStatus, retryCategories, onCreateCategory, canEditCategory,
     authorCategoryName: todo.authorCategoryName,
     authorCategoryColor: todo.authorCategoryColor,
     authorCategoryIcon: todo.authorCategoryIcon,

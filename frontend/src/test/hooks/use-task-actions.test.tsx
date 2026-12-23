@@ -411,6 +411,21 @@ describe("useTaskActions — startWork and stopWork", () => {
     expect(titles()).toEqual([])
   })
 
+  it("never patches a different task opened before a work response arrived", async () => {
+    const next = task({ id: "another", title: "Keep me", workerCount: 3 })
+    const actions = actionsFor()
+    vi.mocked(api.put).mockResolvedValue({ data: task() })
+    vi.mocked(joinTodo).mockResolvedValue(friends({ isWorking: true }))
+    vi.mocked(leaveTodo).mockResolvedValue(undefined)
+    const apply = vi.fn<(work: StartedWork | StoppedWork) => void>()
+    for (const held of [task(), friends()]) {
+      await actions.startWork(held, apply)
+      await actions.stopWork(held, apply)
+    }
+    expect(apply).toHaveBeenCalledTimes(4)
+    for (const [work] of apply.mock.calls) expect(work.patch(next)).toBe(next)
+  })
+
   it("words a failed stop the page's way", async () => {
     vi.mocked(api.put).mockRejectedValue(new Error("Conflict"))
     vi.mocked(leaveTodo).mockRejectedValue(new Error("Conflict"))

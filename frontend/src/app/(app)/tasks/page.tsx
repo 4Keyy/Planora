@@ -958,6 +958,7 @@ export default function TasksPage() {
             }}
             onLeave={() => actions.stopWork(editingTodo, (work) => {
               setTodos((prev) => prev.map((t) => t.id === work.todo.id ? work.patch(t) : t))
+              setEditingTodo(prev => prev?.id === work.todo.id ? work.patch(prev) : prev)
               setCommentsRefreshKey((k) => k + 1)
             })}
           />

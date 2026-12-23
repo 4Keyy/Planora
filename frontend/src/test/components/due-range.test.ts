@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { restoreTimeZone, setTimeZone } from "@/test/time-zone"
 import {
   computeNextDueRange,
   dueRangeDays,
   formatDueRange,
+  formatRelativeDay,
   type DueRange,
 } from "@/components/todos/edit-todo-modal/utils"
 
@@ -43,6 +45,38 @@ describe("dueRangeDays", () => {
 })
 
 describe("formatDueRange", () => {
+  beforeEach(() => {
+    setTimeZone("America/Los_Angeles")
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date("2026-06-20T16:00:00Z"))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    restoreTimeZone()
+  })
+
+  it("uses the chosen UTC day and the viewer's local year across New Year", () => {
+    vi.setSystemTime(new Date("2027-01-01T04:00:00Z"))
+    expect(formatDueRange("2026-12-31", "2027-01-01T00:00:00Z")).toBe("31 Dec – 1 Jan 2027")
+    expect(formatRelativeDay("2027-01-01")).toBe("tomorrow")
+  })
+
+  it.each(["America/Los_Angeles", "UTC", "Europe/Moscow"])("compares whole days in %s", (zone) => {
+    setTimeZone(zone)
+    expect(formatRelativeDay("2026-06-19")).toBe("yesterday")
+    expect(formatRelativeDay("2026-06-20T00:00:00Z")).toBe("today")
+    expect(formatRelativeDay("2026-06-21")).toBe("tomorrow")
+  })
+
+  it("moves to the next day at the viewer's midnight", () => {
+    setTimeZone("Europe/Moscow")
+    vi.setSystemTime(new Date("2026-06-20T20:59:59Z"))
+    expect(formatRelativeDay("2026-06-21")).toBe("tomorrow")
+    vi.advanceTimersByTime(1000)
+    expect(formatRelativeDay("2026-06-21")).toBe("today")
+  })
+
   it("returns an empty string with no end", () => expect(formatDueRange(null, null)).toBe(""))
   it("formats a single date", () => expect(formatDueRange(null, "2026-06-20")).toBe("20 Jun"))
   it("collapses a same-month interval", () => expect(formatDueRange("2026-06-20", "2026-06-25")).toBe("20 – 25 Jun"))

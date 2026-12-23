@@ -527,6 +527,7 @@ export default function DashboardPage() {
       const upd = (t: Todo) => t.id !== todoId ? t : change(t)
       setTodos(prev => prev.map(upd))
       setStatsTodos(prev => prev.map(upd))
+      setEditingTodo(prev => prev ? upd(prev) : prev)
     },
   ), [actions, authorNameOf])
 
@@ -538,9 +539,7 @@ export default function DashboardPage() {
       setStatsTodos(prev => prev.map(upd))
       // Reflect the change in the open branch modal (if any) WITHOUT closing it — leaving work
       // keeps the modal open so the "left the task" event is read in place (BranchFeed polls it in).
-      setEditingTodo(prev => prev && prev.id === todoId
-        ? (work.via === "status" ? work.patch(prev) : { ...prev, isWorking: false })
-        : prev)
+      setEditingTodo(prev => prev ? upd(prev) : prev)
     },
   ), [todos, statsTodos, actions])
 
