@@ -19,7 +19,7 @@ This guide explains the supported local launch commands and first-user flow. Sta
 | Requirement | Recommended version | Used by |
 |---|---:|---|
 | .NET SDK | 10.x | backend services and xUnit tests |
-| Node.js | 22.22.2+ for development and CI (Vitest 5 and jest-dom 7 require Node 22); the Next.js 16 runtime itself supports 20.9+; CI requests 22 | frontend |
+| Node.js | 22.22.2+ on the 22.x line or 24.15+ on the 24.x line for development and tests. CI requests 22. | frontend |
 | npm | bundled with Node | frontend dependencies/scripts |
 | Docker Desktop | recent stable | PostgreSQL, Redis, RabbitMQ, optional backend containers |
 | PowerShell | 7.x recommended; Windows PowerShell can run the scripts when launcher/helper files remain ASCII-compatible | launch scripts |
@@ -27,7 +27,7 @@ This guide explains the supported local launch commands and first-user flow. Sta
 Evidence:
 
 - `Directory.Build.props` sets `TargetFramework` to `net10.0`.
-- `frontend/package.json` uses `next` `^16.4.3`, React `^19.3.1`, TypeScript `^5.7.2`. There is no `engines` field; CI installs Node 22.
+- `frontend/package.json` uses `next` and `eslint-config-next` `^16.5.3`, React `^19.3.1` and TypeScript `^5.7.2`. Use the checked-in lockfile for the [December security release](https://nextjs.org/blog/december-2026-security-release) and subsequent fixes.
 - `docker-compose.yml` defines PostgreSQL 16, Redis 7, RabbitMQ 3.13, and backend containers.
 - `Start-Planora-*.ps1` imports helper modules from `scripts/*.psm1`; those files avoid non-ASCII punctuation so Windows PowerShell can parse them reliably.
 
