@@ -71,6 +71,12 @@ function serve({ failTasks = false, open = openTasks(), done = doneTasks(), frie
   })
 }
 
+// Framer Motion caches the first media query listener across tests.
+vi.mock("framer-motion", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("framer-motion")>()),
+  useReducedMotion: () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+}))
+
 function mockMotion(reduce = false) {
   vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({
     matches: reduce,
@@ -125,6 +131,18 @@ async function openPalette() {
 function activeOption() {
   const id = field().getAttribute("aria-activedescendant")
   return id ? document.getElementById(id) : null
+}
+
+function holdOpenTasks() {
+  let finish!: (items: Todo[]) => void
+  const pending = new Promise<{ data: { items: Todo[] } }>((resolve) => {
+    finish = items => resolve({ data: { items } })
+  })
+  const serveOther = get.getMockImplementation()!
+  get.mockImplementation((url: string, config?: { params?: { isCompleted?: boolean } }) =>
+    url === "/todos/api/v1/todos" && !config?.params?.isCompleted ? pending : serveOther(url, config),
+  )
+  return finish
 }
 
 // ─── Opening and closing ────────────────────────────────────────────────────
@@ -187,6 +205,41 @@ describe("CommandPalette — opening and closing", () => {
     await user.keyboard("{Escape}")
     await waitFor(() => expect(button).toHaveFocus())
     expect(get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")).toHaveLength(2)
+  })
+
+  it.each([false, true])("keeps early typing and returns to the trigger after a cold read (reduced motion %s)", async (reduce) => {
+    mockMotion(reduce)
+    const finish = holdOpenTasks()
+    const user = userEvent.setup()
+    render(
+      <>
+        <button onClick={event => requestPalette(event.currentTarget)}>Search</button>
+        <CommandPalette />
+      </>,
+    )
+    const button = screen.getByRole("button", { name: "Search" })
+    button.focus()
+    fireEvent.click(button)
+    // The next animation frame may be delayed on a cold GPU.
+    const input = field()
+    expect(input).toHaveFocus()
+    const staticHint = screen.queryByText("Search tasks, categories, people and shortcuts…")
+    if (reduce) expect(staticHint).toBeInTheDocument()
+    else expect(staticHint).toBeNull()
+    await user.keyboard("flight")
+    expect(screen.getByRole("status")).toHaveTextContent("Loading tasks")
+
+    await act(async () => finish(openTasks()))
+    await waitFor(() => expect(activeOption()).toHaveTextContent("Book the flights"))
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue("flight")
+    await user.keyboard("{Escape}")
+    expect(input).toHaveValue("")
+    expect(input).toHaveFocus()
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(dialog()).toBeNull())
+    expect(button).toHaveFocus()
+    expect(document.documentElement.style.overflow).toBe("")
   })
 
   it("discards the prepared snapshot when the same user signs in again", async () => {
@@ -565,12 +618,7 @@ describe("CommandPalette — hidden task privacy", () => {
     await user.keyboard("{Control>}k{/Control}")
     await waitFor(() => expect(dialog()).toBeNull())
 
-    let finishRead!: (response: { data: { items: Todo[] } }) => void
-    const pending = new Promise<{ data: { items: Todo[] } }>((resolve) => { finishRead = resolve })
-    const serveOther = get.getMockImplementation()!
-    get.mockImplementation((url: string, config?: { params?: { isCompleted?: boolean } }) =>
-      url === "/todos/api/v1/todos" && !config?.params?.isCompleted ? pending : serveOther(url, config),
-    )
+    const finishRead = holdOpenTasks()
 
     await user.keyboard("{Control>}k{/Control}")
     await screen.findByRole("dialog", { name: "Command palette" })
@@ -580,7 +628,7 @@ describe("CommandPalette — hidden task privacy", () => {
     await user.type(field(), "surprise")
     expect(screen.queryByRole("option", { name: /Surprise party for Ada/ })).toBeNull()
 
-    await act(async () => finishRead({ data: { items: [{ ...task, hidden: true }] } }))
+    await act(async () => finishRead([{ ...task, hidden: true }]))
     const row = await screen.findByRole("option", { name: "Hidden task. Use the arrow keys to reveal." })
     expect(screen.queryByRole("option", { name: /Surprise party for Ada/ })).toBeNull()
     expect(row.querySelector("[data-veil]")).toHaveAttribute("data-veil", "veiled")

@@ -777,6 +777,13 @@ function SessionPalette() {
     panelRef.current = node
     setPanel(node)
   }, [trapRef])
+
+  // The trap has saved the return target by now. Don't leave the first keystroke
+  // on Search while a cold render delays the trap's animation frame.
+  useEffect(() => {
+    if (open && panel) inputRef.current?.focus({ preventScroll: true })
+  }, [open, panel])
+
   const wasOpen = useRef(false)
   const animationRun = useRef(0)
 
@@ -876,9 +883,10 @@ function SessionPalette() {
             data-state={presenceProps["data-state"]}
             onClick={close}
             aria-hidden="true"
-            className="backdrop-surface absolute inset-0 bg-ink/40 backdrop-blur-sm"
+            className="backdrop-surface absolute inset-0 bg-ink/40 backdrop-blur-[3.6px]"
           />
 
+          {/* Two clipped fills keep the 1px edge without rasterizing a changing elliptical stroke. */}
           <motion.div
             ref={attachPanel}
             data-command-palette=""
@@ -888,10 +896,10 @@ function SessionPalette() {
             tabIndex={-1}
             style={surfaceStyle}
             onKeyDown={isolateKeys}
-            className="relative flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-line bg-paper shadow-xl outline-none"
+            className="relative flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-transparent bg-line shadow-xl outline-none before:pointer-events-none before:absolute before:inset-0 before:bg-paper forced-colors:border-[CanvasText]"
           >
             {/* The content at its own size, uncovered by the surface as it grows. */}
-            <motion.div style={contentStyle} className="flex min-h-0 flex-1 flex-col">
+            <motion.div style={contentStyle} className="relative flex min-h-0 flex-1 flex-col">
             <LayoutGroup id="palette">
               {/* The question */}
               <div className="flex h-14 flex-shrink-0 items-center gap-3 border-b border-line px-4">
@@ -985,7 +993,13 @@ function SessionPalette() {
                   {home && loading ? <SkeletonRows /> : null}
                   {empty ? <EmptyState title={empty.title} hint={empty.hint} /> : null}
 
-                  <div role="listbox" id={listboxId} aria-label="Results" className="pb-2">
+                  {/* Keep small icons out of the changing raster scale on the bounded home list. */}
+                  <div
+                    role="listbox"
+                    id={listboxId}
+                    aria-label="Results"
+                    className={cn("pb-2", home && !reduce && "[&_svg]:[transform:translateZ(0)]")}
+                  >
                     {sections.map((section) => {
                       const headingId = `${listboxId}-${section.id}`
                       const target = !scope && shownTab === "all" ? SECTION_TAB[section.id] : undefined
