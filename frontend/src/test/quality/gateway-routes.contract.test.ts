@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import ts from "typescript"
 import { describe, expect, it } from "vitest"
 
 // Every path the client calls must have a route through the API gateway, in both gateway
@@ -10,12 +11,13 @@ import { describe, expect, it } from "vitest"
 const frontend = process.cwd()
 const repoRoot = path.resolve(frontend, "..")
 
-type Route = { UpstreamPathTemplate: string; UpstreamHttpMethod?: string[] }
+type Route = { UpstreamPathTemplate: string; UpstreamHttpMethod?: string[]; DownstreamScheme: string }
 
-function routes(file: string): { template: string; pattern: RegExp; methods: string[] }[] {
+function routes(file: string) {
   const config = JSON.parse(fs.readFileSync(path.join(repoRoot, "Planora.ApiGateway", file), "utf8")) as { Routes: Route[] }
   return config.Routes.map((route) => ({
     template: route.UpstreamPathTemplate,
+    websocket: /^wss?$/i.test(route.DownstreamScheme),
     // `{everything}` takes one or more segments; any other placeholder takes exactly one.
     pattern: new RegExp(`^${route.UpstreamPathTemplate
       .replace(/[.*+?^$()|[\]\\]/g, "\\$&")
@@ -38,15 +40,40 @@ function sourceFiles(dir: string): string[] {
 function clientCalls(): string[] {
   const calls = new Set<string>()
   const placeholder = (raw: string) => raw.replace(/\$\{[^}]+\}/g, "x").split(/[?#]/)[0]
-  for (const file of sourceFiles(path.join(frontend, "src"))) {
+  const files = sourceFiles(path.join(frontend, "src")).filter(file => {
     const text = fs.readFileSync(file, "utf8")
-    for (const match of text.matchAll(/\bapi\.(get|post|put|patch|delete)\s*(?:<[^()]*?>)?\(\s*(["`])(\/[^"`]*)\2/g)) {
-      calls.add(`${match[1].toUpperCase()} ${placeholder(match[3])}`)
-    }
     for (const match of text.matchAll(/\$\{getApiBaseUrl\(\)\}(\/[\w/.{}$-]+)/g)) {
       calls.add(`ANY ${placeholder(match[1])}`)
     }
+    return /\bapi\s*\./.test(text)
+  })
+
+  // Resolve only the source files with client calls. In particular, two local
+  // constants named "url" in different scopes must not mask each other.
+  const program = ts.createProgram(files, { noResolve: true, noLib: true, types: [], jsx: ts.JsxEmit.Preserve })
+  const checker = program.getTypeChecker()
+  function visit(node: ts.Node) {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const { expression, name } = node.expression
+      if (ts.isIdentifier(expression) && expression.text === "api" && /^(get|post|put|patch|delete)$/.test(name.text)) {
+        const arg = node.arguments[0]
+        let value: ts.Expression | undefined = arg
+        if (arg && ts.isIdentifier(arg)) {
+          const decl = checker.getSymbolAtLocation(arg)?.valueDeclaration
+          value = decl && ts.isVariableDeclaration(decl) && ts.isVariableDeclarationList(decl.parent)
+            && (decl.parent.flags & ts.NodeFlags.Const) ? decl.initializer : undefined
+        }
+        const url = value && ts.isStringLiteralLike(value) ? value.text
+          : value && ts.isTemplateExpression(value)
+            ? value.head.text + value.templateSpans.map(span => "x" + span.literal.text).join("")
+            : undefined
+        if (!url?.startsWith("/")) throw new Error(`Unresolved API path in ${node.getSourceFile().fileName}: ${node.getText()}`)
+        calls.add(`${name.text.toUpperCase()} ${url.split(/[?#]/)[0]}`)
+      }
+    }
+    ts.forEachChild(node, visit)
   }
+  for (const file of program.getSourceFiles()) visit(file)
   return [...calls].sort()
 }
 
@@ -57,13 +84,22 @@ describe("every client call has a gateway route", () => {
     expect(calls.length).toBeGreaterThan(40)
     expect(calls).toContain("GET /auth/api/v1/users")
     expect(calls).toContain("ANY /realtime/hubs/notifications")
+    expect(calls).toContain("GET /realtime/api/v1/notifications")
+    expect(calls).toContain("GET /realtime/api/v1/notifications/summary")
+    expect(calls).toContain("POST /realtime/api/v1/notifications/read")
+    expect(calls).toContain("GET /todos/api/v1/todos/x/subtasks")
   })
 
   it.each(["ocelot.json", "ocelot.Docker.json"])("%s routes them all", (file) => {
     const table = routes(file)
     const unrouted = calls.filter((call) => {
       const [method, url] = call.split(" ")
-      return !table.some((route) => route.pattern.test(url) && (method === "ANY" || route.methods.length === 0 || route.methods.includes(method)))
+      // The GET-only WebSocket wildcard also matches the notification list
+      // and summary by path, but cannot carry those HTTP requests.
+      const hub = url === "/realtime/hubs/notifications"
+      const requiredMethod = hub ? "GET" : method
+      return !table.some((route) => route.websocket === hub && route.pattern.test(url)
+        && (requiredMethod === "ANY" || route.methods.length === 0 || route.methods.includes(requiredMethod)))
     })
     expect(unrouted).toEqual([])
   })

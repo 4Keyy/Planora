@@ -16,8 +16,8 @@ describe("subtask-warning copy", () => {
   })
 
   it("builds a description that includes the count and the agreeing noun", () => {
-    expect(incompleteSubtaskDescription(5)).toContain("5 unfinished subtasks")
-    expect(incompleteSubtaskDescription(1)).toContain("1 unfinished subtask")
+    expect(incompleteSubtaskDescription(5)).toContain("5 unfinished subtasks.")
+    expect(incompleteSubtaskDescription(1)).toContain("1 unfinished subtask.")
   })
 
   it("keeps the whole dialog in the product's language", () => {

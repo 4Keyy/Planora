@@ -19,7 +19,9 @@ describe("one Planora mark across UI and exported assets", () => {
       .toBe(navbar.querySelector("svg")?.getAttribute("viewBox"))
     const circles = exported.querySelectorAll("circle")
     expect(circles).toHaveLength(2)
-    navbar.querySelectorAll("circle").forEach((circle, index) => {
+    const navbarCircles = navbar.querySelectorAll("circle")
+    expect(navbarCircles).toHaveLength(circles.length)
+    navbarCircles.forEach((circle, index) => {
       for (const attribute of ["cx", "cy", "r", "stroke-width", "stroke-linecap", "pathLength", "stroke-dasharray", "stroke-dashoffset", "transform"]) {
         expect(circles[index].getAttribute(attribute), `${file}: ${attribute}`).toBe(circle.getAttribute(attribute))
       }

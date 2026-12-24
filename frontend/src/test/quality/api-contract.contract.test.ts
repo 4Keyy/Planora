@@ -1,10 +1,11 @@
 import fs from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
-import type { z } from "zod"
+import { z } from "zod/mini"
 import {
   CategorySchema,
   FriendSchema,
+  PagedFriendsSchema,
   PagedTodosSchema,
   TodoSchema,
   TodoWorkerSchema,
@@ -18,7 +19,13 @@ import {
 const repoRoot = path.resolve(process.cwd(), "..")
 const source = (file: string) => fs.readFileSync(path.join(repoRoot, file), "utf8")
 
-type Field = { kind: "string" | "number" | "boolean" | "array" | "object" | "any"; nullable: boolean }
+type Field = {
+  kind: "string" | "number" | "boolean" | "array" | "object"
+  nullable: boolean
+  optional?: true
+  element?: Field
+  dto?: string
+}
 
 /** The JSON a System.Text.Json property of this C# type is written as. */
 function csharpField(type: string): Field {
@@ -28,13 +35,14 @@ function csharpField(type: string): Field {
   if (/^(Guid|string|DateTime|DateTimeOffset|TimeSpan)$/.test(base)) return { kind: "string", nullable }
   if (/^(int|long|short|double|float|decimal)$/.test(base)) return { kind: "number", nullable }
   if (base === "bool") return { kind: "boolean", nullable }
-  if (/^(IReadOnlyList|IReadOnlyCollection|IEnumerable|List|ICollection)<.+>$/.test(base) || base.endsWith("[]")) return { kind: "array", nullable }
-  if (/^[A-Z]$/.test(base)) return { kind: "any", nullable }
-  return { kind: "object", nullable }
+  const element = /^(?:IReadOnlyList|IReadOnlyCollection|IEnumerable|List|ICollection)<(.+)>$/.exec(base)?.[1]
+    ?? /^(.+)\[\]$/.exec(base)?.[1]
+  if (element) return { kind: "array", nullable, element: csharpField(element) }
+  return { kind: "object", nullable, dto: base }
 }
 
 /** The public properties of `typeName` in a C# file, camel-cased as the API writes them. */
-function csharpProperties(file: string, typeName: string): Record<string, Field> {
+function csharpProperties(file: string, typeName: string, pageItem?: string): Record<string, Field> {
   const text = source(file)
   const start = text.search(new RegExp(`(record|class)\\s+${typeName}\\b`))
   expect(start, `${typeName} in ${file}`).toBeGreaterThanOrEqual(0)
@@ -51,25 +59,36 @@ function csharpProperties(file: string, typeName: string): Record<string, Field>
   const property = /^\s*public\s+(?:required\s+)?(?!static\b|sealed\b|class\b|record\b)([\w<>?,.\[\]\s]+?)\s+(\w+)\s*(?:\{\s*get|=>)/gm
   for (const match of body.matchAll(property)) {
     const name = match[2][0].toLowerCase() + match[2].slice(1)
-    fields[name] = csharpField(match[1])
+    fields[name] = csharpField(pageItem ? match[1].replace(/\bT\b/g, pageItem) : match[1])
   }
   return fields
 }
 
-const KINDS: readonly Field["kind"][] = ["string", "number", "boolean", "array", "object"]
+function zodField(schema: z.core.$ZodType): Field {
+  const def = schema._zod.def
+  switch (def.type) {
+    case "nullable":
+      return { ...zodField((def as z.core.$ZodNullableDef).innerType), nullable: true }
+    case "optional":
+      return { ...zodField((def as z.core.$ZodOptionalDef).innerType), optional: true }
+    case "array":
+      return { kind: "array", nullable: false, element: zodField((def as z.core.$ZodArrayDef).element) }
+    case "object":
+      // These schemas are checked field-by-field below. A different DTO is
+      // not interchangeable merely because both list elements are objects.
+      return { kind: "object", nullable: false, dto: contracts.find(c => c.schema === schema)?.type }
+    case "string":
+    case "number":
+    case "boolean":
+      return { kind: def.type, nullable: false }
+    default:
+      throw new Error(`Unhandled schema kind: ${def.type}`)
+  }
+}
 
-/** The same description, read from a zod schema's definition (the same in `zod` and `zod/mini`). */
 function zodFields(schema: z.core.$ZodType): Record<string, Field> {
   const { shape } = schema._zod.def as z.core.$ZodObjectDef
-  return Object.fromEntries(Object.entries(shape).map(([name, field]) => {
-    let def = field._zod.def
-    let nullable = false
-    while (def.type === "nullable" || def.type === "optional") {
-      nullable = true
-      def = (def as z.core.$ZodNullableDef | z.core.$ZodOptionalDef).innerType._zod.def
-    }
-    return [name, { kind: KINDS.find((kind) => kind === def.type) ?? "any", nullable }]
-  }))
+  return Object.fromEntries(Object.entries(shape).map(([name, field]) => [name, zodField(field)]))
 }
 
 const contracts = [
@@ -85,11 +104,23 @@ describe("response contracts match the server's DTOs", () => {
     expect(zodFields(schema)).toEqual(csharpProperties(file, type))
   })
 
-  it("PagedResult: the list envelope", () => {
-    const server = csharpProperties("BuildingBlocks/Planora.BuildingBlocks.Application/Pagination/PagedResult.cs", "PagedResult")
-    const client = zodFields(PagedTodosSchema)
-    // `Items` is `IReadOnlyList<T>`: an array whatever T is.
-    expect(client).toEqual(server)
+  it.each([
+    { type: "TodoItemDto", schema: PagedTodosSchema },
+    { type: "FriendDto", schema: PagedFriendsSchema },
+  ])("PagedResult<$type>: envelope and concrete items", ({ type, schema }) => {
+    const server = csharpProperties("BuildingBlocks/Planora.BuildingBlocks.Application/Pagination/PagedResult.cs", "PagedResult", type)
+    expect(zodFields(schema)).toEqual(server)
+  })
+
+  it("distinguishes a missing key from null, including wrapped list elements", () => {
+    expect(zodField(z.nullable(z.string()))).toEqual(csharpField("string?"))
+    expect(zodField(z.optional(z.string()))).not.toEqual(csharpField("string?"))
+    expect(zodField(z.optional(z.nullable(z.string())))).not.toEqual(csharpField("string?"))
+    const workers = csharpField("IReadOnlyList<TodoWorkerDto>")
+    expect(zodField(z.array(TodoWorkerSchema))).toEqual(workers)
+    expect(zodField(z.array(z.nullable(TodoWorkerSchema)))).not.toEqual(workers)
+    expect(zodField(z.array(FriendSchema))).not.toEqual(workers)
+    expect(zodField(z.array(z.string()))).not.toEqual(workers)
   })
 
   // FE-11 (API-10): every ReceiveNotification push is built by NotificationService.Wire, and it

@@ -93,14 +93,17 @@ describe("bookkeeping", () => {
 
 describe("explanations", () => {
   it("explains the owner's delete and a press on a card without changing anything", () => {
-    for (const type of ["owner-delete", "open-card"] as const) {
+    for (const [type, last, explanation] of [
+      ["owner-delete", "owner-delete-note", "Only Victoria can delete it"],
+      ["open-card", "open-note", "opens its branch"],
+    ] as const) {
       const before = play("viewer-toggle-done")
+      expect(before).toMatchObject({ viewerDone: true, viewerHidden: false, ownerDone: false, ownerHidden: false })
+      const expected = { ...before, last, seq: before.seq + 1 }
       const after = viewerReducer(before, { type })
-      expect(after).toMatchObject({ viewerDone: true, viewerHidden: false, ownerDone: false })
-      expect(after.seq).toBe(before.seq + 1)
+      expect(after).toEqual(expected)
+      expect(sentenceFor(after.last)).toContain(explanation)
     }
-    expect(sentenceFor("owner-delete-note")).toContain("Only Victoria can delete it")
-    expect(sentenceFor("open-note")).toContain("opens its branch")
   })
 })
 

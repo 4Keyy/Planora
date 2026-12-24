@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { cn, formatDate, formatPublicName, isPastDate, truncateText } from '@/lib/utils'
+import { restoreTimeZone, setTimeZone } from '@/test/time-zone'
 
 describe('isPastDate()', () => {
   it('returns true for a date in the past', () => {
@@ -37,9 +38,18 @@ describe('cn()', () => {
 })
 
 describe('formatting helpers', () => {
-  it('formats short and long dates using the expected user-facing shapes', () => {
-    expect(formatDate('2026-05-03T12:00:00.000Z', 'short')).toMatch(/May\s+3/)
-    expect(formatDate(new Date('2026-05-03T12:00:00.000Z'), 'long')).toMatch(/Sun,\s+May\s+3/)
+  it.each([
+    ['UTC', 'May 3', 'Sun, May 3'],
+    ['Pacific/Kiritimati', 'May 4', 'Mon, May 4'],
+  ])('formats both date shapes in the local day of %s', (zone, short, long) => {
+    try {
+      setTimeZone(zone)
+      const instant = '2026-05-03T12:00:00.000Z'
+      expect(formatDate(instant, 'short')).toBe(short)
+      expect(formatDate(new Date(instant), 'long')).toBe(long)
+    } finally {
+      restoreTimeZone()
+    }
   })
 
   it('truncates only when text exceeds the configured limit', () => {

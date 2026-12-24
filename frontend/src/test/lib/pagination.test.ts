@@ -22,6 +22,8 @@ describe("pageWindow", () => {
   it("clamps a current page outside the range and handles no pages", () => {
     expect(pageWindow(99, 3)).toEqual([1, 2, 3])
     expect(pageWindow(0, 3)).toEqual([1, 2, 3])
+    expect(pageWindow(0, 10)).toEqual([1, 2, "gap", 10])
+    expect(pageWindow(99, 10)).toEqual([1, "gap", 9, 10])
     expect(pageWindow(1, 0)).toEqual([])
   })
 })

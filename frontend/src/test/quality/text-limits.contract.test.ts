@@ -32,8 +32,11 @@ describe("editor text limits match the server's validators", () => {
     expect(TASK_DESCRIPTION_MAX).toBe(serverMaxLength(`${TODO}/UpdateTodo/UpdateTodoCommandValidator.cs`, "Description"))
   })
 
-  it("subtask title", () => {
+  it("subtask title on create and rename through the shared update command", () => {
     expect(SUBTASK_TITLE_MAX).toBe(serverMaxLength(`${TODO}/CreateSubtask/CreateSubtaskCommandValidator.cs`, "Title"))
+    const updateMax = serverMaxLength(`${TODO}/UpdateTodo/UpdateTodoCommandValidator.cs`, "Title")
+    expect(SUBTASK_TITLE_MAX).toBe(updateMax)
+    expect(TASK_TITLE_MAX).toBeLessThan(updateMax)
   })
 
   it("branch messages on add and edit", () => {

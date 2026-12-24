@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import postcss from "postcss"
 import { describe, expect, it } from "vitest"
 import { tokens, tailwindTheme, getFocusStyles } from "@/lib/design-tokens"
 
@@ -167,13 +168,33 @@ describe("rule 4 — one focus indicator, clearing 2.4.11", () => {
     expect(ratio(tokens.color.focus, tokens.color.ink)).toBeLessThan(3)
     // …which is why the indicator also carries a light halo.
     expect(getFocusStyles().boxShadow).toContain(tokens.color.focusHalo)
+    const rgba = /^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/.exec(tokens.color.focusHalo)
+    if (!rgba) throw new Error("Expected an rgba focus halo")
+    const alpha = Number(rgba[4])
+    expect(alpha).toBeGreaterThan(0)
+    expect(alpha).toBeLessThanOrEqual(1)
+    const blended = rgba.slice(1, 4).map((value, i) => {
+      const background = parseInt(tokens.color.ink.slice(1 + i * 2, 3 + i * 2), 16)
+      const channel = Math.round(Number(value) * alpha + background * (1 - alpha))
+      return channel.toString(16).padStart(2, "0")
+    })
+    expect(ratio("#" + blended.join(""), tokens.color.ink)).toBeGreaterThanOrEqual(3)
   })
 
   it("declares the indicator once, in globals.css", () => {
     const css = fs.readFileSync(path.join(SRC, "app", "globals.css"), "utf8")
-    const blocks = [...css.matchAll(/:focus-visible/g)]
-    expect(blocks.length).toBeGreaterThan(0)
-    expect(css).toContain("outline-offset")
+    const selector = ':where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible'
+    const rules: Record<string, string>[] = []
+    postcss.parse(css).walkRules(selector, rule => {
+      const declarations: Record<string, string> = {}
+      rule.walkDecls(decl => { declarations[decl.prop] = decl.value })
+      rules.push(declarations)
+    })
+    expect(rules).toHaveLength(1)
+    expect(rules[0]).toMatchObject({
+      "outline-offset": getFocusStyles().outlineOffset,
+      "box-shadow": getFocusStyles().boxShadow,
+    })
   })
 
   it("gives every text field a shape-borne focus class, so none falls back to the global rectangle", () => {

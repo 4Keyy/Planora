@@ -86,6 +86,14 @@ const SERVER_EVENTS: readonly ServerEvent[] = [
   "ReceiveNotification",
 ]
 
+interface BranchRoom {
+  subscribers: number
+  /** Shared while pending and retained on success for this transport only. */
+  join?: Promise<void>
+  attempts: number
+  retry?: ReturnType<typeof setTimeout>
+}
+
 /**
  * Single SignalR connection shared across the whole app. The hub multiplexes notifications, live
  * data-sync signals (TaskFeedChanged / BranchChanged), and branch typing presence over one socket,
@@ -116,8 +124,9 @@ class RealtimeClient {
   private retryAttempt = 0
 
   private readonly listeners = new Map<ServerEvent, Set<Listener<ServerEvent>>>()
-  /** taskId → number of active subscribers (modal + page can overlap). */
-  private readonly joinedTasks = new Map<string, number>()
+  private readonly rooms = new Map<string, BranchRoom>()
+  // SignalR reuses the HubConnection object across transport drops.
+  private roomEpoch = 0
 
   /**
    * Set while server events may have gone unheard: the socket dropped (it is reconnecting or has
@@ -158,7 +167,6 @@ class RealtimeClient {
         if (this.connection !== connection) return connection.stop()
         this.retryAttempt = 0
         await this.rejoinAll(connection)
-        if (this.connection === connection) this.resyncIfMissed()
       })
       .catch((error) => {
         if (this.startPromise !== attempt) return
@@ -187,7 +195,8 @@ class RealtimeClient {
     this.clearRetry()
     this.retryAttempt = 0
     this.missedEvents = false
-    this.joinedTasks.clear()
+    this.invalidateJoins()
+    this.rooms.clear()
     const connection = this.connection
     this.connection = null
     if (connection) {
@@ -231,28 +240,27 @@ class RealtimeClient {
 
   /** Join a task's branch room (reference-counted). Safe to call before the socket is up. */
   async joinTask(taskId: string): Promise<void> {
-    const next = (this.joinedTasks.get(taskId) ?? 0) + 1
-    this.joinedTasks.set(taskId, next)
-    if (next === 1) await this.invokeJoin(taskId)
+    const room = this.rooms.get(taskId) ?? { subscribers: 0, attempts: 0 }
+    room.subscribers++
+    this.rooms.set(taskId, room)
+    await this.ensureJoined(taskId, room)
   }
 
   /** Leave a task's branch room (reference-counted; only leaves on the last subscriber). */
   async leaveTask(taskId: string): Promise<void> {
-    const current = this.joinedTasks.get(taskId) ?? 0
-    if (current <= 1) {
-      this.joinedTasks.delete(taskId)
-      await this.invoke("LeaveTask", taskId)
-    } else {
-      this.joinedTasks.set(taskId, current - 1)
-    }
+    const room = this.rooms.get(taskId)
+    if (!room || --room.subscribers > 0) return
+    clearTimeout(room.retry)
+    this.rooms.delete(taskId)
+    await this.invoke("LeaveTask", taskId)
   }
 
-  startTyping(taskId: string): Promise<void> {
-    return this.invoke("StartTyping", taskId)
+  async startTyping(taskId: string): Promise<void> {
+    await this.invoke("StartTyping", taskId)
   }
 
-  stopTyping(taskId: string): Promise<void> {
-    return this.invoke("StopTyping", taskId)
+  async stopTyping(taskId: string): Promise<void> {
+    await this.invoke("StopTyping", taskId)
   }
 
   // ── internals ──────────────────────────────────────────────────────────────
@@ -298,14 +306,16 @@ class RealtimeClient {
 
     connection.onreconnecting(() => {
       if (this.connection !== connection) return
+      this.invalidateJoins()
       this.missedEvents = true
     })
 
     connection.onreconnected(() => {
       if (this.connection !== connection) return
-      void this.rejoinAll(connection).then(() => {
-        if (this.connection === connection) this.resyncIfMissed()
-      })
+      // Normally onreconnecting already retired the old memberships. If the
+      // transport only reports its return, the rooms still need a fresh join.
+      if (!this.missedEvents) this.invalidateJoins()
+      void this.rejoinAll(connection)
     })
 
     // The automatic reconnect gives up after its last attempt (about 40 s) and the connection
@@ -314,6 +324,7 @@ class RealtimeClient {
     // dropped this connection and the intent, so it ends here.
     connection.onclose(() => {
       if (!this.wantConnected || this.connection !== connection) return
+      this.invalidateJoins()
       this.missedEvents = true
       this.scheduleRetry()
     })
@@ -349,26 +360,61 @@ class RealtimeClient {
     }
   }
 
-  private async rejoinAll(connection: SignalR.HubConnection): Promise<void> {
-    for (const taskId of this.joinedTasks.keys()) {
-      if (this.connection !== connection) return
-      await this.invokeJoin(taskId)
+  private invalidateJoins(): void {
+    this.roomEpoch++
+    for (const room of this.rooms.values()) {
+      clearTimeout(room.retry)
+      room.retry = undefined
+      room.join = undefined
+      room.attempts = 0
     }
   }
 
-  private async invokeJoin(taskId: string): Promise<void> {
-    await this.invoke("JoinTask", taskId)
+  private async rejoinAll(connection: SignalR.HubConnection): Promise<void> {
+    const epoch = this.roomEpoch
+    // Keep joins made as the handshake completed. A room opened during an
+    // await starts its own join, even if it reused a task id.
+    for (const [taskId, room] of [...this.rooms]) {
+      if (this.connection !== connection || this.roomEpoch !== epoch) return
+      if (this.rooms.get(taskId) === room) await this.ensureJoined(taskId, room)
+    }
+    if (this.connection === connection && this.roomEpoch === epoch) this.resyncIfMissed()
   }
 
-  private async invoke(method: string, ...args: unknown[]): Promise<void> {
+  private async ensureJoined(taskId: string, room: BranchRoom): Promise<void> {
+    if (room.join) return room.join
+    if (!this.isConnected || room.attempts >= 2) return
+
+    // One retry per active room per transport. A new subscriber may take it early.
+    clearTimeout(room.retry)
+    room.retry = undefined
+    room.attempts++
+    const epoch = this.roomEpoch
+    room.join = this.invoke("JoinTask", taskId).then((ok) => {
+      if (ok || this.roomEpoch !== epoch || this.rooms.get(taskId) !== room) return
+      room.join = undefined
+      if (room.attempts === 1 && this.isConnected) {
+        room.retry = setTimeout(() => {
+          if (this.roomEpoch === epoch && this.rooms.get(taskId) === room) {
+            void this.ensureJoined(taskId, room)
+          }
+        }, RealtimeClient.RETRY_DELAYS_MS[0])
+      }
+    })
+    return room.join
+  }
+
+  private async invoke(method: string, ...args: unknown[]): Promise<boolean> {
     const connection = this.connection
-    if (!connection || stateOf(connection) !== "Connected") return
+    if (!connection || stateOf(connection) !== "Connected") return false
     try {
       await connection.invoke(method, ...args)
+      return true
     } catch (error) {
       if (process.env.NODE_ENV !== "production") {
         console.warn(`[realtime] invoke ${method} failed:`, describeError(error))
       }
+      return false
     }
   }
 }

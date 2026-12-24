@@ -73,6 +73,13 @@ describe("ensurePermission", () => {
     expect(await ensurePermission()).toBe("denied")
     expect(MockNotification.requestPermission).not.toHaveBeenCalled()
   })
+  it("returns the current permission when the prompt rejects", async () => {
+    installNotification()
+    MockNotification.permission = "default"
+    MockNotification.requestPermission.mockRejectedValueOnce(new Error("prompt unavailable"))
+    await expect(ensurePermission()).resolves.toBe("default")
+    expect(MockNotification.requestPermission).toHaveBeenCalledOnce()
+  })
   it("prompts when permission is still default", async () => {
     installNotification()
     MockNotification.permission = "default"
@@ -101,6 +108,14 @@ describe("notifySystem", () => {
     hasFocusVal = true
     notifySystem({ title: "t", body: "b" })
     expect(MockNotification.last).toBeNull()
+  })
+
+  it("fires when the tab is visible but another window has focus", () => {
+    installNotification()
+    visState = "visible"
+    hasFocusVal = false
+    notifySystem({ title: "Review", body: "Ready", taskId: TASK })
+    expect(MockNotification.last?.options?.tag).toBe(`planora-task-${TASK}`)
   })
 
   it("fires when backgrounded and routes to the branch on click", () => {

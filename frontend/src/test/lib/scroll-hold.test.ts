@@ -15,15 +15,20 @@ let scrollY = 0
 let scrollReads = 0
 let contentBottom = 2000
 let reduced = false
-let frames: Array<FrameRequestCallback> = []
+const frames = new Map<number, FrameRequestCallback>()
+let nextFrame = 0
 let clock = 0
 const VIEW = 800
 
 function runFrame(ms = 16) {
   clock += ms
-  const due = frames
-  frames = []
-  for (const callback of due) callback(clock)
+  // Requests added by a callback are due next frame. A callback can still
+  // cancel another one in this frame before its turn.
+  for (const id of [...frames.keys()]) {
+    const callback = frames.get(id)
+    frames.delete(id)
+    callback?.(clock)
+  }
 }
 
 function runFrames(count: number, ms = 16) {
@@ -38,7 +43,7 @@ beforeEach(() => {
   scrollReads = 0
   contentBottom = 2000
   reduced = false
-  frames = []
+  frames.clear()
   clock = 1000
   Object.defineProperty(window, "scrollY", {
     configurable: true,
@@ -52,11 +57,12 @@ beforeEach(() => {
     scrollY = typeof x === "number" ? (y ?? 0) : (x?.top ?? 0)
   }))
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-    frames.push(callback)
-    return frames.length
+    const id = ++nextFrame
+    frames.set(id, callback)
+    return id
   })
-  vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {
-    frames = []
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation(id => {
+    frames.delete(id)
   })
   vi.spyOn(performance, "now").mockImplementation(() => clock)
   vi.stubGlobal("matchMedia", vi.fn().mockImplementation((query: string) => ({
@@ -299,6 +305,19 @@ describe("holdScroll", () => {
     old()
   })
 
+  it("cancels only the interrupted hold's frame and preserves unrelated work", () => {
+    const other = vi.fn()
+    const release = holdScroll()
+    expect(frames.size).toBe(1)
+    const id = window.requestAnimationFrame(other)
+    window.dispatchEvent(new Event("wheel"))
+    expect([...frames.keys()]).toEqual([id])
+    runFrame()
+    expect(other).toHaveBeenCalledOnce()
+    expect(isScrollHeld()).toBe(false)
+    release()
+  })
+
   it("hands the page back the moment the reader scrolls", () => {
     scrolledTo(1200)
     holdScroll()
@@ -323,7 +342,7 @@ describe("holdScroll", () => {
     scrolledTo(400)
     const release = holdScroll({ to: 0 })
     expect(isScrollHeld()).toBe(false)
-    expect(frames).toHaveLength(0)
+    expect(frames.size).toBe(0)
     release()
   })
 })

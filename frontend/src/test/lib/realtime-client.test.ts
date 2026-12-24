@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 // ── Fake @microsoft/signalr ──────────────────────────────────────────────────
 // Shared mock state, hoisted so both the module factory and the tests can reach it.
@@ -289,9 +289,196 @@ describe("realtime client", () => {
   })
 
   it("does not invoke hub methods when disconnected", async () => {
-    // No start() — connection is null. joinTask must not throw and must not queue an invoke.
+    // No start() yet. Only the subscription is retained until a connection is available.
     await realtime.joinTask("task-1")
     expect(mock.built).toHaveLength(0)
+    await realtime.start()
+    expect(mock.built[0].invokes).toEqual([{ method: "JoinTask", args: ["task-1"] }])
+  })
+})
+
+describe("branch room recovery", () => {
+  beforeEach(async () => {
+    await realtime.stop()
+    mock.built.length = 0
+    vi.useFakeTimers()
+    await realtime.start()
+  })
+
+  afterEach(async () => {
+    await realtime.stop()
+    vi.useRealTimers()
+  })
+
+  it("lets a second subscriber recover a rejected join without opening a new socket", async () => {
+    const invoke = vi.spyOn(mock.built[0], "invoke").mockRejectedValueOnce(new Error("join failed"))
+    await realtime.joinTask("A")
+    await realtime.start()
+    await Promise.all([realtime.joinTask("A"), realtime.joinTask("A")])
+    expect(invoke.mock.calls).toEqual([["JoinTask", "A"], ["JoinTask", "A"]])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mock.built).toHaveLength(1)
+    await realtime.leaveTask("A")
+    await realtime.leaveTask("A")
+    expect(invoke).toHaveBeenCalledTimes(2)
+    await realtime.leaveTask("A")
+    expect(invoke).toHaveBeenLastCalledWith("LeaveTask", "A")
+    expect(invoke).toHaveBeenCalledTimes(3)
+  })
+
+  it("keeps a join made as the first handshake completes", async () => {
+    await realtime.stop()
+    const start = vi.spyOn(mock.FakeConnection.prototype, "start").mockImplementationOnce(async function (
+      this: InstanceType<typeof mock.FakeConnection>,
+    ) {
+      this.state = "Connected"
+      await realtime.joinTask("A")
+    })
+    try {
+      await realtime.start()
+      expect(mock.built[1].invokes).toEqual([{ method: "JoinTask", args: ["A"] }])
+    } finally {
+      start.mockRestore()
+    }
+  })
+
+  it("recovers a lone subscriber once and shares the successful retry", async () => {
+    const invoke = vi.spyOn(mock.built[0], "invoke").mockRejectedValueOnce(new Error("transient"))
+    await realtime.joinTask("A")
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(invoke.mock.calls).toEqual([["JoinTask", "A"], ["JoinTask", "A"]])
+    await realtime.joinTask("A")
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(invoke).toHaveBeenCalledTimes(2)
+    await realtime.leaveTask("A")
+    await realtime.leaveTask("A")
+    expect(invoke).toHaveBeenLastCalledWith("LeaveTask", "A")
+  })
+
+  it("shares a pending join and bounds retry even if the room keeps rejecting", async () => {
+    const conn = mock.built[0]
+    const pending = Promise.withResolvers<void>()
+    const invoke = vi.spyOn(conn, "invoke").mockImplementationOnce(() => pending.promise)
+      .mockRejectedValueOnce(new Error("still failed"))
+    const joined = Promise.all([realtime.joinTask("A"), realtime.joinTask("A")])
+    expect(invoke).toHaveBeenCalledTimes(1)
+    pending.reject(new Error("first failed"))
+    await joined
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(invoke).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(invoke).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(invoke.mock.calls).toEqual([["JoinTask", "A"], ["JoinTask", "A"]])
+    expect(mock.built).toHaveLength(1)
+    conn.reconnecting?.()
+    conn.reconnected?.()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(invoke).toHaveBeenCalledTimes(3)
+    expect(invoke).toHaveBeenLastCalledWith("JoinTask", "A")
+  })
+
+  it("cancels a delayed retry on last leave and forgets it on logout", async () => {
+    const invoke = vi.spyOn(mock.built[0], "invoke").mockRejectedValueOnce(new Error("left"))
+    await realtime.joinTask("left")
+    await realtime.leaveTask("left")
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(invoke.mock.calls).toEqual([["JoinTask", "left"], ["LeaveTask", "left"]])
+    invoke.mockRejectedValueOnce(new Error("logout"))
+    await realtime.joinTask("old")
+    await realtime.stop()
+    await realtime.start()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(invoke).toHaveBeenCalledTimes(3)
+    expect(mock.built[1].invokes).toEqual([])
+  })
+
+  it("restores only current demand after a drop, with no pending retry on the old transport", async () => {
+    const conn = mock.built[0]
+    const invoke = vi.spyOn(conn, "invoke").mockRejectedValueOnce(new Error("interrupted"))
+    await realtime.joinTask("A")
+    await realtime.joinTask("gone")
+    conn.state = "Reconnecting"
+    conn.reconnecting?.()
+    await realtime.leaveTask("gone")
+    await realtime.joinTask("B")
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(invoke.mock.calls).toEqual([["JoinTask", "A"], ["JoinTask", "gone"]])
+    invoke.mockClear()
+    conn.state = "Connected"
+    conn.reconnected?.()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(invoke.mock.calls).toEqual([["JoinTask", "A"], ["JoinTask", "B"]])
+  })
+
+  it("does not replay rooms added or replaced while another room is rejoining", async () => {
+    const conn = mock.built[0]
+    await realtime.joinTask("A")
+    await realtime.joinTask("replaced")
+    await realtime.joinTask("gone")
+    const wait = Promise.withResolvers<void>()
+    const invoke = vi.spyOn(conn, "invoke").mockImplementationOnce(() => wait.promise)
+    const resync = vi.fn()
+    const off = realtime.onResync(resync)
+    try {
+      conn.reconnecting?.()
+      conn.reconnected?.()
+      await realtime.start().then(() => realtime.joinTask("B"))
+      await realtime.leaveTask("gone")
+      await realtime.leaveTask("replaced")
+      await realtime.joinTask("replaced")
+      expect(resync).not.toHaveBeenCalled()
+      wait.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(resync).toHaveBeenCalledOnce()
+      expect(invoke.mock.calls).toEqual([
+        ["JoinTask", "A"], ["JoinTask", "B"], ["LeaveTask", "gone"],
+        ["LeaveTask", "replaced"], ["JoinTask", "replaced"],
+      ])
+    } finally {
+      off()
+    }
+  })
+
+  it("ignores an old join rejected after the same room reopened", async () => {
+    const wait = Promise.withResolvers<void>()
+    const invoke = vi.spyOn(mock.built[0], "invoke").mockImplementationOnce(() => wait.promise)
+    const old = realtime.joinTask("A")
+    await realtime.leaveTask("A")
+    await realtime.joinTask("A")
+    wait.reject(new Error("late rejection"))
+    await old
+    await realtime.joinTask("A")
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(invoke.mock.calls).toEqual([["JoinTask", "A"], ["LeaveTask", "A"], ["JoinTask", "A"]])
+  })
+
+  it("does not finish a newer reconnect or replay its rooms from an older pass", async () => {
+    const conn = mock.built[0]
+    await realtime.joinTask("A")
+    await realtime.joinTask("B")
+    const first = Promise.withResolvers<void>()
+    const second = Promise.withResolvers<void>()
+    const invoke = vi.spyOn(conn, "invoke").mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise)
+    const resync = vi.fn()
+    const off = realtime.onResync(resync)
+    try {
+      conn.reconnecting?.()
+      conn.reconnected?.()
+      conn.reconnecting?.()
+      conn.reconnected?.()
+      first.reject(new Error("prior transport"))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(resync).not.toHaveBeenCalled()
+      expect(invoke.mock.calls).toEqual([["JoinTask", "A"], ["JoinTask", "A"]])
+      second.resolve()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(invoke.mock.calls).toEqual([["JoinTask", "A"], ["JoinTask", "A"], ["JoinTask", "B"]])
+      expect(resync).toHaveBeenCalledOnce()
+    } finally {
+      off()
+    }
   })
 })
 

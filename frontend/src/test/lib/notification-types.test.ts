@@ -7,8 +7,21 @@ import {
 
 describe("notification types", () => {
   it("maps every known type to a configured kind", () => {
-    for (const type of Object.values(NOTIFICATION_TYPES)) {
+    const labels = {
+      CommentAdded: "New message",
+      CommentReply: "Reply to you",
+      SubtaskAdded: "New subtask",
+      SubtaskCompleted: "Subtask done",
+      TaskStarted: "Picked up",
+      TaskCompleted: "Task done",
+      TaskReview: "Ready for review",
+      TaskParticipantsDone: "Everyone's done",
+    } satisfies Record<keyof typeof NOTIFICATION_TYPES, string>
+    const fallback = getNotificationKind(null)
+    for (const [name, type] of Object.entries(NOTIFICATION_TYPES)) {
       const kind = getNotificationKind(type)
+      expect(kind).not.toEqual(fallback)
+      expect(kind.label).toBe(labels[name as keyof typeof labels])
       expect(kind.icon).toBeTruthy()
       expect(kind.tint).toMatch(/^#/)
       expect(kind.label.length).toBeGreaterThan(0)
