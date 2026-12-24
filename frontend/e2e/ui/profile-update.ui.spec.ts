@@ -45,5 +45,14 @@ test.describe('profile update (browser)', () => {
     // Reload the page and confirm the new first name persisted.
     await page.reload();
     await expect(page.getByLabel(/first name/i)).toHaveValue(newFirst, { timeout: 10_000 });
+
+    // A clipped grid can hide controls without increasing document.scrollWidth.
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const name of ['Copy', 'Send', 'Add']) {
+      const action = page.getByRole('button', { name, exact: true });
+      await action.scrollIntoViewIfNeeded();
+      await expect(action).toBeInViewport({ ratio: 0.95 });
+      await action.click({ trial: true });
+    }
   });
 });

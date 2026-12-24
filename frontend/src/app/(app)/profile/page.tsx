@@ -77,6 +77,8 @@ import type {
  * ------------------------------------------------------------------ */
 
 type SectionId = "profile" | "security" | "sessions" | "history" | "friends" | "admin"
+type FriendDecision = "accept" | "reject"
+type FriendRequestState = FriendDecision | "resolved"
 
 type SectionConfig = {
   id: SectionId
@@ -223,7 +225,7 @@ function SectionCard({
       index={index}
       className={cn(CARD, "flex flex-col overflow-hidden", className)}
     >
-      <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
         <div className="flex min-w-0 items-center gap-3">
           {Icon && (
             <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-md border border-line bg-paper-sunken text-ink-subtle">
@@ -231,11 +233,11 @@ function SectionCard({
             </span>
           )}
           <div className="min-w-0">
-            <h3 className="truncate text-body-sm font-bold tracking-tight text-ink">
+            <h3 className="text-body-sm font-bold tracking-tight text-ink">
               {title}
             </h3>
             {description && (
-              <p className="mt-0.5 truncate text-caption font-semibold text-ink-muted">
+              <p className="mt-0.5 text-caption font-semibold text-ink-muted">
                 {description}
               </p>
             )}
@@ -280,10 +282,10 @@ function MetricTile({
   const valueIn = useEnter("text", { at: at + 40, index, ready })
   const detailIn = useEnter("text", { at: at + 80, index, ready })
   return (
-    <div className="bg-paper p-4">
+    <div className="min-w-0 bg-paper p-3 sm:p-4">
       <dt className={cn(LABEL, labelIn.className)} style={labelIn.style}>{label}</dt>
       <dd className={cn("mt-2 flex items-baseline gap-2", valueIn.className)} style={valueIn.style}>
-        <span className="min-w-0 truncate text-title-sm font-bold tabular-nums tracking-tight text-ink">
+        <span className="min-w-0 [overflow-wrap:anywhere] text-body-sm font-bold tabular-nums tracking-tight text-ink sm:text-title-sm">
           {value}
         </span>
         {active !== undefined && (
@@ -444,7 +446,7 @@ export default function ProfilePage() {
   const [sessions, setSessions] = useState<SessionDto[]>([])
   const [history, setHistory] = useState<PagedResult<LoginHistoryPagedDto> | null>(null)
   const [friends, setFriends] = useState<PagedResult<FriendDto> | null>(null)
-  const [incomingRequests, setIncomingRequests] = useState<FriendRequestDto[]>([])
+  const [incoming, setIncoming] = useState<FriendRequestDto[]>([])
   const [outgoingRequests, setOutgoingRequests] = useState<FriendRequestDto[]>([])
   const [adminUsers, setAdminUsers] = useState<PagedResult<UserListDto> | null>(null)
   const [adminStats, setAdminStats] = useState<UserStatisticsDto | null>(null)
@@ -478,8 +480,7 @@ export default function ProfilePage() {
   const [revokeAllPassword, setRevokeAllPassword] = useState("")
   const [deletePassword, setDeletePassword] = useState("")
 
-  const [historyPage, setHistoryPage] = useState(1)
-  const [friendsPage, setFriendsPage] = useState(1)
+  const friendsRead = useRef({ page: 1 })
   const [adminPage, setAdminPage] = useState(1)
   const [adminSearch, setAdminSearch] = useState("")
   const [adminStatus, setAdminStatus] = useState("")
@@ -497,7 +498,16 @@ export default function ProfilePage() {
   const [savingProfile, setSavingProfile] = useState(false)
   const [deletingAccount, setDeletingAccount] = useState(false)
   const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null)
-  const [respondingRequestId, setRespondingRequestId] = useState<string | null>(null)
+  const [sending, setSending] = useState({ email: false, id: false })
+  const invites = useRef(sending)
+  // Claim the ID synchronously, before React disables the two buttons. A successful
+  // decision stays final even if the next read fails or still lists the old request.
+  const decisions = useRef(new Map<string, FriendRequestState>())
+  const [requestStates, setRequestStates] = useState<ReadonlyMap<string, FriendRequestState>>(() => new Map())
+  const incomingRequests = useMemo(
+    () => incoming.filter((request) => requestStates.get(request.friendshipId) !== "resolved"),
+    [incoming, requestStates],
+  )
   const [avatarDragOver, setAvatarDragOver] = useState(false)
 
   const isEmailVerified = user?.isEmailVerified ?? !!user?.emailVerifiedAt
@@ -651,7 +661,7 @@ export default function ProfilePage() {
     }
   }
 
-  const loadHistory = async (page = historyPage): Promise<void> => {
+  const loadHistory = async (page = history?.pageNumber ?? 1): Promise<void> => {
     if (loadingHistory) return
     setLoadingHistory(true)
     try {
@@ -667,24 +677,34 @@ export default function ProfilePage() {
     }
   }
 
-  const loadFriends = async (page = friendsPage): Promise<void> => {
-    if (loadingFriends) return
+  const loadFriends = async (page = friendsRead.current.page): Promise<void> => {
+    // A decision may finish while another refresh or page turn is in flight.
+    // Start a fresh read of the latest requested page and ignore superseded results.
+    const read = { page }
+    friendsRead.current = read
+    const session = sessionSignal()
+    const current = () => friendsRead.current === read && !session.aborted
     setLoadingFriends(true)
     try {
       const res = await api.get("/friendships", {
         params: { pageNumber: page, pageSize: 10 },
       })
+      if (!current()) return
       setFriends(parseApiResponse<PagedResult<FriendDto>>(res.data))
 
-      const incoming = await api.get("/friendships/requests", { params: { incoming: true } })
+      const received = await api.get("/friendships/requests", { params: { incoming: true } })
+      if (!current()) return
       const outgoing = await api.get("/friendships/requests", { params: { incoming: false } })
-      setIncomingRequests(parseApiResponse<FriendRequestDto[]>(incoming.data))
+      if (!current()) return
+      setIncoming(parseApiResponse<FriendRequestDto[]>(received.data))
       setOutgoingRequests(parseApiResponse<FriendRequestDto[]>(outgoing.data))
     } catch {
-      addToast({ type: "error", title: "Couldn't load friends" })
+      if (current()) addToast({ type: "error", title: "Couldn't load friends" })
     } finally {
-      setLoadingFriends(false)
-      markLoaded("friends")
+      if (friendsRead.current === read) {
+        setLoadingFriends(false)
+        markLoaded("friends")
+      }
     }
   }
 
@@ -984,6 +1004,40 @@ export default function ProfilePage() {
     }
   }
 
+  const sendInvite = async (by: "email" | "id", value: string) => {
+    if (invites.current[by]) return
+    const session = sessionSignal()
+    const busy = (pending: boolean) => {
+      invites.current = { ...invites.current, [by]: pending }
+      setSending(invites.current)
+    }
+    busy(true)
+    try {
+      if (by === "email") {
+        await api.post("/auth/api/v1/friendships/requests/by-email", { email: value })
+        if (session.aborted) return
+        setFriendEmailInput(current => current === friendEmailInput ? "" : current)
+        addToast({
+          type: "success",
+          title: "Invite sent",
+          description: "If that email can receive friend requests, the request is on its way.",
+        })
+      } else {
+        await api.post("/friendships/requests", { friendId: value })
+        if (session.aborted) return
+        setFriendIdInput(current => current === friendIdInput ? "" : current)
+        addToast({ type: "success", title: "Request sent" })
+      }
+      void loadFriends()
+    } catch (error: unknown) {
+      if (session.aborted) return
+      const title = by === "email" ? "Couldn't send invite" : "Couldn't send request"
+      addToast({ type: "error", title, description: getApiErrorMessage(error) || title })
+    } finally {
+      busy(false)
+    }
+  }
+
   const handleSendFriendRequest = async (): Promise<void> => {
     const normalizedEmail = friendEmailInput.trim().toLowerCase()
     if (!normalizedEmail) return
@@ -995,18 +1049,7 @@ export default function ProfilePage() {
       addToast({ type: "error", title: "Invalid email", description: "Enter your friend's account email." })
       return
     }
-    try {
-      await api.post("/auth/api/v1/friendships/requests/by-email", { email: normalizedEmail })
-      setFriendEmailInput("")
-      addToast({
-        type: "success",
-        title: "Invite sent",
-        description: "If that email can receive friend requests, the request is on its way.",
-      })
-      loadFriends()
-    } catch (error: unknown) {
-      addToast({ type: "error", title: "Couldn't send invite", description: getApiErrorMessage(error) || "Couldn't send invite" })
-    }
+    await sendInvite("email", normalizedEmail)
   }
 
   const handleSendFriendRequestById = async (): Promise<void> => {
@@ -1020,44 +1063,40 @@ export default function ProfilePage() {
       })
       return
     }
-    try {
-      await api.post("/friendships/requests", { friendId: normalizedId })
-      setFriendIdInput("")
-      addToast({ type: "success", title: "Request sent" })
-      loadFriends()
-    } catch (error: unknown) {
-      addToast({ type: "error", title: "Couldn't send request", description: getApiErrorMessage(error) || "Couldn't send request" })
-    }
+    await sendInvite("id", normalizedId)
   }
 
   const handleCopyUserId = async (): Promise<void> => {
-    if (!user?.id || typeof navigator === "undefined" || !navigator.clipboard) return
-    await navigator.clipboard.writeText(user.id)
-    addToast({ type: "success", title: "User ID copied" })
-  }
-
-  const handleAcceptFriendRequest = async (friendshipId: string): Promise<void> => {
-    if (respondingRequestId) return
-    setRespondingRequestId(friendshipId)
+    if (!user?.id) return
+    const session = sessionSignal()
     try {
-      await api.post(`/friendships/requests/${friendshipId}/accept`)
-      addToast({ type: "success", title: "Friend added" })
-      invalidateFriends()
-      loadFriends()
+      await navigator.clipboard.writeText(user.id)
+      if (!session.aborted) addToast({ type: "success", title: "User ID copied" })
     } catch {
-      addToast({ type: "error", title: "Couldn't accept request" })
-    } finally {
-      setRespondingRequestId(null)
+      if (!session.aborted) addToast({
+        type: "error", title: "Couldn't copy user ID", description: "Select the ID and copy it manually.",
+      })
     }
   }
 
-  const handleRejectFriendRequest = async (friendshipId: string): Promise<void> => {
+  const handleFriendRequest = async (friendshipId: string, decision: FriendDecision): Promise<void> => {
+    const states = decisions.current
+    if (states.has(friendshipId)) return
+    const session = sessionSignal()
+    states.set(friendshipId, decision)
+    setRequestStates(new Map(states))
     try {
-      await api.post(`/friendships/requests/${friendshipId}/reject`)
-      addToast({ type: "success", title: "Request rejected" })
-      loadFriends()
+      await api.post(`/friendships/requests/${friendshipId}/${decision}`)
+      if (session.aborted) return
+      states.set(friendshipId, "resolved")
+      if (decision === "accept") invalidateFriends()
+      addToast({ type: "success", title: decision === "accept" ? "Friend added" : "Request rejected" })
+      void loadFriends()
     } catch {
-      addToast({ type: "error", title: "Couldn't reject request" })
+      if (!session.aborted) addToast({ type: "error", title: `Couldn't ${decision} request` })
+    } finally {
+      if (states.get(friendshipId) !== "resolved") states.delete(friendshipId)
+      setRequestStates(new Map(states))
     }
   }
 
@@ -1204,9 +1243,9 @@ export default function ProfilePage() {
         </div>
       </Enter>
 
-      <div className="mt-6 grid min-w-0 gap-6 lg:grid-cols-[268px_minmax(0,1fr)] lg:gap-8">
+      <div className="mt-6 grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[268px_minmax(0,1fr)] lg:gap-8">
         {/* ============ RAIL ============ */}
-        <div className="lg:sticky lg:top-[var(--bar-clearance)] lg:self-start">
+        <div className="min-w-0 lg:sticky lg:top-[var(--bar-clearance)] lg:self-start">
           <Enter
             as="nav"
             tier="panel"
@@ -1476,15 +1515,15 @@ export default function ProfilePage() {
                   tier="row"
                   at={CARD_BODY_AT + 160}
                   ready={profileReady}
-                  className="mt-3.5 flex items-center justify-between gap-4 rounded-lg border border-line bg-paper-sunken/80 px-4 py-3/40"
+                  className="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-paper-sunken/80 p-3 sm:px-4"
                 >
                   <div className="min-w-0">
                     <span className={LABEL}>User ID</span>
-                    <span className="mt-1.5 block truncate font-mono text-caption font-bold text-ink-muted">
+                    <span className="mt-1.5 block select-all [overflow-wrap:anywhere] font-mono text-caption font-bold text-ink-muted">
                       {user?.id || "—"}
                     </span>
                   </div>
-                  <Button variant="secondary" size="sm" onClick={handleCopyUserId} className="flex-shrink-0">
+                  <Button variant="secondary" size="sm" onClick={handleCopyUserId} disabled={!user?.id} className="flex-shrink-0">
                     <Copy className="h-4 w-4" aria-hidden />
                     Copy
                   </Button>
@@ -1769,7 +1808,7 @@ export default function ProfilePage() {
               title="Sign-in events"
               description="Newest first."
               action={
-                <Button variant="secondary" size="sm" onClick={() => loadHistory(historyPage)} disabled={loadingHistory}>
+                <Button variant="secondary" size="sm" onClick={() => loadHistory()} disabled={loadingHistory}>
                   <RefreshCw className={cn("h-4 w-4", loadingHistory && "animate-spin")} aria-hidden />
                   Refresh
                 </Button>
@@ -1821,15 +1860,11 @@ export default function ProfilePage() {
                       nextDisabled={!history?.hasNextPage}
                       onPrevious={() => {
                         if (!history?.hasPreviousPage) return
-                        const p = historyPage - 1
-                        setHistoryPage(p)
-                        loadHistory(p)
+                        loadHistory(history.pageNumber - 1)
                       }}
                       onNext={() => {
                         if (!history?.hasNextPage) return
-                        const p = historyPage + 1
-                        setHistoryPage(p)
-                        loadHistory(p)
+                        loadHistory(history.pageNumber + 1)
                       }}
                       label={`Page ${history.pageNumber} of ${history.totalPages || 1} · ${history.totalCount} events`}
                     />
@@ -1858,10 +1893,10 @@ export default function ProfilePage() {
                         value={friendEmailInput}
                         onChange={(e) => setFriendEmailInput(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter") handleSendFriendRequest()
+                          if (e.key === "Enter" && !e.repeat && !e.nativeEvent.isComposing) void handleSendFriendRequest()
                         }}
                       />
-                      <Button onClick={handleSendFriendRequest}>
+                      <Button loading={sending.email} onClick={handleSendFriendRequest}>
                         <Send className="h-4 w-4" aria-hidden />
                         Send
                       </Button>
@@ -1878,11 +1913,11 @@ export default function ProfilePage() {
                         value={friendIdInput}
                         onChange={(e) => setFriendIdInput(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter") handleSendFriendRequestById()
+                          if (e.key === "Enter" && !e.repeat && !e.nativeEvent.isComposing) void handleSendFriendRequestById()
                         }}
                         className="font-mono text-caption"
                       />
-                      <Button variant="secondary" onClick={handleSendFriendRequestById}>
+                      <Button variant="secondary" loading={sending.id} onClick={handleSendFriendRequestById}>
                         Add
                       </Button>
                     </div>
@@ -1934,17 +1969,20 @@ export default function ProfilePage() {
                             </div>
                             <Button
                               size="sm"
-                              loading={respondingRequestId === request.friendshipId}
+                              disabled={requestStates.has(request.friendshipId)}
+                              loading={requestStates.get(request.friendshipId) === "accept"}
                               aria-label={`Accept request from ${personName(request)}`}
-                              onClick={() => handleAcceptFriendRequest(request.friendshipId)}
+                              onClick={() => handleFriendRequest(request.friendshipId, "accept")}
                             >
                               <Check className="h-4 w-4" aria-hidden />
                             </Button>
                             <Button
                               size="sm"
                               variant="secondary"
+                              disabled={requestStates.has(request.friendshipId)}
+                              loading={requestStates.get(request.friendshipId) === "reject"}
                               aria-label={`Reject request from ${personName(request)}`}
-                              onClick={() => handleRejectFriendRequest(request.friendshipId)}
+                              onClick={() => handleFriendRequest(request.friendshipId, "reject")}
                             >
                               <X className="h-4 w-4" aria-hidden />
                             </Button>
@@ -2069,15 +2107,11 @@ export default function ProfilePage() {
                         nextDisabled={!friends?.hasNextPage}
                         onPrevious={() => {
                           if (!friends?.hasPreviousPage) return
-                          const p = friendsPage - 1
-                          setFriendsPage(p)
-                          loadFriends(p)
+                          loadFriends(friends.pageNumber - 1)
                         }}
                         onNext={() => {
                           if (!friends?.hasNextPage) return
-                          const p = friendsPage + 1
-                          setFriendsPage(p)
-                          loadFriends(p)
+                          loadFriends(friends.pageNumber + 1)
                         }}
                         label={`Page ${friends.pageNumber} of ${friends.totalPages || 1} · ${friends.totalCount} friends`}
                       />

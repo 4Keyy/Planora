@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import ProfilePage from "@/app/(app)/profile/page"
@@ -34,15 +34,23 @@ const request: FriendRequestDto = {
 const friend: FriendDto = {
   id: "user-grace", email: "grace@example.com", firstName: "Grace", lastName: "Hopper", profilePictureUrl: null, friendsSince: "2026-09-01T00:00:00Z",
 }
+const readIncoming = vi.fn<() => Promise<FriendRequestDto[]>>()
+const historyUrl = "/auth/api/v1/users/me/login-history"
+const historyPages = () => vi.mocked(api.get).mock.calls
+  .filter(([url]) => url === historyUrl)
+  .map(([, config]) => (config?.params as { pageNumber: number }).pageNumber)
 
 let twoFactorEnabled = false
 let profile: UserDto
 let events: LoginHistoryPagedDto[]
+let connections: FriendDto[]
 
 beforeEach(() => {
   twoFactorEnabled = false
   profile = me
   events = []
+  connections = [friend]
+  readIncoming.mockReset().mockResolvedValue([request])
   router.push.mockReset()
   useToastStore.getState().clear()
   useAuthStore.setState({
@@ -54,16 +62,19 @@ beforeEach(() => {
     if (url === "/auth/api/v1/users/me") return { data: { ...profile, twoFactorEnabled } }
     if (url === "/auth/api/v1/users/me/security") return { data: { activeSessionsCount: 2, failedLoginAttempts: 0, twoFactorEnabled } }
     if (url === "/auth/api/v1/users/me/sessions") return { data: sessions }
-    if (url === "/auth/api/v1/users/me/login-history") {
+    if (url === historyUrl || url === "/friendships") {
       const { pageNumber, pageSize } = config?.params as { pageNumber: number; pageSize: number }
+      const rows = url === historyUrl ? events : connections
       const end = pageNumber * pageSize
       return { data: {
-        items: events.slice(end - pageSize, end), totalCount: events.length, pageNumber, pageSize,
-        totalPages: Math.ceil(events.length / pageSize), hasPreviousPage: pageNumber > 1, hasNextPage: end < events.length,
+        items: rows.slice(end - pageSize, end), totalCount: rows.length, pageNumber, pageSize,
+        totalPages: Math.ceil(rows.length / pageSize), hasPreviousPage: pageNumber > 1, hasNextPage: end < rows.length,
       } }
     }
-    if (url === "/friendships/requests") return { data: (config?.params as { incoming?: boolean })?.incoming ? [request] : [] }
-    if (url === "/friendships") return { data: { items: [friend], totalCount: 1, pageNumber: 1, pageSize: 10 } }
+    if (url === "/friendships/requests") {
+      const { incoming } = config?.params as { incoming: boolean }
+      return { data: incoming ? await readIncoming() : [] }
+    }
     return { data: { items: [], totalCount: 0, pageNumber: 1, pageSize: 10 } }
   })
   vi.mocked(api.post).mockReset().mockResolvedValue({ data: {} })
@@ -136,6 +147,40 @@ describe("Profile account actions", () => {
     await user.click(history.getByRole("button", { name: "Previous" }))
     await history.findByText("Page 1 of 2 · 12 events")
     expect(history.queryByText("Reason: Invalid code")).toBeNull()
+  })
+
+  it.each([
+    { direction: "Next", retry: "Next", start: 1, target: 2 },
+    { direction: "Previous", retry: "Previous", start: 2, target: 1 },
+    { direction: "Next", retry: "Refresh", start: 1, target: 1 },
+    { direction: "Previous", retry: "Refresh", start: 2, target: 2 },
+  ])("keeps the confirmed history page after a failed $direction and retries with $retry", async ({
+    direction, retry, start, target,
+  }) => {
+    const user = userEvent.setup()
+    events = Array.from({ length: 11 }, (_, i) => ({
+      id: String(i), loginAt: "2026-10-25T10:00:00Z", isSuccessful: true, ipAddress: "192.0.2.1",
+      browser: "Firefox", device: "Laptop", location: "Kazan", userAgent: "Desktop",
+    }))
+    await renderProfile()
+    const history = within(screen.getByRole("region", { name: "History" }))
+    const page = (n: number) => `Page ${n} of 2 · 11 events`
+    const click = (name: string) => user.click(history.getByRole("button", { name }))
+    await history.findByText(page(1))
+    if (start === 2) {
+      await click("Next")
+      await history.findByText(page(2))
+    }
+
+    vi.mocked(api.get).mockRejectedValueOnce(new Error("offline"))
+    await click(direction)
+    await waitFor(() => expect(toastTitles()).toContain("Couldn't load history"))
+    expect(await history.findByText(page(start))).toBeInTheDocument()
+    expect(history.getAllByText("Success")).toHaveLength(start === 1 ? 10 : 1)
+    await click(retry)
+    expect(historyPages().slice(-2)).toEqual([start === 1 ? 2 : 1, target])
+    expect(await history.findByText(page(target))).toBeInTheDocument()
+    expect(history.getAllByText("Success")).toHaveLength(target === 1 ? 10 : 1)
   })
 
   it("discards an avatar upload that completes after the session changes", async () => {
@@ -269,6 +314,64 @@ describe("Profile account actions", () => {
 })
 
 describe("Profile friendship actions", () => {
+  it.each([
+    ["friend@planora.app", "ada@example.com", "Send"],
+    ["00000000-0000-0000-0000-000000000000", "00000000-0000-4000-8000-000000000001", "Add"],
+  ])("locks %s during a request and keeps the next draft", async (placeholder, value, name) => {
+    const pending = Promise.withResolvers<{ data: object }>()
+    vi.mocked(api.post).mockReturnValueOnce(pending.promise)
+    await renderProfile()
+    const input = screen.getByPlaceholderText(placeholder)
+    const submit = screen.getByRole("button", { name })
+    fireEvent.change(input, { target: { value } })
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true })
+    expect(api.post).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: "Enter" })
+    fireEvent.keyDown(input, { key: "Enter" })
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(submit).toBeDisabled()
+    fireEvent.change(input, { target: { value: "next" } })
+    await act(async () => pending.resolve({ data: {} }))
+    expect(input).toHaveValue("next")
+    expect(submit).toBeEnabled()
+  })
+
+  it("allows retry after a refused invitation and ignores success in a different session", async () => {
+    const pending = Promise.withResolvers<{ data: object }>()
+    vi.mocked(api.post).mockRejectedValueOnce(new Error("offline")).mockReturnValueOnce(pending.promise)
+    await renderProfile()
+    const input = screen.getByPlaceholderText("friend@planora.app")
+    const send = screen.getByRole("button", { name: "Send" })
+    fireEvent.change(input, { target: { value: "ada@example.com" } })
+    fireEvent.click(send)
+    await waitFor(() => expect(toastTitles()).toContain("Couldn't send invite"))
+    expect(input).toHaveValue("ada@example.com")
+    fireEvent.click(send)
+    expect(api.post).toHaveBeenCalledTimes(2)
+    act(() => useAuthStore.getState().setAuth({ userId: "next", accessToken: "new" }))
+    const reads = vi.mocked(api.get).mock.calls.length
+    await act(async () => pending.resolve({ data: {} }))
+    expect(toastTitles()).not.toContain("Invite sent")
+    expect(api.get).toHaveBeenCalledTimes(reads)
+  })
+
+  it.each(["missing", "denied", "allowed"])("handles %s clipboard access for the account ID", async mode => {
+    await renderProfile()
+    const writeText = vi.fn(async () => {
+      if (mode === "denied") throw new Error("Permission denied")
+    })
+    const stub = Object.create(navigator, { clipboard: { value: mode === "missing" ? undefined : { writeText } } })
+    vi.stubGlobal("navigator", stub)
+    try {
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy" })) })
+      if (mode !== "missing") expect(writeText).toHaveBeenCalledExactlyOnceWith(me.id)
+      expect(toastTitles()).toContain(mode === "allowed" ? "User ID copied" : "Couldn't copy user ID")
+      if (mode !== "allowed") expect(toastTitles()).not.toContain("User ID copied")
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("invites a friend by email, lower-cased and trimmed", async () => {
     const user = userEvent.setup()
     await renderProfile()
@@ -308,17 +411,114 @@ describe("Profile friendship actions", () => {
     expect(toastTitles()).toContain("Request sent")
   })
 
-  it("accepts and rejects incoming requests by name", async () => {
+  it.each(["accept", "reject"])("allows only one decision during a pending %s", async (decision) => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<{ data: object }>()
+    vi.mocked(api.post).mockReturnValue(pending.promise)
+    await renderProfile()
+    const accept = await screen.findByRole("button", { name: "Accept request from Ada Lovelace" })
+    const reject = screen.getByRole("button", { name: "Reject request from Ada Lovelace" })
+    const [chosen, other] = decision === "accept" ? [accept, reject] : [reject, accept]
+    await user.click(chosen)
+    await user.click(other)
+    await user.click(chosen)
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(`/friendships/requests/fr-1/${decision}`)
+    expect(chosen).toBeDisabled()
+    expect(chosen).toHaveAttribute("aria-busy", "true")
+    expect(other).toBeDisabled()
+    expect(other).not.toHaveAttribute("aria-busy", "true")
+
+    readIncoming.mockResolvedValue([])
+    await act(async () => pending.resolve({ data: {} }))
+    expect(await screen.findByText("No incoming requests")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /request from Ada Lovelace/ })).toBeNull()
+    expect(readIncoming).toHaveBeenCalledTimes(2)
+    expect(api.post).toHaveBeenCalledOnce()
+    expect(toastTitles()).toContain(decision === "accept" ? "Friend added" : "Request rejected")
+  })
+
+  it.each(["accept", "reject"])("keeps the row and enables both choices after a failed %s", async (decision) => {
+    const user = userEvent.setup()
+    vi.mocked(api.post).mockRejectedValueOnce(new Error("offline"))
+    await renderProfile()
+    const accept = await screen.findByRole("button", { name: "Accept request from Ada Lovelace" })
+    const reject = screen.getByRole("button", { name: "Reject request from Ada Lovelace" })
+    const chosen = decision === "accept" ? accept : reject
+    await user.click(chosen)
+    expect(toastTitles()).toContain(`Couldn't ${decision} request`)
+    expect(accept).toBeEnabled()
+    expect(reject).toBeEnabled()
+    expect(readIncoming).toHaveBeenCalledOnce()
+    readIncoming.mockResolvedValue([])
+    await user.click(chosen)
+    expect(await screen.findByText("No incoming requests")).toBeInTheDocument()
+    expect(vi.mocked(api.post).mock.calls).toEqual([
+      [`/friendships/requests/fr-1/${decision}`],
+      [`/friendships/requests/fr-1/${decision}`],
+    ])
+  })
+
+  it("keeps decisions independent and ignores a late incoming list after another decision", async () => {
+    const user = userEvent.setup()
+    const second = { ...request, friendshipId: "fr-2", userId: "user-alan", firstName: "Alan", lastName: "Turing", email: "alan@example.com" }
+    const firstPost = Promise.withResolvers<{ data: object }>()
+    const oldList = Promise.withResolvers<FriendRequestDto[]>()
+    readIncoming.mockResolvedValueOnce([request, second]).mockReturnValueOnce(oldList.promise).mockResolvedValue([])
+    vi.mocked(api.post).mockReturnValueOnce(firstPost.promise)
+    await renderProfile()
+    await user.click(await screen.findByRole("button", { name: "Accept request from Ada Lovelace" }))
+    const rejectSecond = screen.getByRole("button", { name: "Reject request from Alan Turing" })
+    expect(rejectSecond).toBeEnabled()
+    await user.click(rejectSecond)
+    await waitFor(() => expect(readIncoming).toHaveBeenCalledTimes(2))
+    expect(screen.queryByRole("button", { name: /request from Alan Turing/ })).toBeNull()
+    expect(screen.getByRole("button", { name: "Reject request from Ada Lovelace" })).toBeDisabled()
+
+    await act(async () => firstPost.resolve({ data: {} }))
+    await waitFor(() => expect(readIncoming).toHaveBeenCalledTimes(3))
+    expect(await screen.findByText("No incoming requests")).toBeInTheDocument()
+    await act(async () => oldList.resolve([request]))
+    expect(screen.getByText("No incoming requests")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /request from/ })).toBeNull()
+    expect(vi.mocked(api.post).mock.calls).toEqual([
+      ["/friendships/requests/fr-1/accept"], ["/friendships/requests/fr-2/reject"],
+    ])
+  })
+
+  it("refreshes the selected friends page when a decision lands during a page turn", async () => {
+    const user = userEvent.setup()
+    connections = Array.from({ length: 11 }, (_, i) => ({ ...friend, id: String(i), firstName: `Friend ${i}` }))
+    const oldList = Promise.withResolvers<FriendRequestDto[]>()
+    readIncoming.mockResolvedValueOnce([request]).mockReturnValueOnce(oldList.promise)
+    await renderProfile()
+    const friends = within(screen.getByRole("region", { name: "Friends" }))
+    await friends.findByText("Page 1 of 2 · 11 friends")
+    await user.click(friends.getByRole("button", { name: "Next" }))
+    await waitFor(() => expect(readIncoming).toHaveBeenCalledTimes(2))
+
+    // Even the newer read may still list the just-resolved ID. It cannot be acted on again.
+    await user.click(friends.getByRole("button", { name: "Reject request from Ada Lovelace" }))
+    await waitFor(() => expect(readIncoming).toHaveBeenCalledTimes(3))
+    expect(await friends.findByText("Page 2 of 2 · 11 friends")).toBeInTheDocument()
+    expect(friends.getByText("No incoming requests")).toBeInTheDocument()
+    expect(api.post).toHaveBeenCalledExactlyOnceWith("/friendships/requests/fr-1/reject")
+    await act(async () => oldList.resolve([{ ...request, friendshipId: "old-id" }]))
+    expect(friends.getByText("No incoming requests")).toBeInTheDocument()
+    expect(friends.queryByRole("button", { name: /request from Ada Lovelace/ })).toBeNull()
+    expect(friends.getByText("Page 2 of 2 · 11 friends")).toBeInTheDocument()
+  })
+
+  it("keeps a successful decision when refreshing the incoming list fails", async () => {
     const user = userEvent.setup()
     await renderProfile()
-
-    await user.click(await screen.findByRole("button", { name: "Accept request from Ada Lovelace" }))
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/friendships/requests/fr-1/accept"))
-    expect(toastTitles()).toContain("Friend added")
-
-    await user.click(await screen.findByRole("button", { name: "Reject request from Ada Lovelace" }))
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/friendships/requests/fr-1/reject"))
+    const reject = await screen.findByRole("button", { name: "Reject request from Ada Lovelace" })
+    readIncoming.mockRejectedValueOnce(new Error("offline"))
+    await user.click(reject)
+    await waitFor(() => expect(toastTitles()).toContain("Couldn't load friends"))
+    expect(screen.getByText("No incoming requests")).toBeInTheDocument()
+    expect(api.post).toHaveBeenCalledExactlyOnceWith("/friendships/requests/fr-1/reject")
     expect(toastTitles()).toContain("Request rejected")
+    expect(toastTitles()).not.toContain("Couldn't reject request")
   })
 
   it("removes a friend", async () => {
