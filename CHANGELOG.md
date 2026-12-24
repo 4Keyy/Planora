@@ -10,6 +10,7 @@ All notable changes to Planora are documented here. Format follows [Keep a Chang
 
 ### Changed
 
+- Task grids loaded after hydration measure cards at their actual column width on the first layout pass. This reduces stalls when the list arrives while you type in search.
 - Reorganize maintained guides around setup, development and operations, add safe backup/recovery checkpoints, and check published Markdown files for broken local links and anchors in CI. Move reusable interface-check scripts to `tools/ui-audit` and keep generated reports and local working notes outside the published tree.
 - Complete the migrator container's project/runtime dependencies, configure Realtime-to-Todo access, and include Realtime settings in the Fly secret matrix. Disposable E2E stacks disable retention and external password-breach lookup; outage tests verify ownership before stopping their selected test container.
 - Resolve `follow-redirects` to 1.16.2 for [GHSA-mrwp-f3q8-3g9p](https://github.com/advisories/GHSA-mrwp-f3q8-3g9p), retaining the existing Axios dependency.

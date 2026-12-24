@@ -675,7 +675,10 @@ completed preview uses 20 items and the separate archive paginates at 20.
 The palette loads the first 100 active tasks when opened and filters that set
 locally; it is not a search over every page of the repository's task data.
 
-`MasonryColumns` re-deals the whole grid on every change of the list or of the
+`MasonryColumns` uses a plain CSS grid on the server and during hydration.
+Grids mounted after hydration start at the current breakpoint so newly fetched
+cards measure their height at the final column width on the first layout pass.
+The grid re-deals every card on each change of the list or of the
 column count: in list order, each card to the shortest column, the leftmost of
 those within a row of it (`ROW_PX`, 24px), by measured height (`dealColumns`).
 Reading the grid left to right and top to bottom therefore reads the sorted list

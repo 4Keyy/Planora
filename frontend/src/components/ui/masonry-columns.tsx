@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
 } from "react"
@@ -36,6 +37,9 @@ const ENTRANCE_STAGGER_S = 0.04
 export const ROW_PX = 24
 /** How long a card's height must hold still before the grid re-deals around it. */
 const SETTLE_MS = 180
+
+// As in ReducedDiv, only SSR and hydration need the server snapshot.
+const subscribeToHydration = () => () => {}
 
 const resolveColumnCount = (width: number, base: number, breakpoints?: MasonryBreakpoint[]) => {
   if (!breakpoints?.length) return base
@@ -154,8 +158,8 @@ interface Place {
  *   re-deals around it, gliding, if the order across columns needs it.
  * - **Tab and screen readers** meet the cards in list order — the DOM is the list.
  *
- * The first paint (and the server's) lays the cards out as a plain CSS grid, row by row; they
- * are measured before anything is painted and placed from then on.
+ * Server markup uses a plain CSS grid. Cards fetched after hydration can start at their
+ * final width and be placed in one layout pass before paint.
  */
 export function MasonryColumns<T>({
   items,
@@ -171,11 +175,14 @@ export function MasonryColumns<T>({
   glideHeight = true,
 }: MasonryColumnsProps<T>) {
   const reduce = useReducedMotion() ?? false
-  const [columnCount, setColumnCount] = useState(baseColumns)
+  // A card reads its natural height on mount. Starting a client-only grid at the
+  // server width forces the browser to lay out the entire list twice.
+  const hydrating = useSyncExternalStore(subscribeToHydration, () => false, () => true)
+  const [columnCount, setColumnCount] = useState(() =>
+    hydrating ? baseColumns : resolveColumnCount(window.innerWidth, baseColumns, breakpoints),
+  )
   const prevColumnCountRef = useRef(columnCount)
-  // False until the first layout effect: the server's paint and the first client render are a
-  // CSS grid; the cards are placed from the next render, before the browser paints.
-  const [measured, setMeasured] = useState(false)
+  const [measured, setMeasured] = useState(!hydrating)
 
   const boxRef = useRef<HTMLDivElement>(null)
   const nodes = useRef(new Map<string, HTMLElement>())

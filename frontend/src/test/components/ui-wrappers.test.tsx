@@ -332,6 +332,39 @@ describe("MasonryColumns", () => {
     expect(container.querySelector('[data-card="a"]')).not.toBeNull()
   })
 
+  it("mounts newly fetched cards at the actual viewport width on the first layout", () => {
+    Object.defineProperty(window, "innerWidth", { value: 390, configurable: true })
+    const layouts: string[] = []
+    render(
+      <MasonryColumns
+        {...props}
+        items={cards("a")}
+        breakpoints={[{ maxWidth: 639, columns: 1 }]}
+        renderItem={() => (
+          <span ref={(node) => {
+            const card = node?.closest<HTMLElement>("[data-masonry-card]")
+            if (card) layouts.push(card.style.width)
+          }} />
+        )}
+      />,
+    )
+    expect(layouts[0]).toContain("100% - 0px")
+  })
+
+  it("hydrates a server grid in place before laying it out for the phone", async () => {
+    const { renderToString } = await import("react-dom/server")
+    Object.defineProperty(window, "innerWidth", { value: 390, configurable: true })
+    const grid = <MasonryColumns items={cards("a b c")} {...props} breakpoints={[{ maxWidth: 639, columns: 1 }]} />
+    const container = document.body.appendChild(document.createElement("div"))
+    container.innerHTML = renderToString(grid)
+    const first = container.querySelector('[data-card="a"]')
+    expect(box(container).style.display).toBe("grid")
+    render(grid, { container, hydrate: true })
+    expect(placed(container)).toEqual(["a@0", "b@0", "c@0"])
+    expect(container.querySelector('[data-card="a"]')).toBe(first)
+    expect(box(container).style.display).toBe("")
+  })
+
   it("lays the cards out as a plain grid before they are measured, as the server paints them", async () => {
     const { renderToString } = await import("react-dom/server")
     const html = renderToString(<MasonryColumns items={cards("a b")} {...props} />)
