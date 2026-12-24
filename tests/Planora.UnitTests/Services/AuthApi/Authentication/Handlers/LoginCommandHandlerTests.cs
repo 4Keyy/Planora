@@ -155,7 +155,7 @@ public sealed class LoginCommandHandlerTests
         RefreshToken? addedRefreshToken = null;
         fixture.SetupUserReload(user);
         fixture.PasswordHasher.Setup(x => x.VerifyPassword("Password123!", user.PasswordHash)).Returns(true);
-        fixture.TokenService.Setup(x => x.GenerateAccessToken(user)).Returns("access-token");
+        fixture.TokenService.Setup(x => x.GenerateAccessToken(user, It.IsAny<SessionReference>())).Returns("access-token");
         fixture.TokenService.Setup(x => x.GenerateRefreshToken()).Returns("refresh-token");
         fixture.TokenService.Setup(x => x.GetRefreshTokenLifetime()).Returns(TimeSpan.FromDays(7));
         fixture.RefreshTokens
@@ -179,6 +179,7 @@ public sealed class LoginCommandHandlerTests
         Assert.Equal("access-token", result.Value.AccessToken);
         Assert.Equal("refresh-token", result.Value.RefreshToken);
         Assert.NotNull(addedRefreshToken);
+        fixture.TokenService.Verify(x => x.GenerateAccessToken(user, new SessionReference(addedRefreshToken!.Id, 1)), Times.Once);
         Assert.Equal("Chrome", addedRefreshToken!.DeviceName);
         Assert.Equal("10.0.0.1", addedRefreshToken.CreatedByIp);
         fixture.UnitOfWork.Verify(x => x.TryCommitLoginAsync(
@@ -208,7 +209,7 @@ public sealed class LoginCommandHandlerTests
         var fixture = CreateFixture("Mobile Safari", "10.0.0.2");
         fixture.SetupUserReload(user);
         fixture.PasswordHasher.Setup(x => x.VerifyPassword("Password123!", user.PasswordHash)).Returns(true);
-        fixture.TokenService.Setup(x => x.GenerateAccessToken(user)).Returns("access-token");
+        fixture.TokenService.Setup(x => x.GenerateAccessToken(user, It.IsAny<SessionReference>())).Returns("access-token");
         fixture.TokenService.Setup(x => x.GenerateRefreshToken()).Returns("new-refresh");
         fixture.RefreshTokens
             .Setup(x => x.FindActiveByUserAndDeviceAsync(user.Id, It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -223,6 +224,7 @@ public sealed class LoginCommandHandlerTests
             CancellationToken.None);
 
         Assert.True(result.IsSuccess);
+        fixture.TokenService.Verify(x => x.GenerateAccessToken(user, new SessionReference(existingToken.Id, 2)), Times.Once);
         Assert.True(existingToken.Matches("new-refresh"));
         Assert.True(existingToken.RememberMe);
         Assert.Equal("10.0.0.2", existingToken.CreatedByIp);
@@ -398,7 +400,7 @@ public sealed class LoginCommandHandlerTests
     {
         fixture.SetupUserReload(user);
         fixture.PasswordHasher.Setup(x => x.VerifyPassword("Password123!", user.PasswordHash)).Returns(true);
-        fixture.TokenService.Setup(x => x.GenerateAccessToken(user)).Returns("access-token");
+        fixture.TokenService.Setup(x => x.GenerateAccessToken(user, It.IsAny<SessionReference>())).Returns("access-token");
         fixture.TokenService.Setup(x => x.GenerateRefreshToken()).Returns("refresh-token");
         fixture.RefreshTokens
             .Setup(x => x.FindActiveByUserAndDeviceAsync(user.Id, It.IsAny<string>(), It.IsAny<CancellationToken>()))

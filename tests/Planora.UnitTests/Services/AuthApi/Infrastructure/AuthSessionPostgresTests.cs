@@ -1,4 +1,16 @@
 using System.Data.Common;
+using System.IdentityModel.Tokens.Jwt;
+using AutoMapper;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
+using Planora.Auth.Application.Common.DTOs;
+using Planora.Auth.Application.Common.Mappings;
+using Planora.Auth.Application.Features.Users.Handlers.GetUserSessions;
+using Planora.Auth.Application.Features.Users.Queries.GetUserSessions;
+using Planora.Auth.Infrastructure.Security;
+using Planora.Auth.Infrastructure.Services.Authentication;
+using Planora.Auth.Infrastructure.Services.Common;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
@@ -336,6 +348,82 @@ public sealed class AuthSessionPostgresTests
         Assert.True(retained.Matches(PresentedToken));
     }
 
+    [PostgresFact]
+    public async Task SessionListTracksLoginAndRotationEvenWhenDevicesShareAnIp()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        var options = database.Options<AuthDbContext>();
+        await using var seed = CreateContext(options);
+        await AuthDatabaseStartup.EnsureReadyAsync(seed, NullLogger.Instance);
+        var user = CreateUser();
+        var other = CreateToken(user.Id, "other", new string('b', 64));
+        seed.Users.Add(user);
+        seed.RefreshTokens.Add(other);
+        await seed.SaveChangesAsync();
+
+        var settings = new JwtSettings
+        {
+            Secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64)),
+            Issuer = "https://auth.example.test",
+            Audience = "session-test",
+            AccessTokenExpirationMinutes = 15,
+            RefreshTokenExpirationDays = 7
+        };
+        var tokens = new TokenService(Options.Create(settings));
+        var mapper = new MapperConfiguration(cfg => cfg.AddProfile<MappingProfile>(), NullLoggerFactory.Instance)
+            .CreateMapper();
+
+        async Task<(string Access, string Refresh)> Login()
+        {
+            await using var context = CreateContext(options);
+            using var unit = new AuthUnitOfWork(context);
+            var result = await CreateLoginHandler(unit, tokens).Handle(LoginRequest(user), CancellationToken.None);
+            Assert.True(result.IsSuccess);
+            return (result.Value!.AccessToken, result.Value.RefreshToken);
+        }
+
+        async Task<Guid?> CurrentId(string access)
+        {
+            var principal = new JwtSecurityTokenHandler().ValidateToken(access, new TokenValidationParameters
+            {
+                ValidIssuer = settings.Issuer,
+                ValidAudience = settings.Audience,
+                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(settings.Secret))
+            }, out _);
+            var http = new DefaultHttpContext { User = principal };
+            var caller = new CurrentUserService(Mock.Of<IHttpContextAccessor>(a => a.HttpContext == http));
+            Assert.Equal(user.Id, caller.UserId);
+            await using var context = CreateContext(options);
+            using var unit = new AuthUnitOfWork(context);
+            var handler = new GetUserSessionsQueryHandler(unit.RefreshTokens, caller, mapper,
+                NullLogger<GetUserSessionsQueryHandler>.Instance);
+            var result = await handler.Handle(new GetUserSessionsQuery(), CancellationToken.None);
+            Assert.True(result.IsSuccess);
+            Assert.Equal(2, result.Value!.Count);
+            Assert.All(result.Value, session => Assert.Equal(Ip, session.IpAddress));
+            Assert.False(result.Value.Single(session => session.Id == other.Id).IsCurrent);
+            return result.Value.SingleOrDefault(session => session.IsCurrent)?.Id;
+        }
+
+        var first = await Login();
+        var firstId = await CurrentId(first.Access);
+        Assert.NotNull(firstId);
+        var second = await Login();
+        Assert.Null(await CurrentId(first.Access));
+        Assert.Equal(firstId, await CurrentId(second.Access));
+
+        await using var rotateContext = CreateContext(options);
+        using var rotate = new AuthUnitOfWork(rotateContext);
+        var rotated = await new RefreshTokenCommandHandler(rotate, tokens, CurrentRequest(),
+            Mock.Of<ISecurityStampService>(), NullLogger<RefreshTokenCommandHandler>.Instance)
+            .Handle(new RefreshTokenCommand { RefreshToken = second.Refresh }, CancellationToken.None);
+        Assert.True(rotated.IsSuccess);
+        Assert.Null(await CurrentId(second.Access));
+        var rotatedId = await CurrentId(rotated.Value!.AccessToken);
+        Assert.NotNull(rotatedId);
+        Assert.NotEqual(firstId, rotatedId);
+    }
+
     private static LoginCommand LoginRequest(User user) => new()
     {
         Email = user.Email.Value,
@@ -343,11 +431,11 @@ public sealed class AuthSessionPostgresTests
         RememberMe = true
     };
 
-    private static LoginCommandHandler CreateLoginHandler(IAuthUnitOfWork unit)
+    private static LoginCommandHandler CreateLoginHandler(IAuthUnitOfWork unit, ITokenService? tokens = null)
     {
         var passwordHasher = new Mock<IPasswordHasher>();
         passwordHasher.Setup(x => x.VerifyPassword(It.IsAny<string>(), It.IsAny<string>())).Returns(true);
-        return new LoginCommandHandler(unit, passwordHasher.Object, CreateTokenService(),
+        return new LoginCommandHandler(unit, passwordHasher.Object, tokens ?? CreateTokenService(),
             Mock.Of<ITwoFactorService>(), Mock.Of<IRecoveryCodeService>(), CurrentRequest(),
             Mock.Of<IBusinessEventLogger>(), NullLogger<LoginCommandHandler>.Instance);
     }
@@ -370,7 +458,7 @@ public sealed class AuthSessionPostgresTests
     private static ITokenService CreateTokenService()
     {
         var tokens = new Mock<ITokenService>();
-        tokens.Setup(x => x.GenerateAccessToken(It.IsAny<User>())).Returns("synthetic-access");
+        tokens.Setup(x => x.GenerateAccessToken(It.IsAny<User>(), It.IsAny<SessionReference>())).Returns("synthetic-access");
         tokens.Setup(x => x.GenerateRefreshToken()).Returns(() => Guid.NewGuid().ToString("N"));
         tokens.Setup(x => x.GetRefreshTokenLifetime()).Returns(TimeSpan.FromDays(7));
         return tokens.Object;

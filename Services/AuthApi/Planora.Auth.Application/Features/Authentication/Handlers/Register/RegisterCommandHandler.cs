@@ -75,9 +75,6 @@ namespace Planora.Auth.Application.Features.Authentication.Handlers.Register
                 OpaqueToken.Hash(emailVerificationToken),
                 DateTime.UtcNow.Add(EmailVerificationTokenLifetime));
 
-            var accessToken = _tokenService.GenerateAccessToken(user);
-            _logger.LogInformation("Access token generated");
-
             var refreshTokenValue = _tokenService.GenerateRefreshToken();
             var refreshTokenExpiry = DateTime.UtcNow.Add(_tokenService.GetRefreshTokenLifetime());
             _logger.LogInformation("Refresh token generated, expires at: {ExpiresAt}", refreshTokenExpiry);
@@ -88,6 +85,7 @@ namespace Planora.Auth.Application.Features.Authentication.Handlers.Register
                 refreshTokenExpiry);
             
             _logger.LogInformation("Refresh token added to user");
+            var accessToken = _tokenService.GenerateAccessToken(user, SessionReference.From(refreshToken));
 
             // user.MarkAsModified(user.Id); // Removed to avoid unnecessary updates on new entities
             _logger.LogInformation("User marked as modified");

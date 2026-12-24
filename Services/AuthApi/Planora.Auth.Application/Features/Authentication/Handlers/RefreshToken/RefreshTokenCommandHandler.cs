@@ -89,9 +89,6 @@ namespace Planora.Auth.Application.Features.Authentication.Handlers.RefreshToken
 
                 var ipAddress = _currentUserService.IpAddress ?? "unknown";
                 
-                // A concurrent replay may rotate the security stamp as soon as this write commits.
-                // The candidate access token must predate that stamp, and is returned only on commit.
-                var newAccessToken = _tokenService.GenerateAccessToken(user);
                 var newRefreshTokenValue = _tokenService.GenerateRefreshToken();
                 var newRefreshTokenExpiry = DateTime.UtcNow.Add(_tokenService.GetRefreshTokenLifetime());
 
@@ -105,6 +102,10 @@ namespace Planora.Auth.Application.Features.Authentication.Handlers.RefreshToken
                     refreshToken.RememberMe,
                     refreshToken.DeviceFingerprint,
                     refreshToken.DeviceName);
+
+                // A concurrent replay may rotate the security stamp as soon as this write commits.
+                // The candidate access token must predate that stamp, and is returned only on commit.
+                var newAccessToken = _tokenService.GenerateAccessToken(user, SessionReference.From(newRefreshToken));
                 if (!await _unitOfWork.RefreshTokens.TryRotateAsync(
                         refreshToken, newRefreshToken, RotationRevokeReason, cancellationToken))
                 {

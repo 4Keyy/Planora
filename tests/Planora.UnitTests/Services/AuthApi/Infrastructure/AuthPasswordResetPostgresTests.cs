@@ -227,7 +227,7 @@ public sealed class AuthPasswordResetPostgresTests
         loginHasher.Setup(x => x.NeedsRehash(OriginalPasswordHash)).Returns(needsRehash);
         loginHasher.Setup(x => x.HashPassword(oldPassword)).Returns(() => _hasher.HashPassword(oldPassword));
         var tokens = new Mock<ITokenService>();
-        tokens.Setup(x => x.GenerateAccessToken(It.IsAny<User>())).Returns("synthetic-access");
+        tokens.Setup(x => x.GenerateAccessToken(It.IsAny<User>(), It.IsAny<SessionReference>())).Returns("synthetic-access");
         tokens.Setup(x => x.GenerateRefreshToken()).Returns(() => Guid.NewGuid().ToString("N"));
         tokens.Setup(x => x.GetRefreshTokenLifetime()).Returns(TimeSpan.FromDays(7));
         var verifiedPassword = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

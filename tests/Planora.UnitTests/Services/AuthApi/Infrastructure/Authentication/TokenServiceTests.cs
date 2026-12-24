@@ -1,11 +1,15 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using Microsoft.AspNetCore.Http;
+using Planora.Auth.Application.Common.Interfaces;
+using Planora.Auth.Infrastructure.Services.Common;
 using Planora.Auth.Domain.Entities;
 using Planora.Auth.Domain.ValueObjects;
 using Planora.Auth.Infrastructure.Security;
 using Planora.Auth.Infrastructure.Services.Authentication;
 using Microsoft.Extensions.Options;
+using Moq;
 using Microsoft.IdentityModel.Tokens;
 
 namespace Planora.UnitTests.Services.AuthApi.Infrastructure.Authentication;
@@ -35,6 +39,48 @@ public class TokenServiceTests
         Assert.NotNull(validated);
         Assert.Equal(user.Id, validated.UserId);
         Assert.Equal(new JwtSecurityTokenHandler().ReadJwtToken(token).ValidTo, validated.ExpiresAt);
+    }
+
+    [Fact]
+    public async Task DeviceLabelUsesOnlyTheSignedRowAndLoginCountEvenWithMultipleRoles()
+    {
+        var service = CreateService();
+        var user = User.Create(Email.Create("device@example.com"), "hash", "Ada", "Lovelace");
+        AddRole(user, "Member");
+        AddRole(user, "Admin");
+        var row = user.AddRefreshToken("initial", "127.0.0.1", DateTime.UtcNow.AddDays(1));
+        row.UpdateForReLogin("replacement-token", DateTime.UtcNow.AddDays(2), false, "127.0.0.1");
+        var token = service.GenerateAccessToken(user, SessionReference.From(row));
+        var principal = await service.GetPrincipalFromTokenAsync(token);
+        Assert.NotNull(principal);
+        Assert.DoesNotContain(principal.Claims, c => c.Value == row.Token || c.Value == "replacement-token");
+        var context = new DefaultHttpContext { User = principal };
+        var current = new CurrentUserService(Mock.Of<IHttpContextAccessor>(a => a.HttpContext == context));
+        Assert.Equal(new SessionReference(row.Id, 2), current.CurrentSession);
+        Assert.Equal(2, current.Roles.Count());
+
+        context.User = (await service.GetPrincipalFromTokenAsync(service.GenerateAccessToken(user)))!;
+        Assert.Null(current.CurrentSession);
+    }
+
+    [Theory]
+    [InlineData("bad-id", "1")]
+    [InlineData("00000000-0000-0000-0000-000000000000", "1")]
+    [InlineData("902b3c23-1fb7-43ce-ad33-02a054211e99", "0")]
+    [InlineData("902b3c23-1fb7-43ce-ad33-02a054211e99", "-2")]
+    [InlineData("902b3c23-1fb7-43ce-ad33-02a054211e99", "broken")]
+    public void InvalidDisplayMetadataDoesNotIdentifyADevice(string id, string generation)
+    {
+        var context = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+            {
+                new Claim(SessionReference.IdClaim, id),
+                new Claim(SessionReference.LoginCountClaim, generation)
+            }, "test"))
+        };
+        var current = new CurrentUserService(Mock.Of<IHttpContextAccessor>(a => a.HttpContext == context));
+        Assert.Null(current.CurrentSession);
     }
 
     [Fact]

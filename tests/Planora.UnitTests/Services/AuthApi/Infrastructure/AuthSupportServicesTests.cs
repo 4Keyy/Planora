@@ -270,8 +270,15 @@ public sealed class AuthSupportServicesTests
         Assert.False(refreshDetail.IsRevoked);
         Assert.Equal("Chrome", loginDto.UserAgent);
         Assert.Equal(string.Empty, loginPaged.Browser);
-        Assert.Equal(refreshToken.CreatedAt, session.LastActivityAt);
+        Assert.Equal(refreshToken.LastLoginAt, session.LastActivityAt);
         Assert.Equal(string.Empty, session.DeviceName);
+
+        var named = new RefreshToken(user.Id, "first", "127.0.0.1", DateTime.UtcNow.AddDays(1), false, "device", "Firefox");
+        named.UpdateForReLogin("second", DateTime.UtcNow.AddDays(2), true, "127.0.0.2");
+        var updated = mapper.Map<SessionDto>(named);
+        Assert.Equal("Firefox", updated.DeviceName);
+        Assert.Equal(named.CreatedAt, updated.CreatedAt);
+        Assert.Equal(named.LastLoginAt, updated.LastActivityAt);
     }
 
     private static IConfiguration CreateConfiguration(string? configuredMinutes)

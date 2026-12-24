@@ -29,12 +29,13 @@ namespace Planora.Auth.Application.Common.Mappings
                 .ForMember(d => d.Browser, opt => opt.Ignore());
 
             CreateMap<RefreshToken, SessionDto>()
-                .ForMember(d => d.DeviceName, opt => opt.Ignore())
+                .ForMember(d => d.DeviceName, opt => opt.MapFrom(s => s.DeviceName ?? string.Empty))
                 .ForMember(d => d.Browser, opt => opt.Ignore())
                 .ForMember(d => d.IpAddress, opt => opt.MapFrom(s => s.CreatedByIp))
                 .ForMember(d => d.Location, opt => opt.Ignore())
                 .ForMember(d => d.IsCurrent, opt => opt.Ignore())
-                .ForMember(d => d.LastActivityAt, opt => opt.MapFrom(s => s.CreatedAt));
+                .ForMember(d => d.LastActivityAt, opt => opt.MapFrom(s =>
+                    s.LastLoginAt == default ? s.CreatedAt : s.LastLoginAt));
         }
     }
 }

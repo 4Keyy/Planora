@@ -70,7 +70,7 @@ public sealed class AuthSingleSessionRevocationPostgresTests
             var passwordHasher = new Mock<IPasswordHasher>();
             passwordHasher.Setup(x => x.VerifyPassword(Password, PasswordHash)).Returns(true);
             var tokens = new Mock<ITokenService>();
-            tokens.Setup(x => x.GenerateAccessToken(It.IsAny<User>())).Returns("synthetic-access-token");
+            tokens.Setup(x => x.GenerateAccessToken(It.IsAny<User>(), It.IsAny<SessionReference>())).Returns("synthetic-access-token");
             tokens.Setup(x => x.GenerateRefreshToken()).Returns(NewToken);
             var login = new LoginCommandHandler(loginUnit, passwordHasher.Object, tokens.Object,
                 Mock.Of<ITwoFactorService>(), Mock.Of<IRecoveryCodeService>(), CurrentUser(fixture.Owner.Id),

@@ -144,6 +144,48 @@ public sealed class UserQueryHandlerTests
     }
 
     [Fact]
+    public async Task GetUserSessions_ShouldNotGuessFromSharedIpOrSwallowCancellation()
+    {
+        var userId = Guid.NewGuid();
+        const string ip = "10.0.0.1";
+        var rows = new[] { "one", "two" }.Select(value =>
+            new RefreshTokenEntity(userId, value, ip, DateTime.UtcNow.AddDays(1))).ToArray();
+        var tokens = new Mock<IRefreshTokenRepository>();
+        var current = new Mock<ICurrentUserService>();
+        var mapper = new Mock<IMapper>();
+        current.SetupGet(x => x.UserId).Returns(userId);
+        current.SetupGet(x => x.IpAddress).Returns(ip);
+        tokens.Setup(x => x.GetActiveTokensByUserIdAsync(userId, CancellationToken.None)).ReturnsAsync(rows);
+        mapper.Setup(x => x.Map<List<SessionDto>>(rows))
+            .Returns(() => rows.Select(row => new SessionDto { Id = row.Id, IpAddress = ip }).ToList());
+        var handler = new GetUserSessionsQueryHandler(tokens.Object, current.Object, mapper.Object,
+            Mock.Of<ILogger<GetUserSessionsQueryHandler>>());
+        var query = new GetUserSessionsQuery();
+
+        var legacy = await handler.Handle(query, CancellationToken.None);
+        Assert.Equal(2, legacy.Value!.Count);
+        Assert.DoesNotContain(legacy.Value, session => session.IsCurrent);
+
+        current.SetupGet(x => x.CurrentSession).Returns(SessionReference.From(rows[1]));
+        var shared = await handler.Handle(query, CancellationToken.None);
+        Assert.Equal(rows[1].Id, Assert.Single(shared.Value!, session => session.IsCurrent).Id);
+
+        rows[1].UpdateForReLogin("replacement", DateTime.UtcNow.AddDays(1), false, ip);
+        var stale = await handler.Handle(query, CancellationToken.None);
+        Assert.DoesNotContain(stale.Value!, session => session.IsCurrent);
+
+        current.SetupGet(x => x.CurrentSession).Returns(SessionReference.From(rows[1]));
+        var latest = await handler.Handle(query, CancellationToken.None);
+        Assert.Equal(rows[1].Id, Assert.Single(latest.Value!, session => session.IsCurrent).Id);
+
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+        tokens.Setup(x => x.GetActiveTokensByUserIdAsync(userId, source.Token))
+            .ThrowsAsync(new OperationCanceledException(source.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => handler.Handle(query, source.Token));
+    }
+
+    [Fact]
     [Trait("TestType", "Functional")]
     [Trait("TestType", "Regression")]
     public async Task GetUserSessions_ShouldMarkCurrentSessionAndHandleAuthenticationAndRepositoryFailures()
@@ -163,7 +205,8 @@ public sealed class UserQueryHandlerTests
         var currentUser = new Mock<ICurrentUserService>();
         var mapper = new Mock<IMapper>();
         currentUser.SetupGet(x => x.UserId).Returns(userId);
-        currentUser.SetupGet(x => x.IpAddress).Returns("127.0.0.1");
+        currentUser.SetupGet(x => x.IpAddress).Returns("192.0.2.1");
+        currentUser.SetupGet(x => x.CurrentSession).Returns(SessionReference.From(activeTokens[0]));
         tokens.SetupSequence(x => x.GetActiveTokensByUserIdAsync(userId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(activeTokens)
             .ThrowsAsync(new InvalidOperationException("token store unavailable"));

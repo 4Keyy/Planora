@@ -446,6 +446,8 @@ The admin user list accepts `createdFrom` and `createdTo` in UTC. An ISO calenda
 
 Admin registration counts use calendar periods in UTC. The week starts Monday and the month starts on day one. The user list and login history use ascending ID to break ties when paging.
 
+The device list marks `isCurrent` only if the signed access token identifies an active refresh row and its current login count for this user. The IP address is display data. Older tokens without this metadata and tokens superseded by a rotation or re-login may show no current device until the next successful refresh. The identifier and count do not grant access or replace the refresh cookie. `lastActivityAt` reflects the login or rotation that issued the row, falling back to creation time for older rows. It does not track page activity.
+
 Revoking all sessions includes the calling device. After success the profile clears local authentication, broadcasts logout and opens sign-in. A rejected password leaves the session in place.
 
 Single-session revocation checks the observed token generation under the session lock.

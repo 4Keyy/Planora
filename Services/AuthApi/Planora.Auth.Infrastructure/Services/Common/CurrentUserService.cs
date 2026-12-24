@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Planora.Auth.Infrastructure.Services.Common;
 
 public sealed class CurrentUserService : ICurrentUserService
@@ -15,6 +17,22 @@ public sealed class CurrentUserService : ICurrentUserService
         {
             var userIdClaim = _httpContextAccessor.HttpContext?.User?.FindFirstValue(ClaimTypes.NameIdentifier);
             return Guid.TryParse(userIdClaim, out var userId) ? userId : null;
+        }
+    }
+
+    public SessionReference? CurrentSession
+    {
+        get
+        {
+            var principal = _httpContextAccessor.HttpContext?.User;
+            if (principal?.Identity?.IsAuthenticated != true ||
+                !Guid.TryParseExact(principal.FindFirstValue(SessionReference.IdClaim), "D", out var id) ||
+                id == Guid.Empty ||
+                !int.TryParse(principal.FindFirstValue(SessionReference.LoginCountClaim),
+                    NumberStyles.None, CultureInfo.InvariantCulture, out var loginCount) || loginCount < 1)
+                return null;
+
+            return new SessionReference(id, loginCount);
         }
     }
 

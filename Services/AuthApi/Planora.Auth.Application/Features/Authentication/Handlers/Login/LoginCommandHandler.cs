@@ -131,7 +131,6 @@ namespace Planora.Auth.Application.Features.Authentication.Handlers.Login
                 }
             }
 
-            var accessToken = _tokenService.GenerateAccessToken(user);
             var refreshTokenValue = _tokenService.GenerateRefreshToken();
             var refreshTokenLifetime = command.RememberMe
                 ? TimeSpan.FromDays(30)
@@ -168,6 +167,7 @@ namespace Planora.Auth.Application.Features.Authentication.Handlers.Login
                 await _unitOfWork.RefreshTokens.AddAsync(session, cancellationToken);
             }
 
+            var accessToken = _tokenService.GenerateAccessToken(user, SessionReference.From(session));
             try
             {
                 user.UpdateLastLogin();

@@ -39,6 +39,7 @@ namespace Planora.Auth.Infrastructure.DesignTime
     internal sealed class DesignTimeCurrentUserService : ICurrentUserService
     {
         public Guid? UserId => null;
+        public SessionReference? CurrentSession => null;
         public string? Email => null;
         public string? IpAddress => null;
         public string? UserAgent => null;

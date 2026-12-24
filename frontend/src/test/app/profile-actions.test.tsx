@@ -25,7 +25,7 @@ const me: UserDto = {
 }
 const sessions: SessionDto[] = [
   { id: "s-here", deviceName: "Laptop", browser: "Firefox", ipAddress: "10.0.0.1", location: "Moscow", isCurrent: true, createdAt: "2026-10-26T08:00:00Z", expiresAt: "2026-11-26T08:00:00Z" },
-  { id: "s-phone", deviceName: "Phone", browser: "Safari", ipAddress: "10.0.0.2", location: "Kazan", isCurrent: false, createdAt: "2026-10-20T08:00:00Z", expiresAt: "2026-11-20T08:00:00Z" },
+  { id: "s-phone", deviceName: "Mobile Browser", browser: "", ipAddress: "10.0.0.1", location: "", isCurrent: false, createdAt: "2026-10-20T08:00:00Z", expiresAt: "2026-11-20T08:00:00Z" },
 ]
 const request: FriendRequestDto = {
   friendshipId: "fr-1", userId: "user-ada", email: "ada@example.com", firstName: "Ada", lastName: "Lovelace",
@@ -821,16 +821,17 @@ describe("Profile account actions", () => {
     expect(await screen.findByRole("button", { name: "Enable two-factor" })).toBeEnabled()
   })
 
-  it("revokes another session, and not the current one", async () => {
+  it("revokes only the other session on the same IP and omits an empty browser field", async () => {
     const user = userEvent.setup()
     await renderProfile()
 
-    const phone = (await screen.findByText(/Phone · Safari/)).closest("li")!
+    const phone = (await screen.findByText("Mobile Browser")).closest("li")!
     await user.click(within(phone).getByRole("button", { name: "Revoke" }))
 
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith("/auth/api/v1/users/me/sessions/s-phone"))
     expect(toastTitles()).toContain("Session revoked")
     const here = screen.getByText(/Laptop · Firefox/).closest("li")!
+    expect(within(here).getByText("This device")).toBeInTheDocument()
     expect(within(here).queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument()
   })
 

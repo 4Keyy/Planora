@@ -40,7 +40,7 @@ public class AuthLifecycleHandlerTests
             .Callback<User, CancellationToken>((user, _) => addedUser = user)
             .ReturnsAsync((User user, CancellationToken _) => user);
         fixture.PasswordHasher.Setup(x => x.HashPassword("Password123!")).Returns("hashed-password");
-        fixture.TokenService.Setup(x => x.GenerateAccessToken(It.IsAny<User>())).Returns("access-token");
+        fixture.TokenService.Setup(x => x.GenerateAccessToken(It.IsAny<User>(), It.IsAny<SessionReference>())).Returns("access-token");
         fixture.TokenService.Setup(x => x.GenerateRefreshToken()).Returns("refresh-token");
         fixture.TokenService.Setup(x => x.GetRefreshTokenLifetime()).Returns(TimeSpan.FromDays(7));
         fixture.EmailService
@@ -69,7 +69,9 @@ public class AuthLifecycleHandlerTests
         Assert.Equal("access-token", result.Value!.AccessToken);
         Assert.Equal("refresh-token", result.Value.RefreshToken);
         Assert.NotNull(addedUser);
-        Assert.Equal("hashed-password", addedUser!.PasswordHash);
+        var registered = Assert.Single(addedUser!.RefreshTokens);
+        fixture.TokenService.Verify(x => x.GenerateAccessToken(addedUser, new SessionReference(registered.Id, 1)), Times.Once);
+        Assert.Equal("hashed-password", addedUser.PasswordHash);
         Assert.Equal("Ada", addedUser.FirstName);
         Assert.Equal("Lovelace", addedUser.LastName);
         Assert.NotNull(addedUser.EmailVerificationToken);
@@ -127,7 +129,7 @@ public class AuthLifecycleHandlerTests
             .Setup(x => x.AddAsync(It.IsAny<User>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((User user, CancellationToken _) => user);
         fixture.PasswordHasher.Setup(x => x.HashPassword("Password123!")).Returns("hashed-password");
-        fixture.TokenService.Setup(x => x.GenerateAccessToken(It.IsAny<User>())).Returns("access-token");
+        fixture.TokenService.Setup(x => x.GenerateAccessToken(It.IsAny<User>(), It.IsAny<SessionReference>())).Returns("access-token");
         fixture.TokenService.Setup(x => x.GenerateRefreshToken()).Returns("refresh-token");
         fixture.TokenService.Setup(x => x.GetRefreshTokenLifetime()).Returns(TimeSpan.FromDays(7));
         fixture.UnitOfWork
@@ -168,7 +170,7 @@ public class AuthLifecycleHandlerTests
             .Setup(x => x.AddAsync(It.IsAny<User>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((User user, CancellationToken _) => user);
         fixture.PasswordHasher.Setup(x => x.HashPassword("Password123!")).Returns("hashed-password");
-        fixture.TokenService.Setup(x => x.GenerateAccessToken(It.IsAny<User>())).Returns("access-token");
+        fixture.TokenService.Setup(x => x.GenerateAccessToken(It.IsAny<User>(), It.IsAny<SessionReference>())).Returns("access-token");
         fixture.TokenService.Setup(x => x.GenerateRefreshToken()).Returns("refresh-token");
         fixture.TokenService.Setup(x => x.GetRefreshTokenLifetime()).Returns(TimeSpan.FromDays(7));
         fixture.EmailService
@@ -212,7 +214,7 @@ public class AuthLifecycleHandlerTests
         fixture.Users.Setup(x => x.GetByEmailAsync(It.IsAny<Email>(), It.IsAny<CancellationToken>())).ReturnsAsync(user);
         fixture.Users.Setup(x => x.GetWithRefreshTokensAsync(user.Id, It.IsAny<CancellationToken>())).ReturnsAsync(user);
         fixture.PasswordHasher.Setup(x => x.VerifyPassword("Password123!", user.PasswordHash)).Returns(true);
-        fixture.TokenService.Setup(x => x.GenerateAccessToken(user)).Returns("access-token");
+        fixture.TokenService.Setup(x => x.GenerateAccessToken(user, It.IsAny<SessionReference>())).Returns("access-token");
         fixture.TokenService.Setup(x => x.GenerateRefreshToken()).Returns("refresh-token");
         fixture.TokenService.Setup(x => x.GetRefreshTokenLifetime()).Returns(TimeSpan.FromDays(7));
         fixture.RefreshTokens.Setup(x => x.FindActiveByUserAndDeviceAsync(user.Id, It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -273,7 +275,7 @@ public class AuthLifecycleHandlerTests
         fixture.Users.Setup(x => x.GetByEmailAsync(It.IsAny<Email>(), It.IsAny<CancellationToken>())).ReturnsAsync(user);
         fixture.Users.Setup(x => x.GetWithRefreshTokensAsync(user.Id, It.IsAny<CancellationToken>())).ReturnsAsync(user);
         fixture.PasswordHasher.Setup(x => x.VerifyPassword("Password123!", user.PasswordHash)).Returns(true);
-        fixture.TokenService.Setup(x => x.GenerateAccessToken(user)).Returns("access-token");
+        fixture.TokenService.Setup(x => x.GenerateAccessToken(user, It.IsAny<SessionReference>())).Returns("access-token");
         fixture.TokenService.Setup(x => x.GenerateRefreshToken()).Returns("new-token");
         fixture.TokenService.Setup(x => x.GetRefreshTokenLifetime()).Returns(TimeSpan.FromDays(7));
         fixture.RefreshTokens.Setup(x => x.FindActiveByUserAndDeviceAsync(user.Id, It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -366,7 +368,7 @@ public class AuthLifecycleHandlerTests
 
         fixture.Users.Setup(x => x.GetByRefreshTokenAsync("old-refresh-token", It.IsAny<CancellationToken>()))
             .ReturnsAsync(user);
-        fixture.TokenService.Setup(x => x.GenerateAccessToken(user)).Returns("new-access-token");
+        fixture.TokenService.Setup(x => x.GenerateAccessToken(user, It.IsAny<SessionReference>())).Returns("new-access-token");
         fixture.TokenService.Setup(x => x.GenerateRefreshToken()).Returns("new-refresh-token");
         fixture.TokenService.Setup(x => x.GetRefreshTokenLifetime()).Returns(TimeSpan.FromDays(7));
         fixture.RefreshTokens.Setup(x => x.TryRotateAsync(
@@ -384,6 +386,8 @@ public class AuthLifecycleHandlerTests
         Assert.True(result.Value.RememberMe);
         Assert.NotNull(newToken);
         Assert.True(newToken!.RememberMe);
+        Assert.NotEqual(oldToken.Id, newToken.Id);
+        fixture.TokenService.Verify(x => x.GenerateAccessToken(user, new SessionReference(newToken.Id, 1)), Times.Once);
         Assert.Equal("device-fingerprint", newToken.DeviceFingerprint);
         Assert.Equal("Chrome", newToken.DeviceName);
         fixture.RefreshTokens.Verify(x => x.TryRotateAsync(
@@ -448,7 +452,7 @@ public class AuthLifecycleHandlerTests
         var token = new RefreshTokenEntity(user.Id, "before", "127.0.0.1", DateTime.UtcNow.AddDays(1));
         AddRefreshTokenToUser(user, token);
         fixture.Users.Setup(x => x.GetByRefreshTokenAsync("before", It.IsAny<CancellationToken>())).ReturnsAsync(user);
-        fixture.TokenService.Setup(x => x.GenerateAccessToken(user)).Returns("new-access");
+        fixture.TokenService.Setup(x => x.GenerateAccessToken(user, It.IsAny<SessionReference>())).Returns("new-access");
         fixture.TokenService.Setup(x => x.GenerateRefreshToken()).Returns("after");
         fixture.TokenService.Setup(x => x.GetRefreshTokenLifetime()).Returns(TimeSpan.FromDays(7));
         fixture.RefreshTokens.Setup(x => x.TryRotateAsync(token, It.IsAny<RefreshTokenEntity>(),

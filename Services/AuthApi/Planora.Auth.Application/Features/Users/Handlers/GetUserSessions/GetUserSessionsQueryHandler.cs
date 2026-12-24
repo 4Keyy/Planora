@@ -39,12 +39,20 @@ namespace Planora.Auth.Application.Features.Users.Handlers.GetUserSessions
 
                 var sessions = _mapper.Map<List<SessionDto>>(activeTokens);
 
-                var currentIp = _currentUserService.IpAddress;
-                var updatedSessions = sessions.Select(session =>
-                    session with { IsCurrent = session.IpAddress == currentIp }
-                ).ToList();
+                // Re-login can reuse a row. Older access tokens must not label its new owner.
+                if (_currentUserService.CurrentSession is { } current &&
+                    activeTokens.Any(row => row.Id == current.Id && row.LoginCount == current.LoginCount))
+                {
+                    var index = sessions.FindIndex(session => session.Id == current.Id);
+                    if (index >= 0)
+                        sessions[index] = sessions[index] with { IsCurrent = true };
+                }
 
-                return Result.Success(updatedSessions);
+                return Result.Success(sessions);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {

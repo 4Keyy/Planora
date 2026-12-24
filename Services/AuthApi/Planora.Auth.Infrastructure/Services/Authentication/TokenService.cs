@@ -20,7 +20,7 @@ public sealed class TokenService : ITokenService
         _signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_jwtSettings.Secret));
     }
 
-    public string GenerateAccessToken(User user)
+    public string GenerateAccessToken(User user, SessionReference session = default)
     {
         var claims = new List<Claim>
         {
@@ -32,6 +32,13 @@ public sealed class TokenService : ITokenService
             new("profilePictureUrl", user.ProfilePictureUrl ?? string.Empty),
             new("email_verified", user.IsEmailVerified ? "true" : "false")
         };
+
+        if (session.Id != Guid.Empty && session.LoginCount > 0)
+        {
+            claims.Add(new Claim(SessionReference.IdClaim, session.Id.ToString("D")));
+            claims.Add(new Claim(SessionReference.LoginCountClaim,
+                session.LoginCount.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        }
 
         foreach (var role in user.Roles)
         {
