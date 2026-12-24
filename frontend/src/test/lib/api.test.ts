@@ -129,5 +129,8 @@ describe("api response helpers", () => {
 
     await expect(fetchTaskById("todo-1")).resolves.toBe(todo)
     expect(get).toHaveBeenCalledWith("/todos/api/v1/todos/todo-1")
+    const { signal } = new AbortController()
+    await expect(fetchTaskById("todo-1", signal)).resolves.toBe(todo)
+    expect(get).toHaveBeenLastCalledWith("/todos/api/v1/todos/todo-1", { signal })
   })
 })

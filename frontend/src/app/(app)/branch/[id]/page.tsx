@@ -1,8 +1,9 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { fetchTaskById } from "@/lib/api"
+import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
 import { useTaskActions } from "@/hooks/use-task-actions"
 import { useAuthStore } from "@/store/auth"
 import { Todo, type UpdateTodoPayload } from "@/types/todo"
@@ -21,9 +22,10 @@ import { StatusPanel } from "@/components/ui/status-panel"
 export default function BranchPage() {
   const params = useParams<{ id: string }>()
   const todoId = params?.id
+  const epoch = useAuthStore(() => sessionEpoch())
   const viewerId = useAuthStore((s) => s.user?.userId)
   // Route changes can reuse the page. A late read or work response belongs to its original editor.
-  return <BranchSession key={JSON.stringify([viewerId, todoId])} todoId={todoId} viewerId={viewerId} />
+  return <BranchSession key={JSON.stringify([epoch, viewerId, todoId])} todoId={todoId} viewerId={viewerId} />
 }
 
 function BranchSession({ todoId, viewerId }: { todoId?: string; viewerId?: string }) {
@@ -35,22 +37,40 @@ function BranchSession({ todoId, viewerId }: { todoId?: string; viewerId?: strin
   const [readState, setReadState] = useState<"loading" | "ready" | "missing" | "failed" | "retrying">(
     todoId ? "loading" : "missing",
   )
-  const latestRead = useRef(0)
+  const latestRead = useRef<AbortController | null>(null)
+  const mounted = useRef(false)
+
+  // A write may finish after navigation. Let it finish, but retire this editor's
+  // read and prevent its callbacks from fetching the task into another session.
+  useLayoutEffect(() => {
+    const session = sessionSignal()
+    mounted.current = true
+    const retire = () => {
+      mounted.current = false
+      latestRead.current?.abort()
+    }
+    session.addEventListener("abort", retire, { once: true })
+    return () => {
+      session.removeEventListener("abort", retire)
+      retire()
+    }
+  }, [])
   // Bumped after an action whose system event is materialised asynchronously, so the branch
   // catches it up without a manual refresh.
   const [refreshKey, setRefreshKey] = useState(0)
 
   const load = useCallback(async () => {
-    if (!todoId) return
-    // The session key isolates routes and viewers. Refreshes can also overlap within one session.
-    const request = ++latestRead.current
+    if (!todoId || !mounted.current) return
+    latestRead.current?.abort()
+    const request = new AbortController()
+    latestRead.current = request
     try {
-      const t = await fetchTaskById(todoId)
-      if (request !== latestRead.current) return
+      const t = await fetchTaskById(todoId, request.signal)
+      if (request.signal.aborted) return
       setTodo(t)
       setReadState("ready")
     } catch (error) {
-      if (request !== latestRead.current) return
+      if (request.signal.aborted) return
       const status = (error as { response?: { status?: number } } | null)?.response?.status
       if (status === 403 || status === 404) {
         setTodo(null)
@@ -58,6 +78,8 @@ function BranchSession({ todoId, viewerId }: { todoId?: string; viewerId?: strin
       } else {
         setReadState("failed")
       }
+    } finally {
+      if (latestRead.current === request) latestRead.current = null
     }
   }, [todoId])
 

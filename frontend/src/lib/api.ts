@@ -501,8 +501,11 @@ export const setViewerPreference = async (
  * Fetch a single todo item by ID.
  * Used after revealing a hidden task to hydrate the full DTO (description, dates, etc.).
  */
-export const fetchTaskById = async (id: string): Promise<Todo> => {
-  const { data } = await api.get<ApiResponse<Todo>>(`/todos/api/v1/todos/${id}`)
+export const fetchTaskById = async (id: string, signal?: AbortSignal): Promise<Todo> => {
+  const url = `/todos/api/v1/todos/${id}`
+  const { data } = signal
+    ? await api.get<ApiResponse<Todo>>(url, { signal })
+    : await api.get<ApiResponse<Todo>>(url)
   return parseApiResponse(data)
 }
 

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import BranchPage from "@/app/(app)/branch/[id]/page"
 import { api, fetchTaskById } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
 import { TodoPriority, TodoStatus, type Todo } from "@/types/todo"
 
 // The edges of `/branch/{id}` that `branch-page.test.tsx` leaves alone: an address without a task
@@ -72,6 +73,41 @@ describe("Branch page edges", () => {
     await screen.findByRole("region", { name: "Editing New branch" })
     await act(async () => finish(task))
     expect(screen.getByRole("region", { name: "Editing New branch" })).toBeVisible()
+  })
+
+  it.each(["success", "missing"])("cancels the initial read before showing another branch (%s)", async outcome => {
+    const pending = Promise.withResolvers<Todo>()
+    vi.mocked(fetchTaskById).mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ ...task, id: "t-2", title: "Current" })
+    const { rerender } = render(<BranchPage />)
+    const previous = vi.mocked(fetchTaskById).mock.calls[0][1]
+    route.params = { id: "t-2" }
+    rerender(<BranchPage />)
+    await screen.findByRole("region", { name: "Editing Current" })
+    expect(previous?.aborted).toBe(true)
+    expect(vi.mocked(fetchTaskById).mock.calls[1][1]?.aborted).toBe(false)
+    await act(async () => {
+      if (outcome === "missing") pending.reject({ response: { status: 404 } })
+      else pending.resolve(task)
+    })
+    expect(screen.getByRole("region", { name: "Editing Current" })).toBeVisible()
+    expect(screen.queryByText("This task isn't here.")).toBeNull()
+  })
+
+  it("retires the old read when the same viewer signs in again", async () => {
+    const pending = Promise.withResolvers<Todo>()
+    vi.mocked(fetchTaskById).mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ ...task, title: "Fresh session" })
+    render(<BranchPage />)
+    const previous = vi.mocked(fetchTaskById).mock.calls[0][1]
+    act(() => {
+      advanceSessionEpoch()
+      useAuthStore.setState({ user: { ...useAuthStore.getState().user! } })
+    })
+    expect(previous?.aborted).toBe(true)
+    await screen.findByRole("region", { name: "Editing Fresh session" })
+    await act(async () => pending.resolve(task))
+    expect(screen.getByRole("region", { name: "Editing Fresh session" })).toBeVisible()
   })
 
   it.each(["route", "viewer"])("isolates a pending retry across a %s change", async change => {

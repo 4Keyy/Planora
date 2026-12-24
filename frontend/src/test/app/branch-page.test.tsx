@@ -102,7 +102,7 @@ describe("Branch page", () => {
     render(<BranchPage />)
 
     expect(await screen.findByRole("region", { name: "Editing Plan the offsite" })).toHaveAttribute("data-categories", "1")
-    expect(fetchTaskById).toHaveBeenCalledWith("t-1")
+    expect(fetchTaskById).toHaveBeenCalledWith("t-1", expect.any(AbortSignal))
     expect(api.get).toHaveBeenCalledWith("/categories/api/v1/categories", { signal: expect.any(AbortSignal) })
   })
 
@@ -125,7 +125,7 @@ describe("Branch page", () => {
     await user.click(retry)
     expect(await opened()).toBeVisible()
     expect(fetchTaskById).toHaveBeenCalledTimes(2)
-    expect(fetchTaskById).toHaveBeenLastCalledWith("t-1")
+    expect(fetchTaskById).toHaveBeenLastCalledWith("t-1", expect.any(AbortSignal))
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull()
   })
 
@@ -144,6 +144,23 @@ describe("Branch page", () => {
     expect(region).not.toBeInTheDocument()
   })
 
+  it("does not start a follow-up read when a category save outlives the page", async () => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof setViewerPreference>>>()
+    vi.mocked(fetchTaskById).mockResolvedValueOnce(friendsTask())
+    vi.mocked(setViewerPreference).mockReturnValueOnce(pending.promise)
+    const { unmount } = render(<BranchPage />)
+    await opened()
+    const save = editor.props!.onSaveViewerPreference({ viewerCategoryId: "cat-2" })
+    expect(setViewerPreference).toHaveBeenCalledTimes(1)
+    unmount()
+    pending.resolve({
+      todoId: "t-1", hiddenByViewer: false, viewerCategoryId: "cat-2",
+      completedByViewer: null, ownerCompleted: false,
+    })
+    await save
+    expect(fetchTaskById).toHaveBeenCalledTimes(1)
+  })
+
   it("ignores an older refresh failure after a newer read succeeds", async () => {
     const earlier = Promise.withResolvers<Todo>()
     vi.mocked(fetchTaskById).mockResolvedValueOnce(friendsTask()).mockReturnValueOnce(earlier.promise)
@@ -154,6 +171,7 @@ describe("Branch page", () => {
     const pending = save({ viewerCategoryId: "cat-1" })
     await waitFor(() => expect(fetchTaskById).toHaveBeenCalledTimes(2))
     await act(() => save({ viewerCategoryId: "cat-2" }))
+    expect(vi.mocked(fetchTaskById).mock.calls[1][1]?.aborted).toBe(true)
     await act(async () => { earlier.reject(new Error("offline")); await pending })
     expect(screen.getByRole("region", { name: "Editing Current" })).toBeVisible()
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull()
