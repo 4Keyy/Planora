@@ -1,0 +1,146 @@
+#!/usr/bin/env node
+// Print one JSON record per open. The clock starts on the actual click or keydown,
+// after sign-in. Pointer hover may already have started the two task reads.
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { parseArgs } from 'node:util'
+import { installMockApi } from './mock-api.mjs'
+
+const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
+const { chromium, expect } = require('@playwright/test')
+const { values } = parseArgs({ options: {
+  base: { type: 'string', default: 'http://127.0.0.1:3200' },
+  channel: { type: 'string' },
+  width: { type: 'string', default: '1440' },
+} })
+const base = new URL(values.base)
+assert.equal(base.protocol, 'http:')
+assert.equal(base.hostname, '127.0.0.1')
+const width = Number(values.width)
+assert.ok(Number.isSafeInteger(width) && width >= 320 && width <= 3840)
+const browser = await chromium.launch({ channel: values.channel })
+
+function instrument() {
+  let sample
+  const observe = new PerformanceObserver(list => {
+    for (const entry of list.getEntries()) {
+      if (sample && entry.startTime >= sample.start && entry.startTime < sample.start + 1000) {
+        sample.long.push([Math.round(entry.startTime - sample.start), Math.round(entry.duration)])
+      }
+    }
+  })
+  observe.observe({ type: 'longtask' })
+  const start = () => {
+    const data = sample = window.paletteTiming = { start: performance.now(), frames: [], long: [], rows: [] }
+    let previous
+    const frame = () => {
+      const now = Math.round(performance.now() - data.start)
+      data.frames.push(now)
+      const panel = document.querySelector('[data-command-palette]')
+      if (panel) {
+        if (data.visible == null && Number(getComputedStyle(panel).opacity) > 0 && panel.getClientRects().length) {
+          data.visible = now
+        }
+        const list = panel.querySelector('[role=listbox]')
+        const status = panel.querySelector('[role=status]')?.textContent
+        if (status !== 'Loading tasks' && list && previous !== list.textContent) {
+          previous = list.textContent
+          data.rows.push(now)
+        }
+      }
+      if (now < 1000) requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  }
+  window.addEventListener('keydown', e => {
+    if (e.ctrlKey && e.code === 'KeyK') start()
+  }, true)
+  window.addEventListener('click', e => {
+    if (e.target.closest('button[aria-label="Search"]')) start()
+  }, true)
+  window.addEventListener('input', e => {
+    if (sample && e.target.matches('[data-command-palette] input')) {
+      const elapsed = Math.round(performance.now() - sample.start)
+      sample.input ??= elapsed
+      if (e.target.value === 'flights') sample.typed = elapsed
+    }
+  }, true)
+  window.addEventListener('focusin', e => {
+    if (sample && e.target.matches('[data-command-palette] input')) {
+      sample.focus ??= Math.round(performance.now() - sample.start)
+    }
+  }, true)
+}
+
+async function measure(scenario, method) {
+  const context = await browser.newContext({
+    viewport: { width, height: width < 768 ? 844 : 900 }, serviceWorkers: 'block',
+  })
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context, { dataset: scenario === 'empty' ? 'empty' : 'extreme' })
+    const requests = { categories: 0, friends: 0, open: 0, done: 0 }
+    const errors = []
+    const page = await context.newPage()
+    page.setDefaultTimeout(10000)
+    page.on('pageerror', e => errors.push(e.message))
+    await page.addInitScript(instrument)
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url())
+      const params = url.searchParams
+      if (url.pathname === '/categories/api/v1/categories' || url.pathname === '/friendships') {
+        const name = url.pathname === '/friendships' ? 'friends' : 'categories'
+        requests[name]++
+        if (scenario === name) await new Promise(resolve => setTimeout(resolve, 600))
+      } else if (url.pathname.endsWith('/todos') && params.get('revealHidden') === 'true') {
+        requests[params.get('isCompleted') === 'true' ? 'done' : 'open']++
+        if (scenario === 'unavailable') return route.fulfill({ status: 503, json: { error: 'fixture' } })
+      }
+      return route.fallback()
+    })
+    await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
+    const button = page.getByRole('button', { name: 'Search', exact: true })
+    await expect(button).toBeEnabled({ timeout: 10000 })
+    const panel = page.locator('[data-command-palette]')
+    for (let iteration = 0; iteration < 4; iteration++) {
+      if (method === 'pointer') await button.click()
+      else await page.keyboard.press('Control+k')
+      const input = panel.getByRole('combobox')
+      await expect(input).toBeFocused()
+      await page.keyboard.type('flights')
+      await expect(input).toHaveValue('flights')
+      await page.waitForFunction(() => window.paletteTiming?.frames.at(-1) >= 1000)
+      const sample = await page.evaluate(() => window.paletteTiming)
+      assert.ok([sample.focus, sample.visible, sample.input, sample.typed].every(Number.isFinite))
+      assert.ok(sample.rows.length)
+      assert.equal(requests.open, iteration + 1)
+      assert.equal(requests.done, iteration + 1)
+      if (scenario === 'unavailable') await expect(panel.getByRole('button', { name: 'Try again' })).toBeVisible()
+      else if (scenario !== 'empty') await expect(panel.getByRole('option', { name: /Book the flights/ }).first()).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(input).toHaveValue('')
+      await page.keyboard.press('Escape')
+      await panel.waitFor({ state: 'detached' })
+      if (method === 'pointer') await expect(button).toBeFocused()
+      assert.equal(requests.open, iteration + 1, 'Closing triggered an open-task prefetch')
+      assert.equal(requests.done, iteration + 1, 'Closing triggered a completed-task prefetch')
+      const gaps = sample.frames.map((ms, i, frames) => ms - (frames[i - 1] ?? 0))
+      console.log(JSON.stringify({ chrome: browser.version(), width, scenario, method, iteration,
+        ...sample, maxGap: Math.max(...gaps), lastChange: sample.rows.at(-1), requests }))
+    }
+    assert.equal(requests.categories, 1)
+    assert.equal(requests.friends, 1)
+    assert.deepEqual(errors, [])
+  } finally {
+    await context.close()
+  }
+}
+
+try {
+  for (const scenario of ['empty', 'full', 'categories', 'friends', 'unavailable']) {
+    for (const method of ['pointer', 'keyboard']) await measure(scenario, method)
+  }
+} finally {
+  await browser.close()
+}

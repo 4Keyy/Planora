@@ -240,6 +240,55 @@ describe("CommandPalette — opening and closing", () => {
     expect(dialog()).toBeNull()
   })
 
+  it("shows tasks while categories are pending and fills the open category query later", async () => {
+    const pending = Promise.withResolvers<unknown>()
+    const normal = get.getMockImplementation()!
+    get.mockImplementation((url, config) =>
+      url === "/categories/api/v1/categories" ? pending.promise : normal(url, config))
+    const user = userEvent.setup()
+    render(<CommandPalette />)
+    await user.keyboard("{Control>}k{/Control}")
+    await user.type(field(), "Pack")
+    expect(await screen.findByRole("option", { name: /Pack the bags/ })).toBeVisible()
+    await user.clear(field())
+    await user.type(field(), "Research expedition")
+    expect(activeOption()).toBeNull()
+    await user.keyboard("{Enter}")
+    expect(field()).toHaveValue("Research expedition")
+    expect(field()).toHaveFocus()
+    await user.clear(field())
+    await user.type(field(), "#trav")
+    expect(screen.queryByText(/Nothing matches/)).toBeNull()
+    expect(screen.getByRole("status")).toHaveTextContent("Loading categories")
+    await act(async () => pending.resolve({ data: { value: CATEGORIES } }))
+    expect(await screen.findByRole("option", { name: /Travel/ })).toBeVisible()
+    expect(field()).toHaveValue("#trav")
+    expect(get.mock.calls.filter(([url]) => url === "/categories/api/v1/categories")).toHaveLength(1)
+    expect(get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")).toHaveLength(2)
+  })
+
+  it.each([
+    ["#trav", "categories", "/categories/api/v1/categories", "Travel"],
+    ["@ada", "friends", "/friendships", "Ada Lovelace"],
+  ])("retries only the missing list for %s", async (query, label, endpoint, expected) => {
+    const normal = get.getMockImplementation()!
+    let failed = false
+    get.mockImplementation((url, config) => {
+      if (!failed && url === endpoint) {
+        failed = true
+        return Promise.reject(new Error("offline"))
+      }
+      return normal(url, config)
+    })
+    const user = await openPalette()
+    await user.type(field(), query)
+    expect(screen.queryByText(/Nothing matches/)).toBeNull()
+    await user.click(await screen.findByRole("button", { name: "Retry " + label }))
+    expect(await screen.findByRole("option", { name: new RegExp(expected) })).toBeVisible()
+    expect(get.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(2)
+    expect(get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")).toHaveLength(2)
+  })
+
   it("reads ahead from the search button and opens with the rows already drawn", async () => {
     render(<CommandPalette />)
     const taskReads = () => get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos").length

@@ -24,7 +24,7 @@ import { Kbd, OPEN_SHORTCUTS_EVENT, useIsApplePlatform } from "@/components/ui/s
 import { requestNewTask } from "@/lib/create-task-request"
 import { useExitPresence } from "@/hooks/use-exit-presence"
 import { useFocusTrap } from "@/hooks/use-focus-trap"
-import { useFriends } from "@/hooks/use-friends"
+import { useFriendList } from "@/hooks/use-friends"
 import { cornerRadius, dropMorph, measureAtRest, morphFrom, useOriginMorph } from "@/hooks/use-origin-morph"
 import { useScrollLock } from "@/hooks/use-scroll-lock"
 import { api } from "@/lib/api"
@@ -35,8 +35,7 @@ import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/store/auth"
 import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
 import type { FriendDto } from "@/types/auth"
-import type { Category } from "@/types/category"
-import { getCachedCategories } from "@/hooks/use-categories"
+import { ensureCategories, useCategories } from "@/hooks/use-categories"
 import type { PagedTodosResponse, Todo } from "@/types/todo"
 import { EmptyState, Footer, RollingHint, ScopeBar, ScopeChip, SkeletonRows, TabBar, ViewChips } from "./chrome"
 import { Preview } from "./preview"
@@ -134,6 +133,7 @@ export function preparePalette(): void {
     if (prepared === entry) prepared = null
   }
   const timer = setTimeout(release, PREPARED_MAX_AGE_MS)
+  ensureCategories()
   const entry: PreparedRead = { viewer, session, at: performance.now(), snapshot: null, promise: readSnapshot(), release }
   prepared = entry
   session.addEventListener("abort", release, { once: true })
@@ -161,7 +161,6 @@ const PAGE = 5
 
 interface Snapshot {
   todos: Todo[]
-  categories: Category[]
   missingTasks: "open" | "completed" | "both" | null
 }
 
@@ -175,12 +174,9 @@ type QuietConfig = NonNullable<Parameters<typeof api.get>[1]> & { suppressErrorL
 const quiet = (params?: Record<string, unknown>) => ({ params, suppressErrorLog: true }) as QuietConfig
 
 /**
- * Three reads, settled independently: a palette whose category read failed still
- * searches tasks, and one that cannot reach the tasks at all is still a palette
- * of screens and shortcuts. One page of each is plenty — a task that is not among
- * the hundred most recent open ones wants the task list, not a longer dropdown.
- * The categories come from the list every screen shares (`use-categories.ts`), usually
- * already in memory.
+ * Settle the two task reads independently so the other list survives a failure.
+ * Categories and friends update from their own caches. A retry in either cache
+ * must never hold up the task results or the keyboard selection.
  *
  * `revealHidden`: the lists send a hidden task redacted ("Hidden task", nothing else)
  * so that a list never holds what its owner hid. The palette is the one place a hidden
@@ -189,10 +185,9 @@ const quiet = (params?: Record<string, unknown>) => ({ params, suppressErrorLog:
  * A server without the flag ignores it and the rows simply stay redacted.
  */
 async function readSnapshot(): Promise<Snapshot> {
-  const [open, done, categories] = await Promise.allSettled([
+  const [open, done] = await Promise.allSettled([
     api.get<PagedTodosResponse>(TODOS_URL, quiet({ pageNumber: 1, pageSize: 100, isCompleted: false, revealHidden: true })),
     api.get<PagedTodosResponse>(TODOS_URL, quiet({ pageNumber: 1, pageSize: 30, isCompleted: true, revealHidden: true })),
-    getCachedCategories(),
   ])
 
   // Deduplicated by id, open first: a task shared with the viewer can arrive both as
@@ -208,10 +203,8 @@ async function readSnapshot(): Promise<Snapshot> {
     }
   }
 
-  const list = categories.status === "fulfilled" ? categories.value : []
   return {
     todos,
-    categories: list.filter((c) => Boolean(c?.id) && typeof c.name === "string" && c.name.trim() !== ""),
     missingTasks: open.status === "rejected"
       ? done.status === "rejected" ? "both" : "open"
       : done.status === "rejected" ? "completed" : null,
@@ -435,7 +428,8 @@ function SessionPalette() {
     }
   }, [open, viewerId, reload])
 
-  const friends = useFriends(open)
+  const { friends, friendStatus, retryFriends } = useFriendList(mounted)
+  const { categories: catalog, status: categoryStatus, reload: retryCategories } = useCategories(open)
 
   /** Display names by user id: friends, plus the API's own author names. */
   const names = useMemo(() => {
@@ -453,7 +447,7 @@ function SessionPalette() {
   const tasks = useMemo(() => {
     // A task that carries only its category's id borrows the colour, icon and name
     // from the category list, so its glyph and glow still say which one it is.
-    const byId = new Map((snapshot?.categories ?? []).map((c) => [c.id, c]))
+    const byId = new Map(catalog.map((c) => [c.id, c]))
     return (snapshot?.todos ?? []).map((todo) => {
       const category = todo.categoryId ? byId.get(todo.categoryId) : undefined
       const filled = category
@@ -466,14 +460,14 @@ function SessionPalette() {
         : todo
       return toPaletteTask(filled, viewerId, names)
     })
-  }, [snapshot, viewerId, names])
+  }, [snapshot, catalog, viewerId, names])
 
   const categories = useMemo<PaletteCategory[]>(() => {
     const openIn = new Map<string, number>()
     for (const task of tasks) {
       if (!task.completed && task.categoryId) openIn.set(task.categoryId, (openIn.get(task.categoryId) ?? 0) + 1)
     }
-    return (snapshot?.categories ?? []).map((c) => ({
+    return catalog.map((c) => ({
       id: c.id,
       name: c.name,
       description: c.description?.trim() || null,
@@ -481,7 +475,7 @@ function SessionPalette() {
       icon: c.icon ?? null,
       open: openIn.get(c.id) ?? 0,
     }))
-  }, [snapshot, tasks])
+  }, [catalog, tasks])
 
   const people = useMemo<PalettePerson[]>(() => {
     const list: PalettePerson[] = []
@@ -532,10 +526,22 @@ function SessionPalette() {
   const current = Math.min(active, Math.max(items.length - 1, 0))
   const loading = snapshot === null
   const missingTasks = snapshot?.missingTasks
+  const searching = parsed.tokens.length > 0
+  const home = !scope && !searching && !parsed.narrow && tab === "all"
+  const found = items.filter((item) => item.kind !== "create").length
+  const incomplete = missingTasks && (scope !== null || shownTab === "all" || shownTab === "tasks")
+  const noMatchesYet = searching && shownTab === "all" && !scope && found === 0
+  const pendingList = (shownTab === "categories" || noMatchesYet) && categoryStatus !== "ready"
+    ? { label: "categories", status: categoryStatus, retry: retryCategories }
+    : (shownTab === "people" || noMatchesYet) && friendStatus !== "ready"
+      ? { label: "friends", status: friendStatus, retry: retryFriends }
+      : null
   const candidate = items[current]
   // An early Enter is a search, not consent to turn a provisional miss into a task.
   // Leave the row available for a click or deliberate keyboard selection.
-  const provisional = candidate?.kind === "create" && (loading || !!missingTasks) && highlight.reached !== candidate.key
+  const provisional = candidate?.kind === "create"
+    && (loading || !!missingTasks || !!pendingList)
+    && highlight.reached !== candidate.key
   const activeItem = provisional ? null : candidate ?? null
   // Reached for, and still the row the highlight is on.
   const revealed = activeItem !== null && highlight.reached === activeItem.key
@@ -800,13 +806,8 @@ function SessionPalette() {
 
   // ── render ────────────────────────────────────────────────────────────────
 
-  const searching = parsed.tokens.length > 0
-  const home = !scope && !searching && !parsed.narrow && tab === "all"
-  const found = items.filter((item) => item.kind !== "create").length
-  const incomplete = missingTasks && (scope !== null || shownTab === "all" || shownTab === "tasks")
-
   let empty: { title: string; hint: string } | null = null
-  if (!loading && !incomplete && found === 0) {
+  if (!loading && !incomplete && !pendingList && found === 0) {
     if (searching) {
       const canCreate = !parsed.narrow && (scope !== null || tab === "all" || tab === "tasks")
       empty = {
@@ -829,6 +830,9 @@ function SessionPalette() {
   const resultCount = `${found} ${found === 1 ? "result" : "results"}`
   let status = searching ? (found ? resultCount : "No results") : ""
   if (loading) status = "Loading tasks"
+  else if (pendingList) status = pendingList.status === "loading"
+    ? `Loading ${pendingList.label}`
+    : `Couldn’t load ${pendingList.label}`
   else if (incomplete) status = searching && found ? `${resultCount}. Search incomplete` : "Search incomplete"
 
   const verb: FooterVerb | null = activeItem ? footerVerb(activeItem) : null
@@ -955,6 +959,21 @@ function SessionPalette() {
                     </div>
                   ) : null}
 
+                  {pendingList && !loading && (
+                    <div className="mx-1 mt-3 flex items-center justify-between gap-2 rounded-md bg-paper-sunken px-3 py-2.5 text-caption font-medium text-ink-muted">
+                      <span aria-hidden="true">{status}</span>
+                      {pendingList.status === "error" && (
+                        <button
+                          type="button"
+                          onMouseDown={keepFocus}
+                          onClick={pendingList.retry}
+                          className="touch-target flex-shrink-0 rounded-sm font-semibold text-ink underline underline-offset-2"
+                        >
+                          Retry {pendingList.label}
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {home && !loading ? <ViewChips views={views} onPick={pickView} /> : null}
                   {home && loading ? <SkeletonRows /> : null}
                   {empty ? <EmptyState title={empty.title} hint={empty.hint} /> : null}

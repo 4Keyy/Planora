@@ -8,11 +8,10 @@ import { useAuthStore } from "@/store/auth"
 vi.mock("next/navigation", () => ({ usePathname: () => "/tasks", useRouter: () => ({ push: vi.fn() }) }))
 vi.mock("@/hooks/use-friends", () => ({
   useFriendList: () => ({ friendStatus: "ready", retryFriends: vi.fn(), friends: [] }),
-  useFriends: () => [],
 }))
 vi.mock("@/hooks/use-categories", () => ({
   ensureCategories: vi.fn(),
-  getCachedCategories: async () => [],
+  useCategories: () => ({ categories: [], status: "ready", reload: vi.fn() }),
 }))
 vi.mock("@/lib/api", () => ({
   api: {

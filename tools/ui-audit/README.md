@@ -11,6 +11,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `live-scan.mjs` | Routes, viewports and fixture datasets | Running frontend, Playwright browser |
 | `branch-touch.mjs` | Branch hit targets and touch interactions | Local frontend on 127.0.0.1, Playwright browser |
 | `new-task-recovery.mjs` | First-open categories and sharing after a failed read | Local frontend on 127.0.0.1, Playwright browser |
+| `search-timing.mjs` | First and repeated search openings | Local frontend on 127.0.0.1, Chromium |
 | `focus-scan.mjs` | Reached focus indicators | Running frontend, Playwright browser |
 | `lcp-probe.mjs` | Repeated page-load measurements | Running frontend, Playwright browser |
 | `mock-api.mjs` | Deterministic browser fixtures | Imported by browser tools |
@@ -50,6 +51,32 @@ private selection, the typed draft and horizontal overflow. It never submits a t
 The branch check uses mock data and touch input at 320, 390, 768 and 1440 CSS pixels.
 It checks the centre and edges of controls, edits and cancels, then replies to a message
 and a subtask. Delete controls receive a trial tap only. No account is needed.
+
+For search timings, run the same production build settings, machine and browser
+on both revisions. Keep heavy jobs out of the measurement window. For example,
+
+```powershell
+node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel chrome --width 1440
+node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel chrome --width 390
+```
+
+Each run emits 40 JSON lines. Each scenario and input method starts in a fresh
+browser context. Iteration 0 is cold for that context. Iterations 1–3 reuse it.
+The process and warmed server are shared. The fixture provides no tasks, a full
+search page, a 600 ms delay on the first category or friend read, or failures on
+both task reads. Hover preparation may precede the click. The test waits for
+sign-in, opens by click or Ctrl+K, types `flights`, clears and closes.
+
+Times are milliseconds relative to the click or keydown. `start` is measured
+from the page time origin. `visible` is the first animation frame with a
+nontransparent panel box. It does not measure physical display latency.
+`focus` is the field focus event. `input` and `typed` include Playwright's
+round trip to check focus and send keys. `rows` records list text changes once
+task loading ends, including changes while typing. `lastChange` covers the first
+second only. `long` records main-thread long task starts and durations. `frames`
+records animation frame callbacks and `maxGap` includes the first frame.
+Request counts are cumulative per context. Use the same scenarios, iteration
+groups and nearest-rank percentiles when comparing builds.
 
 The focus scan exits with code 1 for a missing indicator or incomplete traversal. A redirect,
 missing fixture content, zero stops, a repeated control or the 500-stop limit makes a route
