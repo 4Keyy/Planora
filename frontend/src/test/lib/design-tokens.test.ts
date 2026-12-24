@@ -18,13 +18,19 @@ function luminance(hex: string) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-/** Contrast ratio between two hex colours, rounded to two decimals. */
+/** Compare the original ratio against each threshold. */
 function contrast(a: string, b: string) {
   const la = luminance(a)
   const lb = luminance(b)
   const [hi, lo] = la > lb ? [la, lb] : [lb, la]
-  return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100
+  return (hi + 0.05) / (lo + 0.05)
 }
+
+it("compares the unrounded contrast at the text threshold", () => {
+  const ratio = contrast("#777773", "#ffffff")
+  expect(ratio.toFixed(2)).toBe("4.50")
+  expect(ratio).toBeLessThan(4.5)
+})
 
 // ─── the contract ───────────────────────────────────────────────────────────
 

@@ -50,11 +50,26 @@ function readXsrfCookie(): string | null {
  */
 export async function fetchCsrfToken(): Promise<string> {
   csrfTokenRequest = csrfTokenRequest ?? (async () => {
-    const response = await fetch(CSRF_ENDPOINT(), {
-      method: "GET",
-      credentials: "include", // Required so the Set-Cookie response header is accepted
-      headers: { Accept: "application/json" },
-    })
+    // This GET can run inside the origin-wide refresh lock. Bound the shared
+    // request itself, independently of any one caller's session or component.
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 10_000)
+    let response: Response
+    try {
+      response = await fetch(CSRF_ENDPOINT(), {
+        method: "GET",
+        credentials: "include",
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      })
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new AxiosError("CSRF token request timed out", AxiosError.ECONNABORTED)
+      }
+      throw error
+    } finally {
+      clearTimeout(timer)
+    }
 
     if (!response.ok) {
       // Keep the HTTP classification through the auth client's existing Axios error paths.

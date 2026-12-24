@@ -36,6 +36,17 @@ afterEach(() => {
 })
 
 describe("client error reports", () => {
+  it("handles unreadable rejection reasons and still reports the next failure", async () => {
+    const { reportClientError } = await load()
+    const reason = Object.assign(Object.create(null), { field: "not for logging" })
+    expect(() => reportClientError(reason, "unhandledrejection")).not.toThrow()
+    expect(() => reportClientError({ get isAxiosError() { throw new Error("unreadable") } }, "error")).not.toThrow()
+    reportClientError(new Error("next failure"), "boundary")
+    await Promise.resolve()
+    expect(reports().map(r => r.body.message)).toEqual(["Unknown error", "Unknown error", "next failure"])
+    expect(JSON.stringify(reports())).not.toContain("not for logging")
+  })
+
   it("sends an unhandled rejection to the service logs, anonymously and without the query", async () => {
     const { installClientErrorReporting } = await load()
     const uninstall = installClientErrorReporting()

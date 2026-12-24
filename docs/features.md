@@ -80,6 +80,7 @@ Protect browser state-changing requests that rely on cookies.
 ### Key Rules
 
 - CSRF validation applies to `POST`, `PUT`, `PATCH`, and `DELETE`.
+- When the cookie is absent, concurrent callers share a single token read per tab. The browser cancels that GET after 10 seconds, so a stalled read cannot indefinitely hold up refresh in other tabs. A subsequent call can retry.
 - gRPC requests are excluded.
 - The middleware compares `X-CSRF-Token` header and `XSRF-TOKEN` cookie with constant-time comparison.
 

@@ -106,6 +106,33 @@ describe("csrf helpers", () => {
     ])
   })
 
+  it("bounds a shared cold read and allows a fresh request after timeout", async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchMock = vi.fn<typeof fetch>()
+        .mockImplementationOnce((_, init) => new Promise<Response>((_, reject) => {
+          if (!init?.signal) return reject(new Error("Missing signal"))
+          init.signal.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
+        }))
+        .mockImplementationOnce(async () => {
+          document.cookie = "XSRF-TOKEN=next; path=/"
+          return { ok: true, status: 200 } as Response
+        })
+      vi.stubGlobal("fetch", fetchMock)
+      const pending = Promise.allSettled([getCsrfToken(), getCsrfToken()])
+      expect(fetchMock).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(10_000)
+      for (const result of await pending) {
+        expect(result).toMatchObject({ status: "rejected", reason: { code: "ECONNABORTED" } })
+      }
+      await expect(getCsrfToken()).resolves.toBe("next")
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("fails when the CSRF endpoint rejects the request", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 503 }) as Response))
 

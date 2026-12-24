@@ -282,6 +282,16 @@ export type ErrorDescription = {
  * `Error` keeps its name, message and stack; anything else is reduced to text.
  */
 export function describeError(error: unknown): ErrorDescription {
+  try {
+    return describeValue(error)
+  } catch {
+    // Rejection reasons can have throwing getters or no string conversion.
+    // Never attempt to serialize the original object as a fallback.
+    return { message: "Unknown error" }
+  }
+}
+
+function describeValue(error: unknown): ErrorDescription {
   if (error && typeof error === "object" && (error as { isAxiosError?: unknown }).isAxiosError === true) {
     const axiosError = error as {
       name?: string
@@ -291,7 +301,7 @@ export function describeError(error: unknown): ErrorDescription {
       config?: { method?: string; url?: string }
     }
     return {
-      name: axiosError.name,
+      name: typeof axiosError.name === "string" ? axiosError.name : undefined,
       message: scrub(String(axiosError.message ?? "Request failed")),
       code: axiosError.code,
       status: axiosError.response?.status,
@@ -300,7 +310,7 @@ export function describeError(error: unknown): ErrorDescription {
     }
   }
   if (error instanceof Error) {
-    return { name: error.name, message: scrub(error.message), stack: error.stack ? scrub(error.stack) : undefined }
+    return { name: typeof error.name === "string" ? error.name : undefined, message: scrub(error.message), stack: error.stack ? scrub(error.stack) : undefined }
   }
   return { message: scrub(typeof error === "string" ? error : String(error)) }
 }

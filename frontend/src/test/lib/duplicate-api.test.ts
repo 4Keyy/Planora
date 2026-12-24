@@ -13,19 +13,19 @@ describe("duplicateTodo API helper", () => {
 
     const copy = await duplicateTodo("src-1")
 
-    expect(post).toHaveBeenCalledWith("/todos/api/v1/todos/src-1/duplicate")
+    expect(post).toHaveBeenCalledExactlyOnceWith("/todos/api/v1/todos/src-1/duplicate")
     expect(copy.id).toBe("copy-1")
     expect(copy.title).toBe("Quarterly report")
   })
 
   it("sends no request body (the server authors the copy)", async () => {
     const post = vi.spyOn(api, "post").mockResolvedValue({
-      data: { data: { id: "copy-2" } },
+      data: { success: true, data: { id: "copy-2" } },
     } as never)
 
-    await duplicateTodo("src-2")
+    const copy = await duplicateTodo("src-2")
 
-    // Exactly one argument — the URL; no payload is forwarded from the client.
-    expect(post.mock.calls[0]).toHaveLength(1)
+    expect(post).toHaveBeenCalledExactlyOnceWith("/todos/api/v1/todos/src-2/duplicate")
+    expect(copy.id).toBe("copy-2")
   })
 })
