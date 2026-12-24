@@ -633,6 +633,37 @@ describe("useTaskActions — removeWithUndo and remove", () => {
     expect(titles()).toEqual([])
   })
 
+  it("accepts one removal until Undo or settlement, including the server round trip", async () => {
+    vi.mocked(api.delete).mockRejectedValue(new Error("Forbidden"))
+    const { run, held } = windowed()
+    const actions = actionsFor()
+    const take = vi.fn()
+    const remove = () => actions.removeWithUndo(task(), run, { take, restore: vi.fn() })
+    remove()
+    remove()
+    expect(held).toHaveLength(1)
+    held[0].rollback()
+    remove()
+    const pending = held[1].commit()
+    remove()
+    expect(held).toHaveLength(2)
+    await pending
+    remove()
+    expect(take).toHaveBeenCalledTimes(3)
+    expect(api.delete).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps a successful deletion when the following refresh fails", async () => {
+    vi.mocked(api.delete).mockResolvedValue({ data: null })
+    const { run, held } = windowed()
+    const restore = vi.fn()
+    const after = vi.fn().mockRejectedValue(new Error("Offline"))
+    actionsFor().removeWithUndo(task(), run, { take: vi.fn(), restore, after })
+    await held[0].commit()
+    expect(restore).not.toHaveBeenCalled()
+    expect(titles()).toEqual(["Task deleted, but the list couldn't refresh"])
+  })
+
   it("puts the task back on Undo", () => {
     const { run, held } = windowed()
     const restore = vi.fn()

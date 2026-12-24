@@ -156,7 +156,7 @@ describe("Tasks page — the Completed row", () => {
     const { unmount } = render(<TodosPage />)
     const card = await openCompletedRow()
 
-    await userEvent.setup().click(within(card).getByRole("button", { name: "Delete" }))
+    await userEvent.setup().dblClick(within(card).getByRole("button", { name: "Delete" }))
     act(() => useToastStore.getState().toasts.find((t) => t.title === "Task deleted")!.action!.onClick())
     expect(api.delete).not.toHaveBeenCalled()
     expect(screen.getByRole("article", { name: "Filed the report" })).toBeInTheDocument()

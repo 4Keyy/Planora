@@ -1010,6 +1010,28 @@ public class TodoQueryHandlerTests
         Assert.Equal("Archive", result.Value.CategoryName);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("TestType", "Regression")]
+    public async Task GetTodoById_ReportsPersonalCompletionWithoutChangingOwnerStatus(bool done)
+    {
+        var owner = Guid.NewGuid();
+        var viewer = Guid.NewGuid();
+        var fixture = new TodoQueryFixture(viewer);
+        var todo = TodoItem.Create(owner, "Shared", isPublic: true);
+        fixture.Repository.Setup(x => x.GetByIdWithIncludesAsync(todo.Id, It.IsAny<CancellationToken>())).ReturnsAsync(todo);
+        fixture.FriendshipService.Setup(x => x.AreFriendsAsync(viewer, owner, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        fixture.ViewerPreferences.Setup(x => x.GetAsync(viewer, todo.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UserTodoViewPreference { ViewerId = viewer, TodoItemId = todo.Id, CompletedByViewer = done });
+
+        var result = await fixture.CreateGetTodoByIdHandler().Handle(new GetTodoByIdQuery(todo.Id), CancellationToken.None);
+
+        Assert.Equal(done, result.Value!.IsCompletedByViewer);
+        Assert.False(result.Value.OwnerCompleted);
+        Assert.False(result.Value.IsCompleted);
+    }
+
     [Fact]
     [Trait("TestType", "Regression")]
     public async Task GetTodoById_ShouldReturnPublicFriendTodoWithoutDirectShare()

@@ -41,6 +41,8 @@ import { useDockClearance } from "@/hooks/use-dock-clearance"
 export interface SelectionAction {
   id: string
   label: string
+  /** Number of selected rows eligible for this action, when only a subset is allowed. */
+  count?: number
   icon?: LucideIcon
   onRun: () => void
   /** Draws the action in the product's one saturated colour and puts it last. */
@@ -102,6 +104,8 @@ export function SelectionBar({ count, actions, onClear, noun = "task", className
 
             {ordered.map((action) => {
               const Icon = action.icon
+              const eligible = action.count ?? count
+              if (!eligible) return null
               return (
                 <button
                   key={action.id}
@@ -114,7 +118,7 @@ export function SelectionBar({ count, actions, onClear, noun = "task", className
                    * next to a number it can see; a screen-reader user gets no such
                    * adjacency, so the number goes into the name.
                    */
-                  aria-label={`${action.label} ${count} ${count === 1 ? noun : `${noun}s`}`}
+                  aria-label={`${action.label} ${eligible} ${eligible === 1 ? noun : `${noun}s`}`}
                   className={cn(
                     "inline-flex min-h-touch flex-shrink-0 items-center gap-2 rounded-full px-3.5 text-body-sm font-semibold",
                     "transition-colors duration-fast disabled:cursor-wait disabled:opacity-60",
@@ -124,7 +128,7 @@ export function SelectionBar({ count, actions, onClear, noun = "task", className
                   )}
                 >
                   {Icon && <Icon className="h-4 w-4 flex-shrink-0" aria-hidden="true" />}
-                  <span>{action.label}</span>
+                  <span>{action.label}{eligible === count ? "" : ` ${eligible}`}</span>
                 </button>
               )
             })}

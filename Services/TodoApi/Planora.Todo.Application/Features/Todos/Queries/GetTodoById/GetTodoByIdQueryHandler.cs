@@ -98,7 +98,10 @@ public sealed class GetTodoByIdQueryHandler : IQueryHandler<GetTodoByIdQuery, Re
             WorkerCount = todoItem.Workers.Count,
             WorkerUserIds = todoItem.Workers.Select(w => w.UserId).ToList(),
             RequiredWorkers = todoItem.RequiredWorkers,
-            IsWorking = todoItem.UserId != userId && todoItem.Workers.Any(w => w.UserId == userId),
+            IsWorking = !isOwner && todoItem.Workers.Any(w => w.UserId == userId),
+            // The branch still needs the author's status. List membership also
+            // depends on this reader's independent completion.
+            IsCompletedByViewer = isOwner ? null : viewerPreference?.CompletedByViewer == true,
             OpenSubtaskCount = openSubtaskCount,
         };
 

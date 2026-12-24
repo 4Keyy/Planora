@@ -43,7 +43,7 @@ vi.mock("@/components/todos/todo-card", async (importOriginal) => {
       const { todo, rowProps, onComplete, onDelete, onEdit, onJoin, onPriority } = props
       return (
         <article aria-label={todo.title} data-priority={todo.priority} data-urgent={todo.isVisuallyUrgent}
-          data-updated={todo.updatedAt} data-description={todo.description} {...rowProps}>
+          data-working={todo.isWorking} data-updated={todo.updatedAt} data-description={todo.description} {...rowProps}>
           <button type="button" onClick={onComplete}>Complete</button>
           <button type="button" onClick={onDelete}>Delete</button>
           <button type="button" onClick={onEdit}>Edit</button>
@@ -456,6 +456,25 @@ describe("Tasks page actions", () => {
     expect(await card("Their task, filed")).toBeInTheDocument()
   })
 
+  it("keeps a successful join when an older list arrives with other task updates", async () => {
+    active = [friendsTask()]
+    vi.mocked(joinTodo).mockResolvedValue(friendsTask({ isWorking: true }))
+    render(<TodosPage />)
+    const row = await card("Their task")
+    let finish!: () => void
+    const get = vi.mocked(api.get)
+    const fallback = get.getMockImplementation()!
+    get.mockImplementation((url, config) => (config?.params as { isCompleted?: boolean })?.isCompleted === false
+      ? new Promise(resolve => { finish = () => resolve({ data: { items: [friendsTask(), task()], totalCount: 2 } }) })
+      : fallback(url, config))
+    await act(async () => feed.resync!())
+    await press("Their task", "Join")
+    await waitFor(() => expect(row).toHaveAttribute("data-working", "true"))
+    await act(async () => finish())
+    expect(await card("Write the report")).toBeInTheDocument()
+    expect(await card("Their task")).toHaveAttribute("data-working", "true")
+  })
+
   it("starts and stops work from the editor: status for the owner, a worker row for a friend", async () => {
     const user = userEvent.setup()
     active = [task(), friendsTask()]
@@ -564,6 +583,23 @@ describe("Tasks page actions", () => {
     expect(theirs).toHaveAttribute("data-priority", TodoPriority.Medium)
     expect(mine).toHaveAttribute("data-priority", TodoPriority.Urgent)
     expect(api.put).toHaveBeenCalledExactlyOnceWith("/todos/api/v1/todos/t-1", { priority: 5 })
+  })
+
+  it.each([false, true])("only offers deletion for owned rows in a selection (mixed %s)", async mixed => {
+    active = mixed ? [task(), friendsTask()] : [friendsTask()]
+    await renderForKeys()
+    fireEvent.keyDown(document.body, { key: "a", ctrlKey: true })
+    const bar = screen.getByRole("button", { name: "Clear the selection" }).closest<HTMLElement>('[role="status"]')!
+    expect(within(bar).getByRole("button", { name: /Complete/ })).toBeEnabled()
+    if (mixed) {
+      fireEvent.click(within(bar).getByRole("button", { name: /Delete 1/ }))
+      expect(toastTitles()).toContain("Task deleted")
+    } else {
+      expect(within(bar).queryByRole("button", { name: /Delete/ })).toBeNull()
+    }
+    expect(screen.getByRole("article", { name: "Their task" })).toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS))
+    expect(vi.mocked(api.delete).mock.calls.map(([url]) => url)).toEqual(mixed ? ["/todos/api/v1/todos/t-1"] : [])
   })
 
   it("restores only refused rows in order around unselected cards after the batch timer", async () => {

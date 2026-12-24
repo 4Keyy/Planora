@@ -215,6 +215,7 @@ export function useTaskActions(options: TaskActionsOptions): TaskActions {
   latest.current = { ...options, addToast }
 
   return useMemo(() => {
+    const removing = new Set<string>()
     const log = (label: string, error: unknown) => {
       if (latest.current.log) console.error(label, describeError(error))
     }
@@ -383,23 +384,34 @@ export function useTaskActions(options: TaskActionsOptions): TaskActions {
     }
 
     const removeWithUndo: TaskActions["removeWithUndo"] = (todo, run, { take, restore, after }) => {
-      if (!todo) return
+      // A repeated click must not supersede (and thus commit) its own Undo offer.
+      if (!todo || removing.has(todo.id)) return
+      removing.add(todo.id)
       take(todo)
       run({
         label: "Task deleted",
         commit: async () => {
           try {
             await api.delete(`/todos/api/v1/todos/${todo.id}`)
-            await after?.()
           } catch (error) {
+            removing.delete(todo.id)
             log("Failed to delete todo:", error)
             fail("Couldn't delete task", error)
-            // The server refused, so the card goes back rather than leave the user believing a
-            // task is gone when it is not.
             restore(todo)
+            return
+          }
+          try {
+            await after?.()
+          } catch (error) {
+            fail("Task deleted, but the list couldn't refresh", error)
+          } finally {
+            removing.delete(todo.id)
           }
         },
-        rollback: () => restore(todo),
+        rollback: () => {
+          removing.delete(todo.id)
+          restore(todo)
+        },
       })
     }
 

@@ -10,7 +10,7 @@ import { CheckCircle2, ChevronRight, History, FolderOpen, Trash2 } from "lucide-
 import { cn } from "@/lib/utils"
 import axios from "axios"
 import { api, fetchTaskById, parseApiResponse, type ApiResponse } from "@/lib/api"
-import { describeError } from "@/lib/errors"
+import { describeError, getResponseStatus } from "@/lib/errors"
 import { useAuthStore } from "@/store/auth"
 import { Button } from "@/components/ui/button"
 import { Todo, PagedTodosResponse, type CreateTodoPayload, type UpdateTodoPayload, isCompletedTodoStatus, isTodoOwner, sameUserId } from "@/types/todo"
@@ -383,19 +383,40 @@ function ViewerTasks() {
     let fresh: Todo | null = null
     try {
       fresh = await fetchTaskById(taskId)
-    } catch {
-      fresh = null
-    }
-
-    if (detailReads.current.get(taskId) !== read) return
-    // Lost access (un-shared / un-published / deleted) → drop the card everywhere.
-    if (!fresh) {
+    } catch (error) {
+      if (detailReads.current.get(taskId) !== read) return
+      const status = getResponseStatus(error)
+      if (status !== 403 && status !== 404) {
+        detailReads.current.delete(taskId)
+        if (completedPreviewRef.current.some(t => t.id === taskId)) setCompletedError(true)
+        else setActiveError(true)
+        return
+      }
+      // Only a confirmed loss of access or deletion can remove the task.
       markChanged(taskId)
       setTodos((prev) => prev.filter((t) => t.id !== taskId))
       setCompletedPreview((prev) => prev.filter((t) => t.id !== taskId))
+      void fetchCompletedPreview()
       return
     }
 
+    if (detailReads.current.get(taskId) !== read) return
+    if (!fresh || fresh.id !== taskId) {
+      detailReads.current.delete(taskId)
+      setActiveError(true)
+      return
+    }
+    if (fresh.hidden && !fresh.status) {
+      // A redacted detail intentionally carries no status. Mask immediately and
+      // let the list endpoints decide membership without disclosing that status.
+      markChanged(taskId)
+      const mask = (prev: Todo[]) => prev.map(t => t.id === taskId ? fresh : t)
+      setTodos(mask)
+      setCompletedPreview(mask)
+      void fetchActiveTodos({ silent: true })
+      void fetchCompletedPreview()
+      return
+    }
     const authorName = fresh.authorName ?? authorNameOf(fresh.userId)
     const [enriched] = authorName ? [{ ...fresh, authorName }] : await enrichTodosWithAuthorNames([fresh])
     if (detailReads.current.get(taskId) !== read) return
@@ -405,7 +426,12 @@ function ViewerTasks() {
         ? prev.map((t) => (t.id === taskId ? enriched : t))
         : [enriched, ...prev]
 
-    if (isCompletedTodoStatus(enriched.status)) {
+    if (enriched.isCompletedByViewer && !isCompletedTodoStatus(enriched.status)) {
+      // The detail carries the author's status. The archive owns the reader's
+      // completion date and its ordering, including tasks outside the preview.
+      setTodos(prev => prev.filter(t => t.id !== taskId))
+      void fetchCompletedPreview()
+    } else if (isCompletedTodoStatus(enriched.status)) {
       setTodos((prev) => prev.filter((t) => t.id !== taskId))
       setCompletedPreview(upsert)
       // A task transitioning INTO completed bumps the "done" count — refresh it authoritatively
@@ -416,8 +442,9 @@ function ViewerTasks() {
     } else {
       setCompletedPreview((prev) => prev.filter((t) => t.id !== taskId))
       setTodos(upsert)
+      if (completedPreviewRef.current.some(t => t.id === taskId)) void fetchCompletedPreview()
     }
-  }, [enrichTodosWithAuthorNames, authorNameOf, fetchCompletedPreview, markChanged])
+  }, [enrichTodosWithAuthorNames, authorNameOf, fetchActiveTodos, fetchCompletedPreview, markChanged])
 
   /**
    * Somebody else's change, offered rather than applied.
@@ -586,10 +613,11 @@ function ViewerTasks() {
     const snapshot = todosRef.current
     // Positions from the list as it stands, so undo restores the order rather than
     // dropping everything back on top.
-    const removed = ids
-      .map((id) => ({ index: snapshot.findIndex((t) => t.id === id), todo: snapshot.find((t) => t.id === id) }))
-      .filter((entry): entry is { index: number; todo: Todo } => entry.todo !== undefined)
-      .sort((a, b) => a.index - b.index)
+    const selected = new Set(ids)
+    const removed = snapshot.flatMap((todo, index) =>
+      selected.has(todo.id) && !deleting.current.has(todo.id) && isTodoOwner(todo, user?.userId)
+        ? [{ index, todo }] : [],
+    )
     if (removed.length === 0) return
 
     const gone = new Set(removed.map((r) => r.todo.id))
@@ -636,7 +664,7 @@ function ViewerTasks() {
       },
       rollback: restore,
     })
-  }, [undoable, addToast, markChanged])
+  }, [undoable, addToast, markChanged, user?.userId])
 
   /*
    * Hiding a card and opening it again (`useTaskVisibility`), as every list does it. Opening
@@ -677,7 +705,6 @@ function ViewerTasks() {
 
   // PERF: progressive mounting window over the active feed (see constants above).
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_TASKS)
-  const loadMoreRef = useRef<HTMLDivElement | null>(null)
 
   // Reset the window only on an intentional context switch (filter change). We
   // deliberately do NOT reset on data mutations, so an optimistic update (e.g.
@@ -768,9 +795,15 @@ function ViewerTasks() {
     onPriority: handlePriority,
   })
 
-  useEffect(() => {
-    if (!hasMoreTodos) return
-    const el = loadMoreRef.current
+  const deletableCount = useMemo(() => {
+    if (!nav.selectedIds.length) return 0
+    const selected = new Set(nav.selectedIds)
+    return renderedTodos.filter(todo => selected.has(todo.id) && isTodoOwner(todo, user?.userId)).length
+  }, [nav.selectedIds, renderedTodos, user?.userId])
+
+  // The skeleton can outlive the data. Observe the actual mount, including
+  // a retry that resolves a saved category filter after the first page.
+  const loadMoreRef = useCallback((el: HTMLDivElement | null) => {
     if (!el) return
     // Pre-load the next batch ~600px before the sentinel reaches the viewport so
     // new cards are mounted by the time the user scrolls to them (no blank gap).
@@ -784,7 +817,7 @@ function ViewerTasks() {
     )
     observer.observe(el)
     return () => observer.disconnect()
-  }, [hasMoreTodos])
+  }, [])
 
   return (
     <div className="space-y-6">
@@ -916,6 +949,7 @@ function ViewerTasks() {
                       onPriority={(level) => handlePriority(todo.id, level)}
                       // A join turned down as full reads the task again, so the card shows who is on it.
                       onJoin={() => actions.startWork(todo, (work) => {
+                        markChanged(work.todo.id)
                         setTodos((prev) => prev.map((t) => t.id === todo.id ? work.patch(t) : t))
                         setCommentsRefreshKey((k) => k + 1)
                       }, {
@@ -1054,8 +1088,9 @@ function ViewerTasks() {
             onCreateCategory={fetchCategories}
             commentsRefreshKey={commentsRefreshKey}
             onStartWork={() => actions.startWork(editingTodo, (work) => {
+              markChanged(work.todo.id)
               setTodos((prev) => prev.map((t) => t.id === work.todo.id ? work.patch(t) : t))
-              setEditingTodo((prev) => prev ? work.patch(prev) : prev)
+              setEditingTodo((prev) => prev?.id === work.todo.id ? work.patch(prev) : prev)
               setCommentsRefreshKey((k) => k + 1)
             })}
             onCompleteTask={() => handleComplete(editingTodo.id)}
@@ -1067,6 +1102,7 @@ function ViewerTasks() {
               setEditingTodo(prev => prev ? { ...prev, description: desc } : null)
             }}
             onLeave={() => actions.stopWork(editingTodo, (work) => {
+              markChanged(work.todo.id)
               setTodos((prev) => prev.map((t) => t.id === work.todo.id ? work.patch(t) : t))
               setEditingTodo(prev => prev?.id === work.todo.id ? work.patch(prev) : prev)
               setCommentsRefreshKey((k) => k + 1)
@@ -1089,6 +1125,7 @@ function ViewerTasks() {
           {
             id: "delete",
             label: "Delete",
+            count: deletableCount,
             icon: Trash2,
             destructive: true,
             onRun: () => {

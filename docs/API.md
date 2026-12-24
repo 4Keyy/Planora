@@ -951,11 +951,15 @@ Two consequences worth stating plainly:
 - **Author labels do not exist outside subtask reads either.** The Auth batch call is failure-tolerant:
   if Auth is down the read still succeeds and the labels are simply `null`.
 
-Three more fields are per-read in the same way, though they are mapped rather than ignored:
+The detail response keeps the author's status and global completion. A reader who has finished
+their part can therefore receive `isCompletedByViewer: true` together with `isCompleted: false`.
+Use the completed list for that reader's effective completion date and archive position.
+
+Three more fields depend on the read path.
 
 | Field | Populated by | Value everywhere else |
 |---|---|---|
-| `isCompletedByViewer` | `GET /todos` (non-owner rows) and the `PUT /{id}` viewer-completion path | `null` — including on `GET /todos/{id}` |
+| `isCompletedByViewer` | Unmasked non-owner rows in `GET /todos` and `GET /todos/{id}`, plus the `PUT /{id}` viewer-completion path | `null` for owner reads and masked rows |
 | `categoryName` / `categoryColor` / `categoryIcon` | `GET /todos`, `GET /todos/{id}`, `GET`/`POST /{id}/subtasks`, `POST /todos`, `POST /{id}/duplicate`, and `PUT /{id}` for the owner | `null` — `POST /{id}/join` does no category lookup at all, and every non-owner branch of `PUT /{id}` blanks `categoryId` along with the three labels, because the owner's category is not the viewer's to see |
 | `authorCategoryName` / `authorCategoryColor` / `authorCategoryIcon` | `GET /todos` and `GET /todos/{id}`, and only for a task the caller does not own | `null` |
 

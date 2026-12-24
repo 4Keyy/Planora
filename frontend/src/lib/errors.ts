@@ -69,7 +69,7 @@ export const AUTHOR_COMPLETED_TOAST = {
   description: "The author completed this task. Make a copy to keep working on your own version.",
 } as const
 
-function getResponseStatus(err: unknown): number | undefined {
+export function getResponseStatus(err: unknown): number | undefined {
   const e = getErrorRecord(err)
   const response = e?.response
   if (!response || typeof response !== "object") return undefined

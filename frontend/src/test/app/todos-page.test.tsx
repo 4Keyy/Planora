@@ -372,6 +372,39 @@ describe("TodosPage active list paging", () => {
     vi.unstubAllGlobals()
   })
 
+  it("observes the next window after the saved filter finally resolves", async () => {
+    resetCategoriesCache()
+    writeFilter("viewer-1", ["cat-1"])
+    let finish!: () => void
+    serveActivePages({ 1: { items: pageOf(1, 25), totalCount: 25 } })
+    const get = vi.mocked(api.get)
+    const fallback = get.getMockImplementation()!
+    get.mockImplementation((url, config) => url === "/categories/api/v1/categories"
+      ? new Promise(resolve => { finish = () => resolve({ data: [{ id: "cat-1", name: "Private" }] }) })
+      : fallback(url, config))
+    let scroll: (() => void) | undefined
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private callback: (entries: { isIntersecting: boolean }[]) => void, private options?: IntersectionObserverInit) {}
+      observe() {
+        if (this.options?.rootMargin === "600px 0px") scroll = () => this.callback([{ isIntersecting: true }])
+      }
+      unobserve() {}
+      disconnect() {}
+    })
+    try {
+      await act(async () => { render(<TodosPage />) })
+      expect(screen.queryAllByRole("article")).toHaveLength(0)
+      await act(async () => finish())
+      expect(await screen.findAllByRole("article")).toHaveLength(24)
+      expect(scroll).toBeDefined()
+      act(() => scroll!())
+      expect(screen.getAllByRole("article")).toHaveLength(25)
+    } finally {
+      writeFilter("viewer-1", [])
+      resetCategoriesCache()
+    }
+  })
+
   it("reads past the server's 100-row page cap until the last page", async () => {
     serveActivePages({
       1: { items: pageOf(1, 100), totalCount: 150, pageSize: 100, hasNextPage: true },
@@ -435,6 +468,33 @@ describe("TodosPage live feed resync", () => {
     liveFeed.resync = undefined
     liveFeed.change = undefined
     vi.mocked(fetchTaskById).mockReset()
+  })
+
+  it.each([404, 403, 503, undefined])("only drops a task on confirmed absence or lost access (%s)", async status => {
+    render(<TodosPage />)
+    await screen.findByText("Hidden task")
+    vi.mocked(fetchTaskById).mockRejectedValue({ response: { status } })
+    await act(async () => change("task.updated"))
+    if (status === 404 || status === 403) {
+      expect(screen.queryByText("Hidden task")).toBeNull()
+    } else {
+      expect(screen.getByText("Hidden task")).toBeInTheDocument()
+      vi.mocked(fetchTaskById).mockResolvedValue(fullTodo)
+      await act(async () => change("task.updated"))
+      expect(screen.getByText(fullTodo.title)).toBeInTheDocument()
+    }
+  })
+
+  it("keeps a personal completion in the archive when the author edits an open task", async () => {
+    const archived = { ...fullTodo, isCompletedByViewer: true, isCompleted: true, status: "Done" }
+    serve(async () => [other], async () => [archived])
+    render(<TodosPage />)
+    await screen.findByText("Other task")
+    vi.mocked(fetchTaskById).mockResolvedValue({ ...fullTodo, isCompletedByViewer: true })
+    await act(async () => change("task.updated"))
+    expect(screen.queryByText(fullTodo.title)).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: /Completed/ }))
+    expect(screen.getByText(fullTodo.title)).toBeInTheDocument()
   })
 
   it("keeps a remote deletion while accepting unrelated rows from the older active read", async () => {
