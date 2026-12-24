@@ -479,6 +479,43 @@ describe("verifying an email", () => {
     expect(post).toHaveBeenCalledWith("/auth/api/v1/users/me/verify-email", {})
   })
 
+  it.each([
+    [500, "VERIFY_EMAIL_ERROR", /our side/i],
+    [400, "VERIFY_EMAIL_ERROR", /our side/i],
+    [502, "", /our side/i],
+    [429, "", /too many requests/i],
+  ] as const)("retries the same link after %i without issuing a new one", async (status, code, message) => {
+    const user = userEvent.setup()
+    nav.params = new URLSearchParams("verificationToken=retry-me")
+    useAuthStore.setState({ isAuthenticated: true })
+    get.mockRejectedValueOnce({ response: { status, data: { code } } }).mockResolvedValueOnce({ data: {} })
+    render(<VerifyEmailPage />)
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Send a new link" })).not.toBeInTheDocument()
+    expect(get).toHaveBeenCalledTimes(1)
+    await user.click(screen.getByRole("button", { name: "Try again" }))
+    expect(await screen.findByRole("heading", { name: "Email verified" })).toBeInTheDocument()
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(get.mock.calls[1]).toEqual(get.mock.calls[0])
+    expect(get.mock.calls[1][1]).toEqual({ params: { token: "retry-me" } })
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it("keeps the most recent verification link visible when an older check finishes late", async () => {
+    const pending = Promise.withResolvers<never>()
+    get.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ data: {} })
+    nav.params = new URLSearchParams("token=old")
+    const view = render(<VerifyEmailPage />)
+    nav.params = new URLSearchParams("token=new")
+    view.rerender(<VerifyEmailPage />)
+    expect(await screen.findByRole("heading", { name: "Email verified" })).toBeInTheDocument()
+    await act(async () => pending.reject({ response: { status: 400 } }))
+    expect(screen.getByRole("heading", { name: "Email verified" })).toBeInTheDocument()
+    nav.params = new URLSearchParams()
+    view.rerender(<VerifyEmailPage />)
+    expect(screen.getByRole("heading", { name: "Open the link from your email" })).toBeInTheDocument()
+  })
+
   it("lets a network failure be retried", async () => {
     const user = userEvent.setup()
     nav.params = new URLSearchParams("token=t1")

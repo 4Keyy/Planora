@@ -204,6 +204,8 @@ namespace Planora.Auth.Api.Controllers
         [AllowAnonymous]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public async Task<IActionResult> VerifyEmailByToken(
             [FromQuery] string token,
             CancellationToken cancellationToken)
@@ -214,7 +216,9 @@ namespace Planora.Auth.Api.Controllers
 
             if (result.IsFailure)
             {
-                return BadRequest(result.Error);
+                return result.Error?.Code == "VERIFY_EMAIL_ERROR"
+                    ? StatusCode(StatusCodes.Status500InternalServerError, result.Error)
+                    : BadRequest(result.Error);
             }
 
             return Ok(new { message = "Email verified successfully" });
@@ -223,6 +227,8 @@ namespace Planora.Auth.Api.Controllers
         [HttpPost("me/verify-email")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public async Task<IActionResult> VerifyEmail(
             [FromBody] VerifyEmailCommand? command,
             CancellationToken cancellationToken)
@@ -233,7 +239,9 @@ namespace Planora.Auth.Api.Controllers
 
             if (result.IsFailure)
             {
-                return BadRequest(result.Error);
+                return result.Error?.Code == "VERIFY_EMAIL_ERROR"
+                    ? StatusCode(StatusCodes.Status500InternalServerError, result.Error)
+                    : BadRequest(result.Error);
             }
 
             var message = string.IsNullOrWhiteSpace(command?.Token)

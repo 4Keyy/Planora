@@ -7,7 +7,7 @@ import { Loader2, MailCheck, MailQuestion, Unlink } from "lucide-react"
 import { api } from "@/lib/api"
 import { refreshAccessToken } from "@/lib/auth-public"
 import { sessionSignal } from "@/lib/session-epoch"
-import { getLinkRequestMessage, getVerifyErrorKind, NETWORK_MESSAGE } from "@/lib/errors"
+import { getAuthRequestMessage, getLinkRequestMessage, getVerifyErrorKind } from "@/lib/errors"
 import { useAuthStore } from "@/store/auth"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { AuthBanner, AuthCard, AuthMark } from "@/components/auth/auth-chrome"
@@ -35,7 +35,7 @@ import { cn } from "@/lib/utils"
  * not known until the session restore finishes — so the action area reserves its height
  * and fills in once it is.
  */
-type State = "verifying" | "verified" | "failed" | "network" | "no-token" | "resent"
+type State = "verifying" | "verified" | "failed" | "retry" | "no-token" | "resent"
 
 const PRIMARY = cn(buttonVariants({ size: "lg" }), "w-full")
 const SECONDARY = cn(buttonVariants({ variant: "ghost", size: "lg" }), "w-full")
@@ -43,6 +43,11 @@ const SECONDARY = cn(buttonVariants({ variant: "ghost", size: "lg" }), "w-full")
 function VerifyEmailContent() {
   const params = useSearchParams()
   const token = (params.get("token") || params.get("verificationToken") || "").trim()
+  // A late response from a previous URL must never replace this link's result.
+  return <Verification key={token} token={token} />
+}
+
+function Verification({ token }: { token: string }) {
   const applyRefresh = useAuthStore((s) => s.applyRefresh)
   const hasHydrated = useAuthStore((s) => s.hasHydrated)
   const hasRestoredSession = useAuthStore((s) => s.hasRestoredSession)
@@ -53,7 +58,8 @@ function VerifyEmailContent() {
   const [state, setState] = useState<State>(token ? "verifying" : "no-token")
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const startedFor = useRef<string | null>(null)
+  const started = useRef(false)
+  const mounted = useRef(false)
 
   const verify = useCallback(async () => {
     const session = sessionSignal()
@@ -63,7 +69,7 @@ function VerifyEmailContent() {
       await api.get("/auth/api/v1/users/verify-email", { params: { token } })
       try {
         // A signed-in visitor's access token carries the old email_verified claim.
-        if (!session.aborted) {
+        if (mounted.current && !session.aborted) {
           const refreshed = await refreshAccessToken()
           if (!session.aborted) applyRefresh(refreshed)
         }
@@ -72,16 +78,25 @@ function VerifyEmailContent() {
       }
       setState("verified")
     } catch (err: unknown) {
-      setState(getVerifyErrorKind(err) === "network" ? "network" : "failed")
+      const kind = getVerifyErrorKind(err)
+      if (kind === "invalid-token") {
+        setState("failed")
+      } else {
+        setError(getAuthRequestMessage(kind))
+        setState("retry")
+      }
     }
   }, [token, applyRefresh])
 
   // Once per token, including under StrictMode's double effect in development — a
   // second request would find the token already spent and report a failure.
   useEffect(() => {
-    if (!token || startedFor.current === token) return
-    startedFor.current = token
-    void verify()
+    mounted.current = true
+    if (token && !started.current) {
+      started.current = true
+      void verify()
+    }
+    return () => { mounted.current = false }
   }, [token, verify])
 
   const resend = async () => {
@@ -165,9 +180,9 @@ function VerifyEmailContent() {
     )
   }
 
-  if (state === "network") {
+  if (state === "retry") {
     return (
-      <AuthCard key="network" mark={<AuthMark icon={Unlink} />} title="We couldn't check your link" lead={NETWORK_MESSAGE}>
+      <AuthCard key="retry" mark={<AuthMark icon={Unlink} />} title="We couldn't check your link" lead={error ?? undefined}>
         <Button type="button" size="lg" className="w-full" onClick={() => void verify()}>
           Try again
         </Button>

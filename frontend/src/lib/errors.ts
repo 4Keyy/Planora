@@ -192,17 +192,21 @@ export function getResetErrorKind(err: unknown): ResetErrorKind {
   return "unknown"
 }
 
-export type VerifyErrorKind = "invalid-token" | "network" | "unknown"
+export type VerifyErrorKind = "invalid-token" | "network" | "rate-limited" | "unknown"
 
 /**
  * Why an email verification link failed. The endpoint answers every bad link with a
- * 400 — expired, used, unknown and (a known server quirk) already verified — so any 400
- * is "this link did not work", and the page's copy covers the already-verified case.
+ * 400 — expired, used, unknown and (a known server quirk) already verified — so an unclassified
+ * 400 still gets the link recovery screen.
  */
 export function getVerifyErrorKind(err: unknown): VerifyErrorKind {
   if (isServerUnavailableError(err)) return "network"
   const status = getResponseStatus(err)
-  if (getErrorCode(err) === "INVALID_TOKEN" || status === 400 || status === 401) return "invalid-token"
+  if (status === 429) return "rate-limited"
+  const code = getErrorCode(err)
+  // Older Auth versions also returned 400 when the verification store failed.
+  if (code === "VERIFY_EMAIL_ERROR") return "unknown"
+  if (code === "INVALID_TOKEN" || status === 400 || status === 401) return "invalid-token"
   return "unknown"
 }
 

@@ -58,13 +58,11 @@ namespace Planora.Auth.Application.Features.Users.Handlers.VerifyEmail
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
 
                 _logger.LogInformation(
-                    "Email verified successfully: {UserId}, Email: {Email}",
-                    user.Id,
-                    user.Email.Value);
+                    "Email verified successfully: {UserId}", user.Id);
 
                 return Result.Success();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error verifying email");
                 return Result.Failure(

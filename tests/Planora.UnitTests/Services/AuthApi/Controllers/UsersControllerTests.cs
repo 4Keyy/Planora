@@ -31,6 +31,25 @@ namespace Planora.UnitTests.Services.AuthApi.Controllers;
 public class UsersControllerTests
 {
     [Theory]
+    [InlineData("INVALID_TOKEN", 400)]
+    [InlineData("VERIFY_EMAIL_ERROR", 500)]
+    public async Task VerificationEndpointsDistinguishSpentLinksFromReadFailures(string code, int status)
+    {
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(x => x.Send(It.IsAny<VerifyEmailCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Failure(code, "failed"));
+        var controller = CreateController(mediator);
+        var query = await controller.VerifyEmailByToken("link", CancellationToken.None);
+        var body = await controller.VerifyEmail(new VerifyEmailCommand { Token = "link" }, CancellationToken.None);
+        foreach (var response in new[] { query, body })
+        {
+            var result = Assert.IsAssignableFrom<ObjectResult>(response);
+            Assert.Equal(status, result.StatusCode);
+            Assert.Equal(code, Assert.IsType<Error>(result.Value).Code);
+        }
+    }
+
+    [Theory]
     [InlineData("USER_NOT_FOUND", 404)]
     [InlineData("GET_CURRENT_USER_ERROR", 500)]
     [InlineData("NOT_AUTHENTICATED", 401)]

@@ -434,6 +434,8 @@ Canonical prefix: `/auth/api/v1/users`
 | `GET` | service root `/api/v1/Users` | admin | paged users; see gateway root-route caveat above |
 | `GET` | `/{userId}` | admin | user detail |
 
+Email verification by query or body token returns 400 for an invalid, expired or spent link. A verification service failure returns 500 with `VERIFY_EMAIL_ERROR`. Responses are marked `no-store`. The verification page lets the visitor manually retry the same link on service, network or rate-limit errors. A failed response does not guarantee that a write did not commit.
+
 For `GET /me`, a missing caller identity returns 401. Both `GET /me` and the admin detail endpoint return 404 for `USER_NOT_FOUND` and 500 on a read failure. The internal `GetUserInfo` RPC uses `NotFound` and `Internal` respectively. Its `is_active` field is true only for the `Active` account status.
 
 The admin user list accepts `createdFrom` and `createdTo` in UTC. An ISO calendar end date (`yyyy-MM-dd`) includes the entire day. An explicit time, including midnight, is an exact inclusive upper bound. An offset is converted to UTC. The start must precede an explicit end time. The `status` filter accepts a single case-insensitive status name or its defined numeric value. Omit it or leave it blank for all statuses. Unknown values fail validation.

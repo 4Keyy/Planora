@@ -260,6 +260,19 @@ public class VerifyEmailCommandHandlerTests
         Assert.Contains(result.Errors, error => error.PropertyName == nameof(VerifyEmailCommand.Token));
     }
 
+    [Fact]
+    public async Task VerificationPropagatesCancellationWithoutConsumingTheLink()
+    {
+        using var source = new CancellationTokenSource();
+        var fixture = CreateFixture();
+        fixture.Users.Setup(x => x.GetByEmailVerificationTokenAsync(It.IsAny<string>(), source.Token))
+            .Callback(() => source.Cancel())
+            .ThrowsAsync(new OperationCanceledException(source.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fixture.Handler.Handle(
+            new VerifyEmailCommand { Token = "cancel" }, source.Token));
+        fixture.UnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private static Fixture CreateFixture()
     {
         var unitOfWork = new Mock<IAuthUnitOfWork>();

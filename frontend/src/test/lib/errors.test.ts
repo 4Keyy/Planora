@@ -116,9 +116,12 @@ describe('password reset and verification refusals', () => {
     expect(getResetErrorKind({ response: { status: 500 } })).toBe('unknown')
   })
 
-  it('treats any 400 from the verification link as a link that did not work', () => {
+  it('distinguishes invalid links from temporary failures and rate limits', () => {
     expect(getVerifyErrorKind({ response: { status: 400 } })).toBe('invalid-token')
     expect(getVerifyErrorKind(withCode(400, 'INVALID_TOKEN'))).toBe('invalid-token')
+    expect(getVerifyErrorKind(withCode(400, 'VERIFY_EMAIL_ERROR'))).toBe('unknown')
+    expect(getVerifyErrorKind(withCode(500, 'VERIFY_EMAIL_ERROR'))).toBe('unknown')
+    expect(getVerifyErrorKind({ response: { status: 429 } })).toBe('rate-limited')
     expect(getVerifyErrorKind({ response: { status: 401 } })).toBe('invalid-token')
     expect(getVerifyErrorKind({ request: {}, message: 'Failed to fetch' })).toBe('network')
     expect(getVerifyErrorKind({ response: { status: 502 } })).toBe('unknown')
