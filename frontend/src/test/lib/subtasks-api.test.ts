@@ -17,6 +17,21 @@ describe("subtask API helpers", () => {
     expect(result).toEqual([{ id: "s1", title: "Step 1", parentTodoId: "p1" }])
   })
 
+  it.each([
+    { data: { items: [], totalCount: 0 } },
+    { data: { value: null } },
+    { data: [null] },
+    { data: [{ id: "s1" }] },
+  ])("rejects unexpected subtask lists before the renderer receives them (%#)", async response => {
+    vi.spyOn(api, "get").mockResolvedValue(response as never)
+    await expect(fetchSubtasks("p1", { silent: true })).rejects.toThrow("Invalid subtask list")
+  })
+
+  it("accepts an empty list in the normal result envelope", async () => {
+    vi.spyOn(api, "get").mockResolvedValue({ data: { value: [], isSuccess: true } } as never)
+    await expect(fetchSubtasks("p1")).resolves.toEqual([])
+  })
+
   it("createSubtask POSTs title + numeric priority to the subtasks endpoint", async () => {
     const post = vi.spyOn(api, "post").mockResolvedValue({
       data: { value: { id: "s2", title: "Step 2", priority: "Urgent", parentTodoId: "p1" } },

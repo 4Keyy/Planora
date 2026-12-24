@@ -477,7 +477,7 @@ function BranchTimeline({
   }
 
   const {
-    items: comments, setTimeline, remove, loading, pending, hasMore, readLatest, reload, loadMore,
+    items: comments, setTimeline, remove, loading, initialReadFailed, pending, hasMore, readLatest, reload, loadMore,
   } = useCommentPages(todoId, true)
 
   // Fetch the parent's subtasks and merge by id, so server truth flows in (other users' edits,
@@ -569,29 +569,36 @@ function BranchTimeline({
     }
   }, [readLatest, setTimeline])
 
-  useEffect(() => {
+  const reloadMessages = useCallback(() => {
     void reload(() => { pinBottomRef.current = true })
+  }, [reload])
+
+  useEffect(() => {
+    reloadMessages()
     void loadSubtasks()
-  }, [reload, loadSubtasks, refreshKey])
+  }, [reloadMessages, loadSubtasks, refreshKey])
 
   // After an action bumps refreshKey, the resulting status system-comment is materialised
   // asynchronously (Outbox → Inbox). Schedule a few short catch-up merges so it appears within
   // ~1–2s without the user re-opening the modal. Subtasks are pulled on the same cadence so a
   // freshly-created card snaps in beneath its announcement.
+  const previousRefreshKey = useRef(refreshKey)
   useEffect(() => {
-    if (refreshKey === undefined) return
-    retryTimers.current.forEach(clearTimeout)
-    // A few catch-up merges (the async status comment lands within ~1–2s). Kept short so a burst of
-    // actions can't flood the per-user rate limit (100 req/min) and trigger 429s on other requests.
-    retryTimers.current = [500, 1500, 3500]
-      .map((ms) => setTimeout(() => { void mergeLatest(); void loadSubtasks() }, ms))
+    // The parent counter can already be nonzero when this task opens. The
+    // initial read above is sufficient until an action changes the counter.
+    const changed = refreshKey !== previousRefreshKey.current
+    previousRefreshKey.current = refreshKey
+    if (changed && refreshKey !== undefined) {
+      retryTimers.current = [500, 1500, 3500]
+        .map((ms) => setTimeout(() => { void mergeLatest(); void loadSubtasks() }, ms))
+    }
+    // Local writes also add retries, including on pages without a refresh key.
     return () => { retryTimers.current.forEach(clearTimeout); retryTimers.current = [] }
   }, [refreshKey, mergeLatest, loadSubtasks])
 
   // Gentle live polling while the branch is open — picks up other participants' messages/edits and
   // subtask changes. Paused while the viewer is editing so a refresh never clobbers a draft. The
-  // 9s cadence (≈13 req/min) leaves ample headroom under the 100 req/min per-user rate limit so
-  // editing + autosave never compete with polling for the budget.
+  // 9s cadence is a backstop for missed room events, including actions in another tab.
   useEffect(() => {
     if (editingId || editingGenesis) return
     const id = setInterval(() => { void mergeLatest(); void loadSubtasks() }, 9000)
@@ -1260,7 +1267,22 @@ function BranchTimeline({
           <p style={{ fontSize: 12, color: "var(--pl-ink-muted)" }}>Loading…</p>
         )}
 
-        {!loading && feed.length === 0 && (
+        {initialReadFailed && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1 text-caption">
+            <p role="alert" className="text-alert">Couldn’t load messages.</p>
+            <button
+              type="button"
+              onClick={reloadMessages}
+              disabled={pending}
+              aria-busy={pending}
+              className="touch-target font-bold text-ink underline underline-offset-2 disabled:text-ink-muted"
+            >
+              Try again
+            </button>
+          </div>
+        )}
+
+        {!loading && !initialReadFailed && feed.length === 0 && (
           <p style={{ fontSize: 12, color: "var(--pl-ink-muted)", fontStyle: "italic" }}>
             No messages yet
           </p>

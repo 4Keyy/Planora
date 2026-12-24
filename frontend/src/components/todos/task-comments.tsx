@@ -34,7 +34,7 @@ export function TaskComments(props: TaskCommentsProps) {
 }
 
 function CommentThread({ todoId, isOwner, canComment, refreshKey }: TaskCommentsProps) {
-  const { items: comments, totalCount, setTimeline, addPosted, remove, loading, pending, hasMore, reload, loadMore } =
+  const { items: comments, totalCount, setTimeline, addPosted, remove, loading, initialReadFailed, pending, hasMore, reload, loadMore } =
     useCommentPages(todoId)
   const [submitting, setSubmitting] = useState(false)
   const [newContent, setNewContent] = useState("")
@@ -216,7 +216,15 @@ function CommentThread({ todoId, isOwner, canComment, refreshKey }: TaskComments
         <p className="text-caption text-ink-muted">Loading…</p>
       ) : (
         <div className="flex flex-col gap-2 max-h-64 overflow-y-auto pr-1">
-          {stream.length === 0 && (
+          {initialReadFailed && (
+            <div className="flex items-center gap-2 text-caption">
+              <span role="status">Couldn’t load messages.</span>
+              <button type="button" disabled={pending} className="text-accent hover:underline" onClick={() => void reload()}>
+                Retry
+              </button>
+            </div>
+          )}
+          {!initialReadFailed && stream.length === 0 && (
             <p className="text-caption text-ink-muted italic">No messages yet.</p>
           )}
 
@@ -306,7 +314,7 @@ function CommentThread({ todoId, isOwner, canComment, refreshKey }: TaskComments
             )
           })}
 
-          {hasMore && (
+          {!initialReadFailed && hasMore && (
             <button
               type="button"
               onClick={loadMore}

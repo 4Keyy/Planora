@@ -266,6 +266,22 @@ describe("TaskComments", () => {
     await waitFor(() => expect(screen.getByText("No messages yet.")).toBeInTheDocument())
   })
 
+  it("retries the first read without pretending the discussion is empty or losing the draft", async () => {
+    mockFetch.mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ items: [baseComment()], totalCount: 1 })
+    render(<TaskComments todoId="todo-1" isOwner={false} canComment={true} />)
+    const retry = await screen.findByRole("button", { name: "Retry" })
+    expect(screen.queryByText("No messages yet.")).toBeNull()
+    const draft = screen.getByPlaceholderText(/Add a message/)
+    fireEvent.change(draft, { target: { value: "Not sent yet" } })
+    fireEvent.click(retry)
+    expect(await screen.findByText("First comment")).toBeInTheDocument()
+    expect(draft).toHaveValue("Not sent yet")
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull()
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(mockFetch.mock.calls[0]).toEqual(mockFetch.mock.calls[1])
+  })
+
   it("renders comments from the API", async () => {
     mockFetch.mockResolvedValueOnce({
       items: [baseComment()],
@@ -590,7 +606,8 @@ describe("TaskComments", () => {
     expect(screen.getByText("Loading…")).toBeInTheDocument()
     await act(async () => fail())
     await act(async () => finish())
-    expect(screen.getByText("No messages yet.")).toBeInTheDocument()
+    expect(screen.queryByText("No messages yet.")).toBeNull()
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled()
     expect(screen.queryByText(/Old task row|Late row/)).toBeNull()
   })
 

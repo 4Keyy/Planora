@@ -1332,7 +1332,8 @@ inbox operations/concurrent deliveries can duplicate system comments. See
 ### Frontend Behavior
 
 - `BranchFeed` renders inside the fixed-size branch/edit modal (`edit-todo-modal/branch-feed.tsx`).
-- Comments are fetched oldest-first (chat style) on mount; "Load earlier" button appends the next page.
+- On opening a task, the client requests the first page of comments (oldest first) and the subtask list once each. A failed first read offers Retry and keeps any draft or locally posted messages. A later page failure leaves the same page available for retry.
+- A change to the open task’s refresh counter starts catch-up reads after 0.5, 1.5 and 3.5 seconds. Opening a task with an existing counter does not start these retries. Switching tasks cancels the previous timers.
 - `isOwn` controls edit/delete button visibility; `isEdited` renders "(edited)" label.
 - Ctrl+Enter submits the draft; Escape cancels description mode.
 - Soft-deleted comments are removed from local state immediately without a full refetch.

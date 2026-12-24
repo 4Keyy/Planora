@@ -6,14 +6,28 @@ const COMMENT_PAGE_SIZE = 50
 
 type CommentPage = Awaited<ReturnType<typeof fetchComments>>
 interface Timeline extends CommentPage {
+  // An empty response is a successful read. Local posts alone don't establish the history.
+  firstPage: "loading" | "failed" | "ready"
   // Rows fetched consecutively from page one. Posts and live tail reads can add
   // visible rows beyond a gap, so items.length alone cannot locate the next page.
   prefixLength: number
 }
 
+function mergePage(prev: Timeline, page: number, { items, totalCount }: CommentPage): Timeline {
+  const offset = (page - 1) * COMMENT_PAGE_SIZE
+  const ids = new Set(items.map(c => c.id))
+  const before = prev.items.slice(0, offset).filter(c => !ids.has(c.id))
+  const tail = prev.items.slice(offset).filter(c => !ids.has(c.id))
+  return {
+    items: [...before, ...items, ...tail],
+    totalCount: Math.max(totalCount, prev.totalCount),
+    prefixLength: before.length + items.length,
+    firstPage: "ready",
+  }
+}
+
 export function useCommentPages(todoId: string, silent = false) {
-  const [timeline, setTimeline] = useState<Timeline>({ items: [], totalCount: 0, prefixLength: 0 })
-  const [loading, setLoading] = useState(true)
+  const [timeline, setTimeline] = useState<Timeline>({ items: [], totalCount: 0, prefixLength: 0, firstPage: "loading" })
   const [pending, setPending] = useState(false)
   const generation = useRef(0)
   const knownTotal = useRef(0)
@@ -35,27 +49,17 @@ export function useCommentPages(todoId: string, silent = false) {
       // An unseen deletion moved the boundary. The missing row can now be on a
       // previously read page, so establish a fresh prefix before continuing.
       if (!replace && totalCount < totalAtStart) return await loadPage(1, true)
-      setTimeline(prev => {
-        if (replace) return { items, totalCount, prefixLength: items.length }
-        const offset = (page - 1) * COMMENT_PAGE_SIZE
-        const ids = new Set(items.map(c => c.id))
-        const before = prev.items.slice(0, offset).filter(c => !ids.has(c.id))
-        const tail = prev.items.slice(offset).filter(c => !ids.has(c.id))
-        const merged = [...before, ...items, ...tail]
-        return {
-          items: merged,
-          totalCount: Math.max(totalCount, prev.totalCount),
-          prefixLength: before.length + items.length,
-        }
-      })
+      setTimeline(prev => replace && prev.firstPage === "ready"
+        ? { items, totalCount, prefixLength: items.length, firstPage: "ready" }
+        : mergePage(prev, page, { items, totalCount }))
       onLoaded?.()
     } catch {
-      // Leave the prefix in place so the same click retries the failed page.
-    } finally {
-      if (current === generation.current) {
-        setPending(false)
-        setLoading(false)
+      // Never replace a successful read with an error from a refresh or an older request.
+      if (current === generation.current && replace) {
+        setTimeline(prev => prev.firstPage === "loading" ? { ...prev, firstPage: "failed" } : prev)
       }
+    } finally {
+      if (current === generation.current) setPending(false)
     }
   }, [readPage])
 
@@ -71,6 +75,11 @@ export function useCommentPages(todoId: string, silent = false) {
     if (first.totalCount < knownTotal.current) {
       await reload()
       return
+    }
+    // A room event or poll can be the first successful read. Record the contiguous
+    // prefix even if the separate request for the newest page subsequently fails.
+    if (requested === 1) {
+      setTimeline(prev => prev.firstPage === "ready" ? prev : mergePage(prev, 1, first))
     }
     // A burst can fill the previous tail and start a new page in the same notification.
     const last = lastPage(first.totalCount)
@@ -93,6 +102,7 @@ export function useCommentPages(todoId: string, silent = false) {
       const index = prev.items.findIndex(c => c.id === id)
       if (index < 0) return prev
       return {
+        ...prev,
         items: prev.items.filter(c => c.id !== id),
         totalCount: prev.totalCount - 1,
         prefixLength: prev.prefixLength - (index < prev.prefixLength ? 1 : 0),
@@ -102,6 +112,7 @@ export function useCommentPages(todoId: string, silent = false) {
 
   return {
     items: timeline.items, totalCount: timeline.totalCount, hasMore: timeline.items.length < timeline.totalCount,
-    loading, pending, readLatest, reload, loadMore, setTimeline, addPosted, remove,
+    loading: timeline.firstPage === "loading", initialReadFailed: timeline.firstPage === "failed",
+    pending, readLatest, reload, loadMore, setTimeline, addPosted, remove,
   }
 }

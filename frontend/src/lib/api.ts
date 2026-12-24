@@ -542,7 +542,13 @@ export const fetchSubtasks = async (parentTodoId: string, opts?: { silent?: bool
   const { data } = opts?.silent
     ? await api.get<ApiResponse<Todo[]>>(url, { suppressErrorLog: true } as SilentRequestConfig)
     : await api.get<ApiResponse<Todo[]>>(url)
-  return parseApiResponse(data)
+  const list = parseApiResponse(data)
+  // Fail inside the read, before a queued React update iterates malformed data.
+  // An invalid response must not clear the last good rows or the open-step warning.
+  if (!Array.isArray(list) || list.some(row => !row || typeof row.id !== "string" || !row.id || typeof row.title !== "string")) {
+    throw new TypeError("Invalid subtask list")
+  }
+  return list
 }
 
 /**
