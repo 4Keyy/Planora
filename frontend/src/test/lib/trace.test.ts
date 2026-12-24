@@ -67,6 +67,7 @@ describe("trace.ts — W3C trace context", () => {
   })
 
   it("extractTraceId returns null for malformed input", () => {
+    expect(extractTraceId("00-" + "1".repeat(32) + "-" + "0".repeat(16) + "-01")).toBeNull()
     expect(extractTraceId(null)).toBeNull()
     expect(extractTraceId(undefined)).toBeNull()
     expect(extractTraceId("")).toBeNull()

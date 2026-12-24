@@ -122,6 +122,17 @@ describe("one card, five moves", () => {
     expect(card().className).toContain("border-alert")
   })
 
+  it("dates the overdue move from the day it was chosen after midnight", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date(2026, 9, 2, 23, 55))
+    const user = userEvent.setup()
+    render(<CardMoves />)
+    await user.click(screen.getByRole("button", { name: /Urgency: Calm/ }))
+    vi.setSystemTime(new Date(2026, 9, 3, 0, 5))
+    await user.click(screen.getByRole("button", { name: /Urgency: Urgent/ }))
+    expect(screen.getByText("Oct 1")).toBeInTheDocument()
+  })
+
   it("gives the card its category's colour to glow in", async () => {
     const user = userEvent.setup()
     render(<CardMoves />)
@@ -155,7 +166,7 @@ describe("one card, five moves", () => {
     render(<CardMoves />)
     const del = document.querySelector<HTMLElement>('[aria-label^="Delete task"]')
     expect(del).not.toBeNull()
-    del?.focus()
+    act(() => del?.focus())
     await user.keyboard("{Enter}")
     const another = await screen.findByRole("button", { name: "Make another" })
     expect(another).toHaveFocus()
@@ -194,6 +205,7 @@ describe("the branch story", () => {
     // Rows become accessible on framer-motion's next frame, after the chapter commits.
     await user.click(await screen.findByRole("button", { name: "Take the step into work" }))
     expect(screen.getByText("Working")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Press once to take it/ })).toHaveAccessibleName(/others in the branch can see your name/i)
     await user.click(screen.getByRole("button", { name: "Finish the step" }))
     await waitFor(() => expect(screen.getByText("completed the step", { exact: false })).toBeVisible())
     await user.click(screen.getByRole("button", { name: "Reopen the step" }))

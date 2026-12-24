@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { fetchTaskById } from "@/lib/api"
 import { useTaskActions } from "@/hooks/use-task-actions"
@@ -10,6 +10,7 @@ import { useCategories } from "@/hooks/use-categories"
 import { TodoEditor } from "@/components/todos/edit-todo-modal"
 import { Enter, SkeletonSwap } from "@/components/animated/entrance"
 import { MissingTaskScene } from "@/components/errors/scenes"
+import { StatusPanel } from "@/components/ui/status-panel"
 
 /**
  * Standalone branch page — the same full task editor the modal shows (title, the inline meta strip
@@ -31,22 +32,32 @@ function BranchSession({ todoId, viewerId }: { todoId?: string; viewerId?: strin
   const [todo, setTodo] = useState<Todo | null>(null)
   // Shared with every screen and read as soon as the session is restored (`use-categories.ts`).
   const { categories, reload: fetchCategories } = useCategories(Boolean(viewerId))
-  const [loading, setLoading] = useState(true)
-  const [notFound, setNotFound] = useState(false)
+  const [readState, setReadState] = useState<"loading" | "ready" | "missing" | "failed" | "retrying">(
+    todoId ? "loading" : "missing",
+  )
+  const latestRead = useRef(0)
   // Bumped after an action whose system event is materialised asynchronously, so the branch
   // catches it up without a manual refresh.
   const [refreshKey, setRefreshKey] = useState(0)
 
   const load = useCallback(async () => {
     if (!todoId) return
+    // The session key isolates routes and viewers. Refreshes can also overlap within one session.
+    const request = ++latestRead.current
     try {
       const t = await fetchTaskById(todoId)
+      if (request !== latestRead.current) return
       setTodo(t)
-      setNotFound(false)
-    } catch {
-      setNotFound(true)
-    } finally {
-      setLoading(false)
+      setReadState("ready")
+    } catch (error) {
+      if (request !== latestRead.current) return
+      const status = (error as { response?: { status?: number } } | null)?.response?.status
+      if (status === 403 || status === 404) {
+        setTodo(null)
+        setReadState("missing")
+      } else {
+        setReadState("failed")
+      }
     }
   }, [todoId])
 
@@ -111,14 +122,27 @@ function BranchSession({ todoId, viewerId }: { todoId?: string; viewerId?: strin
   // whole page — then arrives as the page's one large surface.
   return (
     <SkeletonSwap
-      loading={loading}
+      loading={readState === "loading"}
       skeleton={<p style={{ fontSize: 14, color: "var(--pl-ink-subtle)", padding: "8px 2px" }}>Loading branch…</p>}
     >
-      {notFound || !todo ? (
+      {readState === "missing" && (
         <Enter tier="panel">
           <MissingTaskScene />
         </Enter>
-      ) : (
+      )}
+      {(readState === "failed" || readState === "retrying") && (
+        <StatusPanel
+          title={todo ? "Couldn't refresh this task" : "Couldn't load this task"}
+          tone="alert"
+          size={todo ? "compact" : "panel"}
+          action={{
+            label: "Retry",
+            loading: readState === "retrying",
+            onClick: () => { setReadState("retrying"); void load() },
+          }}
+        />
+      )}
+      {readState !== "missing" && todo && (
         <BranchCard>
           <TodoEditor
             variant="page"

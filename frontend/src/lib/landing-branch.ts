@@ -11,9 +11,8 @@
  * - a reply hangs under the message it answers, on a small rail of its own;
  * - anyone in the branch can add a subtask, which forks off the main rail, and its circle is
  *   its only marker;
- * - the first press on that circle takes the step into work — per person, and shown to
- *   everyone else as an anonymous count — and the second finishes it for everyone, with a
- *   line on the step's own rail saying who and when.
+ * - the first press joins the step. The branch shows who's working, falling back to
+ *   a count when the list is unavailable. The second press finishes it for everyone.
  */
 
 export interface Chapter {
@@ -40,7 +39,7 @@ export const CHAPTERS: readonly Chapter[] = [
   },
   {
     title: "Press once to take it",
-    line: "The circle puts you on it. Everyone else sees a count of who's working, never a name.",
+    line: "The circle puts you on it. Others in the branch can see your name while you work.",
   },
   {
     title: "Press again to finish",

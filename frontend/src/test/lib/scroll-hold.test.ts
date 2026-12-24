@@ -263,6 +263,42 @@ describe("holdScroll", () => {
     expect(isScrollHeld()).toBe(false)
   })
 
+  it("keeps an interrupted card and its late release out of the next page change", () => {
+    scrolledTo(600)
+    const card = document.createElement("div")
+    card.getBoundingClientRect = () => ({ top: 100 - scrollY, bottom: 160 - scrollY } as DOMRect)
+    content.appendChild(card)
+    const show = vi.fn(() => card)
+    const releaseCard = holdScroll({ show })
+    window.dispatchEvent(new Event("wheel"))
+    expect(isScrollHeld()).toBe(false)
+
+    const releasePage = holdScroll({ to: 300 })
+    runFrame()
+    releaseCard()
+    releasePage()
+    runFrames(120)
+    expect(scrollY).toBeCloseTo(300, 0)
+    expect(show).not.toHaveBeenCalled()
+    expect(isScrollHeld()).toBe(false)
+  })
+
+  it("does not keep a new session open while waiting for an interrupted hold", () => {
+    const old = holdScroll()
+    scrolledTo(400)
+    runFrame()
+    expect(isScrollHeld()).toBe(false)
+    const first = holdScroll()
+    const second = holdScroll()
+    first()
+    runFrame()
+    expect(isScrollHeld()).toBe(true)
+    second()
+    runFrame()
+    expect(isScrollHeld()).toBe(false)
+    old()
+  })
+
   it("hands the page back the moment the reader scrolls", () => {
     scrolledTo(1200)
     holdScroll()

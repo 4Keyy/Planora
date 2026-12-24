@@ -64,6 +64,7 @@ interface Hold {
 }
 
 interface Session {
+  holds: Set<Hold>
   /** Where the reader is: where they were when the hold began, or where a hold sent them. */
   origin: number
   y: number
@@ -80,7 +81,6 @@ interface Session {
   keepInView: boolean
 }
 
-const holds = new Set<Hold>()
 let session: Session | null = null
 let lastScrollY = 0
 let tracking = 0
@@ -148,7 +148,7 @@ function target(s: Session): number {
   const max = Math.max(0, naturalHeight() - view)
   let goal = Math.min(s.origin, max)
   const clearance = (s.clearance ??= measureClearance())
-  for (const hold of holds) {
+  for (const hold of s.holds) {
     const element = hold.show?.()
     if (!element?.isConnected) continue
     const box = element.getBoundingClientRect()
@@ -168,6 +168,7 @@ function end(): void {
   const s = session
   if (!s) return
   session = null
+  s.holds.clear()
   cancelAnimationFrame(s.frame)
   for (const type of USER_EVENTS) window.removeEventListener(type, end, true)
   const html = document.documentElement
@@ -209,7 +210,7 @@ function step(now: number): void {
   s.written = window.scrollY
 
   const settled = Math.abs(s.y - goal) < 0.5 && Math.abs(s.v) < 4
-  if (holds.size === 0 && settled) {
+  if (s.holds.size === 0 && settled) {
     // Land exactly on the mark: the last write may sit up to half a pixel short of it.
     if (Math.abs(window.scrollY - goal) >= 0.5) window.scrollTo(0, goal)
     end()
@@ -233,7 +234,10 @@ export function primeScrollHold(): void {
   html.style.overflowAnchor = "none"
   html.style.scrollBehavior = "auto"
   body.style.minHeight = `${Math.ceil(y + window.innerHeight)}px`
-  session = { origin: y, y, v: 0, last: performance.now(), frame: 0, written: y, goal: y, clearance: null, snapshot, keepInView: false }
+  session = {
+    holds: new Set(), origin: y, y, v: 0, last: performance.now(), frame: 0,
+    written: y, goal: y, clearance: null, snapshot, keepInView: false,
+  }
   for (const type of USER_EVENTS) window.addEventListener(type, end, { capture: true, passive: true })
   session.frame = requestAnimationFrame(step)
 }
@@ -245,14 +249,17 @@ export function primeScrollHold(): void {
 export function holdScroll({ show, to }: ScrollHoldOptions = {}): () => void {
   if (typeof window === "undefined" || typeof requestAnimationFrame !== "function" || prefersReducedMotion()) return () => {}
   primeScrollHold()
-  if (session && to !== undefined) session.origin = Math.max(0, to)
-  if (session && show) session.keepInView = true
+  const owner = session
+  if (!owner) return () => {}
+  if (to !== undefined) owner.origin = Math.max(0, to)
+  if (show) owner.keepInView = true
   const hold: Hold = { show: show ?? null }
-  holds.add(hold)
+  owner.holds.add(hold)
   return () => {
-    if (!holds.delete(hold)) return
+    // User input can end this session before the card finishes its animation.
+    if (!owner.holds.delete(hold) || owner !== session) return
     // What it showed is where the reader is now: the view stays there rather than going back.
-    if (hold.show && session) session.origin = session.goal
+    if (hold.show) owner.origin = owner.goal
   }
 }
 
@@ -263,7 +270,6 @@ export function isScrollHeld(): boolean {
 
 /** Test seam. */
 export function resetScrollHoldForTests(): void {
-  holds.clear()
   end()
   if (tracking > 0 && typeof window !== "undefined") window.removeEventListener("scroll", onScroll)
   tracking = 0

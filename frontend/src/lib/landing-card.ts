@@ -1,4 +1,5 @@
 import type { Todo } from "@/types/todo"
+import { addDays, localDay } from "@/lib/calendar-date"
 import { CATEGORY_COLOR_SWATCHES } from "@/components/todos/edit-todo-modal/utils"
 
 /**
@@ -83,15 +84,6 @@ export function categoryOf(id: CategoryId): CategoryOption {
   return CATEGORIES.find((c) => c.id === id) ?? CATEGORIES[0]
 }
 
-const DAY = 24 * 60 * 60 * 1000
-
-/** Noon local time, `days` from `now` — noon so no time zone tips it into another day. */
-function noon(now: Date, days: number): string {
-  const d = new Date(now.getTime() + days * DAY)
-  d.setHours(12, 0, 0, 0)
-  return d.toISOString()
-}
-
 /** The `Todo` the card is given. A new object every time, so the memoised card re-renders. */
 export function buildCard(state: CardState, now: Date | null): Todo {
   const category = categoryOf(state.category)
@@ -107,7 +99,7 @@ export function buildCard(state: CardState, now: Date | null): Todo {
     isCompleted: state.done,
     tags: [],
     createdAt: "2026-03-02T09:00:00.000Z",
-    dueDate: state.urgency === "overdue" && now ? noon(now, -2) : null,
+    dueDate: state.urgency === "overdue" && now ? `${addDays(localDay(now), -2)}T00:00:00.000Z` : null,
     dueDateStart: null,
     categoryName: category.name,
     categoryIcon: category.icon,

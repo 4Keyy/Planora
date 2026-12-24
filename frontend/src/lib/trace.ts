@@ -112,8 +112,8 @@ export function traceparentForExistingTrace(traceId: string): string {
  */
 export function extractTraceId(traceparent: string | null | undefined): string | null {
   if (!traceparent) return null;
-  const match = /^00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/.exec(traceparent);
+  const match = /^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/.exec(traceparent);
   if (!match) return null;
-  if (match[1] === INVALID_TRACE_ID) return null;
+  if (match[1] === INVALID_TRACE_ID || match[2] === INVALID_SPAN_ID) return null;
   return match[1];
 }

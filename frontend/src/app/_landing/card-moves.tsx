@@ -82,9 +82,6 @@ export function CardMoves() {
   }, [])
   const seen = useInView(stageRef, { once: true, amount: 0.5 })
 
-  // The clock, known only on the client: the server render and the first client one agree.
-  useEffect(() => setNow(new Date()), [])
-
   useEffect(() => {
     if (!seen || touched || reduce) return
     const t = setTimeout(() => setHint(true), 1400)
@@ -95,6 +92,7 @@ export function CardMoves() {
   const category = categoryOf(state.category)
 
   const apply = (m: Move, patch: (s: CardState) => Partial<CardState>) => {
+    if (m === "urgency") setNow(new Date())
     setTouched(true)
     setHint(false)
     setFolded(false)

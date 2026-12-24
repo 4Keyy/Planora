@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
+import { calendarDayOf } from "@/lib/calendar-date"
+import { restoreTimeZone, setTimeZone } from "@/test/time-zone"
 import {
   buildCard,
   CATEGORIES,
@@ -49,11 +51,23 @@ describe("buildCard", () => {
     expect(todo.isPublic).toBe(false)
   })
 
-  it("makes urgent a full priority, and overdue a date two days before the visitor's today", () => {
+  it("makes urgent a full priority", () => {
     expect(buildCard({ ...INITIAL_CARD, urgency: "urgent" }, friday).priority).toBe("Urgent")
-    const due = new Date(buildCard({ ...INITIAL_CARD, urgency: "overdue" }, friday).dueDate as string)
-    expect(Math.round((friday.getTime() - due.getTime()) / 86_400_000)).toBe(2)
-    expect(due.getHours()).toBe(12)
+  })
+
+  describe("the overdue calendar day", () => {
+    afterEach(restoreTimeZone)
+    it.each([
+      ["UTC", "2026-03-09T00:15", "2026-03-07"],
+      ["Pacific/Kiritimati", "2026-03-09T00:15", "2026-03-07"],
+      ["America/New_York", "2026-03-09T00:15", "2026-03-07"],
+      ["America/New_York", "2026-11-01T23:30", "2026-10-30"],
+    ])("is two days before local today in %s at %s", (zone, localTime, expected) => {
+      setTimeZone(zone)
+      const { dueDate } = buildCard({ ...INITIAL_CARD, urgency: "overdue" }, new Date(localTime))
+      expect(calendarDayOf(dueDate)).toBe(expected)
+      expect(dueDate).toBe(expected + "T00:00:00.000Z")
+    })
   })
 
   it("has no date at all before the clock is known, so the server and client agree", () => {

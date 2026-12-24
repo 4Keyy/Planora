@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react"
+import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import BranchPage from "@/app/(app)/branch/[id]/page"
@@ -106,12 +106,72 @@ describe("Branch page", () => {
     expect(api.get).toHaveBeenCalledWith("/categories/api/v1/categories", { signal: expect.any(AbortSignal) })
   })
 
-  it("shows the missing-task scene when the task cannot be read", async () => {
-    vi.mocked(fetchTaskById).mockRejectedValue(new Error("Not found"))
+  it.each([403, 404])("shows the same missing-task scene on %i", async (status) => {
+    vi.mocked(fetchTaskById).mockRejectedValue({ response: { status } })
     render(<BranchPage />)
 
-    expect(await screen.findByRole("heading", { name: "This task isn't here." })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole("heading", { name: "This task isn't here." })).toBeVisible())
     expect(screen.queryByRole("region", { name: /^Editing / })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull()
+  })
+
+  it.each([new Error("offline"), { response: { status: 503 } }])("retries a transient read failure (%o)", async error => {
+    const user = userEvent.setup()
+    vi.mocked(fetchTaskById).mockRejectedValueOnce(error)
+    render(<BranchPage />)
+    const retry = await screen.findByRole("button", { name: "Retry" })
+    expect(screen.getByRole("status")).toHaveTextContent("Couldn't load this task")
+    expect(screen.queryByText("This task isn't here.")).toBeNull()
+    await user.click(retry)
+    expect(await opened()).toBeVisible()
+    expect(fetchTaskById).toHaveBeenCalledTimes(2)
+    expect(fetchTaskById).toHaveBeenLastCalledWith("t-1")
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull()
+  })
+
+  it("keeps the editor mounted after a failed refresh, then clears it if access is lost", async () => {
+    const user = userEvent.setup()
+    vi.mocked(fetchTaskById).mockResolvedValueOnce(friendsTask())
+      .mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce({ response: { status: 403 } })
+    render(<BranchPage />)
+    const region = await opened()
+    await user.click(screen.getByRole("button", { name: "My category" }))
+    const retry = await screen.findByRole("button", { name: "Retry" })
+    expect(screen.getByRole("status")).toHaveTextContent("Couldn't refresh this task")
+    expect(await opened()).toBe(region)
+    await user.click(retry)
+    await waitFor(() => expect(screen.getByRole("heading", { name: "This task isn't here." })).toBeVisible())
+    expect(region).not.toBeInTheDocument()
+  })
+
+  it("ignores an older refresh failure after a newer read succeeds", async () => {
+    const earlier = Promise.withResolvers<Todo>()
+    vi.mocked(fetchTaskById).mockResolvedValueOnce(friendsTask()).mockReturnValueOnce(earlier.promise)
+      .mockResolvedValueOnce(friendsTask({ title: "Current" }))
+    render(<BranchPage />)
+    await opened()
+    const save = editor.props!.onSaveViewerPreference
+    const pending = save({ viewerCategoryId: "cat-1" })
+    await waitFor(() => expect(fetchTaskById).toHaveBeenCalledTimes(2))
+    await act(() => save({ viewerCategoryId: "cat-2" }))
+    await act(async () => { earlier.reject(new Error("offline")); await pending })
+    expect(screen.getByRole("region", { name: "Editing Current" })).toBeVisible()
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull()
+  })
+
+  it("discards a late successful refresh after the newer read reports missing", async () => {
+    const earlier = Promise.withResolvers<Todo>()
+    vi.mocked(fetchTaskById).mockResolvedValueOnce(friendsTask()).mockReturnValueOnce(earlier.promise)
+      .mockRejectedValueOnce({ response: { status: 404 } })
+    render(<BranchPage />)
+    await opened()
+    const save = editor.props!.onSaveViewerPreference
+    const pending = save({ viewerCategoryId: "cat-1" })
+    await waitFor(() => expect(fetchTaskById).toHaveBeenCalledTimes(2))
+    await act(() => save({ viewerCategoryId: "cat-2" }))
+    await act(async () => { earlier.resolve(friendsTask()); await pending })
+    await waitFor(() => expect(screen.getByRole("heading", { name: "This task isn't here." })).toBeVisible())
+    expect(screen.queryByRole("region", { name: /^Editing / })).toBeNull()
   })
 
   it("still opens the task when the categories cannot be read", async () => {

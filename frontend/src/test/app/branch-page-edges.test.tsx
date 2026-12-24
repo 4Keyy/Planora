@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import BranchPage from "@/app/(app)/branch/[id]/page"
 import { api, fetchTaskById } from "@/lib/api"
@@ -74,6 +74,28 @@ describe("Branch page edges", () => {
     expect(screen.getByRole("region", { name: "Editing New branch" })).toBeVisible()
   })
 
+  it.each(["route", "viewer"])("isolates a pending retry across a %s change", async change => {
+    const pending = Promise.withResolvers<Todo>()
+    vi.mocked(fetchTaskById).mockRejectedValueOnce(new Error("offline")).mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ ...task, id: change === "route" ? "t-2" : task.id, title: "Current" })
+    const { rerender } = render(<BranchPage />)
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }))
+    expect(fetchTaskById).toHaveBeenCalledTimes(2)
+    if (change === "route") {
+      route.params = { id: "t-2" }
+      rerender(<BranchPage />)
+    } else {
+      act(() => useAuthStore.setState({ user: { ...useAuthStore.getState().user!, userId: "other" } }))
+    }
+    await screen.findByRole("region", { name: "Editing Current" })
+    await act(async () => {
+      if (change === "route") pending.reject({ response: { status: 404 } })
+      else pending.resolve(task)
+    })
+    expect(screen.getByRole("region", { name: "Editing Current" })).toBeVisible()
+    expect(screen.queryByText("This task isn't here.")).toBeNull()
+  })
+
   it("asks for no task when the address names none", async () => {
     route.params = {}
     render(<BranchPage />)
@@ -82,6 +104,7 @@ describe("Branch page edges", () => {
       "/categories/api/v1/categories", { signal: expect.any(AbortSignal) },
     ))
     expect(fetchTaskById).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.getByRole("heading", { name: "This task isn't here." })).toBeVisible())
     expect(screen.queryByRole("region", { name: /^Editing / })).not.toBeInTheDocument()
   })
 
