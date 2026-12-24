@@ -234,9 +234,9 @@ function taskLine(task: PaletteTask, names: Map<string, string>, hideCategory: b
   const parts: ReactNode[] = []
   if (task.categoryName && !hideCategory) {
     parts.push(
-      <span key="cat" className="inline-flex items-center gap-1.5">
-        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-ink-subtle" style={task.categoryColor ? { backgroundColor: task.categoryColor } : undefined} />
-        {task.categoryName}
+      <span key="cat" className="inline-flex min-w-0 items-center gap-1.5">
+        <span aria-hidden="true" className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-ink-subtle" style={task.categoryColor ? { backgroundColor: task.categoryColor } : undefined} />
+        <span className="truncate">{task.categoryName}</span>
       </span>,
     )
   }
