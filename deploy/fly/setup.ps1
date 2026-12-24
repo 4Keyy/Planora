@@ -1,108 +1,78 @@
 #requires -Version 7
 <#
 .SYNOPSIS
-    Idempotently creates the eight Planora Fly.io applications.
-
+    Ensure the active manifest apps exist, without moving existing apps.
 .DESCRIPTION
-    Reads the list of Planora apps from `deploy/fly/*.fly.toml`, asks flyctl
-    whether each app already exists, and runs `flyctl apps create` only for
-    the missing ones. Safe to re-run as many times as needed.
-
-.PARAMETER Org
-    Fly.io organisation slug under which the apps should live. If omitted,
-    flyctl uses your default org from `flyctl auth login`.
-
+    A successful, well-formed inventory is required before creation.
+    Existing apps must report their expected region and, when requested,
+    organisation. Resolve unknown or mismatched metadata before retrying.
 .PARAMETER PrimaryRegion
-    Primary Fly.io region for newly-created apps. Defaults to `ams`.
-    Existing apps are NOT moved.
-
-.EXAMPLE
-    PS> .\deploy\fly\setup.ps1 -Org my-org -PrimaryRegion ams
-
-.EXAMPLE
-    PS> .\deploy\fly\setup.ps1
-    # Uses default org and region.
-
-.NOTES
-    Prerequisites:
-      1. flyctl on PATH (https://fly.io/docs/flyctl/install/).
-      2. `flyctl auth login` already completed.
-
-    After this script:
-      - `set-secrets.ps1` to push the required secret matrix to each app.
-      - `flyctl deploy --config deploy/fly/<app>.fly.toml ...` (or the
-        Github Actions CD workflow on tag push) to ship images.
+    Optional assertion against the manifests. Does not override them.
 #>
 [CmdletBinding()]
 param(
     [string]$Org,
-    [string]$PrimaryRegion = 'ams'
+    [string]$PrimaryRegion
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FlyPlan.ps1')
 
-# Resolve flyctl ---------------------------------------------------------------
-$flyctl = Get-Command flyctl -ErrorAction SilentlyContinue
-if ($null -eq $flyctl) {
-    Write-Error 'flyctl is not on PATH. Install from https://fly.io/docs/flyctl/install/ and run `flyctl auth login`.'
-}
-
-# Verify auth ------------------------------------------------------------------
-try {
-    $whoami = & flyctl auth whoami 2>&1
-    if ($LASTEXITCODE -ne 0) { throw $whoami }
-    Write-Host "Authenticated as: $whoami" -ForegroundColor Green
-} catch {
-    Write-Error "flyctl auth check failed: $_`nRun 'flyctl auth login' first."
-}
-
-# Enumerate apps from manifests ------------------------------------------------
-$manifestDir = Join-Path $PSScriptRoot ''
-$manifests = Get-ChildItem -Path $manifestDir -Filter '*.fly.toml' | Sort-Object Name
-
-if ($manifests.Count -eq 0) {
-    Write-Error "No fly.toml manifests found under $manifestDir"
-}
-
-Write-Host "Planning to ensure the following Planora apps exist:" -ForegroundColor Cyan
-$plan = @()
-foreach ($m in $manifests) {
-    $appLine = Select-String -Path $m.FullName -Pattern '^app\s*=\s*"([^"]+)"' | Select-Object -First 1
-    if ($null -eq $appLine) {
-        Write-Warning "Skipping $($m.Name) — no `app = ""...""` declaration."
-        continue
+function Get-FlyInventory {
+    $items = Read-FlyJson -Arguments 'apps','list','--json' -Subject 'App inventory' -Array
+    $names = @{}
+    foreach ($item in $items) {
+        if ($item.Name -isnot [string] -or $item.Name -cnotmatch '^[a-z0-9][a-z0-9-]*$' -or $names.ContainsKey($item.Name)) {
+            throw 'App inventory unknown (invalid or duplicate name).'
+        }
+        $names[$item.Name] = $true
     }
-    $appName = $appLine.Matches[0].Groups[1].Value
-    $plan += [pscustomobject]@{ Manifest = $m.Name; App = $appName }
+    return $names
 }
-$plan | Format-Table -AutoSize
 
-# Create missing apps ---------------------------------------------------------
+function Assert-FlyStatus($Entry) {
+    $name = $Entry.App
+    $status = Read-FlyJson -Arguments 'status','--app',$name,'--json' -Subject "$name status"
+    if ($status.Name -cne $name -or $status.Name -isnot [string]) { throw "$name status unknown." }
+    $owner = $status.Organization
+    if ($owner -isnot [string]) { $owner = $owner.Slug }
+    if ($Org -and ($owner -isnot [string] -or $owner -cne $Org)) {
+        throw "$name organisation unknown or different."
+    }
+    $region = $status.PrimaryRegion ?? $status.primary_region
+    if ($region -isnot [string] -or $region -cne $Entry.Region) {
+        throw "$name region verification incomplete. Check $($Entry.Region) manually. Existing apps are never moved."
+    }
+}
+
+$plan = @(Get-FlyPlan)
+if ($PrimaryRegion -and ($plan | Where-Object { $_.Region -cne $PrimaryRegion })) {
+    throw 'PrimaryRegion differs from the active manifests.'
+}
+if (!(Invoke-FlyCli @('auth','whoami')).Ok) { throw 'Fly CLI authentication check failed.' }
+
+$inventory = Get-FlyInventory
+# Check every existing app before the first write. A failed status is never absence.
 foreach ($entry in $plan) {
-    $appName = $entry.App
-    Write-Host "`n--- $appName ---" -ForegroundColor Yellow
-
-    # `flyctl status --app <name> --json` exits 0 when the app exists, non-zero otherwise.
-    & flyctl status --app $appName --json *> $null
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "  exists — skip" -ForegroundColor DarkGray
-        continue
-    }
-
-    $args = @('apps', 'create', $appName)
-    if ($Org) {
-        $args += @('--org', $Org)
-    }
-    Write-Host "  creating: flyctl $($args -join ' ')"
-    & flyctl @args
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "flyctl apps create $appName failed."
-    }
-
-    # Set the primary region (idempotent — Fly accepts the same region twice).
-    & flyctl regions set $PrimaryRegion --app $appName *> $null
-    Write-Host "  primary region set to: $PrimaryRegion" -ForegroundColor Green
+    if ($inventory.ContainsKey($entry.App)) { Assert-FlyStatus $entry }
 }
 
-Write-Host "`nAll Planora apps are present." -ForegroundColor Green
-Write-Host "Next step: run .\deploy\fly\set-secrets.ps1 to push the secret matrix." -ForegroundColor Cyan
+foreach ($entry in $plan) {
+    $app = $entry.App
+    if ($inventory.ContainsKey($app)) { continue }
+    $arguments = @('apps','create',$app)
+    if ($Org) { $arguments += @('--org',$Org) }
+    if (!(Invoke-FlyCli $arguments).Ok) {
+        # A concurrent creator may have won. Require a fresh, matching read.
+        if (!(Get-FlyInventory).ContainsKey($app)) { throw "$app creation failed. Setup incomplete." }
+        Assert-FlyStatus $entry
+        Write-Host "$app now exists. No region change."
+        continue
+    }
+    if (!(Invoke-FlyCli @('regions','set',$entry.Region,'--app',$app)).Ok) {
+        throw "$app created, region assignment incomplete. Check $($entry.Region) manually before retrying."
+    }
+    Assert-FlyStatus $entry
+    Write-Host "$app created and region verified."
+}
+Write-Host "Verified $($plan.Count) active apps and their primary regions."

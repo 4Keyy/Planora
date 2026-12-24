@@ -29,42 +29,59 @@ does not mean this checkout can be promoted successfully.
 | `messaging.fly.toml` | `planora-messaging` | Direct messages |
 | `realtime.fly.toml` | `planora-realtime` | SignalR and optional persistent notifications |
 | `migrator.fly.toml` | `planora-migrator` | Implemented one-shot CLI; includes all referenced service projects and the required ASP.NET runtime |
-| `outbox-worker.fly.toml` | `planora-outbox-worker` | Reserved only; referenced worker project/Dockerfile is absent |
+| `outbox-worker.fly.toml.example` | `planora-outbox-worker` | Reserved until the project and Dockerfile exist |
 
-The migrator manifest's old reserved comment is stale: the CLI is now in the
-solution. The outbox worker remains reserved and is not deployed by the CD
-service matrix. HTTP manifests declare port `8080`; verify effective Kestrel
-settings before deployment. Most API manifests declare auto-stop plus
-`min_machines_running=1`; this does not mean zero always-on machines in the
-primary region. Gateway and Realtime auto-stop is off.
+The eight active files match `*.fly.toml`. This also keeps the reserved
+example outside the CD validation loop. Both scripts load `FlyPlan.ps1`
+and validate the complete set of filenames, app names and primary regions
+before invoking the CLI. Keep the quoted fields on individual lines.
 
 ## Bootstrap scripts
 
-`setup.ps1`, `set-secrets.ps1` and the prerequisite checker require
-**PowerShell 7**. Run from the repository root with `pwsh`; the application
-launchers have a separate PowerShell 5.1-compatible contract.
+Run the offline checks from the repository root with **PowerShell 7** and
+**Python 3.11+**. They use an in-memory CLI substitute and the standard
+library TOML parser. No account or private inputs are needed.
 
 ```powershell
-$flyOrganization = 'replace-with-your-organization'
-pwsh -File deploy/fly/setup.ps1 -Org $flyOrganization
-Copy-Item deploy/fly/.env.fly.example deploy/fly/.env.fly
-# Fill the ignored file with values for the intended environment.
-pwsh -File deploy/fly/set-secrets.ps1 -DryRun
+pwsh -NoProfile -File deploy/fly/Fly.Tests.ps1
+python -I -B deploy/fly/test_manifests.py
 ```
 
-`setup.ps1` creates every app discovered from `*.fly.toml`, including the
-reserved worker. `-DryRun` prints selected key names, not values; it still
-requires `flyctl` and parses the file. Normal `set-secrets.ps1` uses
-`flyctl secrets set --stage`; staged values activate on a subsequent deploy.
-It does not reject missing required values or validate app-specific runtime
-requirements. Do not use it as a completeness check.
+- `set-secrets.ps1 -DryRun -EnvFile <path>` validates all eight payloads
+  locally and prints names only. The blank example intentionally fails
+  validation. Missing, duplicate, malformed and unknown required input
+  is rejected before the first stage. Use exact key spelling. Optional
+  fields may be absent or blank. Omission does not clear a prior value.
+- `set-secrets.ps1 -VerifyOnly` reads `flyctl secrets list --json` for
+  each role without opening an input file. Missing required names and
+  unavailable or malformed responses fail the check. It cannot validate
+  values, conditional SMTP settings, activation or service health.
+- Normal `set-secrets.ps1` reads `.env.fly` next to the script unless
+  `-EnvFile` is supplied. Each successful `secrets set --stage` is counted
+  separately. A failure stops the sequence and reports the app and counts.
+  Inspect earlier stages and the failed app before retrying. There is no
+  cross-app rollback or coordination with other writers. The CLI receives
+  values in its process arguments. Use an isolated runner where other users
+  cannot inspect process arguments and command tracing is disabled.
+- `setup.ps1 -Org <slug>` can create resources. Creation requires absence
+  from a successful JSON app inventory. A failed create triggers one fresh
+  inventory and status check for a concurrent creator. Only a successful
+  creation by this run triggers region assignment. `-PrimaryRegion` checks
+  the manifests. For existing apps, resolve any missing or mismatched
+  region manually before retrying. No existing app is moved.
+
+The CLI contract assumes arrays of objects with `Name` for app and secret
+lists. App status must expose `Name`, `PrimaryRegion` or `primary_region`
+and, with `-Org`, `Organization` as a slug or object with `Slug`. Check
+CLI compatibility separately. An unknown result stops setup.
 
 ## Actual secret selection
 
-The script selects a shared set for API apps: JWT key, gRPC key, Redis
-connection, RabbitMQ host/user/password, optional OTLP and Loki keys. Runtime
-requirements differ: the gateway does not use the broker/Redis, and the
-migrator needs database configuration rather than those shared API secrets.
+All six APIs require JWT (32+ characters), the gRPC service key (16+),
+Redis and RabbitMQ host/user/password in this template. OTLP and Loki
+are optional for APIs and Gateway. Auth SMTP modes require username and
+password. Auth uses `Frontend__BaseUrl` for links. Gateway reads its CORS
+origins separately.
 
 | App | Additional keys selected by `set-secrets.ps1` |
 |---|---|
@@ -74,15 +91,16 @@ migrator needs database configuration rather than those shared API secrets.
 | Messaging | `ConnectionStrings__MessagingDatabase`, `GrpcServices__AuthApi` |
 | Collaboration | `ConnectionStrings__CollaborationDatabase`, `GrpcServices__AuthApi`, `GrpcServices__TodoApi` |
 | Realtime | Shared set, `ConnectionStrings__RealtimeDatabase`, `GrpcServices__TodoApi` |
-| Gateway | Shared set plus `Frontend__BaseUrl` |
-| Migrator | Auth, Category, Todo, Messaging, Collaboration and Realtime database strings |
+| Gateway | JWT key and optional telemetry only |
+| Migrator | Only Auth, Category, Todo, Messaging, Collaboration and Realtime database strings |
 
 For durable notifications, both Realtime and the migrator require
-`ConnectionStrings__RealtimeDatabase`; the staging matrix selects it for both apps. `GrpcServices__TodoApi` has no injected default
-in the script. Default Auth/Category URLs use `https://<app>.internal:443`:
-these are configured strings, not evidence of working TLS, HTTP/2 or Flycast.
-A `.internal` hostname does not itself prove application-layer mTLS. Verify
-DNS, certificates, listeners and routing in the target network.
+`ConnectionStrings__RealtimeDatabase`. The Fly plan selects this durable
+mode. Missing or blank Auth, Category and Todo gRPC overrides select the
+consumer manifest's `https://<app>.internal:443` URL. These names are
+optional in the CLI name check because the manifests supply them.
+Check DNS, HTTP/2 listeners, TLS termination and routing separately.
+The templates alone do not provide a working TLS endpoint on 443.
 
 Use [Secrets management](../../docs/secrets-management.md) for the complete
 runtime inventory and rotation impact. `Cors__AllowedOrigins__N`, effective
@@ -100,16 +118,19 @@ Before activation, resolve:
 
 - validate the reviewed Todo migration chain and build the migrator image on the target platform;
 - local Ocelot targets selected by `ASPNETCORE_ENVIRONMENT=Production`;
-- effective listener ports/protocols versus manifest port `8080`;
+- effective listener ports, HTTP/2 routes and the container user's ability to bind port 80;
 - supply the selected database secrets and verify startup schema initialization;
-- reserved worker manifest included in blanket validation;
 - actual app exposure and Auth avatar volume/write-path alignment.
 
-The prerequisite checker asks for the same five common secrets on every app,
-including the migrator, rather than this per-app matrix. It misses required DB
-connections, RabbitMQ username, effective ports, production route selection,
-test failures, and Docker build correctness. Its zero exit code is only the
-result of those limited checks. See [Production acceptance](../../docs/production.md).
+The seven HTTP manifests set the Kestrel HTTP endpoint, `ASPNETCORE_URLS`
+and `internal_port` to port 80, matching each Dockerfile's aggregate
+`/health` check. Fly keeps separate `/health/live` and `/health/ready`
+probes. API predicates differ. Gateway handles the health segment before
+Ocelot and reports process availability. The migrator has no HTTP probe.
+
+The separate `scripts/Verify-Phase1-Prereqs.ps1` still checks the same
+five names on every app, including the migrator. Use the role-specific
+check above for this template. See [Production acceptance](../../docs/production.md).
 
 ## Persistent avatars
 

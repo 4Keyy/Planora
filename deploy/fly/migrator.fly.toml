@@ -1,15 +1,5 @@
-# Fly.io app manifest — Migration Runner (Phase 1 T1.7).
-#
-# RESERVED: this app is checked in so the deployment naming + secret-set
-# pattern is fixed before the extraction lands. The referenced Dockerfile
-# does not yet exist. Do NOT `flyctl deploy` this app until the
-# Planora.Migrator project is in the solution.
-#
-# Once extracted, this app runs as a one-shot `flyctl machine run --rm`
-# step in the CD pipeline BEFORE each service rollout: applies pending
-# EF Core migrations for every service in dependency order, then exits.
-# The same image also publishes `dotnet ef migrations script --idempotent`
-# as a PR artifact for human review.
+# One-shot migration runner for the six databases in tools/Planora.Migrator.
+# The CD workflow invokes it before the service matrix.
 
 app = "planora-migrator"
 primary_region = "ams"

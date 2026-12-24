@@ -9,14 +9,15 @@ primary_region = "ams"
 
 [env]
   ASPNETCORE_ENVIRONMENT = "Production"
-  ASPNETCORE_URLS = "http://+:8080"
+  ASPNETCORE_URLS = "http://+:80"
+  Kestrel__Endpoints__Http__Url = "http://+:80"
   ASPNETCORE_WEBROOT = "/data/uploads"
   JwtSettings__Issuer = "Planora.Auth"
   JwtSettings__Audience = "Planora.Clients"
   RateLimiting__Backend = "Redis"
 
 [http_service]
-  internal_port = 8080
+  internal_port = 80
   force_https = true
   auto_stop_machines = "stop"
   auto_start_machines = true

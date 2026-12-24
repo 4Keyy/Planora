@@ -1,4 +1,4 @@
-# Fly.io app manifest — Outbox Worker (Phase 4 T4.6).
+# Reserved example only. Keep outside the active *.fly.toml glob.
 #
 # RESERVED: this app is checked in so the deployment naming + secret-set
 # pattern is fixed before the extraction lands. The referenced Dockerfile

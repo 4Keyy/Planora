@@ -9,13 +9,14 @@ primary_region = "ams"
 
 [env]
   ASPNETCORE_ENVIRONMENT = "Production"
-  ASPNETCORE_URLS = "http://+:8080"
+  ASPNETCORE_URLS = "http://+:80"
+  Kestrel__Endpoints__Http__Url = "http://+:80"
   # Per-service defaults — secrets layer in via `flyctl secrets set`.
   JwtSettings__Issuer = "Planora.Auth"
   JwtSettings__Audience = "Planora.Clients"
 
 [http_service]
-  internal_port = 8080
+  internal_port = 80
   force_https = true
   auto_stop_machines = "off"           # Edge stays warm; minimum 1 machine.
   auto_start_machines = true
@@ -46,5 +47,5 @@ primary_region = "ams"
   memory = "512mb"
 
 [metrics]
-  port = 8080
+  port = 80
   path = "/metrics"   # Reserved — Prometheus scrape endpoint, wired in Phase 1 T1.2 follow-up
