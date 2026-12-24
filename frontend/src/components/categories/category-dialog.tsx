@@ -13,7 +13,7 @@ import { ColourField, DEFAULT_CATEGORY_COLOR, IconField, SwapIcon, isHexColor } 
 import { RowContent } from "@/components/command-palette/rows"
 import { byUrgency, toPaletteTask, type PaletteTask } from "@/components/command-palette/search"
 import type { PaletteItem } from "@/components/command-palette/sections"
-import { SkeletonRows } from "@/components/command-palette/chrome"
+import { SkeletonRows } from "@/components/command-palette/skeleton-rows"
 import { useAutosave } from "@/hooks/use-autosave"
 import { useFriends } from "@/hooks/use-friends"
 import { api } from "@/lib/api"
