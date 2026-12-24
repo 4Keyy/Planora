@@ -35,6 +35,25 @@ const friend: FriendDto = {
   id: "user-grace", email: "grace@example.com", firstName: "Grace", lastName: "Hopper", profilePictureUrl: null, friendsSince: "2026-09-01T00:00:00Z",
 }
 const readIncoming = vi.fn<() => Promise<FriendRequestDto[]>>()
+const meUrl = "/auth/api/v1/users/me"
+const usersUrl = "/auth/api/v1/users"
+const stats = { totalUsers: 21, activeUsers: 20, lockedUsers: 1, usersWithTwoFactor: 0,
+  newUsersToday: 0, newUsersThisWeek: 1, newUsersThisMonth: 2, lastUpdated: me.createdAt }
+const readStats = vi.fn<() => Promise<typeof stats>>()
+type AdminQuery = { pageNumber: number; pageSize: number; searchTerm?: string }
+function userPage({ pageNumber, pageSize, searchTerm }: AdminQuery) {
+  const totalCount = searchTerm ? 1 : stats.totalUsers
+  const start = (pageNumber - 1) * pageSize
+  return {
+    items: Array.from({ length: Math.min(pageSize, totalCount - start) }, (_, i) => ({
+      ...me, id: String(start + i), firstName: searchTerm || `Person ${start + i + 1}`,
+    })),
+    totalCount, pageNumber, pageSize, totalPages: Math.ceil(totalCount / pageSize),
+    hasPreviousPage: pageNumber > 1, hasNextPage: start + pageSize < totalCount,
+  }
+}
+const readUsers = vi.fn<(query: AdminQuery) => Promise<ReturnType<typeof userPage>>>()
+const adminPages = () => readUsers.mock.calls.map(([q]) => [q.pageNumber, q.searchTerm])
 const historyUrl = "/auth/api/v1/users/me/login-history"
 const historyPages = () => vi.mocked(api.get).mock.calls
   .filter(([url]) => url === historyUrl)
@@ -51,6 +70,8 @@ beforeEach(() => {
   events = []
   connections = [friend]
   readIncoming.mockReset().mockResolvedValue([request])
+  readStats.mockReset().mockResolvedValue(stats)
+  readUsers.mockReset().mockImplementation(async (query) => userPage(query))
   router.push.mockReset()
   useToastStore.getState().clear()
   useAuthStore.setState({
@@ -59,7 +80,9 @@ beforeEach(() => {
     user: { userId: me.id, email: me.email, firstName: me.firstName, lastName: me.lastName },
   })
   vi.mocked(api.get).mockReset().mockImplementation(async (url, config) => {
-    if (url === "/auth/api/v1/users/me") return { data: { ...profile, twoFactorEnabled } }
+    if (url === meUrl) return { data: { ...profile, twoFactorEnabled } }
+    if (url === usersUrl) return { data: await readUsers(config?.params as AdminQuery) }
+    if (url === usersUrl + "/statistics") return { data: await readStats() }
     if (url === "/auth/api/v1/users/me/security") return { data: { activeSessionsCount: 2, failedLoginAttempts: 0, twoFactorEnabled } }
     if (url === "/auth/api/v1/users/me/sessions") return { data: sessions }
     if (url === historyUrl || url === "/friendships") {
@@ -90,6 +113,224 @@ async function renderProfile() {
   render(<ProfilePage />)
   await waitFor(() => expect(screen.getByLabelText("First name")).toHaveValue("Alex"))
 }
+
+describe("Admin page recovery", () => {
+  beforeEach(() => { useAuthStore.setState({ roles: ["Admin"] }) })
+  const admin = () => within(screen.getByRole("region", { name: "Admin" }))
+  const click = (name: string) => fireEvent.click(admin().getByRole("button", { name }))
+  const search = (value: string) => {
+    const input = admin().getByLabelText("Search users by name or email")
+    fireEvent.change(input, { target: { value } })
+    return input
+  }
+
+  it.each(["stats", "users"])("retries the same Next after a failed %s read", async (failure) => {
+    await renderProfile()
+    await admin().findByText("Page 1 of 3")
+    if (failure === "stats") readStats.mockRejectedValueOnce(new Error("offline"))
+    else readUsers.mockRejectedValueOnce(new Error("offline"))
+    click("Next")
+    await waitFor(() => expect(toastTitles()).toContain("Couldn't load admin data"))
+    expect(admin().getByText("Page 1 of 3")).toBeInTheDocument()
+    click("Next")
+    expect(await admin().findByText("Page 2 of 3")).toBeInTheDocument()
+    expect(adminPages().map(([page]) => page)).toEqual(failure === "stats" ? [1, 2] : [1, 2, 2])
+    expect(admin().getByText("Person 11 Morgan")).toBeInTheDocument()
+  })
+
+  it.each(["stats", "users"])("distinguishes an initial %s error from a successful empty result", async (failure) => {
+    if (failure === "stats") readStats.mockRejectedValueOnce(new Error("offline"))
+    else readUsers.mockRejectedValueOnce(new Error("offline"))
+    await renderProfile()
+    await waitFor(() => expect(toastTitles()).toContain("Couldn't load admin data"))
+    expect(admin().queryByText("No users found")).toBeNull()
+    expect(admin().getByText("Couldn't load admin data")).toBeInTheDocument()
+    expect(admin().getByText(failure === "users" ? "Total users" : "Statistics unavailable")).toBeInTheDocument()
+    readUsers.mockResolvedValueOnce({ ...userPage({ pageNumber: 1, pageSize: 10 }), items: [], totalCount: 0, totalPages: 0, hasNextPage: false })
+    click("Refresh")
+    expect(await admin().findByText("No users found")).toBeInTheDocument()
+    expect(admin().queryByText("Couldn't load admin data")).toBeNull()
+    expect(adminPages().at(-1)).toEqual([1, undefined])
+  })
+
+  it("keeps the confirmed filters and page on failed Apply, Refresh and Previous", async () => {
+    await renderProfile()
+    await admin().findByText("Page 1 of 3")
+    click("Next")
+    await admin().findByText("Page 2 of 3")
+    search("New")
+    readUsers.mockRejectedValueOnce(new Error("offline"))
+    click("Apply filters")
+    await waitFor(() => expect(toastTitles()).toContain("Couldn't load admin data"))
+    click("Refresh")
+    await waitFor(() => expect(adminPages().slice(-2)).toEqual([[1, "New"], [2, undefined]]))
+    await admin().findByText("Page 2 of 3")
+    readUsers.mockRejectedValueOnce(new Error("offline"))
+    click("Previous")
+    await admin().findByText("Page 2 of 3")
+    click("Previous")
+    await admin().findByText("Page 1 of 3")
+    expect(adminPages().slice(-2)).toEqual([[1, undefined], [1, undefined]])
+  })
+
+  it("ignores an obsolete statistics error while Apply is still loading", async () => {
+    await renderProfile()
+    await admin().findByText("Page 1 of 3")
+    const old = Promise.withResolvers<typeof stats>()
+    const current = Promise.withResolvers<typeof stats>()
+    readStats.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise)
+    click("Next")
+    search("New")
+    click("Apply filters")
+    await act(async () => old.reject(new Error("offline")))
+    expect(admin().getByRole("button", { name: "Refresh" })).toBeDisabled()
+    expect(toastTitles()).not.toContain("Couldn't load admin data")
+    await act(async () => current.resolve(stats))
+    expect(admin().getByText("New Morgan")).toBeInTheDocument()
+    expect(adminPages()).toEqual([[1, undefined], [1, "New"]])
+  })
+
+  it("applies Enter during a page turn and ignores the earlier result", async () => {
+    await renderProfile()
+    await admin().findByText("Page 1 of 3")
+    const old = Promise.withResolvers<ReturnType<typeof userPage>>()
+    readUsers.mockReturnValueOnce(old.promise)
+    click("Next")
+    await waitFor(() => expect(readUsers).toHaveBeenCalledTimes(2))
+    fireEvent.keyDown(search("New"), { key: "Enter" })
+    await waitFor(() => expect(adminPages().at(-1)).toEqual([1, "New"]))
+    await admin().findByText("New Morgan")
+    await act(async () => old.resolve(userPage({ pageNumber: 2, pageSize: 10 })))
+    expect(admin().getByText("Page 1 of 1")).toBeInTheDocument()
+    expect(admin().queryByText("Person 11 Morgan")).toBeNull()
+  })
+})
+
+describe("Profile draft and photo", () => {
+  const original = "/avatars/11111111111111111111111111111111/aaaaaaaaaaaaaaaa/128.webp"
+  const replacement = original.replace("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb")
+  const identity = () => within(screen.getByRole("region", { name: "Profile" }))
+  const button = (name: string) => identity().getByRole("button", { name })
+  const edit = (name: string) => fireEvent.change(screen.getByLabelText("First name"), { target: { value: name } })
+  const drop = () => fireEvent.drop(screen.getByText("Click or drag a photo to upload"), {
+    dataTransfer: { files: [new File(["photo"], "new.png", { type: "image/png" })] },
+  })
+  beforeEach(() => { profile = { ...me, profilePictureUrl: original } })
+
+  it.each(["Riley", ""])("removes only the photo with draft %j and fresh server names", async (draft) => {
+    await renderProfile()
+    edit(draft)
+    fireEvent.change(screen.getByLabelText("Last name"), { target: { value: "Taylor" } })
+    profile = { ...profile, firstName: "Avery", lastName: "Reed" }
+    vi.mocked(api.put).mockResolvedValueOnce({ data: { ...profile, profilePictureUrl: null } })
+    fireEvent.click(button("Remove"))
+    await waitFor(() => expect(toastTitles()).toContain("Avatar removed"))
+    expect(api.put).toHaveBeenCalledExactlyOnceWith(meUrl, {
+      firstName: "Avery", lastName: "Reed", profilePictureUrl: null,
+    })
+    expect(screen.getByLabelText("First name")).toHaveValue(draft)
+    expect(screen.getByLabelText("Last name")).toHaveValue("Taylor")
+    expect(useAuthStore.getState().user).toMatchObject({ firstName: "Avery", lastName: "Reed" })
+    expect(identity().queryByRole("button", { name: "Remove" })).toBeNull()
+  })
+
+  it("keeps edits through upload and saves the published URL without a follow-up form reset", async () => {
+    const pending = Promise.withResolvers<{ data: UserDto }>()
+    vi.mocked(api.post).mockReturnValueOnce(pending.promise)
+    await renderProfile()
+    edit("Before")
+    drop()
+    edit("Riley")
+    profile = { ...me, profilePictureUrl: replacement }
+    await act(async () => pending.resolve({ data: profile }))
+    expect(screen.getByLabelText("First name")).toHaveValue("Riley")
+    expect(identity().getByRole("img", { name: "Profile" })).toHaveAttribute("src", expect.stringContaining(replacement))
+    expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === meUrl)).toHaveLength(1)
+    vi.mocked(api.put).mockResolvedValueOnce({ data: { ...profile, firstName: "Riley" } })
+    fireEvent.click(button("Save changes"))
+    await waitFor(() => expect(api.put).toHaveBeenCalledExactlyOnceWith(meUrl, {
+      firstName: "Riley", lastName: me.lastName, profilePictureUrl: replacement,
+    }))
+  })
+
+  it.each(["upload", "remove", "save"])("serializes all profile actions during %s", async (action) => {
+    const pending = Promise.withResolvers<{ data: UserDto }>()
+    await renderProfile()
+    if (action === "upload") {
+      vi.mocked(api.post).mockReturnValueOnce(pending.promise)
+      drop()
+    } else {
+      vi.mocked(api.put).mockReturnValueOnce(pending.promise)
+      fireEvent.click(button(action === "save" ? "Save changes" : "Remove"))
+      await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+    }
+    expect(button("Save changes")).toBeDisabled()
+    expect(button("Remove")).toBeDisabled()
+    expect(button("Refresh")).toBeDisabled()
+    for (const picker of screen.getAllByLabelText("Upload profile photo")) expect(picker).toBeDisabled()
+    drop()
+    expect(api.post).toHaveBeenCalledTimes(action === "upload" ? 1 : 0)
+    await act(async () => pending.reject(new Error("offline")))
+    expect(button("Save changes")).toBeEnabled()
+    expect(button("Remove")).toBeEnabled()
+    expect(button("Refresh")).toBeEnabled()
+  })
+
+  it("preserves a newer server photo and edits typed during a pending name save", async () => {
+    await renderProfile()
+    edit("Riley")
+    profile = { ...profile, profilePictureUrl: replacement }
+    const pending = Promise.withResolvers<{ data: UserDto }>()
+    vi.mocked(api.put).mockReturnValueOnce(pending.promise)
+    fireEvent.click(button("Save changes"))
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+    edit("In progress")
+    await act(async () => pending.resolve({ data: { ...profile, firstName: "Riley" } }))
+    expect(api.put).toHaveBeenCalledWith(meUrl, {
+      firstName: "Riley", lastName: "Morgan", profilePictureUrl: replacement,
+    })
+    expect(screen.getByLabelText("First name")).toHaveValue("In progress")
+    expect(useAuthStore.getState().user?.profilePictureUrl).toBe(replacement)
+  })
+
+  it("keeps the edited field when refreshing the other name and photo", async () => {
+    await renderProfile()
+    edit("Draft")
+    const pending = Promise.withResolvers<{ data: UserDto }>()
+    vi.mocked(api.get).mockReturnValueOnce(pending.promise)
+    fireEvent.click(button("Refresh"))
+    await act(async () => pending.resolve({ data: { ...profile, lastName: "Reed", profilePictureUrl: replacement } }))
+    expect(screen.getByLabelText("First name")).toHaveValue("Draft")
+    expect(screen.getByLabelText("Last name")).toHaveValue("Reed")
+    expect(identity().getByRole("img", { name: "Profile" })).toHaveAttribute("src", expect.stringContaining(replacement))
+  })
+
+  it("stops a removal if the session changed during the profile read", async () => {
+    await renderProfile()
+    const pending = Promise.withResolvers<{ data: UserDto }>()
+    vi.mocked(api.get).mockReturnValueOnce(pending.promise)
+    fireEvent.click(button("Remove"))
+    expect(button("Save changes")).toBeDisabled()
+    act(() => useAuthStore.getState().setAuth({ userId: "next", accessToken: "new" }))
+    await act(async () => pending.resolve({ data: profile }))
+    expect(api.put).not.toHaveBeenCalled()
+    expect(toastTitles()).not.toContain("Avatar removed")
+  })
+
+  it("does not remove an unseen replacement or write after a failed profile read", async () => {
+    await renderProfile()
+    edit("Draft")
+    vi.mocked(api.get).mockRejectedValueOnce(new Error("offline"))
+    fireEvent.click(button("Remove"))
+    await waitFor(() => expect(toastTitles()).toContain("Couldn't remove avatar"))
+    expect(api.put).not.toHaveBeenCalled()
+    profile = { ...profile, profilePictureUrl: replacement }
+    fireEvent.click(button("Remove"))
+    await waitFor(() => expect(identity().getByRole("img", { name: "Profile" })).toHaveAttribute("src", expect.stringContaining(replacement)))
+    expect(api.put).not.toHaveBeenCalled()
+    expect(screen.getByLabelText("First name")).toHaveValue("Draft")
+  })
+})
 
 describe("Profile account actions", () => {
   it("keeps the photo on a refused removal and restores initials after a successful retry", async () => {

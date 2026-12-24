@@ -470,7 +470,12 @@ export default function ProfilePage() {
   const securityReady = loaded.has("security")
   const friendsReady = loaded.has("friends")
 
-  const [profileForm, setProfileForm] = useState({ firstName: "", lastName: "" })
+  const [draft, setDraft] = useState<Partial<Pick<UserDto, "firstName" | "lastName">>>({})
+  const profileForm = {
+    firstName: draft.firstName ?? user?.firstName ?? "",
+    lastName: draft.lastName ?? user?.lastName ?? "",
+  }
+  const profileRevision = useRef(0)
   const [profileErrors, setProfileErrors] = useState<Partial<Record<"firstName" | "lastName", string>>>({})
 
   const [verifyingEmail, setVerifyingEmail] = useState(false)
@@ -481,21 +486,30 @@ export default function ProfilePage() {
   const [deletePassword, setDeletePassword] = useState("")
 
   const friendsRead = useRef({ page: 1 })
-  const [adminPage, setAdminPage] = useState(1)
   const [adminSearch, setAdminSearch] = useState("")
   const [adminStatus, setAdminStatus] = useState("")
   const [adminCreatedFrom, setAdminCreatedFrom] = useState("")
   const [adminCreatedTo, setAdminCreatedTo] = useState("")
+  const adminFilters = {
+    searchTerm: adminSearch || undefined,
+    status: adminStatus || undefined,
+    createdFrom: adminCreatedFrom || undefined,
+    createdTo: adminCreatedTo || undefined,
+  }
+  const [appliedFilters, setAppliedFilters] = useState(adminFilters)
+  const [adminFailed, setAdminFailed] = useState(false)
+  const adminRead = useRef(0)
 
   const [friendEmailInput, setFriendEmailInput] = useState("")
   const [friendIdInput, setFriendIdInput] = useState("")
   const [avatarError, setAvatarError] = useState(false)
-  const [avatarUploading, setAvatarUploading] = useState(false)
+  const [profileWrite, setProfileWrite] = useState<"upload" | "remove" | "save" | null>(null)
+  const profileBusy = loadingProfile || profileWrite !== null
+  const avatarUploading = profileWrite === "upload"
   /**
    * In-flight guards. Without them a second click fired a second request — and
    * one of these actions deletes the account.
    */
-  const [savingProfile, setSavingProfile] = useState(false)
   const [deletingAccount, setDeletingAccount] = useState(false)
   const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null)
   const [sending, setSending] = useState({ email: false, id: false })
@@ -608,25 +622,28 @@ export default function ProfilePage() {
 
   /* ---------------- Data loaders (contracts unchanged) ---------------- */
 
+  const acceptProfile = (data: UserDto): void => {
+    profileRevision.current++
+    setUser(data)
+    updateUser({
+      userId: data.id,
+      email: data.email,
+      firstName: data.firstName,
+      lastName: data.lastName,
+      profilePictureUrl: data.profilePictureUrl,
+    })
+  }
+
   const loadProfile = async (): Promise<void> => {
     if (loadingProfile) return
     const session = sessionSignal()
+    const revision = ++profileRevision.current
     setLoadingProfile(true)
     try {
       const res = await api.get("/auth/api/v1/users/me")
-      if (session.aborted) return
-      const data = parseApiResponse<UserDto>(res.data)
-      setUser(data)
-      updateUser({
-        userId: data.id,
-        email: data.email,
-        firstName: data.firstName,
-        lastName: data.lastName,
-        profilePictureUrl: data.profilePictureUrl,
-      })
-      setProfileForm({ firstName: data.firstName, lastName: data.lastName })
+      if (!session.aborted && revision === profileRevision.current) acceptProfile(parseApiResponse<UserDto>(res.data))
     } catch {
-      if (!session.aborted) addToast({ type: "error", title: "Couldn't load profile" })
+      if (!session.aborted && revision === profileRevision.current) addToast({ type: "error", title: "Couldn't load profile" })
     } finally {
       setLoadingProfile(false)
       markLoaded("profile")
@@ -708,29 +725,33 @@ export default function ProfilePage() {
     }
   }
 
-  const loadAdmin = async (page = adminPage): Promise<void> => {
-    if (!isAdmin || loadingAdmin) return
+  const loadAdmin = async (page = adminUsers?.pageNumber ?? 1, filters = appliedFilters): Promise<void> => {
+    if (!isAdmin) return
+    const read = ++adminRead.current
+    const session = sessionSignal()
+    const current = () => read === adminRead.current && !session.aborted
     setLoadingAdmin(true)
     try {
       const statsRes = await api.get("/auth/api/v1/users/statistics")
+      if (!current()) return
       setAdminStats(parseApiResponse<UserStatisticsDto>(statsRes.data))
 
       const res = await api.get("/auth/api/v1/users", {
-        params: {
-          pageNumber: page,
-          pageSize: 10,
-          searchTerm: adminSearch || undefined,
-          status: adminStatus || undefined,
-          createdFrom: adminCreatedFrom || undefined,
-          createdTo: adminCreatedTo || undefined,
-        },
+        params: { pageNumber: page, pageSize: 10, ...filters },
       })
+      if (!current()) return
       setAdminUsers(parseApiResponse<PagedResult<UserListDto>>(res.data))
+      setAppliedFilters(filters)
+      setAdminFailed(false)
     } catch {
+      if (!current()) return
+      setAdminFailed(true)
       addToast({ type: "error", title: "Couldn't load admin data" })
     } finally {
-      setLoadingAdmin(false)
-      markLoaded("admin")
+      if (read === adminRead.current) {
+        setLoadingAdmin(false)
+        markLoaded("admin")
+      }
     }
   }
 
@@ -796,7 +817,7 @@ export default function ProfilePage() {
   /* ---------------- Handlers (contracts unchanged) ---------------- */
 
   const handleAvatarUpload = async (file: File): Promise<void> => {
-    if (avatarUploading) return
+    if (profileBusy) return
     const session = sessionSignal()
     const description = !AVATAR_CONTENT_TYPES.includes(file.type.toLowerCase())
       ? AVATAR_TYPE_MESSAGE
@@ -806,7 +827,7 @@ export default function ProfilePage() {
       addToast({ type: "error", title: "Couldn't upload avatar", description })
       return
     }
-    setAvatarUploading(true)
+    setProfileWrite("upload")
     setAvatarError(false)
     const formData = new FormData()
     formData.append("file", file)
@@ -815,8 +836,7 @@ export default function ProfilePage() {
         headers: { "Content-Type": "multipart/form-data" },
       })
       if (session.aborted) return
-      const data = parseApiResponse<UserDto>(res.data)
-      updateUser({ profilePictureUrl: data.profilePictureUrl })
+      acceptProfile(parseApiResponse<UserDto>(res.data))
       // Refresh the access token so the JWT profilePictureUrl claim updates
       // immediately — new comments then carry the correct avatar URL.
       try {
@@ -828,7 +848,6 @@ export default function ProfilePage() {
       }
       if (session.aborted) return
       addToast({ type: "success", title: "Avatar updated" })
-      loadProfile()
     } catch (error: unknown) {
       if (session.aborted) return
       const status = typeof error === "object" && error !== null && "response" in error
@@ -838,61 +857,49 @@ export default function ProfilePage() {
         description: status === 413 ? AVATAR_SIZE_MESSAGE : status === 415 ? AVATAR_TYPE_MESSAGE : undefined,
       })
     } finally {
-      setAvatarUploading(false)
+      setProfileWrite(null)
     }
   }
 
-  const handleRemoveAvatar = async (): Promise<void> => {
+  const saveProfile = async (action: "remove" | "save"): Promise<void> => {
+    if (profileBusy || !user) return
     const session = sessionSignal()
-    try {
-      const res = await api.put("/auth/api/v1/users/me", {
-        firstName: profileForm.firstName,
-        lastName: profileForm.lastName,
-        profilePictureUrl: null,
-      })
-      if (session.aborted) return
-      const data = parseApiResponse<UserDto>(res.data)
-      setUser(data)
-      updateUser({
-        firstName: data.firstName,
-        lastName: data.lastName,
-        email: data.email,
-        userId: data.id,
-        profilePictureUrl: undefined,
-      })
-      setAvatarError(false)
-      addToast({ type: "success", title: "Avatar removed" })
-    } catch {
-      if (!session.aborted) addToast({ type: "error", title: "Couldn't remove avatar" })
-    }
-  }
-
-  const handleProfileSave = async (): Promise<void> => {
-    if (savingProfile) return
-    const session = sessionSignal()
-    const result = profileSchema.safeParse(profileForm)
-    if (!result.success) {
-      const errors = z.flattenError(result.error).fieldErrors
+    const remove = action === "remove"
+    const names = remove ? null : profileSchema.safeParse(profileForm)
+    if (names && !names.success) {
+      const errors = z.flattenError(names.error).fieldErrors
       setProfileErrors({ firstName: errors.firstName?.[0], lastName: errors.lastName?.[0] })
       return
     }
-    setProfileErrors({})
-    setSavingProfile(true)
+    if (!remove) setProfileErrors({})
+    setProfileWrite(action)
     try {
+      // PUT replaces all three fields. Re-read the ones this action must preserve.
+      const latest = parseApiResponse<UserDto>((await api.get("/auth/api/v1/users/me")).data)
+      if (session.aborted) return
+      if (remove && latest.profilePictureUrl !== user.profilePictureUrl) {
+        acceptProfile(latest)
+        addToast({ type: "error", title: "Photo changed", description: "Review your current photo before removing it." })
+        return
+      }
       const res = await api.put("/auth/api/v1/users/me", {
-        firstName: result.data.firstName,
-        lastName: result.data.lastName,
-        profilePictureUrl: user?.profilePictureUrl ?? null,
+        firstName: names && draft.firstName !== undefined ? names.data.firstName : latest.firstName,
+        lastName: names && draft.lastName !== undefined ? names.data.lastName : latest.lastName,
+        profilePictureUrl: remove ? null : latest.profilePictureUrl ?? null,
       })
       if (session.aborted) return
-      const data = parseApiResponse<UserDto>(res.data)
-      setUser(data)
-      updateUser({ firstName: data.firstName, lastName: data.lastName, email: data.email, userId: data.id })
-      addToast({ type: "success", title: "Profile updated" })
+      acceptProfile(parseApiResponse<UserDto>(res.data))
+      if (!remove) {
+        setDraft((current) => ({
+          firstName: current.firstName === draft.firstName ? undefined : current.firstName,
+          lastName: current.lastName === draft.lastName ? undefined : current.lastName,
+        }))
+      }
+      addToast({ type: "success", title: remove ? "Avatar removed" : "Profile updated" })
     } catch {
-      if (!session.aborted) addToast({ type: "error", title: "Couldn't update profile" })
+      if (!session.aborted) addToast({ type: "error", title: remove ? "Couldn't remove avatar" : "Couldn't update profile" })
     } finally {
-      setSavingProfile(false)
+      setProfileWrite(null)
     }
   }
 
@@ -1202,7 +1209,7 @@ export default function ProfilePage() {
                   className="sr-only"
                   accept="image/jpeg,image/png,image/webp"
                   aria-label="Upload profile photo"
-                  disabled={avatarUploading}
+                  disabled={profileBusy}
                   onChange={(e) => {
                     const file = e.target.files?.[0]
                     if (file) handleAvatarUpload(file)
@@ -1380,7 +1387,7 @@ export default function ProfilePage() {
                 title="Profile details"
                 description="Keep the name your friends see current."
                 action={
-                  <Button variant="secondary" size="sm" onClick={loadProfile} disabled={loadingProfile}>
+                  <Button variant="secondary" size="sm" onClick={loadProfile} disabled={profileBusy}>
                     <RefreshCw className={cn("h-4 w-4", loadingProfile && "animate-spin")} aria-hidden />
                     Refresh
                   </Button>
@@ -1394,7 +1401,7 @@ export default function ProfilePage() {
                         <Input
                           {...field}
                           value={profileForm.firstName}
-                          onChange={(e) => setProfileForm((s) => ({ ...s, firstName: e.target.value }))}
+                          onChange={(e) => setDraft((s) => ({ ...s, firstName: e.target.value }))}
                           maxLength={100}
                           showCount
                         />
@@ -1405,7 +1412,7 @@ export default function ProfilePage() {
                         <Input
                           {...field}
                           value={profileForm.lastName}
-                          onChange={(e) => setProfileForm((s) => ({ ...s, lastName: e.target.value }))}
+                          onChange={(e) => setDraft((s) => ({ ...s, lastName: e.target.value }))}
                           maxLength={100}
                           showCount
                         />
@@ -1456,7 +1463,7 @@ export default function ProfilePage() {
                           avatarDragOver
                             ? "border-ink bg-ink/[0.04]"
                             : "border-line hover:border-gray-400 hover:bg-paper-sunken",
-                          avatarUploading && "pointer-events-none opacity-60"
+                          profileBusy && "pointer-events-none opacity-60"
                         )}
                       >
                         <span
@@ -1482,7 +1489,7 @@ export default function ProfilePage() {
                           className="sr-only"
                           accept="image/jpeg,image/png,image/webp"
                           aria-label="Upload profile photo"
-                          disabled={avatarUploading}
+                          disabled={profileBusy}
                           onChange={(e) => {
                             const file = e.target.files?.[0]
                             if (file) handleAvatarUpload(file)
@@ -1492,11 +1499,11 @@ export default function ProfilePage() {
                       </label>
 
                       {user?.profilePictureUrl && (
-                        <Button variant="secondary" size="sm" onClick={handleRemoveAvatar}>
+                        <Button variant="secondary" size="sm" onClick={() => saveProfile("remove")} disabled={profileBusy} loading={profileWrite === "remove"}>
                           Remove
                         </Button>
                       )}
-                      <Button onClick={handleProfileSave} loading={savingProfile} className="flex-shrink-0">
+                      <Button onClick={() => saveProfile("save")} disabled={!user || profileBusy} loading={profileWrite === "save"} className="flex-shrink-0">
                         Save changes
                       </Button>
                     </div>
@@ -2134,13 +2141,13 @@ export default function ProfilePage() {
                   title="Statistics"
                   description="Live account totals."
                   action={
-                    <Button variant="secondary" size="sm" onClick={() => loadAdmin(adminPage)} disabled={loadingAdmin}>
+                    <Button variant="secondary" size="sm" onClick={() => loadAdmin()} disabled={loadingAdmin}>
                       <RefreshCw className={cn("h-4 w-4", loadingAdmin && "animate-spin")} aria-hidden />
                       Refresh
                     </Button>
                   }
                 >
-                  <SkeletonSwap loading={!adminStats} skeleton={<LoadingRows count={2} />}>
+                  <SkeletonSwap loading={!adminStats && (!adminFailed || loadingAdmin)} skeleton={<LoadingRows count={2} />}>
                     {adminStats ? (
                       <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-gray-200 sm:grid-cols-4">
                         <MetricTile index={0} label="Total users" value={adminStats.totalUsers} />
@@ -2152,7 +2159,7 @@ export default function ProfilePage() {
                         <MetricTile index={6} label="This month" value={adminStats.newUsersThisMonth} />
                         <MetricTile index={7} label="Updated" value={formatDateShort(adminStats.lastUpdated)} />
                       </dl>
-                    ) : null}
+                    ) : <p className={LABEL}>Statistics unavailable</p>}
                   </SkeletonSwap>
                 </SectionCard>
 
@@ -2165,10 +2172,7 @@ export default function ProfilePage() {
                         value={adminSearch}
                         onChange={(e) => setAdminSearch(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            setAdminPage(1)
-                            loadAdmin(1)
-                          }
+                          if (e.key === "Enter") loadAdmin(1, adminFilters)
                         }}
                       />
                       <Input placeholder="Status" aria-label="Filter by status" value={adminStatus} onChange={(e) => setAdminStatus(e.target.value)} />
@@ -2188,10 +2192,7 @@ export default function ProfilePage() {
                     <Enter tier="row" at={CARD_BODY_AT + 60} className="mt-3">
                       <Button
                         variant="secondary"
-                        onClick={() => {
-                          setAdminPage(1)
-                          loadAdmin(1)
-                        }}
+                        onClick={() => loadAdmin(1, adminFilters)}
                       >
                         <Search className="h-4 w-4" aria-hidden />
                         Apply filters
@@ -2232,21 +2233,13 @@ export default function ProfilePage() {
                             order={adminUsers.items.length}
                             previousDisabled={!adminUsers.hasPreviousPage}
                             nextDisabled={!adminUsers.hasNextPage}
-                            onPrevious={() => {
-                              if (!adminUsers.hasPreviousPage) return
-                              const p = adminPage - 1
-                              setAdminPage(p)
-                              loadAdmin(p)
-                            }}
-                            onNext={() => {
-                              if (!adminUsers.hasNextPage) return
-                              const p = adminPage + 1
-                              setAdminPage(p)
-                              loadAdmin(p)
-                            }}
+                            onPrevious={() => loadAdmin(adminUsers.pageNumber - 1)}
+                            onNext={() => loadAdmin(adminUsers.pageNumber + 1)}
                             label={`Page ${adminUsers.pageNumber} of ${adminUsers.totalPages || 1}`}
                           />
                         </>
+                      ) : adminFailed ? (
+                        <EmptyState icon={RefreshCw} title="Couldn't load admin data" description="Use Refresh to try again." />
                       ) : (
                         <EmptyState icon={Search} title="No users found" />
                       )}
