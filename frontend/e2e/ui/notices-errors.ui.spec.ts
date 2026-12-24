@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Route, type TestInfo } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -368,22 +368,97 @@ test.describe('notices and error scenes: real-service signed-in flows', () => {
     await budget.loaded(async () => await cardFor(page, title).isVisible());
   };
 
-  test('completion confirms its real PUT before a polite notice appears and never steals focus', async ({ browser: _browser }, info) => {
-    const errors = recordPageErrors(page);
+  async function checkCompletion(outcome: 'success' | 'rejected') {
     const task = await ownTask('Notice complete', true);
     await loadTask(task.title);
     const circle = cardFor(page, task.title).getByRole('button', { name: 'Mark as complete', exact: true });
     await expect(circle).toBeVisible();
     await circle.focus();
-    const completed = page.waitForResponse(response => new URL(response.url()).pathname === '/todos/api/v1/todos/' + task.id && response.request().method() === 'PUT');
-    await circle.press('Enter');
-    expect((await completed).ok(), 'real completion succeeds').toBe(true);
-    const toast = notices(page).getByRole('status').filter({ hasText: /^Task completed!?/ });
-    await expect(toast).toBeVisible();
-    await expect(toast).toHaveAttribute('aria-live', 'polite');
-    expect(await page.evaluate(() => document.activeElement?.closest('[aria-label="Notifications"]') !== null), 'appearance does not take focus into the deck').toBe(false);
+
+    // Record short-lived notices and focus transfers too. Identical notices can merge into ×2.
+    const deck = notices(page);
+    const trace = await deck.evaluateHandle(region => {
+      const seen = new Set<Element>();
+      let focused = false, repeated = false;
+      const focus = () => { focused = true; };
+      const observe = () => {
+        for (const card of region.querySelectorAll('[data-toast-id]')) {
+          const text = card.textContent?.trim() ?? '';
+          if (/^Task completed!?/.test(text)) {
+            seen.add(card);
+            if (/×\d+/.test(text)) repeated = true;
+          }
+        }
+      };
+      const observer = new MutationObserver(observe);
+      observer.observe(region, { subtree: true, childList: true, characterData: true });
+      region.addEventListener('focusin', focus, true);
+      return {
+        snapshot: () => ({ count: seen.size, focused, repeated }),
+        stop: () => { observer.disconnect(); region.removeEventListener('focusin', focus, true); },
+      };
+    });
+    const path = '/todos/api/v1/todos/' + task.id;
+    const matches = (url: URL) => url.pathname === path;
+    const success = deck.getByRole('status').filter({ hasText: /^Task completed!?/ });
+    const writes: Route[] = [];
+    await page.route(matches, route => {
+      if (route.request().method() !== 'PUT') return route.continue();
+      writes.push(route);
+    });
+    try {
+      await circle.press('Enter');
+      await expect.poll(() => writes.length, { message: 'completion PUT intercepted' }).toBe(1);
+      const put = writes[0];
+      // Hold the real result outside the renderer. The rejected case never sends the write.
+      const real = outcome === 'success' ? await put.fetch({ maxRedirects: 0 }) : undefined;
+      const paint = () => page.evaluate(() => new Promise<void>(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await paint();
+      expect(await success.count(), 'no success while the PUT response is held').toBe(0);
+      expect(await trace.evaluate(t => t.snapshot())).toEqual({ count: 0, focused: false, repeated: false });
+
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.request() === put.request()),
+        real ? put.fulfill({ response: real }) : put.fulfill({ status: 400, json: { message: 'Completion refused' } }),
+      ]);
+      if (outcome === 'success') {
+        expect(response.ok(), 'real completion succeeds').toBe(true);
+        await expect(success).toHaveCount(1);
+        await expect(success).toBeVisible();
+        await expect(success).toHaveAttribute('aria-live', 'polite');
+      } else {
+        expect(response.status()).toBe(400);
+        await expect(deck.getByRole('alert').filter({ hasText: "Couldn't update task" })).toBeVisible();
+        await expect(circle).toBeVisible();
+        expect(await success.count(), 'a rejected PUT does not produce a success notice').toBe(0);
+      }
+      await paint();
+      expect(await trace.evaluate(t => t.snapshot())).toEqual({
+        count: outcome === 'success' ? 1 : 0, focused: false, repeated: false,
+      });
+      expect(await deck.evaluate(region => region.contains(document.activeElement))).toBe(false);
+      expect(writes.length).toBe(1);
+      return success;
+    } finally {
+      await page.unroute(matches);
+      await trace.evaluate(t => t.stop());
+      await trace.dispose();
+    }
+  }
+
+  test('completion confirms its real PUT before a polite notice appears and never steals focus', async ({ browser: _browser }, info) => {
+    const errors = recordPageErrors(page);
+    const toast = await checkCompletion('success');
     await toast.getByRole('button', { name: 'Dismiss notification' }).focus();
     await axe(page, '[role="region"][aria-label="Notifications"]', info);
+    expect(errors).toEqual([]);
+  });
+
+  test('a rejected completion PUT shows an error without announcing success', async () => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await checkCompletion('rejected');
     expect(errors).toEqual([]);
   });
 
@@ -583,33 +658,61 @@ test.describe('notices and error scenes: real-service signed-in flows', () => {
     test(input + ' pauses the real DELETE and ring for eight seconds, then uses the remaining window once', async ({ browser: _browser }, info) => {
       const task = await ownTask('Notice hold ' + input);
       await loadTask(task.title);
-      const deletes: number[] = [];
-      page.on('request', request => { if (request.method() === 'DELETE' && new URL(request.url()).pathname === '/todos/api/v1/todos/' + task.id) deletes.push(Date.now()); });
-      const began = Date.now();
+      const path = '/todos/api/v1/todos/' + task.id;
+      let deleteCount = 0;
+      page.on('request', request => {
+        if (request.method() === 'DELETE' && new URL(request.url()).pathname === path) deleteCount++;
+      });
+      // Timestamp the actual ring transitions in the renderer, not the Playwright round trips.
+      const clock = await notices(page).evaluateHandle(region => {
+        const times = { shown: 0, held: 0, released: 0 };
+        const observer = new MutationObserver(() => {
+          const ring = region.querySelector<SVGElement>('.toast-countdown');
+          if (!ring) return;
+          const now = performance.timeOrigin + performance.now();
+          if (!times.shown) times.shown = now;
+          if (ring.style.animationPlayState === 'paused') times.held ||= now;
+          else if (times.held) times.released ||= now;
+        });
+        observer.observe(region, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
+        return { times, stop: () => observer.disconnect() };
+      });
       await deleteCard(page, task.title);
       const undo = notices(page).getByRole('button', { name: 'Undo', exact: true });
       await expect(undo).toBeVisible();
-      await page.waitForTimeout(750);
-      if (input === 'pointer') await undo.hover(); else await undo.focus();
       const ring = notices(page).locator('.toast-countdown');
+      await expect(ring).toHaveCSS('animation-play-state', 'running');
+      await page.waitForFunction(c => c.times.shown > 0 && performance.timeOrigin + performance.now() - c.times.shown >= 750, clock);
+      if (input === 'pointer') await undo.hover(); else await undo.focus();
       await expect(ring).toHaveCSS('animation-play-state', 'paused');
-      const heldAt = Date.now();
       const offset = await ring.evaluate(element => getComputedStyle(element).strokeDashoffset);
       await page.waitForTimeout(8_200);
-      expect(deletes).toHaveLength(0);
+      expect(deleteCount).toBe(0);
       expect(await ring.evaluate(element => getComputedStyle(element).strokeDashoffset)).toBe(offset);
-      await page.mouse.move(2, 2);
-      if (input === 'keyboard') await page.getByTestId('navbar-desktop').locator('a[href="/tasks"]').focus();
-      const releasedAt = Date.now();
-      const response = page.waitForResponse(result => new URL(result.url()).pathname === '/todos/api/v1/todos/' + task.id && result.request().method() === 'DELETE', { timeout: 7_000 });
-      await page.waitForTimeout(1_000);
-      expect(deletes, 'release does not commit before the remaining undo time').toHaveLength(0);
-      expect((await response).ok()).toBe(true);
+      const [result] = await Promise.all([
+        page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === 'DELETE', { timeout: 7_000 }),
+        (async () => {
+          await page.mouse.move(2, 2);
+          if (input === 'keyboard') await page.getByTestId('navbar-desktop').locator('a[href="/tasks"]').focus();
+          await expect(ring).toHaveCSS('animation-play-state', 'running');
+          await page.waitForTimeout(1_000);
+          expect(deleteCount, 'release does not commit before the remaining undo time').toBe(0);
+        })(),
+      ]);
+      expect(result.ok()).toBe(true);
       await page.waitForTimeout(600);
-      expect(deletes).toHaveLength(1);
-      const remaining = Math.max(0, 5_000 - (heldAt - began));
-      expect(deletes[0] - releasedAt).toBeGreaterThanOrEqual(remaining - 250);
-      await evidence(info, 'paused-undo-network', { input, heldMs: releasedAt - heldAt, remainingMs: remaining, releasedToDeleteMs: deletes[0] - releasedAt, deleteCount: deletes.length });
+      expect(deleteCount).toBe(1);
+      const { shown, held, released } = await clock.evaluate(c => { c.stop(); return c.times; });
+      await clock.dispose();
+      expect(shown).toBeGreaterThan(0);
+      expect(held - shown).toBeGreaterThanOrEqual(750);
+      expect(released - held).toBeGreaterThanOrEqual(8_000);
+      const remaining = 5_000 - (held - shown);
+      // Request.timing() is populated at response time but startTime excludes server latency.
+      const releasedToDeleteMs = result.request().timing().startTime - released;
+      await evidence(info, 'paused-undo-network', { input, heldMs: released - held, remainingMs: remaining, releasedToDeleteMs, deleteCount });
+      expect(releasedToDeleteMs).toBeGreaterThanOrEqual(remaining - 250);
+      expect(releasedToDeleteMs).toBeLessThanOrEqual(remaining + 250);
     });
   }
 

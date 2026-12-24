@@ -1,5 +1,23 @@
-import { expect, test, type APIResponse } from '@playwright/test';
+import { expect, test, type APIResponse, type Page, type Request, type Route } from '@playwright/test';
 import { API_BASE, registerVerifiedUser, submitLoginForm, UI_PASSWORD } from './_helpers';
+
+const refreshPath = '/auth/api/v1/auth/refresh';
+const isRefresh = (request: Request) =>
+  request.method() === 'POST' && new URL(request.url()).pathname === refreshPath;
+const editor = (page: Page) => page.getByRole('button', { name: /open create task panel/i });
+
+function retryWindow(header: string | undefined) {
+  expect(header, '429 supplies Retry-After seconds').toMatch(/^\d+$/);
+  const seconds = Number(header);
+  expect(seconds).toBeGreaterThanOrEqual(0);
+  expect(seconds).toBeLessThanOrEqual(60);
+  return Math.max(seconds, 1) * 1_000;
+}
+
+async function expectPending(page: Page) {
+  await expect(page).toHaveURL(/\/tasks$/);
+  expect(await editor(page).count(), 'the editor is absent while restoration is pending').toBe(0);
+}
 
 test('restores a cold session after the real gateway Retry-After window', async ({ page }) => {
   const user = await registerVerifiedUser('coldrestore');
@@ -21,13 +39,109 @@ test('restores a cold session after the real gateway Retry-After window', async 
     }
   }
   expect(limited, 'the disposable gateway auth bucket is limited').toBeDefined();
-  const retryAfter = Number(limited!.headers()['retry-after']);
-  expect(Number.isFinite(retryAfter), 'the real 429 supplies Retry-After seconds').toBe(true);
-  expect(retryAfter).toBeGreaterThanOrEqual(0);
-  expect(retryAfter).toBeLessThanOrEqual(60);
-  await page.goto('/tasks');
-  // AuthGuard stays pending until a real refresh succeeds; no mocked responses or saved JWT.
-  await expect(page.getByRole('button', { name: /open create task panel/i }))
-    .toBeVisible({ timeout: 70_000 });
+  retryWindow(limited!.headers()['retry-after']);
+
+  // Only requests from the new document count. The setup bucket can roll over during navigation.
+  const refreshes: Request[] = [];
+  let redirected = false;
+  page.on('framenavigated', frame => {
+    if (frame === page.mainFrame() && new URL(frame.url()).pathname === '/auth/login') redirected = true;
+  });
+  page.on('request', request => {
+    if (isRefresh(request) && new URL(page.url()).pathname === '/tasks') refreshes.push(request);
+  });
+  const [limitedRefresh] = await Promise.all([
+    page.waitForResponse(r => isRefresh(r.request()) && refreshes.includes(r.request())),
+    page.goto('/tasks', { waitUntil: 'commit' }),
+  ]);
+  expect(limitedRefresh.status(), 'retry unverified unless the page itself received 429').toBe(429);
+  const windowMs = retryWindow(limitedRefresh.headers()['retry-after']);
+  await expectPending(page);
+  await expect(editor(page)).toBeVisible({ timeout: 70_000 });
   await expect(page).toHaveURL(/\/tasks$/);
+  expect(redirected, 'no login redirect during the retry window').toBe(false);
+  expect(refreshes.length).toBe(2);
+  const [first, retry] = refreshes;
+  expect(first === limitedRefresh.request()).toBe(true);
+  expect((await retry.response())?.status(), 'the one retry refreshes the session').toBe(200);
+  const { startTime, responseStart } = first.timing();
+  expect(responseStart).toBeGreaterThanOrEqual(0);
+  expect(retry.timing().startTime - (startTime + responseStart), 'retry respects the browser 429').toBeGreaterThanOrEqual(windowMs);
 });
+
+for (const status of [429, 503]) {
+  test(`cold restore stays pending through Retry-After and until the one retry succeeds (${status})`, async ({ page, context, baseURL }) => {
+    await checkColdRestore(page, context, baseURL, status);
+  });
+}
+
+async function checkColdRestore(page: Page, context: import('@playwright/test').BrowserContext, baseURL: string | undefined, status: number) {
+  if (!baseURL) throw new Error('The UI project requires a frontend baseURL');
+  const headers = {
+    'Access-Control-Allow-Origin': new URL(baseURL).origin,
+    'Access-Control-Allow-Credentials': 'true',
+    'Access-Control-Expose-Headers': 'Retry-After',
+  };
+  await context.addCookies([{ name: 'XSRF-TOKEN', value: 'restore-fixture', url: baseURL }]);
+  await page.clock.install();
+  const attempts: Route[] = [];
+  const user = {
+    id: '11111111-1111-4111-8111-111111111111', email: 'restore@example.test', firstName: 'Restore', lastName: 'Fixture',
+    profilePictureUrl: null, status: 'Active', isEmailVerified: true, emailVerifiedAt: null, lastLoginAt: null,
+    twoFactorEnabled: false, createdAt: '2026-01-01T00:00:00Z',
+  };
+  await page.routeWebSocket(/\/realtime\//, socket => {
+    socket.onMessage(message => {
+      if (typeof message === 'string' && message.includes('"protocol"')) socket.send('{}\x1e');
+    });
+  });
+  await page.route(/\/api\/|\/friendships|\/realtime\//, async route => {
+    const request = route.request();
+    if (isRefresh(request)) {
+      attempts.push(route); // The test releases each response separately.
+      return;
+    }
+    const path = new URL(request.url()).pathname;
+    const emptyPage = { items: [], totalCount: 0, pageNumber: 1, pageSize: 20, totalPages: 0, hasNextPage: false, hasPreviousPage: false };
+    const json = path === '/auth/api/v1/users/me' ? user
+      : path === '/todos/api/v1/todos' || path.endsWith('/friendships') ? emptyPage
+      : path.includes('/categories/') ? [] : {};
+    await route.fulfill({ json, headers });
+  });
+
+  await page.goto('/tasks', { waitUntil: 'commit' });
+  await expect.poll(() => attempts.length).toBe(1);
+  // Pause only after hydration. The first request is still in flight, so the retry clock has not started.
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
+  // Playwright's emulated performance clock has no resource entries. Observe the actual
+  // completed response before advancing time, so the client can arm its retry timer.
+  const delivered = await page.evaluateHandle(path => {
+    const state = { done: false };
+    const observer = new PerformanceObserver(list => {
+      if (list.getEntries().some(entry => new URL(entry.name).pathname === path)) {
+        state.done = true;
+        observer.disconnect();
+      }
+    });
+    observer.observe({ type: 'resource' });
+    return state;
+  }, refreshPath);
+  const json = status === 503 ? { code: 'REFRESH_UNAVAILABLE' } : {};
+  await attempts[0].fulfill({ status, headers: { ...headers, 'Retry-After': '3' }, json });
+  await expect.poll(() => delivered.evaluate(state => state.done)).toBe(true);
+  await delivered.dispose();
+  await expectPending(page);
+  await page.clock.runFor(3_099); // auth-public waits header seconds plus 100 ms.
+  await expectPending(page);
+  expect(attempts.length).toBe(1);
+  await page.clock.runFor(1);
+  await expect.poll(() => attempts.length).toBe(2);
+  await expectPending(page);
+  const claims = { sub: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName, email_verified: true };
+  const accessToken = 'fixture.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.fixture';
+  await attempts[1].fulfill({ status: 200, headers, json: { accessToken } });
+  await page.clock.resume();
+  await expect(editor(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/tasks$/);
+  expect(attempts.length).toBe(2);
+}
