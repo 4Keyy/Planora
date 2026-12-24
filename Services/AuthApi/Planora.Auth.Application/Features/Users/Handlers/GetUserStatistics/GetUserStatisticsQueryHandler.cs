@@ -6,13 +6,16 @@ namespace Planora.Auth.Application.Features.Users.Handlers.GetUserStatistics
     {
         private readonly IUserRepository _userRepository;
         private readonly ILogger<GetUserStatisticsQueryHandler> _logger;
+        private readonly TimeProvider _timeProvider;
 
         public GetUserStatisticsQueryHandler(
             IUserRepository userRepository,
-            ILogger<GetUserStatisticsQueryHandler> logger)
+            ILogger<GetUserStatisticsQueryHandler> logger,
+            TimeProvider? timeProvider = null)
         {
             _userRepository = userRepository;
             _logger = logger;
+            _timeProvider = timeProvider ?? TimeProvider.System;
         }
 
         public async Task<Result<UserStatisticsDto>> Handle(
@@ -21,12 +24,14 @@ namespace Planora.Auth.Application.Features.Users.Handlers.GetUserStatistics
         {
             try
             {
-                var now = DateTime.UtcNow;
+                var now = _timeProvider.GetUtcNow().UtcDateTime;
+                var today = now.Date;
+                var daysSinceMonday = ((int)today.DayOfWeek + 6) % 7;
 
                 var snapshot = await _userRepository.GetStatisticsAsync(
-                    now.Date,
-                    now.AddDays(-7),
-                    now.AddMonths(-1),
+                    today,
+                    today.AddDays(-daysSinceMonday),
+                    today.AddDays(1 - today.Day),
                     cancellationToken);
 
                 var stats = new UserStatisticsDto
@@ -44,7 +49,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.GetUserStatistics
 
                 return Result.Success(stats);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error retrieving user statistics");
                 return Result.Failure<UserStatisticsDto>(

@@ -7,6 +7,17 @@ namespace Planora.UnitTests.Services.AuthApi.Domain;
 
 public sealed class AuthDomainExceptionTests
 {
+    [Fact]
+    public void ExplicitCategory_ReachesProblemDetails()
+    {
+        DomainException error = new AuthDomainException("Conflict", "AUTH.CONFLICT", ErrorCategory.Conflict);
+
+        Assert.Equal(ErrorCategory.Conflict, error.Category);
+        var details = error.ToProblemDetailsContext("trace", "/users");
+        Assert.Equal(409, details.StatusCode);
+        Assert.Equal("AUTH.CONFLICT", details.ErrorCode);
+    }
+
     [Theory]
     [Trait("TestType", "Unit")]
     [Trait("TestType", "Security")]

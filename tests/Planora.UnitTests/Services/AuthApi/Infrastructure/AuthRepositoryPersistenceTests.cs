@@ -15,6 +15,105 @@ namespace Planora.UnitTests.Services.AuthApi.Infrastructure;
 
 public sealed class AuthRepositoryPersistenceTests
 {
+    [Fact]
+    [Trait("TestType", "Unit")]
+    public async Task AdminPages_LargePageCannotWrapToTheFirstRow()
+    {
+        using var context = CreateContext();
+        context.Users.Add(CreateUser("last@example.test", "Only", "User"));
+        await context.SaveChangesAsync();
+
+        // The requested offset is 2^32, which used to wrap to zero.
+        var page = await new UserRepository(context).GetPagedAsync(
+            new UserListFilter { PageNumber = 67_108_865, PageSize = 64 });
+
+        Assert.Equal(1, page.TotalCount);
+        Assert.Empty(page.Items);
+    }
+
+    [Fact]
+    [Trait("TestType", "Unit")]
+    public async Task AdminPages_IncludeLastDayThroughItsFinalTickOnly()
+    {
+        using var context = CreateContext();
+        var start = new DateTime(2024, 2, 29, 0, 0, 0, DateTimeKind.Utc);
+        var next = start.AddDays(1);
+        var dates = new[] { start.AddTicks(-1), start, start.AddHours(12), next.AddTicks(-1), next };
+        for (var i = 0; i < dates.Length; i++)
+        {
+            var user = CreateUser($"date{i}@example.test", "Test", "User");
+            SetProperty(user, nameof(User.CreatedAt), dates[i]);
+            context.Users.Add(user);
+        }
+        await context.SaveChangesAsync();
+
+        var page = await new UserRepository(context).GetPagedAsync(new UserListFilter
+        {
+            CreatedFrom = start,
+            CreatedTo = next.AddTicks(-1),
+            Ascending = true
+        });
+
+        Assert.Equal(3, page.TotalCount);
+        Assert.Equal(dates[1..4], page.Items.Select(user => user.CreatedAt));
+    }
+
+    [Theory]
+    [Trait("TestType", "Unit")]
+    [InlineData(null, true)]
+    [InlineData(null, false)]
+    [InlineData("firstname", true)]
+    [InlineData("firstname", false)]
+    [InlineData("lastname", true)]
+    [InlineData("lastname", false)]
+    public async Task AdminPages_BreakEqualSortKeysById(string? orderBy, bool ascending)
+    {
+        using var context = CreateContext();
+        var first = CreateUserWithId(new Guid(1, 0, 0, new byte[8]), "one@example.test");
+        var second = CreateUserWithId(new Guid(2, 0, 0, new byte[8]), "two@example.test");
+        SetProperty(second, nameof(User.CreatedAt), first.CreatedAt);
+        context.Users.AddRange(second, first);
+        await context.SaveChangesAsync();
+        var repository = new UserRepository(context);
+        var filter = new UserListFilter { OrderBy = orderBy, Ascending = ascending, PageSize = 1 };
+
+        var page1 = await repository.GetPagedAsync(filter);
+        var page2 = await repository.GetPagedAsync(filter with { PageNumber = 2 });
+        var repeat = await repository.GetPagedAsync(filter);
+
+        Assert.Equal(2, page1.TotalCount);
+        Assert.Equal(first.Id, Assert.Single(page1.Items).Id);
+        Assert.Equal(second.Id, Assert.Single(page2.Items).Id);
+        Assert.Equal(first.Id, Assert.Single(repeat.Items).Id);
+    }
+
+    [Fact]
+    [Trait("TestType", "Unit")]
+    public async Task LoginHistoryPages_BreakEqualTimestampsById()
+    {
+        using var context = CreateContext();
+        var user = CreateUser("history@example.test", "History", "Owner");
+        context.Users.Add(user);
+        var owner = user.Id;
+        var instant = new DateTime(2026, 3, 1, 12, 0, 0, DateTimeKind.Utc);
+        var first = CreateLoginHistory(owner, "first", instant);
+        var second = CreateLoginHistory(owner, "second", instant);
+        SetProperty(first, nameof(LoginHistory.Id), new Guid(1, 0, 0, new byte[8]));
+        SetProperty(second, nameof(LoginHistory.Id), new Guid(2, 0, 0, new byte[8]));
+        context.LoginHistory.AddRange(second, first);
+        await context.SaveChangesAsync();
+        var repository = new LoginHistoryRepository(context);
+
+        var page1 = await repository.GetPagedByUserIdAsync(owner, 1, 1);
+        var page2 = await repository.GetPagedByUserIdAsync(owner, 2, 1);
+        var repeat = await repository.GetPagedByUserIdAsync(owner, 1, 1);
+
+        Assert.Equal(2, page1.TotalCount);
+        Assert.Equal(first.Id, Assert.Single(page1.Items).Id);
+        Assert.Equal(second.Id, Assert.Single(page2.Items).Id);
+        Assert.Equal(first.Id, Assert.Single(repeat.Items).Id);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

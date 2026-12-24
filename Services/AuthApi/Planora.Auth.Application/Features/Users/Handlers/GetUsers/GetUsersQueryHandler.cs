@@ -1,5 +1,4 @@
 using Planora.Auth.Application.Features.Users.Queries.GetUsers;
-using Planora.Auth.Domain.Enums;
 using Planora.BuildingBlocks.Application.Pagination;
 
 namespace Planora.Auth.Application.Features.Users.Handlers.GetUsers
@@ -26,19 +25,19 @@ namespace Planora.Auth.Application.Features.Users.Handlers.GetUsers
         {
             try
             {
-                UserStatus? statusFilter = null;
-                if (!string.IsNullOrEmpty(query.Status) &&
-                    Enum.TryParse<UserStatus>(query.Status, out var parsedStatus))
+                if (!query.TryGetStatus(out var status))
                 {
-                    statusFilter = parsedStatus;
+                    return Result.Failure<PagedResult<UserListDto>>(
+                        Error.Validation("INVALID_USER_STATUS", GetUsersQuery.InvalidStatusMessage,
+                            new Dictionary<string, string[]> { [nameof(query.Status)] = [GetUsersQuery.InvalidStatusMessage] }));
                 }
 
                 var filter = new UserListFilter
                 {
-                    Status = statusFilter,
+                    Status = status,
                     SearchTerm = query.SearchTerm,
-                    CreatedFrom = query.CreatedFrom,
-                    CreatedTo = query.CreatedTo,
+                    CreatedFrom = query.CreatedFromUtc,
+                    CreatedTo = query.CreatedToUtc,
                     OrderBy = query.OrderBy,
                     Ascending = query.Ascending,
                     PageNumber = query.PageNumber,
@@ -57,7 +56,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.GetUsers
 
                 return Result.Success(result);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error retrieving users list");
                 return Result.Failure<PagedResult<UserListDto>>(

@@ -93,6 +93,7 @@ namespace Planora.Auth.Api
             // Controllers
             builder.Services.AddControllers(options =>
             {
+                options.ModelBinderProviders.Insert(0, new UserDateBinderProvider());
                 options.Filters.Add<TokenBlacklistFilter>();
                 options.Filters.Add<ResultToActionResultFilter>();
             });

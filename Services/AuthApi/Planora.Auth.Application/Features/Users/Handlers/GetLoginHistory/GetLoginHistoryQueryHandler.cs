@@ -50,7 +50,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.GetLoginHistory
 
                 return Result.Success(result);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error retrieving login history");
                 return Result.Failure<PagedResult<LoginHistoryPagedDto>>(

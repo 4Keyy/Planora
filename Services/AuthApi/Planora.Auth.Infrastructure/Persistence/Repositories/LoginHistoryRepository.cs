@@ -43,6 +43,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
 
             var items = await baseQuery
                 .OrderByDescending(lh => lh.LoginAt)
+                .ThenBy(lh => lh.Id)
                 .Skip((int)offset)
                 .Take(pageSize)
                 .ToListAsync(cancellationToken);

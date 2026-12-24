@@ -18,6 +18,22 @@ namespace Planora.UnitTests.Services.AuthApi.Authentication.Handlers;
 public class AuthSessionHandlerTests
 {
     [Fact]
+    public async Task GetLoginHistory_PropagatesRequestCancellation()
+    {
+        var userId = Guid.NewGuid();
+        var fixture = new SessionFixture(userId);
+        using var cancellation = new CancellationTokenSource();
+        fixture.LoginHistory.Setup(x => x.GetPagedByUserIdAsync(userId, 1, 10, cancellation.Token))
+            .Callback(() => cancellation.Cancel())
+            .ThrowsAsync(new OperationCanceledException(cancellation.Token));
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            fixture.CreateGetLoginHistoryHandler().Handle(new GetLoginHistoryQuery(), cancellation.Token));
+
+        Assert.Equal(cancellation.Token, error.CancellationToken);
+    }
+
+    [Fact]
     [Trait("TestType", "Functional")]
     [Trait("TestType", "Security")]
     [Trait("TestType", "Regression")]

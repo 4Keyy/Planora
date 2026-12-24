@@ -163,13 +163,20 @@ public sealed class UserQueryHandlerTests
         Assert.Equal("NOT_AUTHENTICATED", unauthenticated.Error!.Code);
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(2026, 3, 1, 2026, 2, 23)]
+    [InlineData(2026, 3, 2, 2026, 3, 2)]
+    [InlineData(2026, 1, 1, 2025, 12, 29)]
     [Trait("TestType", "Functional")]
     [Trait("TestType", "Regression")]
-    public async Task GetUserStatistics_ShouldMapSnapshotToDtoAndComputeWindowBoundaries()
+    public async Task GetUserStatistics_ShouldMapSnapshotToDtoAndComputeWindowBoundaries(
+        int year, int month, int day, int mondayYear, int mondayMonth, int mondayDay)
     {
-        // The database now does the aggregation (see AuthRepositoryPersistenceTests); the handler
-        // only supplies the time windows and maps the snapshot onto the DTO.
+        var now = new DateTimeOffset(year, month, day, 12, 30, 0, TimeSpan.Zero);
+        var clock = new Mock<TimeProvider>();
+        clock.Setup(x => x.GetUtcNow()).Returns(now);
+        var monday = new DateTime(mondayYear, mondayMonth, mondayDay, 0, 0, 0, DateTimeKind.Utc);
+        var first = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Utc);
         var snapshot = new UserStatisticsSnapshot(
             TotalUsers: 4,
             ActiveUsers: 1,
@@ -179,18 +186,12 @@ public sealed class UserQueryHandlerTests
             NewUsersToday: 1,
             NewUsersThisWeek: 2,
             NewUsersThisMonth: 3);
-        DateTime today = default, weekAgo = default, monthAgo = default;
         var users = new Mock<IUserRepository>();
-        users.Setup(x => x.GetStatisticsAsync(
-                It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
-            .Callback<DateTime, DateTime, DateTime, CancellationToken>((t, w, m, _) =>
-            {
-                today = t; weekAgo = w; monthAgo = m;
-            })
+        users.Setup(x => x.GetStatisticsAsync(now.UtcDateTime.Date, monday, first, CancellationToken.None))
             .ReturnsAsync(snapshot);
         var handler = new GetUserStatisticsQueryHandler(
             users.Object,
-            Mock.Of<ILogger<GetUserStatisticsQueryHandler>>());
+            Mock.Of<ILogger<GetUserStatisticsQueryHandler>>(), clock.Object);
 
         var result = await handler.Handle(new GetUserStatisticsQuery(), CancellationToken.None);
 
@@ -203,10 +204,26 @@ public sealed class UserQueryHandlerTests
         Assert.Equal(1, result.Value.NewUsersToday);
         Assert.Equal(2, result.Value.NewUsersThisWeek);
         Assert.Equal(3, result.Value.NewUsersThisMonth);
-        Assert.True(result.Value.LastUpdated <= DateTime.UtcNow);
-        // Windows are ordered oldest → newest, anchored on "now".
-        Assert.True(monthAgo < weekAgo);
-        Assert.True(weekAgo < today);
+        Assert.Equal(now.UtcDateTime, result.Value.LastUpdated);
+        Assert.Equal(DateTimeKind.Utc, result.Value.LastUpdated.Kind);
+        users.VerifyAll();
+    }
+
+    [Fact]
+    public async Task GetUserStatistics_PropagatesRequestCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var users = new Mock<IUserRepository>();
+        users.Setup(x => x.GetStatisticsAsync(
+                It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<DateTime>(), cancellation.Token))
+            .Callback(() => cancellation.Cancel())
+            .ThrowsAsync(new OperationCanceledException(cancellation.Token));
+        var handler = new GetUserStatisticsQueryHandler(users.Object, Mock.Of<ILogger<GetUserStatisticsQueryHandler>>());
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            handler.Handle(new GetUserStatisticsQuery(), cancellation.Token));
+
+        Assert.Equal(cancellation.Token, error.CancellationToken);
     }
 
     [Fact]

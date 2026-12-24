@@ -149,7 +149,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             // Count before paging so TotalCount reflects the full filtered set.
             var totalCount = await query.CountAsync(cancellationToken);
 
-            query = filter.OrderBy?.ToLower() switch
+            var ordered = filter.OrderBy?.ToLowerInvariant() switch
             {
                 "email" => filter.Ascending
                     ? query.OrderBy(u => u.Email.Value)
@@ -168,8 +168,13 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             var pageNumber = filter.PageNumber < 1 ? 1 : filter.PageNumber;
             var pageSize = filter.PageSize < 1 ? 1 : filter.PageSize;
 
-            var items = await query
-                .Skip((pageNumber - 1) * pageSize)
+            var offset = ((long)pageNumber - 1) * pageSize;
+            if (offset >= totalCount)
+                return (Array.Empty<User>(), totalCount);
+
+            var items = await ordered
+                .ThenBy(u => u.Id)
+                .Skip((int)offset)
                 .Take(pageSize)
                 .ToListAsync(cancellationToken);
 

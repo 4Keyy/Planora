@@ -4,8 +4,6 @@ namespace Planora.Auth.Domain.Exceptions
 {
     public class AuthDomainException : DomainException
     {
-        public override ErrorCategory Category => ErrorCategory.Unauthorized;
-
         public AuthDomainException(string message)
             : base(message, Planora.BuildingBlocks.Domain.Exceptions.ErrorCode.Auth.InvalidToken, ErrorCategory.Unauthorized)
         {

@@ -13,8 +13,14 @@ namespace Planora.Auth.Application.Features.Users.Validators.GetUsers
                 .GreaterThan(0).WithMessage("Page size must be greater than 0")
                 .LessThanOrEqualTo(100).WithMessage("Page size cannot exceed 100");
 
+            RuleFor(x => x.Status)
+                .Must((query, status) => query.TryGetStatus(out _))
+                .WithMessage(GetUsersQuery.InvalidStatusMessage);
+
             RuleFor(x => x.CreatedFrom)
-                .LessThan(x => x.CreatedTo)
+                .Must((query, _) => query.HasCalendarEnd
+                    ? query.CreatedFromUtc <= query.CreatedToUtc
+                    : query.CreatedFromUtc < query.CreatedToUtc)
                 .When(x => x.CreatedFrom.HasValue && x.CreatedTo.HasValue)
                 .WithMessage("CreatedFrom must be earlier than CreatedTo");
         }

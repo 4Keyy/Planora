@@ -434,6 +434,10 @@ Canonical prefix: `/auth/api/v1/users`
 | `GET` | service root `/api/v1/Users` | admin | paged users; see gateway root-route caveat above |
 | `GET` | `/{userId}` | admin | user detail |
 
+The admin user list accepts `createdFrom` and `createdTo` in UTC. An ISO calendar end date (`yyyy-MM-dd`) includes the entire day. An explicit time, including midnight, is an exact inclusive upper bound. An offset is converted to UTC. The start must precede an explicit end time. The `status` filter accepts a single case-insensitive status name or its defined numeric value. Omit it or leave it blank for all statuses. Unknown values fail validation.
+
+Admin registration counts use calendar periods in UTC. The week starts Monday and the month starts on day one. The user list and login history use ascending ID to break ties when paging.
+
 Single-session revocation checks the observed token generation under the session lock.
 A concurrent refresh or an already inactive session returns `SESSION_INACTIVE`; this
 controller maps returned handler failures to HTTP `400` with a bare `Error`, including
