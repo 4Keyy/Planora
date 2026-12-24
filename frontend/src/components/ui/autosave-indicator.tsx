@@ -18,7 +18,7 @@ const LABELS: Record<AutosaveStatus, string> = {
   idle: "Changes save automatically",
   saving: "Saving…",
   saved: "All changes saved",
-  error: "Couldn’t save — will retry",
+  error: "Couldn’t save. Edit to retry.",
 }
 
 /** Icon swaps: in on `fast`, out on the exit curve, one after the other (`mode="wait"`). */

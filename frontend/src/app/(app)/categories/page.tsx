@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, useCallback } from "react"
 import { useRouter } from "next/navigation"
 import { AnimatePresence } from "framer-motion"
 import { Plus, Folder } from "lucide-react"
-import { api } from "@/lib/api"
+import { api, parseApiResponse, type ApiResponse } from "@/lib/api"
+import { sessionSignal } from "@/lib/session-epoch"
 import { useAuthStore } from "@/store/auth"
 import { Button } from "@/components/ui/button"
 import { useToastStore } from "@/store/toast"
@@ -50,7 +51,8 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
   const [countsPending, setCountsPending] = useState(true)
   const loading = status === "loading" || (status === "ready" && countsPending)
   const mounted = useRef(false)
-  const isCurrentViewer = () => mounted.current && useAuthStore.getState().user?.userId === viewerId
+  const session = sessionSignal()
+  const isCurrentViewer = () => mounted.current && !session.aborted && useAuthStore.getState().user?.userId === viewerId
 
   // UI state
   const [isCreateOpen, setIsCreateOpen] = useState(false)
@@ -142,29 +144,36 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
 
   /**
    * Autosave an edit to the open category. Called by the modal on every committed
-   * change (debounced), so it stays quiet on success and updates the grid optimistically
+   * change (debounced), so it stays quiet on success and updates the grid after the PUT
    * rather than refetching per keystroke. Errors are toasted and re-thrown so the modal's
    * AutosaveIndicator can show the failed state and retry on the next change.
    */
   const handleEdit = async (data: CategoryFormData) => {
-    if (!editingCategory) return
+    // A final write can wait behind a previous PUT, even past navigation or logout.
+    if (!editingCategory || session.aborted || useAuthStore.getState().user?.userId !== viewerId) return
     const id = editingCategory.id
 
     try {
-      await api.put(
+      const response = await api.put<ApiResponse<Category>>(
         `/categories/api/v1/categories/${id}`,
         {
           name: data.name,
-          description: data.description || null,
+          // UpdateCategory treats null as unchanged. An empty string clears the field.
+          description: data.description,
           color: data.color,
           icon: data.icon,
         }
       )
       if (!isCurrentViewer()) return
+      const saved = parseApiResponse<Category>(response.data)
+      const descriptionChanged = data.description !== (editingCategory.description ?? "")
+      if ((descriptionChanged || saved?.id) && (saved?.id !== id || saved.description !== data.description)) {
+        throw new Error("Category update did not confirm the requested description")
+      }
       setCachedCategories((prev) =>
         prev.map((c) =>
           c.id === id
-            ? { ...c, name: data.name, description: data.description || null, color: data.color, icon: data.icon }
+            ? { ...c, name: data.name, description: data.description, color: data.color, icon: data.icon }
             : c
         )
       )

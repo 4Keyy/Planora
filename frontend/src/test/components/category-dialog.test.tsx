@@ -9,6 +9,8 @@ import type { Todo } from "@/types/todo"
 
 const router = vi.hoisted(() => ({ push: vi.fn() }))
 vi.mock("next/navigation", () => ({ useRouter: () => router }))
+// Keep the two task reads independent of whether the shared friend cache is warm.
+vi.mock("@/hooks/use-friends", () => ({ useFriends: () => [] }))
 vi.mock("@/lib/api", () => ({
   api: { get: vi.fn() },
 }))
@@ -90,6 +92,31 @@ describe("the new-category sheet", () => {
     name.blur()
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true })
     expect(name).not.toHaveFocus()
+  })
+
+  it.each([true, false])("ignores repeat Enter and an old submission after reopening (success %s)", async (success) => {
+    const request = Promise.withResolvers<void>()
+    const onSave = vi.fn(() => request.promise)
+    const onClose = vi.fn()
+    const dialog = (open: boolean) => <CategoryDialog mode="create" open={open} onSave={onSave} onClose={onClose} />
+    const { rerender } = render(dialog(true))
+    const name = screen.getByRole("textbox", { name: "Name" })
+    fireEvent.change(name, { target: { value: "A" } })
+    fireEvent.keyDown(name, { key: "Enter" })
+    fireEvent.keyDown(name, { key: "Enter" })
+    expect(onSave).toHaveBeenCalledOnce()
+    rerender(dialog(false))
+    rerender(dialog(true))
+    const next = screen.getByRole("textbox", { name: "Name" })
+    fireEvent.change(next, { target: { value: "B" } })
+    expect(screen.getByRole("button", { name: "Create category" })).toBeEnabled()
+    await act(async () => {
+      if (success) request.resolve()
+      else request.reject(new Error("offline"))
+    })
+    expect(onClose).not.toHaveBeenCalled()
+    expect(next).toHaveValue("B")
+    expect(screen.queryByRole("alert")).toBeNull()
   })
 
   it("picks a colour and an icon, and folds the wheel out for a custom colour", async () => {
@@ -246,6 +273,112 @@ describe("the existing-category sheet", () => {
     await screen.findByText("Nothing in this category yet")
     fireEvent.click(screen.getByRole("button", { name: "Delete" }))
     expect(onDelete).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps the open list and retries a missing archive without claiming the category is empty", async () => {
+    vi.mocked(api.get)
+      .mockResolvedValueOnce({ data: { items: [todo("one")], totalCount: 1 } })
+      .mockRejectedValueOnce(new Error("offline"))
+    renderEdit()
+    expect(await screen.findByText("Task one")).toBeInTheDocument()
+    expect(screen.getByText("Couldn’t load completed tasks.")).toBeInTheDocument()
+    vi.mocked(api.get)
+      .mockResolvedValueOnce({ data: { items: [], totalCount: 0 } })
+      .mockRejectedValueOnce(new Error("offline"))
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+    await screen.findByText("0 open")
+    expect(screen.queryByText("Nothing in this category yet")).toBeNull()
+    serveTasks([])
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+    expect(await screen.findByText("Nothing in this category yet")).toBeInTheDocument()
+  })
+
+  it("discards a late partial response, including the old count, when the category changes", async () => {
+    const old = Promise.withResolvers<never>()
+    const fresh = Promise.withResolvers<{ data: { items: Todo[]; totalCount: number } }>()
+    vi.mocked(api.get)
+      .mockResolvedValueOnce({ data: { items: [todo("old")], totalCount: 1 } })
+      .mockImplementationOnce(() => old.promise)
+      .mockImplementationOnce(() => fresh.promise)
+      .mockResolvedValueOnce({ data: { items: [], totalCount: 0 } })
+    const { rerender, onSave, onClose, onOpenCount } = renderEdit()
+    rerender(<CategoryDialog mode="edit" open category={{ ...home, id: "work", name: "Work" }}
+      onSave={onSave} onClose={onClose} onOpenCount={onOpenCount} />)
+    await act(async () => { old.reject(new Error("aborted")) })
+    expect(screen.queryByText("Task old")).toBeNull()
+    expect(onOpenCount).not.toHaveBeenCalled()
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Work")
+    await act(async () => { fresh.resolve({ data: { items: [todo("new")], totalCount: 1 } }) })
+    expect(screen.getByText("Task new")).toBeInTheDocument()
+    expect(onOpenCount).toHaveBeenCalledExactlyOnceWith("work", 1)
+  })
+
+  it("shows a task only once if completion changed between reads", async () => {
+    vi.mocked(api.get)
+      .mockResolvedValueOnce({ data: { items: [todo("one")], totalCount: 1 } })
+      .mockResolvedValueOnce({ data: { items: [todo("one", { isCompleted: true })], totalCount: 1 } })
+    const { onOpenCount } = renderEdit()
+    const list = await screen.findByRole("list")
+    expect(within(list).getAllByText("Task one")).toHaveLength(1)
+    expect(screen.getByText("1 open")).toBeInTheDocument()
+    expect(screen.queryByText(/1 done/)).toBeNull()
+    expect(onOpenCount).toHaveBeenCalledExactlyOnceWith("home", 1)
+  })
+
+  it("labels the visible counts instead of guessing totals when overlapping pages are truncated", async () => {
+    vi.mocked(api.get)
+      .mockResolvedValueOnce({ data: { items: [todo("one")], totalCount: 51 } })
+      .mockResolvedValueOnce({ data: { items: [
+        todo("one", { isCompleted: true }), todo("two", { isCompleted: true }),
+      ], totalCount: 40 } })
+    const { onOpenCount } = renderEdit()
+    expect(await screen.findByText("Task two")).toBeVisible()
+    expect(screen.getByText("Showing 1 open · 1 done")).toBeInTheDocument()
+    expect(screen.queryByText(/40 done/)).toBeNull()
+    expect(onOpenCount).toHaveBeenCalledExactlyOnceWith("home", 51)
+  })
+
+  it("keeps done tasks on a failed open read without reporting a zero open count", async () => {
+    vi.mocked(api.get)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ data: { items: [todo("done", { isCompleted: true })], totalCount: 1 } })
+    const { onOpenCount } = renderEdit()
+    expect(await screen.findByText("Task done")).toBeInTheDocument()
+    expect(screen.getByText("Couldn’t load open tasks.")).toBeInTheDocument()
+    expect(screen.queryByText(/0 open/)).toBeNull()
+    expect(onOpenCount).not.toHaveBeenCalled()
+  })
+
+  it("does not publish the pending count when Done is cancelled during close", async () => {
+    const done = Promise.withResolvers<never>()
+    vi.mocked(api.get)
+      .mockResolvedValueOnce({ data: { items: [todo("old")], totalCount: 1 } })
+      .mockImplementationOnce((_url, config) => {
+        config?.signal?.addEventListener?.("abort", () => done.reject(new Error("aborted")))
+        return done.promise
+      })
+    const { rerender, onSave, onClose, onOpenCount } = renderEdit()
+    await act(async () => {
+      rerender(<CategoryDialog mode="edit" open={false} category={null}
+        onSave={onSave} onClose={onClose} onOpenCount={onOpenCount} />)
+    })
+    expect(onOpenCount).not.toHaveBeenCalled()
+  })
+
+  it("never confirms an invalid draft after a successful save", async () => {
+    serveTasks([])
+    const { onSave } = renderEdit()
+    const name = screen.getByRole("textbox", { name: "Name" })
+    fireEvent.change(name, { target: { value: "Renamed" } })
+    await screen.findByText("All changes saved", {}, { timeout: 3000 })
+    fireEvent.change(name, { target: { value: "  " } })
+    fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "later" } })
+    expect(screen.queryByText("All changes saved")).toBeNull()
+    expect(name).toHaveAttribute("aria-invalid", "true")
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter a name to save your changes.")
+    expect(name).toHaveAccessibleDescription("Enter a name to save your changes.")
+    expect(screen.getByText("Not saved")).toBeInTheDocument()
+    expect(onSave).toHaveBeenCalledOnce()
   })
 
   it("autosaves a colourless category without inventing a colour", async () => {

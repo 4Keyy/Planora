@@ -171,6 +171,75 @@ describe("useAutosave", () => {
     expect(onSave).toHaveBeenCalledWith("b")
   })
 
+  it.each(["resolve", "reject"] as const)("drains the closing draft after a delayed %s without using the next editor", async (outcome) => {
+    const first = Promise.withResolvers<void>()
+    const persist = vi.fn<(value: string) => Promise<void>>().mockReturnValueOnce(first.promise).mockResolvedValue(undefined)
+    const { result, update } = setup({ value: "A", onSave: persist })
+    update({ value: "A1" })
+    await act(async () => { await vi.advanceTimersByTimeAsync(600) })
+    update({ value: "A2" })
+    const closed = result.current.flush()
+    update({ value: "A2", enabled: false })
+    const next = vi.fn().mockResolvedValue(undefined)
+    act(() => result.current.reset("B"))
+    update({ value: "B", onSave: next })
+    expect(persist).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      if (outcome === "reject") first.reject(new Error("offline"))
+      else first.resolve()
+      await closed
+    })
+    expect(persist.mock.calls).toEqual([["A1"], ["A2"]])
+    expect(next).not.toHaveBeenCalled()
+    expect(result.current.status).toBe("idle")
+  })
+
+  it("does not revive the initial value on a fresh opening while a save is finishing", async () => {
+    const pending = Promise.withResolvers<void>()
+    const { result, onSave, update } = setup({ value: "A", onSave: () => pending.promise })
+    update({ value: "A1" })
+    await act(async () => { await vi.advanceTimersByTimeAsync(600) })
+    act(() => result.current.reset("A"))
+    update({ value: "A" })
+    await act(async () => { pending.resolve() })
+    expect(onSave).toHaveBeenCalledTimes(1)
+    expect(result.current.status).toBe("idle")
+  })
+
+  it("does not send a reverted edit while the new editor waits behind a closing write", async () => {
+    const first = Promise.withResolvers<void>()
+    const { result, update } = setup({ value: "A", onSave: () => first.promise })
+    update({ value: "A1" })
+    let closing: Promise<void>
+    act(() => { closing = result.current.flush() })
+    act(() => result.current.reset("B"))
+    const next = vi.fn().mockResolvedValue(undefined)
+    update({ value: "B1", onSave: next })
+    await act(async () => { await vi.advanceTimersByTimeAsync(600) })
+    expect(next).not.toHaveBeenCalled()
+    update({ value: "B", onSave: next })
+    await act(async () => { first.resolve(); await closing })
+    expect(next).not.toHaveBeenCalled()
+    expect(result.current.status).toBe("idle")
+  })
+
+  it("withdraws saved during debounce and on invalid edits, including a late completion", async () => {
+    const pending = Promise.withResolvers<void>()
+    const save = vi.fn().mockResolvedValueOnce(undefined).mockReturnValueOnce(pending.promise)
+    const { result, update } = setup<string>({ value: "A", onSave: save, validate: v => Boolean(v.trim()) })
+    update({ value: "B" })
+    await act(async () => { await result.current.flush() })
+    expect(result.current.status).toBe("saved")
+    update({ value: "C" })
+    expect(result.current.status).not.toBe("saved")
+    await act(async () => { await vi.advanceTimersByTimeAsync(600) })
+    update({ value: " " })
+    await act(async () => { pending.resolve() })
+    await act(async () => { await vi.advanceTimersByTimeAsync(700) })
+    expect(result.current.status).toBe("idle")
+    expect(save).toHaveBeenCalledTimes(2)
+  })
+
   // Closing or reloading the tab never unmounts the editor, and the debounce never fires: the
   // pending edit has to leave while the page is going (FE-19).
   it("sends a pending change as the page is hidden, without waiting for the debounce", async () => {

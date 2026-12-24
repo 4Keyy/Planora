@@ -89,6 +89,7 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
   const [color, setColor] = useState<string | null>(DEFAULT_COLOR)
   const [icon, setIcon] = useState<string | null>(null)
   const [creatingNow, setCreatingNow] = useState(false)
+  const submission = useRef<object | null>(null)
   /** Counts openings: the pickers remount with each one, so the colour wheel always starts folded. */
   const [opening, setOpening] = useState(0)
   const [error, setError] = useState("")
@@ -109,13 +110,22 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
   /*
    * Seed the form on the opening edge only. The page re-renders while the sheet is open (the
    * edit sheet's autosave updates the grid behind it), and re-seeding on those renders would
-   * throw away what is being typed. Opening again always follows a close, so a different
-   * category is still seeded correctly.
+   * throw away what is being typed. Switching ids also starts a fresh editor.
    */
-  const wasOpen = useRef(false)
+  const previous = useRef<string | null>(null)
+  // The grid updates only after confirmation. A fast reopen must use the closing
+  // draft, not the old card, or the next colour change could undo a rename.
+  const closingDrafts = useRef(new Map<string, CategoryFormData>())
+  const seededEditor = useRef<string | null>(null)
+  const editor = open ? (creating ? "create" : `edit:${category?.id}`) : null
   useLayoutEffect(() => {
-    if (open && !wasOpen.current) {
-      const next = {
+    if (editor !== previous.current) {
+      submission.current = null
+      setCreatingNow(false)
+    }
+    if (editor && editor !== previous.current) {
+      const pending = !creating && category ? closingDrafts.current.get(category.id) : undefined
+      const next = pending ?? {
         name: creating ? "" : category?.name ?? "",
         description: creating ? "" : category?.description ?? "",
         color: creating ? DEFAULT_COLOR : isHexColor(category?.color) ? category.color : null,
@@ -127,31 +137,51 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
       setIcon(next.icon)
       setError("")
       setOpening((n) => n + 1)
-      reset({ ...next, name: next.name.trim(), description: next.description.trim() })
+      // Reopening the same outstanding write must not mark it as already saved.
+      if (!pending || seededEditor.current !== editor) {
+        reset({ ...next, name: next.name.trim(), description: next.description.trim() })
+      }
+      seededEditor.current = editor
     }
-    wasOpen.current = open
-  }, [open, creating, category, reset])
+    previous.current = editor
+  }, [editor, creating, category, reset])
+
+  useLayoutEffect(() => () => { submission.current = null }, [])
 
   /** Flush the last edit before closing: closing inside the debounce must not lose it. */
   const close = useCallback(() => {
-    if (!creating) void flush()
+    submission.current = null
+    if (!creating && category) {
+      const { id } = category
+      if (formData.name) closingDrafts.current.set(id, formData)
+      void flush().finally(() => {
+        if (closingDrafts.current.get(id) === formData) closingDrafts.current.delete(id)
+      })
+    }
     onClose()
-  }, [creating, flush, onClose])
+  }, [creating, category, formData, flush, onClose])
 
   const create = useCallback(async () => {
+    if (submission.current) return
     if (!formData.name) {
       setError("Give the category a name first.")
       nameRef.current?.focus()
       return
     }
+    const request = {}
+    submission.current = request
     setCreatingNow(true)
+    setError("")
     try {
       await onSave(formData)
-      onClose()
+      if (submission.current === request) onClose()
     } catch {
-      setError("Couldn't create the category. Try again.")
+      if (submission.current === request) setError("Couldn't create the category. Try again.")
     } finally {
-      setCreatingNow(false)
+      if (submission.current === request) {
+        submission.current = null
+        setCreatingNow(false)
+      }
     }
   }, [formData, onClose, onSave])
 
@@ -259,7 +289,8 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
                   void create()
                 }
               }}
-              aria-invalid={error ? true : undefined}
+              aria-invalid={error || hint ? true : undefined}
+              aria-describedby={error || hint ? `${headingId}-message` : undefined}
               className="field-naked w-full border-none bg-transparent p-0 text-title font-bold tracking-tight text-ink placeholder:text-ink-subtle sm:text-display-sm sm:leading-tight"
             />
             <label htmlFor={`${headingId}-description`} className="sr-only">
@@ -282,6 +313,7 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
             {error || hint ? (
               <motion.p
                 key={error || hint}
+                id={`${headingId}-message`}
                 role="alert"
                 initial={{ opacity: 0, y: reduce ? 0 : 4 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -315,6 +347,7 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
             <CardPreview name={formData.name} description={formData.description} accent={accent} Icon={Icon} />
           ) : category ? (
             <CategoryTasks
+              key={category.id}
               category={category}
               look={{ color, icon }}
               open={open}
@@ -349,7 +382,7 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
               </Button>
             )}
             <div className="flex-1" />
-            <AutosaveIndicator status={saveStatus} />
+            <AutosaveIndicator status={saveStatus} idleLabel={hint ? "Not saved" : undefined} />
             <Button variant="outline" onClick={close}>
               Done
             </Button>
@@ -430,7 +463,7 @@ const DONE_LIMIT = 30
 type TasksState =
   | { phase: "loading" }
   | { phase: "error" }
-  | { phase: "ready"; open: Todo[]; done: Todo[]; openTotal: number; doneTotal: number }
+  | { phase: "ready"; open: Todo[]; done: Todo[]; openTotal: number; doneTotal: number; visibleOnly: boolean; failed: "open" | "done" | null }
 
 const byCompletion = (a: PaletteTask, b: PaletteTask) => (b.completedAt ?? "").localeCompare(a.completedAt ?? "")
 
@@ -485,17 +518,29 @@ function CategoryTasks({
         signal: controller.signal,
       })
     Promise.all([
-      read(false, OPEN_LIMIT),
-      // The finished ones are the second section: without them the open list still stands.
+      read(false, OPEN_LIMIT).catch(() => null),
       read(true, DONE_LIMIT).catch(() => null),
     ])
       .then(([openRes, doneRes]) => {
-        const openItems = openRes.data.items ?? []
-        const doneItems = doneRes?.data.items ?? []
-        const openTotal = typeof openRes.data.totalCount === "number" ? openRes.data.totalCount : openItems.length
-        const doneTotal = typeof doneRes?.data.totalCount === "number" ? doneRes.data.totalCount : doneItems.length
-        setState({ phase: "ready", open: openItems, done: doneItems, openTotal, doneTotal })
-        reportCount.current?.(category.id, openTotal)
+        if (controller.signal.aborted) return
+        if (!openRes && !doneRes) {
+          setState({ phase: "error" })
+          return
+        }
+        const openItems = openRes?.data.items ?? []
+        const donePage = doneRes?.data.items ?? []
+        // Completion can change between reads. Keep the open row and count it only once.
+        const openIds = new Set(openItems.map(todo => todo.id))
+        const doneItems = donePage.filter(todo => !openIds.has(todo.id))
+        const openTotal = typeof openRes?.data.totalCount === "number" ? openRes.data.totalCount : openItems.length
+        const reportedDone = typeof doneRes?.data.totalCount === "number" ? doneRes.data.totalCount : donePage.length
+        const overlap = donePage.length !== doneItems.length
+        // Unseen pages can overlap too. Only the displayed counts are known in that case.
+        const visibleOnly = overlap && (openTotal > openItems.length || reportedDone > donePage.length)
+        const doneTotal = overlap ? doneItems.length : reportedDone
+        const failed = !openRes ? "open" : !doneRes ? "done" : null
+        setState({ phase: "ready", open: openItems, done: doneItems, openTotal, doneTotal, visibleOnly, failed })
+        if (openRes) reportCount.current?.(category.id, openTotal)
       })
       .catch(() => {
         if (!controller.signal.aborted) setState({ phase: "error" })
@@ -583,12 +628,21 @@ function CategoryTasks({
         </h3>
         {state.phase === "ready" && (
           <p className="text-caption font-semibold tabular-nums text-ink-muted">
-            {state.openTotal} open
-            {state.doneTotal > 0 ? ` · ${state.doneTotal} done` : ""}
+            {state.visibleOnly ? `Showing ${state.open.length} open`
+              : state.failed === "open" ? `${state.doneTotal} done` : `${state.openTotal} open`}
+            {!state.failed && state.doneTotal > 0 ? ` · ${state.doneTotal} done` : ""}
           </p>
         )}
       </div>
 
+      {state.phase === "ready" && state.failed && (
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <p role="status" className="text-body-sm text-ink-muted">
+            Couldn’t load {state.failed === "done" ? "completed" : "open"} tasks.
+          </p>
+          <Button variant="outline" size="sm" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
+        </div>
+      )}
       <div className="mt-3 flex min-h-[15rem] flex-1 flex-col overflow-hidden rounded-xl border border-line bg-paper shadow-sm">
         {state.phase === "loading" ? (
           <SkeletonRows />
@@ -599,6 +653,8 @@ function CategoryTasks({
               Try again
             </Button>
           </ListNote>
+        ) : sections.length === 0 && state.failed ? (
+          <ListNote icon={Inbox} title={state.failed === "done" ? "No open tasks" : "No completed tasks"} hint="Try again to check the rest." />
         ) : sections.length === 0 ? (
           <ListNote
             icon={Inbox}

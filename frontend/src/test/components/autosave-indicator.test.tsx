@@ -23,6 +23,6 @@ describe("AutosaveIndicator", () => {
     expect(screen.getByText("All changes saved")).toBeInTheDocument()
 
     rerender(<AutosaveIndicator status="error" />)
-    expect(screen.getByText("Couldn’t save — will retry")).toBeInTheDocument()
+    expect(screen.getByRole("status")).toHaveTextContent("Couldn’t save. Edit to retry.")
   })
 })

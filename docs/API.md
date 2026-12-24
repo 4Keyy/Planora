@@ -672,6 +672,9 @@ All routes require bearer auth. `POST`, `PUT` and `DELETE` also require the matc
 | `PUT` | `/{id}` | `200` | update category |
 | `DELETE` | `/{id}` | `204` | delete category |
 
+On update, omitting `description` or sending `null` preserves its current value.
+Send an empty string to clear it. A non-null description accepts up to 500 characters.
+
 Successful category reads, creations and updates currently return an application result.
 For example, the body for a successful update is
 
