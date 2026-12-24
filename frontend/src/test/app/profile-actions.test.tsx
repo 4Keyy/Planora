@@ -716,6 +716,63 @@ describe("Profile account actions", () => {
     expect(toastTitles()).not.toContain("Avatar updated")
   })
 
+  it("keeps the saved unverified address if both mail and the next profile read fail", async () => {
+    profile = { ...me, isEmailVerified: true }
+    await renderProfile()
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { notificationFailed: true } })
+    vi.mocked(api.get).mockRejectedValueOnce(new Error("offline"))
+    const email = screen.getByLabelText("New email")
+    const form = within(email.closest("form")!)
+    fireEvent.change(email, { target: { value: "after@example.com" } })
+    fireEvent.change(form.getByLabelText("Password"), { target: { value: "Old1!password" } })
+    fireEvent.click(form.getByRole("button", { name: "Change email" }))
+    expect(await form.findByText("after@example.com")).toBeVisible()
+    expect(useAuthStore.getState().user?.email).toBe("after@example.com")
+    expect(useToastStore.getState().toasts).toContainEqual(expect.objectContaining({
+      type: "warning", title: "Email changed", description: expect.stringContaining("Send link again"),
+    }))
+    fireEvent.click(form.getByRole("button", { name: "Send link again" }))
+    await waitFor(() => expect(api.post).toHaveBeenLastCalledWith("/auth/api/v1/users/me/verify-email", {}))
+  })
+
+  it("does not end a newer login when the previous password change returns late", async () => {
+    await renderProfile()
+    const pending = Promise.withResolvers<{ data: object }>()
+    vi.mocked(api.post).mockReturnValueOnce(pending.promise)
+    const password = screen.getByLabelText("New password")
+    const form = within(password.closest("form")!)
+    fireEvent.change(form.getByLabelText("Current password"), { target: { value: "Old1!password" } })
+    fireEvent.change(password, { target: { value: "Correct1!horse" } })
+    fireEvent.change(form.getByLabelText("Confirm new password"), { target: { value: "Correct1!horse" } })
+    fireEvent.click(form.getByRole("button", { name: "Change password" }))
+    expect(api.post).toHaveBeenCalledOnce()
+    act(() => {
+      useAuthStore.getState().clearAuth(true)
+      useAuthStore.setState({ isAuthenticated: true, user: { userId: "new", email: "new@example.com", firstName: "New", lastName: "User" } })
+    })
+    await act(async () => pending.resolve({ data: { notificationFailed: true } }))
+    expect(router.replace).not.toHaveBeenCalledWith("/auth/login")
+    expect(toastTitles()).not.toContain("Password changed")
+    expect(useAuthStore.getState().user?.userId).toBe("new")
+  })
+
+  it.each([false, true])("ends the revoked session after a password change (mail failed %s)", async notificationFailed => {
+    await renderProfile()
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { notificationFailed } })
+    const password = screen.getByLabelText("New password")
+    const form = within(password.closest("form")!)
+    fireEvent.change(form.getByLabelText("Current password"), { target: { value: "Old1!password" } })
+    fireEvent.change(password, { target: { value: "Correct1!horse" } })
+    fireEvent.change(form.getByLabelText("Confirm new password"), { target: { value: "Correct1!horse" } })
+    fireEvent.click(form.getByRole("button", { name: "Change password" }))
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/auth/login"))
+    expect(useAuthStore.getState().isAuthenticated).toBe(false)
+    expect(useToastStore.getState().toasts).toContainEqual(expect.objectContaining({
+      type: notificationFailed ? "warning" : "success", title: "Password changed",
+    }))
+    expect(api.post).toHaveBeenCalledOnce()
+  })
+
   it("sends a verification email for an unverified address", async () => {
     const user = userEvent.setup()
     await renderProfile()

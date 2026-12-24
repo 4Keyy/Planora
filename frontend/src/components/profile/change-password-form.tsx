@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react"
 import { api } from "@/lib/api"
+import { sessionSignal } from "@/lib/session-epoch"
 import { getAccountChangeErrorKind, getAuthRequestMessage } from "@/lib/errors"
 import { NEW_PASSWORD_SCHEMA } from "@/lib/password-policy"
 import { Field } from "@/components/ui/field"
@@ -27,7 +28,7 @@ type FieldErrors = Partial<Record<"currentPassword" | "newPassword" | "confirmNe
 
 const CHECKLIST_ID = "profile-password-rules"
 
-export function ChangePasswordForm({ onChanged }: { onChanged: () => void }) {
+export function ChangePasswordForm({ onChanged }: { onChanged: (notificationFailed: boolean) => void }) {
   const [currentPassword, setCurrentPassword] = useState("")
   const [newPassword, setNewPassword] = useState("")
   const [confirmNewPassword, setConfirmNewPassword] = useState("")
@@ -48,19 +49,25 @@ export function ChangePasswordForm({ onChanged }: { onChanged: () => void }) {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
+    if (saving) return
     setBanner(null)
     const found = validate()
     setErrors(found)
     if (Object.keys(found).length > 0) return
 
+    const session = sessionSignal()
     setSaving(true)
     try {
-      await api.post("/auth/api/v1/users/me/change-password", { currentPassword, newPassword, confirmNewPassword })
+      const { data } = await api.post<{ notificationFailed?: boolean }>("/auth/api/v1/users/me/change-password", {
+        currentPassword, newPassword, confirmNewPassword,
+      })
+      if (session.aborted) return
       setCurrentPassword("")
       setNewPassword("")
       setConfirmNewPassword("")
-      onChanged()
+      onChanged(data?.notificationFailed === true)
     } catch (err: unknown) {
+      if (session.aborted) return
       const kind = getAccountChangeErrorKind(err)
       if (kind === "wrong-password") setErrors({ currentPassword: "That isn't your current password." })
       else if (kind === "weak-password")

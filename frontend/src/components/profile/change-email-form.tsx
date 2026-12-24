@@ -3,6 +3,7 @@
 import { useRef, useState, type FormEvent } from "react"
 import { Check, MailWarning } from "lucide-react"
 import { api } from "@/lib/api"
+import { sessionSignal } from "@/lib/session-epoch"
 import { getAccountChangeErrorKind, getAuthRequestMessage } from "@/lib/errors"
 import { Field } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -32,7 +33,7 @@ export function ChangeEmailForm({
 }: {
   currentEmail: string | null | undefined
   verified: boolean
-  onChanged: (email: string) => void
+  onChanged: (email: string, notificationFailed: boolean) => void
   onResend: () => void
   resending: boolean
 }) {
@@ -63,16 +64,19 @@ export function ChangeEmailForm({
     if (Object.keys(found).length > 0) return
 
     const submitted = { ...edits.current }
+    const session = sessionSignal()
     setSaving(true)
     try {
-      await api.post("/auth/api/v1/users/me/change-email", { newEmail: email, password })
+      const { data } = await api.post<{ notificationFailed?: boolean }>("/auth/api/v1/users/me/change-email", { newEmail: email, password })
+      if (session.aborted) return
       if (edits.current.email === submitted.email) {
         setNewEmail("")
         setBlurredEmail("")
       }
       if (edits.current.password === submitted.password) setPassword("")
-      onChanged(email)
+      onChanged(email, data?.notificationFailed === true)
     } catch (err: unknown) {
+      if (session.aborted) return
       const kind = getAccountChangeErrorKind(err)
       if (kind === "wrong-password") {
         if (edits.current.password === submitted.password) setErrors({ password: "That password isn't right." })

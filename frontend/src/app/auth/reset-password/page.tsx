@@ -67,6 +67,7 @@ function ResetPasswordContent() {
   const token = params.get("token") || params.get("resetToken") || ""
   const markDone = useRecoveryDone()
   const [state, setState] = useState<"form" | "dead-link" | "done">("form")
+  const [notificationFailed, setNotificationFailed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -89,7 +90,7 @@ function ResetPasswordContent() {
     setSubmitting(true)
     setError(null)
     try {
-      await api.post("/auth/api/v1/auth/reset-password", {
+      const response = await api.post<{ notificationFailed?: boolean }>("/auth/api/v1/auth/reset-password", {
         resetToken: token,
         newPassword: data.newPassword,
         confirmPassword: data.confirmPassword,
@@ -100,6 +101,7 @@ function ResetPasswordContent() {
       } catch {
         // Nothing to clean up when storage is blocked.
       }
+      setNotificationFailed(response.data?.notificationFailed === true)
       setState("done")
     } catch (err: unknown) {
       const kind = getResetErrorKind(err)
@@ -146,7 +148,9 @@ function ResetPasswordContent() {
         key="done"
         mark={<AuthMark icon="check" />}
         title="Password changed"
-        lead="You can sign in with your new password now. We've also emailed you a note that it changed."
+        lead={notificationFailed
+          ? "You can sign in with your new password now. We couldn't send the confirmation email."
+          : "You can sign in with your new password now."}
       >
         <Link href="/auth/login" className={cn(buttonVariants({ size: "lg" }), "w-full")}>
           Sign in

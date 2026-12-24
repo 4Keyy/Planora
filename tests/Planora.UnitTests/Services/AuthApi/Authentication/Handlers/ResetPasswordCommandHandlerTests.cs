@@ -13,8 +13,10 @@ namespace Planora.UnitTests.Services.AuthApi.Authentication.Handlers;
 
 public class ResetPasswordCommandHandlerTests
 {
-    [Fact]
-    public async Task Handle_ShouldConsumeResetToken_ChangePassword_AndRevokeSessions()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Handle_ShouldConsumeResetToken_ChangePassword_AndRevokeSessions(bool mailFails)
     {
         const string resetToken = "reset-token";
         const string newPassword = "NewPassword123!";
@@ -75,7 +77,7 @@ public class ResetPasswordCommandHandlerTests
                 user.Email.Value,
                 user.FirstName,
                 It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .Returns(() => mailFails ? Task.FromException(new IOException("mail unavailable")) : Task.CompletedTask);
 
         var handler = new ResetPasswordCommandHandler(
             unitOfWorkMock.Object,
@@ -95,6 +97,7 @@ public class ResetPasswordCommandHandlerTests
             CancellationToken.None);
 
         Assert.True(result.IsSuccess);
+        Assert.Equal(mailFails, result.Value.NotificationFailed);
         Assert.Equal(newPasswordHash, user.PasswordHash);
         Assert.Null(user.PasswordResetToken);
         Assert.Null(user.PasswordResetTokenExpiry);

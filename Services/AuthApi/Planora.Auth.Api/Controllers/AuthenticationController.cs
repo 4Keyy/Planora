@@ -368,7 +368,7 @@ namespace Planora.Auth.Api.Controllers
                 return BadRequest(result.Error);
             }
 
-            return Ok(new { message = "Password has been reset successfully" });
+            return Ok(new { message = "Password has been reset successfully", notificationFailed = result.Value.NotificationFailed });
         }
     }
 }

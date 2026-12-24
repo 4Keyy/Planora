@@ -401,7 +401,7 @@ Body:
 Success `200`:
 
 ```json
-{ "message": "Password has been reset successfully" }
+{ "message": "Password has been reset successfully", "notificationFailed": false }
 ```
 
 `confirmPassword` is checked when nonblank; the backend permits it to be omitted, although the UI requires confirmation. Returned handler failures (including `INVALID_TOKEN`, `WEAK_PASSWORD`, `COMPROMISED_PASSWORD` and `RESET_PASSWORD_ERROR`) are `400` with a bare `Error`. A successful reset clears the one-time token, revokes refresh sessions and rotates the stamp; unlike change-password, this handler does not consult or append password history.
@@ -433,6 +433,8 @@ Canonical prefix: `/auth/api/v1/users`
 | `GET` | `/statistics` | admin | user statistics |
 | `GET` | service root `/api/v1/Users` | admin | paged users; see gateway root-route caveat above |
 | `GET` | `/{userId}` | admin | user detail |
+
+A successful password reset, password change or email change returns 200 with `message` and `notificationFailed`. A true flag means the account change committed but the follow-up mail attempt failed or timed out. Do not retry the account mutation. For a changed address, use the verification resend action instead. A false flag does not guarantee inbox delivery. A password change revokes all refresh sessions including the initiating device, so the profile clears local authentication and opens sign-in.
 
 Email verification by query or body token returns 400 for an invalid, expired or spent link. A verification service failure returns 500 with `VERIFY_EMAIL_ERROR`. Responses are marked `no-store`. The verification page lets the visitor manually retry the same link on service, network or rate-limit errors. A failed response does not guarantee that a write did not commit.
 

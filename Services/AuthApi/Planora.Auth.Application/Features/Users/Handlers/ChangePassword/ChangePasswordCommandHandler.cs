@@ -1,8 +1,9 @@
+using Planora.Auth.Application.Common.Security;
 using Planora.Auth.Application.Features.Users.Commands.ChangePassword;
 
 namespace Planora.Auth.Application.Features.Users.Handlers.ChangePassword
 {
-    public sealed class ChangePasswordCommandHandler : IRequestHandler<ChangePasswordCommand, Result>
+    public sealed class ChangePasswordCommandHandler : IRequestHandler<ChangePasswordCommand, Result<AccountChangeReceipt>>
     {
         private const int PasswordHistoryLimit = 5;
 
@@ -32,13 +33,13 @@ namespace Planora.Auth.Application.Features.Users.Handlers.ChangePassword
             _logger = logger;
         }
 
-        public async Task<Result> Handle(
+        public async Task<Result<AccountChangeReceipt>> Handle(
             ChangePasswordCommand command,
             CancellationToken cancellationToken)
         {
             if (!_currentUserService.UserId.HasValue)
             {
-                return Result.Failure(
+                return Result.Failure<AccountChangeReceipt>(
                     Error.Unauthorized("NOT_AUTHENTICATED", "User not authenticated"));
             }
 
@@ -46,7 +47,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.ChangePassword
 
             if (user == null)
             {
-                return Result.Failure(
+                return Result.Failure<AccountChangeReceipt>(
                     Error.NotFound("USER_NOT_FOUND", "User not found"));
             }
 
@@ -54,13 +55,13 @@ namespace Planora.Auth.Application.Features.Users.Handlers.ChangePassword
             if (!_passwordHasher.VerifyPassword(command.CurrentPassword, verifiedPasswordHash))
             {
                 _logger.LogWarning("Invalid current password for user: {UserId}", user.Id);
-                return Result.Failure(
+                return Result.Failure<AccountChangeReceipt>(
                     Error.Unauthorized("INVALID_PASSWORD", "Current password is incorrect"));
             }
 
             if (!_passwordValidator.IsStrongPassword(command.NewPassword))
             {
-                return Result.Failure(
+                return Result.Failure<AccountChangeReceipt>(
                     Error.Validation(
                         "WEAK_PASSWORD",
                         "Password does not meet security requirements",
@@ -77,7 +78,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.ChangePassword
             if (isCompromised)
             {
                 _logger.LogWarning("Attempt to use compromised password: {UserId}", user.Id);
-                return Result.Failure(
+                return Result.Failure<AccountChangeReceipt>(
                     Error.Validation(
                         "COMPROMISED_PASSWORD",
                         "This password has been compromised in a data breach",
@@ -95,7 +96,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.ChangePassword
 
             if (!isDifferent)
             {
-                return Result.Failure(
+                return Result.Failure<AccountChangeReceipt>(
                     Error.Validation(
                         "PASSWORD_REUSED",
                         "You cannot reuse any of your last 5 passwords",
@@ -110,15 +111,13 @@ namespace Planora.Auth.Application.Features.Users.Handlers.ChangePassword
                 user.Id, verifiedPasswordHash, newPasswordHash, PasswordHistoryLimit,
                 token => _securityStamp.SetStampAsync(user.Id, token), cancellationToken);
             if (updated is null)
-                return Result.Failure(Error.Unauthorized("INVALID_PASSWORD", "Current password is incorrect"));
+                return Result.Failure<AccountChangeReceipt>(Error.Unauthorized("INVALID_PASSWORD", "Current password is incorrect"));
 
-            await _emailService.SendPasswordChangedNotificationAsync(
-                updated.Email.Value,
-                updated.FirstName,
-                cancellationToken);
+            var receipt = await AccountChangeNotification.SendAsync(updated.Id, token =>
+                _emailService.SendPasswordChangedNotificationAsync(updated.Email.Value, updated.FirstName, token), _logger);
 
             _logger.LogInformation("Password changed successfully for user: {UserId}", updated.Id);
-            return Result.Success();
+            return Result.Success(receipt);
         }
     }
 }

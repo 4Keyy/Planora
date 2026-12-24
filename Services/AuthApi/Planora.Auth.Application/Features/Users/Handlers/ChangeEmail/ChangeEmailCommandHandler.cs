@@ -5,7 +5,7 @@ using Microsoft.Extensions.Options;
 
 namespace Planora.Auth.Application.Features.Users.Handlers.ChangeEmail
 {
-    public sealed class ChangeEmailCommandHandler : IRequestHandler<ChangeEmailCommand, Result>
+    public sealed class ChangeEmailCommandHandler : IRequestHandler<ChangeEmailCommand, Result<AccountChangeReceipt>>
     {
         private static readonly TimeSpan EmailVerificationTokenLifetime = TimeSpan.FromHours(24);
 
@@ -35,13 +35,13 @@ namespace Planora.Auth.Application.Features.Users.Handlers.ChangeEmail
             _logger = logger;
         }
 
-        public async Task<Result> Handle(
+        public async Task<Result<AccountChangeReceipt>> Handle(
             ChangeEmailCommand command,
             CancellationToken cancellationToken)
         {
             if (!_currentUserService.UserId.HasValue)
             {
-                return Result.Failure(
+                return Result.Failure<AccountChangeReceipt>(
                     Error.Unauthorized("NOT_AUTHENTICATED", "User not authenticated"));
             }
 
@@ -51,7 +51,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.ChangeEmail
 
             if (user == null)
             {
-                return Result.Failure(
+                return Result.Failure<AccountChangeReceipt>(
                     Error.NotFound("USER_NOT_FOUND", "User not found"));
             }
 
@@ -59,7 +59,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.ChangeEmail
             if (!_passwordHasher.VerifyPassword(command.Password, verifiedPasswordHash))
             {
                 _logger.LogWarning("Invalid password during email change: {UserId}", user.Id);
-                return Result.Failure(
+                return Result.Failure<AccountChangeReceipt>(
                     Error.Unauthorized("INVALID_PASSWORD", "Password is incorrect"));
             }
 
@@ -70,7 +70,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.ChangeEmail
             }
             catch (Exception ex)
             {
-                return Result.Failure(
+                return Result.Failure<AccountChangeReceipt>(
                     Error.Validation(
                         "INVALID_EMAIL",
                         ex.Message,
@@ -83,7 +83,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.ChangeEmail
             var existingUser = await _unitOfWork.Users.GetByEmailAsync(newEmail, cancellationToken);
             if (existingUser != null)
             {
-                return Result.Failure(
+                return Result.Failure<AccountChangeReceipt>(
                     Error.Conflict("EMAIL_EXISTS", "Email is already in use"));
             }
 
@@ -94,24 +94,18 @@ namespace Planora.Auth.Application.Features.Users.Handlers.ChangeEmail
                 DateTime.UtcNow.Add(EmailVerificationTokenLifetime),
                 token => _securityStamp.SetStampAsync(user.Id, token), cancellationToken);
             if (updated is null)
-                return Result.Failure(Error.Unauthorized("INVALID_PASSWORD", "Password is incorrect"));
+                return Result.Failure<AccountChangeReceipt>(Error.Unauthorized("INVALID_PASSWORD", "Password is incorrect"));
 
-            var verificationLink = FrontendLinkBuilder.EmailVerification(
-                _frontendOptions.Value,
-                verificationToken);
-
-            await _emailService.SendEmailVerificationAsync(
-                updated.Email.Value,
-                updated.FirstName,
-                verificationLink,
-                cancellationToken);
+            var receipt = await AccountChangeNotification.SendAsync(updated.Id, token =>
+                _emailService.SendEmailVerificationAsync(updated.Email.Value, updated.FirstName,
+                    FrontendLinkBuilder.EmailVerification(_frontendOptions.Value, verificationToken), token), _logger);
 
             // SECURITY (cs/exposure-of-sensitive-information): correlate by user id, not the new email (PII).
             _logger.LogInformation(
                 "Email changed for user {UserId}",
                 user.Id);
 
-            return Result.Success();
+            return Result.Success(receipt);
         }
     }
 }

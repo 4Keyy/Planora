@@ -1,8 +1,9 @@
+using Planora.Auth.Application.Common.Security;
 using Planora.Auth.Application.Features.Authentication.Commands.ResetPassword;
 
 namespace Planora.Auth.Application.Features.Authentication.Handlers.ResetPassword
 {
-    public sealed class ResetPasswordCommandHandler : IRequestHandler<ResetPasswordCommand, Result>
+    public sealed class ResetPasswordCommandHandler : IRequestHandler<ResetPasswordCommand, Result<AccountChangeReceipt>>
     {
         private readonly IAuthUnitOfWork _unitOfWork;
         private readonly IPasswordHasher _passwordHasher;
@@ -30,7 +31,7 @@ namespace Planora.Auth.Application.Features.Authentication.Handlers.ResetPasswor
             _logger = logger;
         }
 
-        public async Task<Result> Handle(
+        public async Task<Result<AccountChangeReceipt>> Handle(
             ResetPasswordCommand command,
             CancellationToken cancellationToken)
         {
@@ -55,7 +56,7 @@ namespace Planora.Auth.Application.Features.Authentication.Handlers.ResetPasswor
 
                 if (!_passwordValidator.IsStrongPassword(command.NewPassword))
                 {
-                    return Result.Failure(
+                    return Result.Failure<AccountChangeReceipt>(
                         Error.Validation(
                             "WEAK_PASSWORD",
                             "Password does not meet security requirements",
@@ -72,7 +73,7 @@ namespace Planora.Auth.Application.Features.Authentication.Handlers.ResetPasswor
                 if (isCompromised)
                 {
                     _logger.LogWarning("Attempt to use compromised password: {UserId}", user.Id);
-                    return Result.Failure(
+                    return Result.Failure<AccountChangeReceipt>(
                         Error.Validation(
                             "COMPROMISED_PASSWORD",
                             "This password has been compromised in a data breach",
@@ -89,24 +90,22 @@ namespace Planora.Auth.Application.Features.Authentication.Handlers.ResetPasswor
                 if (changedUser is null)
                     return InvalidToken();
 
-                await _emailService.SendPasswordChangedNotificationAsync(
-                    changedUser.Email.Value,
-                    changedUser.FirstName,
-                    cancellationToken);
+                var receipt = await AccountChangeNotification.SendAsync(changedUser.Id, token =>
+                    _emailService.SendPasswordChangedNotificationAsync(changedUser.Email.Value, changedUser.FirstName, token), _logger);
 
                 _logger.LogInformation("Password reset successfully for user {UserId}", changedUser.Id);
 
-                return Result.Success();
+                return Result.Success(receipt);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "Error resetting password");
-                return Result.Failure(
+                return Result.Failure<AccountChangeReceipt>(
                     Error.InternalServer("RESET_PASSWORD_ERROR", "An error occurred while resetting password"));
             }
         }
 
-        private static Result InvalidToken() =>
-            Result.Failure(Error.Unauthorized("INVALID_TOKEN", "Password reset token is invalid or expired"));
+        private static Result<AccountChangeReceipt> InvalidToken() =>
+            Result.Failure<AccountChangeReceipt>(Error.Unauthorized("INVALID_TOKEN", "Password reset token is invalid or expired"));
     }
 }

@@ -1152,15 +1152,32 @@ export default function ProfilePage() {
     }
   }
 
-  const handlePasswordChanged = (): void => {
-    addToast({ type: "success", title: "Password changed" })
-    loadSecurity()
+  const handlePasswordChanged = (notificationFailed: boolean): void => {
+    // The password change revokes all refresh tokens, including this browser's session.
+    useAuthStore.getState().clearAuth()
+    clearCsrfToken()
+    addToast({
+      type: notificationFailed ? "warning" : "success",
+      title: "Password changed",
+      description: notificationFailed
+        ? "We couldn't send the confirmation email. Sign in with your new password."
+        : "Sign in with your new password.",
+    })
+    router.replace("/auth/login")
   }
 
-  const handleEmailChanged = (email: string): void => {
+  const handleEmailChanged = (email: string, notificationFailed: boolean): void => {
+    profileRevision.current++
+    setUser((previous) => previous ? { ...previous, email, isEmailVerified: false, emailVerifiedAt: null } : previous)
     updateUser({ email })
-    addToast({ type: "success", title: "Email changed", description: "Open the link we sent to the new address to verify it." })
-    loadProfile()
+    addToast({
+      type: notificationFailed ? "warning" : "success",
+      title: "Email changed",
+      description: notificationFailed
+        ? "We couldn't send the verification email. Select “Send link again” to retry."
+        : "Check your new inbox for the verification link.",
+    })
+    void loadProfile()
   }
 
   const handleVerifyEmail = async (): Promise<void> => {
@@ -1794,7 +1811,7 @@ export default function ProfilePage() {
               </SectionCard>
 
               <div className="grid gap-4 md:grid-cols-2">
-                <SectionCard icon={KeyRound} title="Password" description="Change the password you sign in with." at={220} index={0}>
+                <SectionCard icon={KeyRound} title="Password" description="Changing your password signs you out on all devices." at={220} index={0}>
                   <Enter tier="row" at={CARD_BODY_AT} className="flex flex-1 flex-col">
                     <ChangePasswordForm onChanged={handlePasswordChanged} />
                   </Enter>

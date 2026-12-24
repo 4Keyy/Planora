@@ -35,6 +35,17 @@ describe("ChangePasswordForm", () => {
     expect(screen.getByLabelText("Current password")).toHaveValue("")
   })
 
+  it("reports a saved password even if the notification fails", async () => {
+    const user = userEvent.setup()
+    const onChanged = vi.fn()
+    post.mockResolvedValueOnce({ data: { notificationFailed: true } })
+    render(<ChangePasswordForm onChanged={onChanged} />)
+    await fill(user)
+    await waitFor(() => expect(onChanged).toHaveBeenCalledExactlyOnceWith(true))
+    expect(screen.getByLabelText("Current password")).toHaveValue("")
+    expect(post).toHaveBeenCalledOnce()
+  })
+
   it("checks the new password the way the server will before sending it", async () => {
     const user = userEvent.setup()
     render(<ChangePasswordForm onChanged={vi.fn()} />)
@@ -76,6 +87,22 @@ describe("ChangePasswordForm", () => {
 describe("ChangeEmailForm", () => {
   const props = { currentEmail: "alex@example.com", verified: true, onResend: vi.fn(), resending: false }
 
+  it("keeps the saved email and allows a separate resend after a mail failure", async () => {
+    const user = userEvent.setup()
+    const onChanged = vi.fn()
+    const resend = vi.fn()
+    post.mockResolvedValueOnce({ data: { notificationFailed: true } })
+    const view = render(<ChangeEmailForm {...props} onChanged={onChanged} />)
+    await user.type(screen.getByLabelText("New email"), "alex@new.example")
+    await user.type(screen.getByLabelText("Password"), "Old1!password")
+    await user.click(screen.getByRole("button", { name: "Change email" }))
+    await waitFor(() => expect(onChanged).toHaveBeenCalledExactlyOnceWith("alex@new.example", true))
+    view.rerender(<ChangeEmailForm {...props} currentEmail="alex@new.example" verified={false} onResend={resend} onChanged={onChanged} />)
+    await user.click(screen.getByRole("button", { name: "Send link again" }))
+    expect(resend).toHaveBeenCalledOnce()
+    expect(post).toHaveBeenCalledOnce()
+  })
+
   it("changes the email and hands the new address back", async () => {
     const user = userEvent.setup()
     const onChanged = vi.fn()
@@ -84,7 +111,7 @@ describe("ChangeEmailForm", () => {
     await user.type(screen.getByLabelText("New email"), "alex@new.example")
     await user.type(screen.getByLabelText("Password"), "Old1!password")
     await user.click(screen.getByRole("button", { name: "Change email" }))
-    await waitFor(() => expect(onChanged).toHaveBeenCalledWith("alex@new.example"))
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith("alex@new.example", false))
     expect(post).toHaveBeenCalledWith("/auth/api/v1/users/me/change-email", {
       newEmail: "alex@new.example",
       password: "Old1!password",
@@ -118,12 +145,12 @@ describe("ChangeEmailForm", () => {
     expect(password).toHaveValue(result === "success" ? "" : "first password")
     expect(email).not.toHaveAttribute("aria-invalid", "true")
     expect(screen.queryByText("Another account already uses this address.")).toBeNull()
-    if (result === "success") expect(onChanged).toHaveBeenCalledExactlyOnceWith("first@example.com")
+    if (result === "success") expect(onChanged).toHaveBeenCalledExactlyOnceWith("first@example.com", false)
     else expect(onChanged).not.toHaveBeenCalled()
 
     fireEvent.change(password, { target: { value: "second password" } })
     fireEvent.click(submit)
-    await waitFor(() => expect(onChanged).toHaveBeenLastCalledWith("second@example.com"))
+    await waitFor(() => expect(onChanged).toHaveBeenLastCalledWith("second@example.com", false))
     expect(post).toHaveBeenCalledTimes(2)
     expect(post).toHaveBeenLastCalledWith("/auth/api/v1/users/me/change-email", {
       newEmail: "second@example.com", password: "second password",
@@ -155,7 +182,7 @@ describe("ChangeEmailForm", () => {
     expect(email).toHaveValue("alex@gmail.com")
     expect(password).toHaveValue("second password")
     expect(password).not.toHaveAttribute("aria-invalid", "true")
-    if (result === "success") expect(onChanged).toHaveBeenCalledExactlyOnceWith("alex@gmial.com")
+    if (result === "success") expect(onChanged).toHaveBeenCalledExactlyOnceWith("alex@gmial.com", false)
     else expect(onChanged).not.toHaveBeenCalled()
   })
 

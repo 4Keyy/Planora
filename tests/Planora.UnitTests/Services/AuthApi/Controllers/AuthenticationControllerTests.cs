@@ -521,15 +521,16 @@ public class AuthenticationControllerTests
         var mediatorMock = new Mock<IMediator>();
         mediatorMock
             .SetupSequence(x => x.Send(It.IsAny<ResetPasswordCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(ApplicationResult.Success())
-            .ReturnsAsync(ApplicationResult.Failure("RESET_TOKEN_INVALID", "Invalid reset token"));
+            .ReturnsAsync(ApplicationResult.Success(new AccountChangeReceipt(true)))
+            .ReturnsAsync(ApplicationResult.Failure<AccountChangeReceipt>("RESET_TOKEN_INVALID", "Invalid reset token"));
 
         var controller = CreateController(mediatorMock, new DefaultHttpContext());
 
         var okResult = await controller.ResetPassword(
             new ResetPasswordCommand { ResetToken = "token", NewPassword = "Password123!" },
             CancellationToken.None);
-        Assert.IsType<OkObjectResult>(okResult);
+        var ok = Assert.IsType<OkObjectResult>(okResult);
+        Assert.True(System.Text.Json.JsonSerializer.SerializeToElement(ok.Value).GetProperty("notificationFailed").GetBoolean());
 
         var badResult = await controller.ResetPassword(
             new ResetPasswordCommand { ResetToken = "token", NewPassword = "Password123!" },

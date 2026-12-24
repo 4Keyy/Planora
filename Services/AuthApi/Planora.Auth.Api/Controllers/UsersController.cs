@@ -180,7 +180,7 @@ namespace Planora.Auth.Api.Controllers
                 return BadRequest(result.Error);
             }
 
-            return Ok(new { message = "Password changed successfully" });
+            return Ok(new { message = "Password changed successfully", notificationFailed = result.Value.NotificationFailed });
         }
 
         [HttpPost("me/change-email")]
@@ -197,7 +197,7 @@ namespace Planora.Auth.Api.Controllers
                 return BadRequest(result.Error);
             }
 
-            return Ok(new { message = "Email changed successfully. Please verify your new email." });
+            return Ok(new { message = "Email changed successfully. Please verify your new email.", notificationFailed = result.Value.NotificationFailed });
         }
 
         [HttpGet("verify-email")]

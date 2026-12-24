@@ -85,8 +85,10 @@ public class UserSecurityHandlerTests
         fixture.UnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    [Fact]
-    public async Task ChangePassword_ShouldPersistHistoryRevokeSessionsAndSendNotification()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangePassword_ShouldPersistHistoryRevokeSessionsAndSendNotification(bool mailFails)
     {
         var userId = Guid.NewGuid();
         var fixture = new AuthUserFixture(userId);
@@ -111,6 +113,10 @@ public class UserSecurityHandlerTests
                 return user;
             });
 
+        if (mailFails)
+            fixture.EmailService.Setup(x => x.SendPasswordChangedNotificationAsync(
+                user.Email.Value, user.FirstName, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("mail unavailable"));
+
         var result = await fixture.CreateChangePasswordHandler().Handle(
             new ChangePasswordCommand
             {
@@ -121,6 +127,7 @@ public class UserSecurityHandlerTests
             CancellationToken.None);
 
         Assert.True(result.IsSuccess);
+        Assert.Equal(mailFails, result.Value.NotificationFailed);
         Assert.Equal("new-hash", user.PasswordHash);
         fixture.UnitOfWork.Verify(x => x.TryChangePasswordAsync(
             user.Id, "old-hash", "new-hash", 5, It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -173,8 +180,10 @@ public class UserSecurityHandlerTests
         fixture.Users.Verify(x => x.Update(It.IsAny<User>()), Times.Never);
     }
 
-    [Fact]
-    public async Task ChangeEmail_ShouldStoreOneTimeVerificationTokenAndSendConfiguredLink()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangeEmail_ShouldStoreOneTimeVerificationTokenAndSendConfiguredLink(bool mailFails)
     {
         var userId = Guid.NewGuid();
         var fixture = new AuthUserFixture(userId);
@@ -187,13 +196,14 @@ public class UserSecurityHandlerTests
         fixture.EmailService
             .Setup(x => x.SendEmailVerificationAsync("new@example.com", user.FirstName, It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Callback<string, string, string, CancellationToken>((_, _, link, _) => verificationLink = link)
-            .Returns(Task.CompletedTask);
+            .Returns(() => mailFails ? Task.FromException(new IOException("mail unavailable")) : Task.CompletedTask);
 
         var result = await fixture.CreateChangeEmailHandler().Handle(
             new ChangeEmailCommand { NewEmail = "new@example.com", Password = "password" },
             CancellationToken.None);
 
         Assert.True(result.IsSuccess);
+        Assert.Equal(mailFails, result.Value.NotificationFailed);
         Assert.Equal("new@example.com", user.Email.Value);
         Assert.False(user.IsEmailVerified);
         Assert.NotNull(user.EmailVerificationToken);

@@ -171,9 +171,9 @@ public class UsersControllerTests
         mediator.Setup(x => x.Send(It.IsAny<DeleteUserCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Success());
         mediator.Setup(x => x.Send(It.IsAny<ChangePasswordCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Success());
+            .ReturnsAsync(Result.Success(new AccountChangeReceipt(false)));
         mediator.Setup(x => x.Send(It.IsAny<ChangeEmailCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Success());
+            .ReturnsAsync(Result.Success(new AccountChangeReceipt(false)));
         mediator.Setup(x => x.Send(It.IsAny<VerifyEmailCommand>(), It.IsAny<CancellationToken>()))
             .Callback<IRequest<Result>, CancellationToken>((command, _) => tokenVerification ??= (VerifyEmailCommand)command)
             .ReturnsAsync(Result.Success());
@@ -223,8 +223,8 @@ public class UsersControllerTests
         var mediator = new Mock<IMediator>();
         mediator.Setup(x => x.Send(It.IsAny<UpdateUserCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure<UserDto>("BAD", "bad"));
         mediator.Setup(x => x.Send(It.IsAny<DeleteUserCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure("BAD", "bad"));
-        mediator.Setup(x => x.Send(It.IsAny<ChangePasswordCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure("BAD", "bad"));
-        mediator.Setup(x => x.Send(It.IsAny<ChangeEmailCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure("BAD", "bad"));
+        mediator.Setup(x => x.Send(It.IsAny<ChangePasswordCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure<AccountChangeReceipt>("BAD", "bad"));
+        mediator.Setup(x => x.Send(It.IsAny<ChangeEmailCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure<AccountChangeReceipt>("BAD", "bad"));
         mediator.Setup(x => x.Send(It.IsAny<VerifyEmailCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure("BAD", "bad"));
         mediator.Setup(x => x.Send(It.IsAny<ResendEmailVerificationCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure("BAD", "bad"));
         mediator.Setup(x => x.Send(It.IsAny<Enable2FACommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure<Enable2FAResponse>("BAD", "bad"));

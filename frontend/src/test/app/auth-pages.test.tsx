@@ -412,6 +412,18 @@ describe("choosing a new password", () => {
     expect(sessionStorage.getItem(RESET_EMAIL_KEY)).toBeNull()
   })
 
+  it("shows a committed reset without claiming that the notification was sent", async () => {
+    const user = userEvent.setup()
+    nav.params = new URLSearchParams("token=abc")
+    post.mockResolvedValueOnce({ data: { notificationFailed: true } })
+    render(<ResetPasswordPage />)
+    await fillReset(user)
+    expect(await screen.findByRole("heading", { name: "Password changed" })).toBeVisible()
+    expect(screen.getByText(/couldn't send the confirmation email/i)).toBeVisible()
+    expect(screen.getByRole("link", { name: "Sign in" })).toBeVisible()
+    expect(post).toHaveBeenCalledOnce()
+  })
+
   it("asks for the confirmation before comparing it", async () => {
     const user = userEvent.setup()
     nav.params = new URLSearchParams("token=abc")
