@@ -438,6 +438,8 @@ The admin user list accepts `createdFrom` and `createdTo` in UTC. An ISO calenda
 
 Admin registration counts use calendar periods in UTC. The week starts Monday and the month starts on day one. The user list and login history use ascending ID to break ties when paging.
 
+Revoking all sessions includes the calling device. After success the profile clears local authentication, broadcasts logout and opens sign-in. A rejected password leaves the session in place.
+
 Single-session revocation checks the observed token generation under the session lock.
 A concurrent refresh or an already inactive session returns `SESSION_INACTIVE`; this
 controller maps returned handler failures to HTTP `400` with a bare `Error`, including

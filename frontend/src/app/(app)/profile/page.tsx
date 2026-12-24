@@ -483,6 +483,7 @@ export default function ProfilePage() {
   const [twoFactorCode, setTwoFactorCode] = useState("")
   const [disable2faPassword, setDisable2faPassword] = useState("")
   const [revokeAllPassword, setRevokeAllPassword] = useState("")
+  const [revokingAll, setRevokingAll] = useState(false)
   const [deletePassword, setDeletePassword] = useState("")
 
   const friendsRead = useRef({ page: 1 })
@@ -968,44 +969,54 @@ export default function ProfilePage() {
   }
 
   const handleRevokeSession = async (tokenId: string): Promise<void> => {
-    if (revokingSessionId) return
+    if (revokingSessionId || revokingAll || deletingAccount) return
+    const session = sessionSignal()
     setRevokingSessionId(tokenId)
     try {
       await api.delete(`/auth/api/v1/users/me/sessions/${tokenId}`)
+      if (session.aborted) return
       addToast({ type: "success", title: "Session revoked" })
       loadSessions()
       loadSecurity()
     } catch {
-      addToast({ type: "error", title: "Couldn't revoke session" })
+      if (!session.aborted) addToast({ type: "error", title: "Couldn't revoke session" })
     } finally {
       setRevokingSessionId(null)
     }
   }
 
   const handleRevokeAllSessions = async (): Promise<void> => {
-    if (!revokeAllPassword.trim()) return
+    if (!revokeAllPassword.trim() || revokingAll || revokingSessionId || deletingAccount) return
+    const session = sessionSignal()
+    setRevokingAll(true)
     try {
       await api.post("/auth/api/v1/users/me/sessions/revoke-all", { password: revokeAllPassword })
+      if (session.aborted) return
       setRevokeAllPassword("")
+      useAuthStore.getState().clearAuth()
+      clearCsrfToken()
       addToast({ type: "success", title: "All sessions revoked" })
-      loadSessions()
-      loadSecurity()
+      router.replace("/auth/login")
     } catch {
-      addToast({ type: "error", title: "Couldn't revoke sessions" })
+      if (!session.aborted) addToast({ type: "error", title: "Couldn't revoke sessions" })
+    } finally {
+      setRevokingAll(false)
     }
   }
 
   const handleDeleteAccount = async (): Promise<void> => {
-    if (!deletePassword.trim() || deletingAccount) return
+    if (!deletePassword.trim() || deletingAccount || revokingAll || revokingSessionId) return
+    const session = sessionSignal()
     setDeletingAccount(true)
     try {
       await api.delete("/auth/api/v1/users/me", { data: { password: deletePassword } })
+      if (session.aborted) return
       useAuthStore.getState().clearAuth()
       clearCsrfToken()
       addToast({ type: "success", title: "Account deleted" })
       router.push("/auth/login")
     } catch {
-      addToast({ type: "error", title: "Couldn't delete account" })
+      if (!session.aborted) addToast({ type: "error", title: "Couldn't delete account" })
     } finally {
       setDeletingAccount(false)
     }
@@ -1689,21 +1700,22 @@ export default function ProfilePage() {
               </SectionCard>
 
               <div className="grid gap-4 md:grid-cols-2">
-                <SectionCard icon={LogOut} title="Session control" description="End all other signed-in sessions." at={360} index={0}>
+                <SectionCard icon={LogOut} title="Session control" description="Sign out everywhere." at={360} index={0}>
                   <Enter tier="row" at={CARD_BODY_AT} className="flex flex-1 flex-col">
                     <p className="text-caption font-semibold leading-relaxed text-ink-muted">
-                      Keeps this device signed in and revokes every other active session.
+                      This includes the device you&apos;re using now.
                     </p>
-                    <div className="mt-auto flex gap-2 pt-4">
+                    <div className="mt-auto flex flex-col gap-2 sm:flex-row pt-4">
                       <Input
                         type="password"
                         placeholder="Your password"
-                        aria-label="Your password, to sign out other sessions"
+                        aria-label="Your password, to sign out everywhere"
                         autoComplete="current-password"
+                        disabled={revokingAll}
                         value={revokeAllPassword}
                         onChange={(e) => setRevokeAllPassword(e.target.value)}
                       />
-                      <Button variant="secondary" onClick={handleRevokeAllSessions}>
+                      <Button variant="secondary" onClick={handleRevokeAllSessions} loading={revokingAll} disabled={deletingAccount || !!revokingSessionId}>
                         Revoke all
                       </Button>
                     </div>
@@ -1715,7 +1727,7 @@ export default function ProfilePage() {
                     <p className="text-caption font-semibold leading-relaxed text-ink-muted">
                       Erases your profile, tasks and shares. This cannot be undone.
                     </p>
-                    <div className="mt-auto flex gap-2 pt-4">
+                    <div className="mt-auto flex flex-col gap-2 sm:flex-row pt-4">
                       <Input
                         type="password"
                         placeholder="Confirm with password"
@@ -1724,7 +1736,7 @@ export default function ProfilePage() {
                         value={deletePassword}
                         onChange={(e) => setDeletePassword(e.target.value)}
                       />
-                      <Button variant="destructive" onClick={handleDeleteAccount} loading={deletingAccount}>
+                      <Button variant="destructive" onClick={handleDeleteAccount} loading={deletingAccount} disabled={revokingAll || !!revokingSessionId}>
                         Delete
                       </Button>
                     </div>
@@ -1792,7 +1804,7 @@ export default function ProfilePage() {
                           {session.isCurrent ? (
                             <span className="flex-shrink-0 text-caption font-bold text-ink-muted">Active</span>
                           ) : (
-                            <Button size="sm" variant="secondary" loading={revokingSessionId === session.id} onClick={() => handleRevokeSession(session.id)}>
+                            <Button size="sm" variant="secondary" loading={revokingSessionId === session.id} disabled={revokingAll || deletingAccount || !!revokingSessionId} onClick={() => handleRevokeSession(session.id)}>
                               Revoke
                             </Button>
                           )}

@@ -73,6 +73,7 @@ beforeEach(() => {
   readStats.mockReset().mockResolvedValue(stats)
   readUsers.mockReset().mockImplementation(async (query) => userPage(query))
   router.push.mockReset()
+  router.replace.mockReset()
   useToastStore.getState().clear()
   useAuthStore.setState({
     isAuthenticated: true, hasHydrated: true, hasRestoredSession: true,
@@ -510,7 +511,59 @@ describe("Profile account actions", () => {
     expect(within(here).queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument()
   })
 
-  it("signs out every other session with the password, and says so when it fails", async () => {
+  it("drops a stale single-session result without refetching for the next user", async () => {
+    const pending = Promise.withResolvers<{ data: object }>()
+    vi.mocked(api.delete).mockReturnValueOnce(pending.promise)
+    await renderProfile()
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke" }))
+    expect(api.delete).toHaveBeenCalledOnce()
+    act(() => useAuthStore.getState().setAuth({ userId: "next", accessToken: "new" }))
+    vi.mocked(api.get).mockClear()
+    await act(async () => pending.resolve({ data: {} }))
+    expect(api.get).not.toHaveBeenCalled()
+    expect(toastTitles()).not.toContain("Session revoked")
+  })
+
+  it("signs out this device once after revoking every session without reading revoked data", async () => {
+    const pending = Promise.withResolvers<{ data: object }>()
+    vi.mocked(api.post).mockReturnValueOnce(pending.promise)
+    await renderProfile()
+    expect(screen.getByText("This includes the device you're using now.")).toBeInTheDocument()
+    const field = screen.getByLabelText("Your password, to sign out everywhere")
+    const submit = screen.getByRole("button", { name: "Revoke all" })
+    fireEvent.change(field, { target: { value: "Correct1!horse" } })
+    fireEvent.click(submit)
+    fireEvent.click(submit)
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(submit).toBeDisabled()
+    expect(useAuthStore.getState().isAuthenticated).toBe(true)
+    vi.mocked(api.get).mockClear()
+    await act(async () => pending.resolve({ data: {} }))
+    expect(api.get).not.toHaveBeenCalled()
+    expect(useAuthStore.getState().isAuthenticated).toBe(false)
+    expect(router.replace).toHaveBeenCalledWith("/auth/login")
+  })
+
+  it.each(["revoke", "delete"])("ignores a late %s result after a new login", async action => {
+    const pending = Promise.withResolvers<{ data: object }>()
+    const request = action === "revoke" ? api.post : api.delete
+    vi.mocked(request).mockReturnValueOnce(pending.promise)
+    await renderProfile()
+    const password = screen.getByLabelText(action === "revoke"
+      ? "Your password, to sign out everywhere" : "Your password, to delete your account")
+    fireEvent.change(password, { target: { value: "Correct1!horse" } })
+    fireEvent.click(screen.getByRole("button", { name: action === "revoke" ? "Revoke all" : "Delete" }))
+    expect(request).toHaveBeenCalledOnce()
+    act(() => useAuthStore.getState().setAuth({ userId: "next", accessToken: "new" }))
+    await act(async () => pending.resolve({ data: {} }))
+    expect(useAuthStore.getState().user?.userId).toBe("next")
+    expect(router.replace).not.toHaveBeenCalled()
+    expect(router.push).not.toHaveBeenCalled()
+    expect(toastTitles()).not.toContain("All sessions revoked")
+    expect(toastTitles()).not.toContain("Account deleted")
+  })
+
+  it("keeps the session when revoking all sessions fails", async () => {
     const user = userEvent.setup()
     vi.mocked(api.post).mockImplementation(async (url) => {
       if (url.endsWith("/revoke-all")) throw new Error("Wrong password")
@@ -518,11 +571,14 @@ describe("Profile account actions", () => {
     })
     await renderProfile()
 
-    await user.type(screen.getByLabelText("Your password, to sign out other sessions"), "Wrong1!pass")
+    await user.type(screen.getByLabelText("Your password, to sign out everywhere"), "Wrong1!pass")
     await user.click(screen.getByRole("button", { name: "Revoke all" }))
 
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/auth/api/v1/users/me/sessions/revoke-all", { password: "Wrong1!pass" }))
     await waitFor(() => expect(toastTitles()).toContain("Couldn't revoke sessions"))
+    expect(useAuthStore.getState().isAuthenticated).toBe(true)
+    expect(router.replace).not.toHaveBeenCalled()
+    expect(screen.getByRole("button", { name: "Revoke all" })).toBeEnabled()
   })
 
   it("deletes the account with the password, signs out and goes to sign-in", async () => {
