@@ -26,8 +26,8 @@ function Control() {
   return <SeatRail value={value} onChange={setValue} friends={FIXTURE_FRIENDS} labelledBy="people" />
 }
 
-function pointer(rail: HTMLElement, type: string, x: number, y = 0, pointerType = 'touch') {
-  fireEvent(rail, new RailPointerEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y, pointerType }))
+function pointer(rail: HTMLElement, type: string, x: number, y = 0, pointerType = 'touch', pointerId = 1) {
+  fireEvent(rail, new RailPointerEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y, pointerType, pointerId }))
 }
 
 beforeEach(() => {
@@ -84,6 +84,42 @@ describe('seat rail input and initial geometry', () => {
     pointer(rail, 'pointerup', 200)
     expect(rail).toHaveAttribute('aria-valuenow', '10')
     expect(rail.className).toContain('cursor-pointer')
+  })
+
+  it('keeps dragging while implicit capture transfers from a seat to the rail', () => {
+    render(<Control />)
+    const rail = screen.getByRole('slider')
+    const seat = rail.querySelector('span')!
+    vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 110 } as DOMRect)
+    pointer(seat, 'pointerdown', 5)
+    pointer(seat, 'pointermove', 45)
+    pointer(seat, 'lostpointercapture', 45)
+    pointer(rail, 'pointermove', 105)
+    expect(rail).toHaveAttribute('aria-valuenow', '10')
+    expect(rail).toHaveClass('cursor-grabbing')
+    pointer(rail, 'pointerup', 105)
+    expect(rail).not.toHaveClass('cursor-grabbing')
+  })
+
+  it.each(['pointerup', 'pointercancel', 'lostpointercapture'])('keeps the original drag when a second finger sends %s', end => {
+    render(<Control />)
+    const rail = screen.getByRole('slider')
+    vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 110 } as DOMRect)
+    pointer(rail, 'pointerdown', 5)
+    pointer(rail, 'pointermove', 45)
+    expect(rail).toHaveAttribute('aria-valuenow', '4')
+    pointer(rail, 'pointerdown', 85, 0, 'touch', 2)
+    pointer(rail, 'pointermove', 95, 0, 'touch', 2)
+    pointer(rail, end, 85, 0, 'touch', 2)
+    expect(rail).toHaveClass('cursor-grabbing')
+    expect(rail).toHaveAttribute('aria-valuenow', '4')
+    pointer(rail, 'pointermove', 105)
+    expect(rail).toHaveAttribute('aria-valuenow', '10')
+    pointer(rail, 'lostpointercapture', 105)
+    expect(rail).toHaveClass('cursor-pointer')
+    pointer(rail, 'pointerdown', 15, 0, 'touch', 3)
+    pointer(rail, 'pointerup', 15, 0, 'touch', 3)
+    expect(rail).toHaveAttribute('aria-valuenow', '1')
   })
 
   it('selects a touch tap and instantly positions both visuals under reduced motion', async () => {

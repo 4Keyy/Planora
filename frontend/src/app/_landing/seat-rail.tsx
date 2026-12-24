@@ -109,7 +109,7 @@ export function SeatRail({
   }
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return
+    if (gesture.current || e.button !== 0) return
     const touch = e.pointerType === "touch"
     gesture.current = { id: e.pointerId, x: e.clientX, y: e.clientY, touch, active: !touch }
     if (touch) return
@@ -128,7 +128,7 @@ export function SeatRail({
         beginDrag(e)
       }
       pick(columnAt(e.clientX))
-    } else if (e.pointerType === "mouse") {
+    } else if (!g && e.pointerType === "mouse") {
       setHover(columnAt(e.clientX))
     }
   }
@@ -141,6 +141,7 @@ export function SeatRail({
   }
 
   const onPointerEnd = (e: PointerEvent<HTMLDivElement>) => {
+    if (gesture.current?.id !== e.pointerId) return
     gesture.current = null
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
     setDragging(false)
@@ -178,6 +179,11 @@ export function SeatRail({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerEnd}
+        onLostPointerCapture={(e) => {
+          // A touched seat loses implicit capture when the rail takes over.
+          // That event bubbles here before the next move on the rail itself.
+          if (e.target === e.currentTarget) onPointerEnd(e)
+        }}
         onPointerLeave={() => setHover(null)}
         onKeyDown={onKeyDown}
         className={cn(

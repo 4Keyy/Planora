@@ -26,7 +26,7 @@ afterEach(() => {
 
 // A child component that unconditionally throws
 function BrokenChild(): React.ReactElement {
-  throw new Error('Test explosion')
+  throw Object.assign(new Error('Test explosion'), { extra: 'diagnostic fixture' })
 }
 
 describe('<ErrorBoundary />', () => {
@@ -47,6 +47,11 @@ describe('<ErrorBoundary />', () => {
     )
 
     expect(reportClientError).toHaveBeenCalledWith(expect.objectContaining({ message: 'Test explosion' }), 'boundary')
+    const raw = vi.mocked(reportClientError).mock.calls.at(-1)?.[0]
+    const logged = vi.mocked(console.error).mock.calls.find(([tag]) => tag === '[ErrorBoundary]')?.[1]
+    expect(raw).toHaveProperty('extra')
+    expect(logged).not.toBe(raw)
+    expect(logged).not.toHaveProperty('extra')
     expect(console.error).toHaveBeenCalledWith(
       '[ErrorBoundary]',
       expect.objectContaining({ name: 'Error', message: 'Test explosion' }),
@@ -71,9 +76,17 @@ describe('<ErrorBoundary />', () => {
       </ErrorBoundary>
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /reload page/i }))
-
-    expect(screen.getByRole('button', { name: /reload page/i })).toBeInTheDocument()
+    const reload = vi.fn()
+    const button = screen.getByRole('button', { name: /reload page/i })
+    // jsdom's Location methods cannot be patched directly.
+    const view = Object.create(window, { location: { value: { reload } } })
+    vi.stubGlobal('window', view)
+    try {
+      fireEvent.click(button)
+      expect(reload).toHaveBeenCalledOnce()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('renders a custom fallback when provided and a child throws', () => {
