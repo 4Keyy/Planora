@@ -54,10 +54,9 @@ namespace Planora.Auth.Application.Features.Users.Handlers.Enable2FA
             // gate does not start requiring a code — until Confirm2FA verifies the first TOTP. This
             // closes the self-lockout window where a user who scanned the QR but never confirmed
             // could be asked for a code they had no way to produce.
-            user.BeginTwoFactorSetup(secret);
-
-            _unitOfWork.Users.Update(user);
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            if (await _unitOfWork.TryBeginTwoFactorSetupAsync(user.Id, secret, cancellationToken) is null)
+                return Result.Failure<Enable2FAResponse>(
+                    Error.Conflict("2FA_SETUP_CHANGED", "Two-factor setup changed. Check your current settings."));
 
             _logger.LogInformation("2FA enrolment started (pending confirmation) for user: {UserId}", user.Id);
 

@@ -241,6 +241,67 @@ namespace Planora.Auth.Infrastructure.Persistence
                 beforeCommit,
                 cancellationToken);
 
+        public Task<User?> TryBeginTwoFactorSetupAsync(
+            Guid userId,
+            string secret,
+            CancellationToken cancellationToken = default) =>
+            TryCommitSessionMutationAsync(
+                userId,
+                (context, token) => LoadEnrollmentAsync(context, userId, token),
+                (_, user, _) =>
+                {
+                    user.BeginTwoFactorSetup(secret);
+                    return Task.CompletedTask;
+                },
+                async (context, token) =>
+                {
+                    // The encrypted value is non-deterministic. Compare only after materialization.
+                    var saved = await context.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == userId, token);
+                    return saved is { IsTwoFactorPending: true } && saved.TwoFactorSecret == secret;
+                },
+                _ => Task.CompletedTask,
+                cancellationToken,
+                loadSessions: false);
+
+        public Task<User?> TryConfirmTwoFactorAsync(
+            Guid userId,
+            string verifiedSecret,
+            IReadOnlyList<UserRecoveryCode> codes,
+            CancellationToken cancellationToken = default)
+        {
+            if (codes.Count == 0 || codes.Any(code => code.UserId != userId || code.IsUsed))
+                throw new ArgumentException("Expected a fresh batch for the enrolling user.", nameof(codes));
+
+            // Only our batch can prove that this attempt committed after a lost acknowledgement.
+            var batchMarker = codes[0].Id;
+            return TryCommitSessionMutationAsync(
+                userId,
+                async (context, token) =>
+                {
+                    var user = await LoadEnrollmentAsync(context, userId, token);
+                    return user is { IsTwoFactorPending: true } && user.TwoFactorSecret == verifiedSecret
+                        ? user : null;
+                },
+                async (context, user, token) =>
+                {
+                    user.ConfirmTwoFactor();
+                    await context.UserRecoveryCodes.Where(code => code.UserId == userId).ExecuteDeleteAsync(token);
+                    context.UserRecoveryCodes.AddRange(codes);
+                },
+                (context, token) => context.UserRecoveryCodes.AnyAsync(
+                    code => code.UserId == userId && code.Id == batchMarker, token),
+                _ => Task.CompletedTask,
+                cancellationToken,
+                loadSessions: false);
+        }
+
+        private static Task<User?> LoadEnrollmentAsync(AuthDbContext context, Guid userId, CancellationToken token) =>
+            context.Users.FromSqlInterpolated($"""
+                SELECT * FROM public."Users"
+                WHERE "Id" = {userId} AND NOT "IsDeleted"
+                FOR NO KEY UPDATE
+                """).SingleOrDefaultAsync(u => !u.TwoFactorEnabled && !u.IsTwoFactorEnabled, token);
+
         public Task<User?> TryDisableTwoFactorAsync(
             Guid userId,
             string verifiedPasswordHash,
@@ -288,7 +349,8 @@ namespace Planora.Auth.Infrastructure.Persistence
             Func<AuthDbContext, User, CancellationToken, Task> applyMutation,
             Func<AuthDbContext, CancellationToken, Task<bool>> verifySucceeded,
             Func<CancellationToken, Task> beforeCommit,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool loadSessions = true)
         {
             ArgumentNullException.ThrowIfNull(beforeCommit);
             User? changedUser = null;
@@ -303,10 +365,13 @@ namespace Planora.Auth.Infrastructure.Persistence
                     if (changedUser is null)
                         return false;
 
-                    var now = DateTime.UtcNow;
-                    await context.Entry(changedUser).Collection(user => user.RefreshTokens).Query()
-                        .Where(row => row.RevokedAt == null && row.ExpiresAt > now)
-                        .LoadAsync(token);
+                    if (loadSessions)
+                    {
+                        var now = DateTime.UtcNow;
+                        await context.Entry(changedUser).Collection(user => user.RefreshTokens).Query()
+                            .Where(row => row.RevokedAt == null && row.ExpiresAt > now)
+                            .LoadAsync(token);
+                    }
                     await applyMutation(context, changedUser, token);
                     await context.SaveChangesAsync(acceptAllChangesOnSuccess: false, token);
                     // Fail the SQL transaction if access-token invalidation cannot be persisted.

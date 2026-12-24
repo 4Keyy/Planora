@@ -42,7 +42,7 @@ import {
 import type { LucideIcon } from "lucide-react"
 import { api, getApiErrorMessage, parseApiResponse } from "@/lib/api"
 import { refreshAccessToken } from "@/lib/auth-public"
-import { sessionSignal } from "@/lib/session-epoch"
+import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
 import { getApiBaseUrl } from "@/lib/config"
 import { clearCsrfToken } from "@/lib/csrf"
 import { useAuthStore } from "@/store/auth"
@@ -419,6 +419,233 @@ function SectionHeading({ id, index, title, description }: { id: string; index: 
   )
 }
 
+type TwoFactorSetup = { secret: string; qrCodeUrl: string }
+type SecurityOverview = Omit<UserSecurityDto, "twoFactorEnabled"> & { twoFactorEnabled: boolean | undefined }
+
+function validCodes(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length === 10 && new Set(value).size === 10 &&
+    value.every((code) => typeof code === "string" && /^[A-Z0-9]{5}-[A-Z0-9]{5}$/.test(code))
+}
+
+function TwoFactorControls({ enabled, loading, refresh }: {
+  enabled?: boolean
+  loading: boolean
+  refresh: (expected?: boolean) => Promise<void>
+}) {
+  const addToast = useToastStore((state) => state.addToast)
+  const [setup, setSetup] = useState<TwoFactorSetup | null>(null)
+  const [code, setCode] = useState("")
+  const [password, setPassword] = useState("")
+  const [codes, setCodes] = useState<string[] | null>(null)
+  const [missing, setMissing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const lock = useRef(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const mounted = useRef(false)
+
+  // A refresh can observe a change made elsewhere. Never revive the old form on a later refresh.
+  if (enabled && setup) {
+    setSetup(null)
+    setCode("")
+  }
+  if (enabled === false && password) setPassword("")
+
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  useEffect(() => {
+    if (codes) heading.current?.focus()
+  }, [codes])
+
+  const submit = async (action: "enable" | "confirm" | "disable") => {
+    if (lock.current || (action === "confirm" && code.length !== 6) ||
+      (action === "disable" && !password.trim())) return
+    const session = sessionSignal()
+    const current = () => mounted.current && !session.aborted
+    lock.current = true
+    setBusy(true)
+    const url = `/auth/api/v1/users/me/2fa/${action}`
+    try {
+      if (action === "enable") {
+        const res = await api.post(url)
+        if (!current()) return
+        const data = parseApiResponse<TwoFactorSetup>(res.data)
+        if (typeof data?.secret !== "string" || !data.secret || typeof data.qrCodeUrl !== "string") {
+          addToast({ type: "error", title: "Couldn't start 2FA" })
+          return
+        }
+        setSetup(data)
+        setMissing(false)
+        addToast({ type: "success", title: "2FA setup generated" })
+        return
+      }
+      if (action === "disable") {
+        await api.post(url, { password })
+        if (!current()) return
+        setPassword("")
+        setSetup(null)
+        setMissing(false)
+        addToast({ type: "success", title: "2FA disabled" })
+        await refresh(false)
+        return
+      }
+
+      const res = await api.post(url, { code })
+      if (!current()) return
+      const issued = parseApiResponse<{ recoveryCodes?: unknown }>(res.data)?.recoveryCodes
+      setCode("")
+      setSetup(null)
+      if (validCodes(issued)) {
+        setCodes(issued)
+        setMissing(false)
+        addToast({ type: "success", title: "2FA enabled", description: "Save your recovery codes now." })
+      } else {
+        setMissing(true)
+        addToast({ type: "warning", title: "Recovery codes unavailable" })
+      }
+      await refresh(true)
+    } catch (error) {
+      if (!current()) return
+      const reason = (error as { response?: { data?: { code?: string } } } | null)?.response?.data?.code
+      setCode("")
+      if (action === "confirm" && reason === "INVALID_2FA_CODE") {
+        addToast({ type: "error", title: "Invalid 2FA code" })
+        return
+      }
+      const conflict = reason === "2FA_SETUP_CHANGED" ? "Two-factor setup changed"
+        : reason === "2FA_NOT_SETUP" ? "Two-factor setup expired"
+        : reason === "2FA_ALREADY_ENABLED" ? "Two-factor is already enabled" : null
+      if (conflict) setSetup(null)
+      if (action === "confirm") setMissing(!conflict || reason === "2FA_ALREADY_ENABLED")
+      addToast({
+        type: "error",
+        title: conflict ?? (action === "confirm" ? "Couldn't confirm 2FA"
+          : action === "enable" ? "Couldn't start 2FA" : "Couldn't disable 2FA"),
+      })
+      await refresh(reason === "2FA_ALREADY_ENABLED" ? true : undefined)
+    } finally {
+      lock.current = false
+      if (current()) setBusy(false)
+    }
+  }
+
+  const qr = setup?.qrCodeUrl
+  return (
+    <div className="min-w-0 space-y-4">
+      {codes && (
+        <div className="mx-auto max-w-lg space-y-3">
+          <h4 ref={heading} tabIndex={-1} className="scroll-mt-[var(--bar-clearance)] text-body font-bold text-ink">
+            Save your recovery codes
+          </h4>
+          <p className="text-body-sm text-ink-subtle">
+            Each code works once if you lose access to your authenticator. Save all 10 somewhere private
+            before leaving this page. You won’t see them again.
+          </p>
+          <ul aria-label="Recovery codes" className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2">
+            {codes.map((item, index) => (
+              <li key={index} className="rounded-md border border-line bg-paper-sunken p-2 text-center">
+                <code className="select-all break-all font-mono text-body-sm font-bold text-ink">{item}</code>
+              </li>
+            ))}
+          </ul>
+          <Button className="w-full whitespace-normal sm:w-auto" onClick={() => setCodes(null)}>I saved my codes</Button>
+        </div>
+      )}
+      {enabled === undefined || (codes && !enabled) ? (
+        loading ? <p role="status" className={LABEL}>Checking two-factor status…</p> : (
+          <div className="space-y-2">
+            <p role="alert" className="text-body-sm font-bold text-ink">Check your two-factor status</p>
+            <p className={LABEL}>We couldn’t verify the current setting. Check again before making changes.</p>
+            <Button variant="secondary" onClick={() => refresh()}>Check status</Button>
+          </div>
+        )
+      ) : codes ? null : busy && loading ? (
+        <p role="status" className={LABEL}>Checking two-factor status…</p>
+      ) : enabled ? (
+        <>
+          {missing && (
+            <div role="alert" className="space-y-1">
+              <p className="text-body-sm font-bold text-ink">Recovery codes unavailable</p>
+              <p className={LABEL}>
+                Two-factor is on. Keep your authenticator. To get new codes, disable two-factor and set it up again.
+              </p>
+            </div>
+          )}
+          <Enter key="on" tier="row" at={CARD_BODY_AT} className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-line bg-paper-sunken text-ink-muted">
+                <Check className="h-4 w-4" aria-hidden />
+              </span>
+              <div>
+                <p className="text-body-sm font-bold text-ink">Two-factor is enabled</p>
+                <p className={LABEL}>A code is required at every new sign-in.</p>
+              </div>
+            </div>
+            <div className="flex w-full min-w-0 flex-col gap-2 sm:max-w-md sm:flex-row">
+              <Input
+                type="password"
+                placeholder="Password to disable"
+                aria-label="Your password, to turn off two-factor"
+                autoComplete="current-password"
+                value={password}
+                disabled={busy}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <Button variant="secondary" loading={busy} disabled={!password.trim()} onClick={() => submit("disable")}>
+                Disable
+              </Button>
+            </div>
+          </Enter>
+        </>
+      ) : setup ? (
+        <Enter key="setup" tier="row" at={CARD_BODY_AT} className="mx-auto grid min-w-0 max-w-3xl gap-5 md:grid-cols-2">
+          <div className="flex min-w-0 flex-col items-center gap-3 sm:flex-row">
+            <div className="h-32 w-32 shrink-0 overflow-hidden rounded-md border border-line bg-paper p-2">
+              {qr && <Image src={qr.startsWith("data:") ? qr : `data:image/png;base64,${qr}`}
+                alt="Two-factor QR code" width={116} height={116} unoptimized />}
+            </div>
+            <div className="min-w-0 max-w-full">
+              <span className={LABEL}>Manual key</span>
+              <code className="mt-2 block break-all rounded-md border border-line bg-gray-100 px-2.5 py-2 font-mono text-caption font-bold text-ink">
+                {setup.secret}
+              </code>
+            </div>
+          </div>
+          <div className="min-w-0 space-y-3">
+            <p className={LABEL}>Scan the code with an authenticator app, then enter the 6-digit code it shows.</p>
+            <Input
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="000000"
+              aria-label="Six-digit verification code"
+              value={code}
+              disabled={busy}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              className="text-center font-bold tracking-widest"
+            />
+            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+              <Button loading={busy} disabled={code.length !== 6} onClick={() => submit("confirm")}>Enable two-factor</Button>
+              <Button variant="secondary" disabled={busy} onClick={() => { setSetup(null); setCode("") }}>Cancel</Button>
+            </div>
+          </div>
+        </Enter>
+      ) : (
+        <Enter key="off" tier="row" at={CARD_BODY_AT} className="flex flex-wrap items-center justify-between gap-4">
+          <p className="min-w-0 flex-1 basis-64 text-body-sm font-semibold text-ink-subtle">
+            Add a second step at sign-in with any authenticator app for stronger protection.
+          </p>
+          <Button loading={busy} onClick={() => submit("enable")}>
+            <ShieldCheck className="h-4 w-4" aria-hidden />
+            Enable two-factor
+          </Button>
+        </Enter>
+      )}
+    </div>
+  )
+}
+
 /* ------------------------------------------------------------------ *
  * Page
  * ------------------------------------------------------------------ */
@@ -442,7 +669,11 @@ export default function ProfilePage() {
   const [activeSection, setActiveSection] = useState<SectionId>("profile")
 
   const [user, setUser] = useState<UserDto | null>(null)
-  const [security, setSecurity] = useState<UserSecurityDto | null>(null)
+  // A new login must also discard one-time material when the account ID stays the same.
+  const securityOwner = useAuthStore((s) => s.isAuthenticated && s.user?.userId ? `${sessionEpoch()}:${s.user.userId}` : null)
+  const [securitySnapshot, setSecuritySnapshot] = useState<{ owner: string; data: SecurityOverview } | null>(null)
+  const security = securitySnapshot?.owner === securityOwner ? securitySnapshot.data : null
+  const securityRead = useRef(0)
   const [sessions, setSessions] = useState<SessionDto[]>([])
   const [history, setHistory] = useState<PagedResult<LoginHistoryPagedDto> | null>(null)
   const [friends, setFriends] = useState<PagedResult<FriendDto> | null>(null)
@@ -479,9 +710,6 @@ export default function ProfilePage() {
   const [profileErrors, setProfileErrors] = useState<Partial<Record<"firstName" | "lastName", string>>>({})
 
   const [verifyingEmail, setVerifyingEmail] = useState(false)
-  const [twoFactorSetup, setTwoFactorSetup] = useState<{ secret: string; qrCodeUrl: string } | null>(null)
-  const [twoFactorCode, setTwoFactorCode] = useState("")
-  const [disable2faPassword, setDisable2faPassword] = useState("")
   const [revokeAllPassword, setRevokeAllPassword] = useState("")
   const [revokingAll, setRevokingAll] = useState(false)
   const [deletePassword, setDeletePassword] = useState("")
@@ -651,17 +879,35 @@ export default function ProfilePage() {
     }
   }
 
-  const loadSecurity = async (): Promise<void> => {
-    if (loadingSecurity) return
+  const loadSecurity = async (expected?: boolean): Promise<void> => {
+    if (!securityOwner) return
+    const session = sessionSignal()
+    const read = ++securityRead.current
+    const current = () => read === securityRead.current && !session.aborted
+    const showStatus = (twoFactorEnabled?: boolean) => setSecuritySnapshot((previous) =>
+      previous?.owner === securityOwner ? { ...previous, data: { ...previous.data, twoFactorEnabled } } : null)
+    if (expected !== undefined) showStatus(expected)
     setLoadingSecurity(true)
     try {
       const res = await api.get("/auth/api/v1/users/me/security")
-      setSecurity(parseApiResponse<UserSecurityDto>(res.data))
+      if (!current()) return
+      const data = parseApiResponse<UserSecurityDto>(res.data)
+      if (typeof data?.twoFactorEnabled !== "boolean" ||
+        (data.userId && data.userId !== useAuthStore.getState().user?.userId)) {
+        setSecuritySnapshot(null)
+        return
+      }
+      const mismatch = expected !== undefined && data.twoFactorEnabled !== expected
+      setSecuritySnapshot({ owner: securityOwner, data: mismatch ? { ...data, twoFactorEnabled: undefined } : data })
     } catch {
+      if (!current()) return
+      showStatus()
       addToast({ type: "error", title: "Couldn't load security info" })
     } finally {
-      setLoadingSecurity(false)
-      markLoaded("security")
+      if (read === securityRead.current) {
+        setLoadingSecurity(false)
+        markLoaded("security")
+      }
     }
   }
 
@@ -756,14 +1002,16 @@ export default function ProfilePage() {
     }
   }
 
-  // Profile + security load on mount (unchanged).
   useEffect(() => {
     if (!hasHydrated || !isAuthenticated) return
     loadProfile()
-    loadSecurity()
-    // loadProfile/loadSecurity are plain async functions intentionally excluded from deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasHydrated, isAuthenticated])
+
+  useEffect(() => {
+    if (hasHydrated && securityOwner) void loadSecurity()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasHydrated, securityOwner])
 
   // Lazy per-section loading: each section fetches once, the first time it comes within a
   // screen of the viewport — far enough ahead that it has usually arrived by the time the
@@ -929,42 +1177,6 @@ export default function ProfilePage() {
       addToast({ type: "error", title: "Couldn't send verification email" })
     } finally {
       setVerifyingEmail(false)
-    }
-  }
-
-  const handleEnable2FA = async (): Promise<void> => {
-    try {
-      const res = await api.post("/auth/api/v1/users/me/2fa/enable")
-      const data = parseApiResponse<{ secret: string; qrCodeUrl: string }>(res.data)
-      setTwoFactorSetup({ secret: data.secret, qrCodeUrl: data.qrCodeUrl })
-      addToast({ type: "success", title: "2FA setup generated" })
-    } catch {
-      addToast({ type: "error", title: "Couldn't start 2FA" })
-    }
-  }
-
-  const handleConfirm2FA = async (): Promise<void> => {
-    if (!twoFactorCode.trim()) return
-    try {
-      await api.post("/auth/api/v1/users/me/2fa/confirm", { code: twoFactorCode })
-      setTwoFactorCode("")
-      setTwoFactorSetup(null)
-      addToast({ type: "success", title: "2FA enabled" })
-      loadSecurity()
-    } catch {
-      addToast({ type: "error", title: "Invalid 2FA code" })
-    }
-  }
-
-  const handleDisable2FA = async (): Promise<void> => {
-    if (!disable2faPassword.trim()) return
-    try {
-      await api.post("/auth/api/v1/users/me/2fa/disable", { password: disable2faPassword })
-      setDisable2faPassword("")
-      addToast({ type: "success", title: "2FA disabled" })
-      loadSecurity()
-    } catch {
-      addToast({ type: "error", title: "Couldn't disable 2FA" })
     }
   }
 
@@ -1138,12 +1350,6 @@ export default function ProfilePage() {
     }
   }
 
-  const twoFactorQrSrc = twoFactorSetup
-    ? twoFactorSetup.qrCodeUrl.startsWith("data:")
-      ? twoFactorSetup.qrCodeUrl
-      : `data:image/png;base64,${twoFactorSetup.qrCodeUrl}`
-    : ""
-
   /* ---------------- Arrival ---------------- */
 
   // The identity card lands first and its contents follow it in reading order — the
@@ -1245,7 +1451,7 @@ export default function ProfilePage() {
                   {isEmailVerified ? "Verified email" : "Email pending"}
                 </StatusPill>
                 <StatusPill active={!!security?.twoFactorEnabled}>
-                  {security?.twoFactorEnabled ? "2FA enabled" : "2FA off"}
+                  {security?.twoFactorEnabled === undefined ? "2FA unknown" : security.twoFactorEnabled ? "2FA enabled" : "2FA off"}
                 </StatusPill>
                 {isAdmin && <StatusPill active>Admin</StatusPill>}
               </div>
@@ -1374,7 +1580,7 @@ export default function ProfilePage() {
                   )}
                   aria-hidden
                 />
-                Two-factor · {security?.twoFactorEnabled ? "on" : "off"}
+                    Two-factor · {security?.twoFactorEnabled === undefined ? "unknown" : security.twoFactorEnabled ? "on" : "off"}
               </li>
               <li className="flex items-center gap-2.5 text-caption font-bold text-ink-muted">
                 <Monitor className="h-4 w-4 text-ink-subtle" aria-hidden />
@@ -1559,7 +1765,7 @@ export default function ProfilePage() {
                 title="Overview"
                 description="Current account protection at a glance."
                 action={
-                  <Button variant="secondary" size="sm" onClick={loadSecurity} disabled={loadingSecurity}>
+                  <Button variant="secondary" size="sm" onClick={() => loadSecurity()} disabled={loadingSecurity}>
                     <RefreshCw className={cn("h-4 w-4", loadingSecurity && "animate-spin")} aria-hidden />
                     Refresh
                   </Button>
@@ -1570,7 +1776,7 @@ export default function ProfilePage() {
                     <MetricTile
                       index={0}
                       label="Two-factor"
-                      value={security?.twoFactorEnabled ? "Enabled" : "Disabled"}
+                      value={security?.twoFactorEnabled === undefined ? "Unknown" : security.twoFactorEnabled ? "Enabled" : "Disabled"}
                       active={!!security?.twoFactorEnabled}
                     />
                     <MetricTile index={1} label="Active sessions" value={security?.activeSessionsCount ?? "—"} />
@@ -1608,94 +1814,13 @@ export default function ProfilePage() {
               </div>
 
               <SectionCard icon={Fingerprint} title="Two-factor authentication" description="Authenticator-based login protection." at={290}>
-                {/* Keyed by state: turning two-factor on or off brings the new controls
-                    in, instead of swapping them under the reader in one frame. */}
-                {security?.twoFactorEnabled ? (
-                  <Enter key="on" tier="row" at={CARD_BODY_AT} className="flex flex-wrap items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                      <span className="flex h-10 w-10 items-center justify-center rounded-md border border-line bg-paper-sunken text-ink-muted">
-                        <Check className="h-4 w-4" aria-hidden />
-                      </span>
-                      <div>
-                        <p className="text-body-sm font-bold text-ink">Two-factor is enabled</p>
-                        <p className="text-caption font-semibold text-ink-muted">
-                          A code is required at every new sign-in.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex min-w-[220px] flex-1 gap-2 sm:max-w-md">
-                      <Input
-                        type="password"
-                        placeholder="Password to disable"
-                        aria-label="Your password, to turn off two-factor"
-                        autoComplete="current-password"
-                        value={disable2faPassword}
-                        onChange={(e) => setDisable2faPassword(e.target.value)}
-                      />
-                      <Button variant="secondary" onClick={handleDisable2FA}>
-                        Disable
-                      </Button>
-                    </div>
-                  </Enter>
-                ) : twoFactorSetup ? (
-                  <Enter
-                    key="setup"
-                    tier="row"
-                    at={CARD_BODY_AT}
-                    className="mx-auto grid max-w-3xl items-center gap-6 sm:grid-cols-[auto_minmax(220px,1fr)]"
-                  >
-                    <div className="flex items-center gap-4">
-                      <div className="h-32 w-32 flex-shrink-0 overflow-hidden rounded-md border border-line bg-paper p-2">
-                        {twoFactorQrSrc && (
-                          <Image
-                            src={twoFactorQrSrc}
-                            alt="Two-factor QR code"
-                            width={116}
-                            height={116}
-                            className="h-full w-full"
-                            unoptimized
-                          />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <span className={LABEL}>Manual key</span>
-                        <code className="mt-2 block break-all rounded-md border border-line bg-gray-100 px-2.5 py-2 font-mono text-caption font-bold text-ink">
-                          {twoFactorSetup.secret}
-                        </code>
-                      </div>
-                    </div>
-                    <div className="space-y-3">
-                      <p className="text-caption font-semibold leading-relaxed text-ink-muted">
-                        Scan the code with an authenticator app, then enter the 6-digit code it shows.
-                      </p>
-                      <Input
-                        inputMode="numeric"
-                        placeholder="000000"
-                        aria-label="Six-digit verification code"
-                        value={twoFactorCode}
-                        onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                        className="text-center font-bold tracking-widest"
-                      />
-                      <div className="flex gap-2">
-                        <Button onClick={handleConfirm2FA} className="flex-1">
-                          Enable two-factor
-                        </Button>
-                        <Button variant="secondary" onClick={() => setTwoFactorSetup(null)}>
-                          Cancel
-                        </Button>
-                      </div>
-                    </div>
-                  </Enter>
-                ) : (
-                  <Enter key="off" tier="row" at={CARD_BODY_AT} className="flex flex-wrap items-center justify-between gap-4">
-                    <p className="min-w-0 flex-1 basis-64 text-body-sm font-semibold leading-relaxed text-ink-subtle">
-                      Add a second step at sign-in with any authenticator app for stronger protection.
-                    </p>
-                    <Button onClick={handleEnable2FA}>
-                      <ShieldCheck className="h-4 w-4" aria-hidden />
-                      Enable two-factor
-                    </Button>
-                  </Enter>
+                {securityOwner && (
+                  <TwoFactorControls
+                    key={securityOwner}
+                    enabled={security?.twoFactorEnabled}
+                    loading={loadingSecurity || !securityReady}
+                    refresh={loadSecurity}
+                  />
                 )}
               </SectionCard>
 

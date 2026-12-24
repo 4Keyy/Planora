@@ -52,32 +52,30 @@ namespace Planora.Auth.Application.Features.Users.Handlers.Confirm2FA
                         Error.Conflict("2FA_ALREADY_ENABLED", "Two-factor authentication is already enabled"));
                 }
 
-                if (string.IsNullOrEmpty(user.TwoFactorSecret))
+                var pendingSecret = user.TwoFactorSecret;
+                if (string.IsNullOrEmpty(pendingSecret))
                 {
                     return Result.Failure<IReadOnlyList<string>>(
                         Error.Conflict("2FA_NOT_SETUP", "Two-factor authentication setup has not been started"));
                 }
 
-                if (!await _twoFactorService.VerifyCodeAsync(user.TwoFactorSecret, command.Code, user.Id, cancellationToken))
+                if (!await _twoFactorService.VerifyCodeAsync(pendingSecret, command.Code, user.Id, cancellationToken))
                 {
                     _logger.LogWarning("Invalid 2FA code during confirmation: {UserId}", user.Id);
                     return Result.Failure<IReadOnlyList<string>>(
                         Error.Unauthorized("INVALID_2FA_CODE", "Invalid two-factor authentication code"));
                 }
 
-                // Proof verified against the pending secret — activate 2FA now and persist the flag.
-                user.ConfirmTwoFactor();
-                _unitOfWork.Users.Update(user);
-                await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-                var recoveryCodes = await _recoveryCodeService.GenerateAndStoreCodesAsync(
-                    user.Id,
-                    cancellationToken);
+                var recoveryCodes = await _recoveryCodeService.TryConfirmWithRecoveryCodesAsync(
+                    user.Id, pendingSecret, cancellationToken);
+                if (recoveryCodes is null)
+                    return Result.Failure<IReadOnlyList<string>>(
+                        Error.Conflict("2FA_SETUP_CHANGED", "Two-factor setup changed. Check your current settings."));
 
                 _logger.LogInformation("2FA confirmed and recovery codes generated for user: {UserId}", user.Id);
                 return Result.Success(recoveryCodes);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error confirming 2FA");
                 return Result.Failure<IReadOnlyList<string>>(

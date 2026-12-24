@@ -76,6 +76,17 @@ namespace Planora.Auth.Domain.Repositories
             Func<CancellationToken, Task> beforeCommit,
             CancellationToken cancellationToken = default);
 
+        Task<User?> TryBeginTwoFactorSetupAsync(
+            Guid userId,
+            string secret,
+            CancellationToken cancellationToken = default);
+
+        Task<User?> TryConfirmTwoFactorAsync(
+            Guid userId,
+            string verifiedSecret,
+            IReadOnlyList<UserRecoveryCode> codes,
+            CancellationToken cancellationToken = default);
+
         Task<User?> TryDisableTwoFactorAsync(
             Guid userId,
             string verifiedPasswordHash,

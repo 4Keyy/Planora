@@ -33,8 +33,9 @@ public class Enable2FACommandHandlerTests
         twoFactorServiceMock.Setup(x => x.GenerateQrCodeUrl(email.Value, "SECRET123"))
             .Returns("data:image/png;base64,AAAA");
 
-        unitOfWorkMock.Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(1);
+        unitOfWorkMock.Setup(x => x.TryBeginTwoFactorSetupAsync(user.Id, "SECRET123", It.IsAny<CancellationToken>()))
+            .Callback(() => user.BeginTwoFactorSetup("SECRET123"))
+            .ReturnsAsync(user);
 
         var handler = new Enable2FACommandHandler(
             unitOfWorkMock.Object,
@@ -55,8 +56,8 @@ public class Enable2FACommandHandlerTests
         Assert.True(user.IsTwoFactorPending);
         Assert.Equal("SECRET123", user.TwoFactorSecret);
 
-        userRepoMock.Verify(x => x.Update(user), Times.Once);
-        unitOfWorkMock.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+        unitOfWorkMock.Verify(x => x.TryBeginTwoFactorSetupAsync(user.Id, "SECRET123", It.IsAny<CancellationToken>()), Times.Once);
+        unitOfWorkMock.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

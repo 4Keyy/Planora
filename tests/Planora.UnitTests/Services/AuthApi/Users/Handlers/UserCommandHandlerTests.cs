@@ -341,7 +341,9 @@ public sealed class UserCommandHandlerTests
 
         var valid = CreateConfirm2FaFixture(user.Id);
         valid.Users.Setup(x => x.GetByIdAsync(user.Id, It.IsAny<CancellationToken>())).ReturnsAsync(user);
-        valid.UnitOfWork.Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        var codes = Enumerable.Range(1, 10).Select(i => $"TESTB-{i:D5}").ToArray();
+        valid.Recovery.Setup(x => x.TryConfirmWithRecoveryCodesAsync(user.Id, "SECRET", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(codes);
         valid.TwoFactorService.Setup(x => x.VerifyCodeAsync("SECRET", "123456", It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         var validResult = await valid.Handler.Handle(
@@ -349,9 +351,9 @@ public sealed class UserCommandHandlerTests
             CancellationToken.None);
 
         Assert.True(validResult.IsSuccess);
-        // A valid code activates 2FA and persists the flag.
-        Assert.True(user.IsTwoFactorEnabled);
-        valid.UnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(codes, validResult.Value);
+        valid.UnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+        invalid.Recovery.VerifyNoOtherCalls();
     }
 
     [Fact]
@@ -486,15 +488,17 @@ public sealed class UserCommandHandlerTests
         unitOfWork.SetupGet(x => x.Users).Returns(users.Object);
         currentUser.SetupGet(x => x.UserId).Returns(currentUserId);
 
+        var recovery = new Mock<IRecoveryCodeService>();
         return new Confirm2FaFixture(
             unitOfWork,
+            recovery,
             users,
             twoFactorService,
             new Confirm2FACommandHandler(
                 unitOfWork.Object,
                 twoFactorService.Object,
                 currentUser.Object,
-                Mock.Of<IRecoveryCodeService>(),
+                recovery.Object,
                 Mock.Of<ILogger<Confirm2FACommandHandler>>()));
     }
 
@@ -523,6 +527,7 @@ public sealed class UserCommandHandlerTests
 
     private sealed record Confirm2FaFixture(
         Mock<IAuthUnitOfWork> UnitOfWork,
+        Mock<IRecoveryCodeService> Recovery,
         Mock<IUserRepository> Users,
         Mock<ITwoFactorService> TwoFactorService,
         Confirm2FACommandHandler Handler);

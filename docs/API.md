@@ -501,6 +501,8 @@ Null and the empty string retain their existing meaning: remove the profile pict
 
 Delete/revoke-all/disable-2FA bodies require `password`. Confirm 2FA body requires `code`.
 
+Setup and confirmation responses disable caching. Confirmation checks the pending setup again under the account lock and commits activation and the replacement recovery codes in one transaction. If the pending setup changes during verification, the controller returns HTTP 400 with `2FA_SETUP_CHANGED`. Read the current security settings before starting again. A lost success response cannot be replayed to retrieve the codes.
+
 Confirm 2FA success response shape:
 
 ```json

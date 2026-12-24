@@ -333,6 +333,283 @@ describe("Profile draft and photo", () => {
   })
 })
 
+describe("Two-factor recovery", () => {
+  const securityUrl = meUrl + "/security"
+  const setup = { data: { secret: "TEST-SETUP-ONLY", qrCodeUrl: "data:image/png;base64,AA==" } }
+  const codes = Array.from({ length: 10 }, (_, i) => `FAKE${i}-TEST${i}`)
+  const confirmed = { data: { message: "Enabled", recoveryCodes: codes } }
+  const failure = (code: string) => ({ response: { status: 400, data: { code } } })
+  const field = "Six-digit verification code"
+  const ack = "I saved my codes"
+  const enable = "Enable two-factor"
+  const security = () => within(screen.getByRole("region", { name: "Security" }))
+  const button = (name: string) => security().getByRole("button", { name })
+  const click = (name: string) => fireEvent.click(button(name))
+  const enter = (value: string) => fireEvent.change(screen.getByLabelText(field), { target: { value } })
+  const switchSession = (userId = "next") => act(() => useAuthStore.getState().setAuth({ userId, accessToken: "test" }))
+  const reads = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === securityUrl).length
+  async function begin() {
+    vi.mocked(api.post).mockResolvedValueOnce(setup)
+    await renderProfile()
+    click(enable)
+    await screen.findByLabelText(field)
+    expect(toastTitles()).toContain("2FA setup generated")
+    enter("123456")
+  }
+
+  it("shows all ten codes once, keeps them through refresh and clears them on acknowledgement", async () => {
+    await begin()
+    twoFactorEnabled = true
+    vi.mocked(api.post).mockResolvedValueOnce(confirmed)
+    click(enable)
+    await waitFor(() => expect(toastTitles()).toContain("2FA enabled"))
+    expect(api.post).toHaveBeenLastCalledWith(meUrl + "/2fa/confirm", { code: "123456" })
+    const list = security().getByRole("list", { name: "Recovery codes" })
+    expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(codes)
+    expect(screen.queryByText(setup.data.secret)).toBeNull()
+    expect(screen.queryByLabelText(field)).toBeNull()
+    expect(security().queryByRole("button", { name: "Disable" })).toBeNull()
+    const stores = JSON.stringify([useAuthStore.getState(), useToastStore.getState(), localStorage, sessionStorage])
+    expect(codes.some((item) => stores.includes(item))).toBe(false)
+    click("Refresh")
+    await waitFor(() => expect(button("Refresh")).toBeEnabled())
+    expect(list).toBeInTheDocument()
+    click(ack)
+    expect(screen.queryByText(codes[0])).toBeNull()
+    expect(button("Disable")).toBeInTheDocument()
+    click("Refresh")
+    await waitFor(() => expect(button("Refresh")).toBeEnabled())
+    expect(screen.queryByText(codes[0])).toBeNull()
+    expect(api.post).toHaveBeenCalledTimes(2)
+  })
+
+  it("keeps codes when a stale security read completes after confirmation", async () => {
+    await begin()
+    const old = Promise.withResolvers<{ data: { twoFactorEnabled: boolean } }>()
+    vi.mocked(api.get).mockReturnValueOnce(old.promise)
+    click("Refresh")
+    twoFactorEnabled = true
+    vi.mocked(api.post).mockResolvedValueOnce(confirmed)
+    click(enable)
+    await waitFor(() => expect(reads()).toBe(3))
+    await act(async () => old.resolve({ data: { twoFactorEnabled: false } }))
+    expect(screen.getByText(codes[9])).toBeInTheDocument()
+    click(ack)
+    expect(button("Disable")).toBeInTheDocument()
+  })
+
+  it("shows codes and the confirmed status immediately while the security check is pending", async () => {
+    await begin()
+    const pending = Promise.withResolvers<{ data: { twoFactorEnabled: boolean } }>()
+    vi.mocked(api.get).mockReturnValueOnce(pending.promise)
+    vi.mocked(api.post).mockResolvedValueOnce(confirmed)
+    click(enable)
+    await screen.findByText(codes[0])
+    expect(screen.getByRole("heading", { name: "Save your recovery codes" })).toHaveFocus()
+    expect(screen.queryByText("2FA off")).toBeNull()
+    click(ack)
+    await act(async () => pending.resolve({ data: { twoFactorEnabled: true } }))
+    expect(screen.queryByText(codes[0])).toBeNull()
+    expect(button("Disable")).toBeDisabled()
+  })
+
+  it("does not restore an obsolete setup or password after external status changes", async () => {
+    await begin()
+    twoFactorEnabled = true
+    click("Refresh")
+    const password = "Your password, to turn off two-factor"
+    fireEvent.change(await screen.findByLabelText(password), { target: { value: "test-only" } })
+    twoFactorEnabled = false
+    click("Refresh")
+    await waitFor(() => expect(button("Refresh")).toBeEnabled())
+    expect(screen.queryByLabelText(field)).toBeNull()
+    expect(screen.queryByText(setup.data.secret)).toBeNull()
+    twoFactorEnabled = true
+    click("Refresh")
+    expect(await screen.findByLabelText(password)).toHaveValue("")
+  })
+
+  it("waits for a known status before offering setup and drops a late start on login", async () => {
+    const get = vi.mocked(api.get).getMockImplementation()!
+    let offline = true
+    vi.mocked(api.get).mockImplementation((url, config) => {
+      if (url === securityUrl && offline) return Promise.reject(new Error("offline"))
+      return get(url, config)
+    })
+    await renderProfile()
+    expect(security().queryByRole("button", { name: enable })).toBeNull()
+    offline = false
+    click("Check status")
+    const pending = Promise.withResolvers<typeof setup>()
+    vi.mocked(api.post).mockReturnValueOnce(pending.promise)
+    fireEvent.click(await security().findByRole("button", { name: enable }))
+    switchSession()
+    await act(async () => pending.resolve(setup))
+    expect(screen.queryByText(setup.data.secret)).toBeNull()
+    expect(toastTitles()).not.toContain("2FA setup generated")
+  })
+
+  it("clears the verification field on Cancel and lets a failed start be retried", async () => {
+    await begin()
+    click("Cancel")
+    vi.mocked(api.post).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(setup)
+    click(enable)
+    await waitFor(() => expect(toastTitles()).toContain("Couldn't start 2FA"))
+    click(enable)
+    expect(await screen.findByLabelText(field)).toHaveValue("")
+    expect(button(enable)).toBeDisabled()
+  })
+
+  it.each(["mismatch", "offline"])("retains the codes on a subsequent security %s and offers a status check", async (kind) => {
+    await begin()
+    if (kind === "offline") vi.mocked(api.get).mockRejectedValueOnce(new Error("offline"))
+    vi.mocked(api.post).mockResolvedValueOnce(confirmed)
+    click(enable)
+    await waitFor(() => expect(reads()).toBe(2))
+    expect(screen.getByText(codes[0])).toBeInTheDocument()
+    expect(screen.getByText("Check your two-factor status")).toBeInTheDocument()
+    twoFactorEnabled = true
+    click("Check status")
+    await waitFor(() => expect(screen.queryByText("Check your two-factor status")).toBeNull())
+    expect(screen.getByText(codes[9])).toBeInTheDocument()
+    click(ack)
+    expect(button("Disable")).toBeInTheDocument()
+  })
+
+  it.each(["next", me.id])("clears displayed codes on a fresh login for %s", async (id) => {
+    await begin()
+    twoFactorEnabled = true
+    vi.mocked(api.post).mockResolvedValueOnce(confirmed)
+    click(enable)
+    await screen.findByText(codes[0])
+    switchSession(id)
+    expect(screen.queryByText(codes[0])).toBeNull()
+    switchSession(me.id)
+    expect(screen.queryByText(codes[0])).toBeNull()
+  })
+
+  it("ignores a late confirmation from the previous session", async () => {
+    await begin()
+    const pending = Promise.withResolvers<typeof confirmed>()
+    vi.mocked(api.post).mockReturnValueOnce(pending.promise)
+    click(enable)
+    switchSession()
+    expect(screen.queryByText(setup.data.secret)).toBeNull()
+    const before = reads()
+    await act(async () => pending.resolve(confirmed))
+    expect(reads()).toBe(before)
+    expect(screen.queryByText(codes[0])).toBeNull()
+    expect(toastTitles()).not.toContain("2FA enabled")
+  })
+
+  it.each([
+    ["missing", undefined], ["short", codes.slice(1)], ["extra", [...codes, codes[0]]],
+    ["invalid", [...codes.slice(1), "lower-case!"]], ["type", [...codes.slice(1), 123]],
+    ["duplicate", [...codes.slice(1), codes[1]]],
+  ])("rejects a code set (%s) without exposing partial data or claiming delivery", async (_, recoveryCodes) => {
+    await begin()
+    twoFactorEnabled = true
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { message: "Enabled", recoveryCodes } })
+    click(enable)
+    await waitFor(() => expect(reads()).toBe(2))
+    expect(screen.getByText("Recovery codes unavailable")).toBeInTheDocument()
+    expect(screen.queryByText(codes[1])).toBeNull()
+    expect(screen.queryByLabelText(field)).toBeNull()
+    expect(toastTitles()).not.toContain("2FA enabled")
+    expect(button("Disable")).toBeInTheDocument()
+    expect(api.post).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ["2FA_SETUP_CHANGED", "Two-factor setup changed"],
+    ["2FA_NOT_SETUP", "Two-factor setup expired"],
+    ["2FA_ALREADY_ENABLED", "Two-factor is already enabled"],
+  ])("discards obsolete setup on %s and refreshes the account", async (code, title) => {
+    await begin()
+    twoFactorEnabled = code === "2FA_ALREADY_ENABLED"
+    vi.mocked(api.post).mockRejectedValueOnce(failure(code))
+    click(enable)
+    await waitFor(() => expect(toastTitles()).toContain(title))
+    expect(reads()).toBe(2)
+    expect(screen.queryByText(setup.data.secret)).toBeNull()
+    expect(screen.queryByLabelText(field)).toBeNull()
+    expect(button(twoFactorEnabled ? "Disable" : enable)).toBeInTheDocument()
+  })
+
+  it("only labels INVALID_2FA_CODE as invalid and permits a corrected code", async () => {
+    await begin()
+    enter("12345")
+    expect(button(enable)).toBeDisabled()
+    enter("000000")
+    vi.mocked(api.post).mockRejectedValueOnce(failure("INVALID_2FA_CODE"))
+    click(enable)
+    await waitFor(() => expect(toastTitles()).toContain("Invalid 2FA code"))
+    expect(screen.getByLabelText(field)).toHaveValue("")
+    expect(screen.getByText(setup.data.secret)).toBeInTheDocument()
+    twoFactorEnabled = true
+    vi.mocked(api.post).mockResolvedValueOnce(confirmed)
+    enter("123456")
+    click(enable)
+    await screen.findByText(codes[0])
+  })
+
+  it.each([true, false])("checks an ambiguous failure before retrying (enabled %s)", async (enabled) => {
+    await begin()
+    const pending = Promise.withResolvers<{ data: { twoFactorEnabled: boolean } }>()
+    vi.mocked(api.get).mockReturnValueOnce(pending.promise)
+    vi.mocked(api.post).mockRejectedValueOnce(enabled ? new Error("offline") : failure("CONFIRM_2FA_ERROR"))
+    click(enable)
+    await waitFor(() => expect(reads()).toBe(2))
+    expect(toastTitles()).not.toContain("Invalid 2FA code")
+    expect(security().queryByRole("button", { name: enable })).toBeNull()
+    await act(async () => pending.resolve({ data: { twoFactorEnabled: enabled } }))
+    if (enabled) {
+      expect(screen.getByText("Recovery codes unavailable")).toBeInTheDocument()
+      expect(screen.queryByLabelText(field)).toBeNull()
+    } else {
+      expect(screen.getByLabelText(field)).toHaveValue("")
+      expect(screen.getByText(setup.data.secret)).toBeInTheDocument()
+    }
+    expect(api.post).toHaveBeenCalledTimes(2)
+  })
+
+  it("locks start and confirmation, including Cancel, while their requests are pending", async () => {
+    const start = Promise.withResolvers<typeof setup>()
+    const confirm = Promise.withResolvers<typeof confirmed>()
+    vi.mocked(api.post).mockReturnValueOnce(start.promise).mockReturnValueOnce(confirm.promise)
+    await renderProfile()
+    click(enable)
+    click(enable)
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(button(enable)).toBeDisabled()
+    await act(async () => start.resolve(setup))
+    enter("123456")
+    click(enable)
+    click(enable)
+    expect(button("Cancel")).toBeDisabled()
+    expect(screen.getByLabelText(field)).toBeDisabled()
+    expect(api.post).toHaveBeenCalledTimes(2)
+    twoFactorEnabled = true
+    await act(async () => confirm.resolve(confirmed))
+    expect(screen.getByText(codes[0])).toBeInTheDocument()
+  })
+
+  it("locks Disable and ignores a late completion after account change", async () => {
+    twoFactorEnabled = true
+    const pending = Promise.withResolvers<{ data: object }>()
+    vi.mocked(api.post).mockReturnValueOnce(pending.promise)
+    await renderProfile()
+    fireEvent.change(screen.getByLabelText("Your password, to turn off two-factor"), { target: { value: "test-only" } })
+    click("Disable")
+    click("Disable")
+    expect(button("Disable")).toBeDisabled()
+    expect(api.post).toHaveBeenCalledOnce()
+    switchSession()
+    await act(async () => pending.resolve({ data: {} }))
+    expect(toastTitles()).not.toContain("2FA disabled")
+  })
+})
+
 describe("Profile account actions", () => {
   it("keeps the photo on a refused removal and restores initials after a successful retry", async () => {
     const user = userEvent.setup()
@@ -449,39 +726,6 @@ describe("Profile account actions", () => {
     expect(toastTitles()).toContain("Verification email sent")
   })
 
-  it("sets up two-factor: the key, then a code to confirm it", async () => {
-    const user = userEvent.setup()
-    vi.mocked(api.post).mockImplementation(async (url) =>
-      url.endsWith("/2fa/enable") ? { data: { secret: "JBSWY3DPEHPK3PXP", qrCodeUrl: "otpauth://totp/Planora" } } : { data: {} })
-    await renderProfile()
-
-    await user.click(screen.getByRole("button", { name: "Enable two-factor" }))
-    expect(await screen.findByText("JBSWY3DPEHPK3PXP")).toBeInTheDocument()
-    expect(toastTitles()).toContain("2FA setup generated")
-
-    twoFactorEnabled = true
-    await user.type(screen.getByLabelText("Six-digit verification code"), "123456")
-    await user.click(screen.getByRole("button", { name: "Enable two-factor" }))
-
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/auth/api/v1/users/me/2fa/confirm", { code: "123456" }))
-    expect(toastTitles()).toContain("2FA enabled")
-  })
-
-  it("says the code was wrong when the server refuses it", async () => {
-    const user = userEvent.setup()
-    vi.mocked(api.post).mockImplementation(async (url) => {
-      if (url.endsWith("/2fa/enable")) return { data: { secret: "JBSWY3DPEHPK3PXP", qrCodeUrl: "otpauth://totp/Planora" } }
-      throw new Error("Invalid code")
-    })
-    await renderProfile()
-
-    await user.click(screen.getByRole("button", { name: "Enable two-factor" }))
-    await user.type(await screen.findByLabelText("Six-digit verification code"), "000000")
-    await user.click(screen.getByRole("button", { name: "Enable two-factor" }))
-
-    await waitFor(() => expect(toastTitles()).toContain("Invalid 2FA code"))
-  })
-
   it("turns two-factor off only with the password", async () => {
     const user = userEvent.setup()
     twoFactorEnabled = true
@@ -492,10 +736,12 @@ describe("Profile account actions", () => {
     expect(api.post).not.toHaveBeenCalledWith("/auth/api/v1/users/me/2fa/disable", expect.anything())
 
     await user.type(password, "Correct1!horse")
+    twoFactorEnabled = false
     await user.click(screen.getByRole("button", { name: "Disable" }))
 
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/auth/api/v1/users/me/2fa/disable", { password: "Correct1!horse" }))
     expect(toastTitles()).toContain("2FA disabled")
+    expect(await screen.findByRole("button", { name: "Enable two-factor" })).toBeEnabled()
   })
 
   it("revokes another session, and not the current one", async () => {

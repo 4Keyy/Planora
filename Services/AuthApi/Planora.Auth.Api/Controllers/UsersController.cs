@@ -247,6 +247,7 @@ namespace Planora.Auth.Api.Controllers
         }
 
         [HttpPost("me/2fa/enable")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         [ProducesResponseType(typeof(Enable2FAResponse), StatusCodes.Status200OK)]
         public async Task<IActionResult> Enable2FA(CancellationToken cancellationToken)
         {
@@ -261,6 +262,7 @@ namespace Planora.Auth.Api.Controllers
         }
 
         [HttpPost("me/2fa/confirm")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         [ProducesResponseType(StatusCodes.Status200OK)]
         public async Task<IActionResult> Confirm2FA(
             [FromBody] Confirm2FACommand command,

@@ -31,7 +31,10 @@ public class Confirm2FACommandHandlerTests
         currentUserServiceMock.SetupGet(x => x.UserId).Returns(user.Id);
         userRepoMock.Setup(x => x.GetByIdAsync(user.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(user);
-        unitOfWorkMock.Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        var codes = Enumerable.Range(1, 10).Select(i => $"TESTA-{i:D5}").ToArray();
+        var recovery = new Mock<IRecoveryCodeService>();
+        recovery.Setup(x => x.TryConfirmWithRecoveryCodesAsync(user.Id, "SECRET123", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(codes);
 
         twoFactorServiceMock.Setup(x => x.VerifyCodeAsync("SECRET123", "123456", It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
@@ -39,19 +42,17 @@ public class Confirm2FACommandHandlerTests
             unitOfWorkMock.Object,
             twoFactorServiceMock.Object,
             currentUserServiceMock.Object,
-            Mock.Of<IRecoveryCodeService>(),
+            recovery.Object,
             loggerMock.Object);
 
         var result = await handler.Handle(new Confirm2FACommand { Code = "123456" }, CancellationToken.None);
 
         Assert.True(result.IsSuccess);
-        // Confirmation activates 2FA and persists the change.
-        Assert.True(user.TwoFactorEnabled);
-        Assert.True(user.IsTwoFactorEnabled);
-        Assert.False(user.IsTwoFactorPending);
+        Assert.Equal(codes, result.Value);
+        recovery.Verify(x => x.TryConfirmWithRecoveryCodesAsync(user.Id, "SECRET123", It.IsAny<CancellationToken>()), Times.Once);
         twoFactorServiceMock.Verify(x => x.VerifyCodeAsync("SECRET123", "123456", It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Once);
-        userRepoMock.Verify(x => x.Update(user), Times.Once);
-        unitOfWorkMock.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+        userRepoMock.Verify(x => x.Update(user), Times.Never);
+        unitOfWorkMock.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

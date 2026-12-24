@@ -30,6 +30,17 @@ namespace Planora.UnitTests.Services.AuthApi.Controllers;
 
 public class UsersControllerTests
 {
+    [Theory]
+    [InlineData(nameof(UsersController.Enable2FA))]
+    [InlineData(nameof(UsersController.Confirm2FA))]
+    public void EnrollmentResponsesDisallowStorage(string name)
+    {
+        var action = typeof(UsersController).GetMethod(name)!;
+        var cache = Assert.Single(action.GetCustomAttributes(typeof(ResponseCacheAttribute), true).Cast<ResponseCacheAttribute>());
+        Assert.True(cache.NoStore);
+        Assert.Equal(ResponseCacheLocation.None, cache.Location);
+    }
+
     [Fact]
     [Trait("TestType", "Functional")]
     [Trait("TestType", "Regression")]
@@ -129,8 +140,9 @@ public class UsersControllerTests
             .ReturnsAsync(Result.Success());
         mediator.Setup(x => x.Send(It.IsAny<Enable2FACommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Success(new Enable2FAResponse { Secret = "secret", QrCodeUrl = "otpauth://test" }));
+        var codes = Enumerable.Range(1, 10).Select(i => $"TESTC-{i:D5}").ToArray();
         mediator.Setup(x => x.Send(It.IsAny<Confirm2FACommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Success<IReadOnlyList<string>>(new List<string>()));
+            .ReturnsAsync(Result.Success<IReadOnlyList<string>>(codes));
         mediator.Setup(x => x.Send(It.IsAny<Disable2FACommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Success());
         mediator.Setup(x => x.Send(It.IsAny<RevokeSessionCommand>(), It.IsAny<CancellationToken>()))
@@ -150,7 +162,11 @@ public class UsersControllerTests
         Assert.Contains("verification link sent", Assert.IsType<OkObjectResult>(await controller.VerifyEmail(new VerifyEmailCommand(), CancellationToken.None)).Value!.ToString(), StringComparison.Ordinal);
         Assert.True(resendEmailVerification);
         Assert.IsType<Enable2FAResponse>(Assert.IsType<OkObjectResult>(await controller.Enable2FA(CancellationToken.None)).Value);
-        Assert.Contains("Two-factor authentication enabled", Assert.IsType<OkObjectResult>(await controller.Confirm2FA(new Confirm2FACommand { Code = "123456" }, CancellationToken.None)).Value!.ToString(), StringComparison.Ordinal);
+        var confirmation = Assert.IsType<OkObjectResult>(await controller.Confirm2FA(
+            new Confirm2FACommand { Code = "123456" }, CancellationToken.None));
+        var payload = System.Text.Json.JsonSerializer.SerializeToElement(confirmation.Value);
+        Assert.Contains("Two-factor authentication enabled", payload.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(codes, payload.GetProperty("recoveryCodes").EnumerateArray().Select(c => c.GetString()));
         Assert.Contains("Two-factor authentication disabled", Assert.IsType<OkObjectResult>(await controller.Disable2FA(new Disable2FACommand { Password = "pw" }, CancellationToken.None)).Value!.ToString(), StringComparison.Ordinal);
         Assert.Contains("Session revoked", Assert.IsType<OkObjectResult>(await controller.RevokeSession(tokenId, CancellationToken.None)).Value!.ToString(), StringComparison.Ordinal);
         Assert.Equal(tokenId, sentRevokeSession!.TokenId);

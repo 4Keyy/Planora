@@ -24,25 +24,25 @@ public sealed class RecoveryCodeService : IRecoveryCodeService
         _logger = logger;
     }
 
-    public async Task<IReadOnlyList<string>> GenerateAndStoreCodesAsync(
+    public async Task<IReadOnlyList<string>?> TryConfirmWithRecoveryCodesAsync(
         Guid userId,
+        string verifiedSecret,
         CancellationToken cancellationToken = default)
     {
-        // Remove any existing codes for this user
-        await _unitOfWork.RecoveryCodes.DeleteAllForUserAsync(userId, cancellationToken);
-
+        // Complete the expensive work before taking the user's transaction lock.
         var plaintext = new List<string>(CodeCount);
-        for (var i = 0; i < CodeCount; i++)
+        var codes = new List<UserRecoveryCode>(CodeCount);
+        while (plaintext.Count < CodeCount)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var code = GenerateCode();
+            if (plaintext.Contains(code)) continue;
             plaintext.Add(code);
-
-            var hash = _passwordHasher.HashPassword(code);
-            var entity = new UserRecoveryCode(userId, hash);
-            await _unitOfWork.RecoveryCodes.AddAsync(entity, cancellationToken);
+            codes.Add(new UserRecoveryCode(userId, _passwordHasher.HashPassword(code)));
         }
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        if (await _unitOfWork.TryConfirmTwoFactorAsync(userId, verifiedSecret, codes, cancellationToken) is null)
+            return null;
 
         _logger.LogInformation("Generated {Count} recovery codes for user {UserId}", CodeCount, userId);
 
