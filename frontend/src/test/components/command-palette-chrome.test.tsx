@@ -5,6 +5,7 @@ import { Preview } from "@/components/command-palette/preview"
 import { RowContent, audience } from "@/components/command-palette/rows"
 import { SMART_VIEWS, type PaletteTask } from "@/components/command-palette/search"
 import { SCREENS, ACTIONS, type PaletteItem } from "@/components/command-palette/sections"
+import { day, instant, NOW } from "./command-palette-dates"
 
 let reduce = false
 vi.mock("framer-motion", async (importOriginal) => ({
@@ -20,8 +21,6 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-const NOW = new Date(2026, 9, 7, 9, 30)
-const day = (days: number) => new Date(2026, 9, 7 + days, 12).toISOString()
 const NAMES = new Map([["ada", "Ada Lovelace"], ["ben", "Ben Okri"]])
 
 function task(over: Partial<PaletteTask> = {}): PaletteTask {
@@ -364,7 +363,7 @@ describe("Preview", () => {
   })
 
   it("shows when a finished task was done", () => {
-    const { container, rerender } = render(<Preview item={taskItem(task({ completed: true, completedAt: day(-1) }))} scope={null} tasks={[]} now={NOW} names={NAMES} />)
+    const { container, rerender } = render(<Preview item={taskItem(task({ completed: true, completedAt: instant(-1) }))} scope={null} tasks={[]} now={NOW} names={NAMES} />)
     expect(container).toHaveTextContent("October 6, 2026")
     rerender(<Preview item={taskItem(task({ completed: true }))} scope={null} tasks={[]} now={NOW} names={NAMES} />)
     expect(container).toHaveTextContent("Yes")

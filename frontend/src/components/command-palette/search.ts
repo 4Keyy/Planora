@@ -11,22 +11,32 @@ import { calendarDayOf, daysBetween, formatDay, localDay } from "@/lib/calendar-
 
 // ─── Folding ────────────────────────────────────────────────────────────────
 
-/**
- * One character, lower-cased and without its accent — "É" → "e", "Ё" → "е". It
- * keeps the character's length, so a position found in the folded text is the
- * same position in the original and the row can highlight exactly what matched.
- */
-function foldChar(ch: string): string {
-  const base = ch.normalize("NFD").replace(/\p{M}/gu, "") || ch
-  const lower = base.toLowerCase()
-  return lower.length === ch.length ? lower : ch
+/** Fold the whole string so precomposed and combining accents rank alike. */
+export function fold(text: string): string {
+  if (!/\P{ASCII}/u.test(text)) return text.toLowerCase()
+  let out = ""
+  for (const ch of text.normalize("NFD").replace(/\p{M}+/gu, "")) out += ch.toLowerCase()
+  // A nonempty mark-only token must never turn into includes("").
+  return out || text
 }
 
-/** Case- and accent-insensitive form of `text`, the same length as `text`. */
-export function fold(text: string): string {
-  let out = ""
-  for (const ch of text) out += foldChar(ch)
-  return out
+/**
+ * Map a successful match back to whole source letters, including their marks.
+ * Most labels need no mapping. Only walk changed labels after scoring.
+ */
+function sourceIndices(text: string, folded: string, indices: number[]): number[] {
+  if (text === folded || (text.length === folded.length && !/\p{M}/u.test(text))) return indices
+  const result: number[] = []
+  let offset = 0
+  let next = 0
+  for (const part of text.matchAll(/\P{M}\p{M}*/gu)) {
+    offset += fold(part[0]).length
+    if (indices[next] >= offset) continue
+    for (let i = 0; i < part[0].length; i++) result.push(part.index + i)
+    while (next < indices.length && indices[next] < offset) next++
+    if (next === indices.length) break
+  }
+  return result
 }
 
 const isBoundary = (ch: string | undefined) => ch === undefined || /[\s\-_/.,:;()[\]"'«»#@]/.test(ch)
@@ -69,7 +79,7 @@ export function fuzzyMatch(haystack: string, needle: string): Match | null {
   const run = findRun(h, n)
   if (run !== -1) {
     const indices = Array.from({ length: n.length }, (_, i) => run + i)
-    return { score: (isBoundary(h[run - 1]) ? 0 : 6) + run * 0.05, indices }
+    return { score: (isBoundary(h[run - 1]) ? 0 : 6) + run * 0.05, indices: sourceIndices(haystack, h, indices) }
   }
 
   let score = 20
@@ -88,7 +98,7 @@ export function fuzzyMatch(haystack: string, needle: string): Match | null {
     for (let i = found; i < from; i++) indices.push(i)
     last = from - 1
   }
-  return { score, indices }
+  return { score, indices: sourceIndices(haystack, h, indices) }
 }
 
 /** Merges matched positions into `[start, end)` ranges, for highlighting. */
@@ -157,7 +167,7 @@ export interface PaletteTask {
    * is pointed at, and it is never recommended — "Up next" leaves it out.
    */
   hidden: boolean
-  /** Folded description, category and people names: matched as whole words, never as scattered letters. */
+  /** Folded description, category and people names: matched as substrings, never as scattered letters. */
   keywords: string
 }
 

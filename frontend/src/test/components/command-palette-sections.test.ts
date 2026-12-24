@@ -13,9 +13,7 @@ import {
   type PalettePerson,
   type Scope,
 } from "@/components/command-palette/sections"
-
-const NOW = new Date(2026, 9, 7, 9, 30)
-const day = (days: number) => new Date(2026, 9, 7 + days, 12).toISOString()
+import { day, instant, NOW } from "./command-palette-dates"
 
 function task(over: Partial<PaletteTask> & { id: string; title: string }): PaletteTask {
   return {
@@ -50,8 +48,8 @@ const TASKS: PaletteTask[] = [
   task({ id: "bills", title: "Pay bills", dueDate: day(0), sharedWith: ["ada"] }),
   task({ id: "hotel", title: "Book a hotel", categoryId: "travel", categoryName: "Travel" }),
   task({ id: "report", title: "Quarterly report", ownerId: "ada", mine: false, ownerName: "Ada" }),
-  task({ id: "milk", title: "Buy milk", completed: true, completedAt: day(-1), categoryId: "travel" }),
-  task({ id: "gym", title: "Gym", completed: true, completedAt: day(-3) }),
+  task({ id: "milk", title: "Buy milk", completed: true, completedAt: instant(-1), categoryId: "travel" }),
+  task({ id: "gym", title: "Gym", completed: true, completedAt: instant(-3) }),
 ]
 
 const CATEGORIES: PaletteCategory[] = [
@@ -110,7 +108,7 @@ describe("buildSections — nothing typed", () => {
 
   it("fills Recent from older entries after skipping hidden and missing tasks", () => {
     const hidden = task({ id: "gift", title: "Gift", hidden: true })
-    const hiddenDone = task({ id: "old-gift", title: "Old gift", hidden: true, completed: true, completedAt: day(-1) })
+    const hiddenDone = task({ id: "old-gift", title: "Old gift", hidden: true, completed: true, completedAt: instant(-1) })
     const sections = buildSections(input({
       tasks: [hidden, hiddenDone, ...TASKS],
       recent: [
@@ -133,7 +131,7 @@ describe("buildSections — nothing typed", () => {
 
   it("keeps hidden tasks in the Tasks tab and explicit scopes", () => {
     const hidden = task({ id: "gift", title: "Gift", hidden: true, categoryId: "travel", ownerId: "ada", dueDate: day(-3) })
-    const hiddenDone = task({ id: "old-gift", title: "Old gift", hidden: true, completed: true, completedAt: day(-1), categoryId: "travel", ownerId: "ada" })
+    const hiddenDone = task({ id: "old-gift", title: "Old gift", hidden: true, completed: true, completedAt: instant(-1), categoryId: "travel", ownerId: "ada" })
     const tasks = [hidden, hiddenDone, ...TASKS]
     const taskTab = buildSections(input({ tasks, tab: "tasks" }))
     expect(taskTab.find((s) => s.id === "open")!.items.map((i) => i.key)).toContain("task:gift")
@@ -173,6 +171,15 @@ describe("buildSections — nothing typed", () => {
 })
 
 describe("buildSections — searching", () => {
+  it("highlights a category in its original Unicode form", () => {
+    for (const name of ["Résumé", "Résumé".normalize("NFD")]) {
+      const categories = [{ ...CATEGORIES[0], name }]
+      const rows = flatten(buildSections(input({ q: "#resume", categories })))
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({ label: name, indices: Array.from({ length: name.length }, (_, i) => i) })
+    }
+  })
+
   it("ranks the group with the best match first and ends with an offer to create", () => {
     const sections = buildSections(input({ q: "trav" }))
     expect(ids(sections)).toEqual(["categories", "tasks", "create"])

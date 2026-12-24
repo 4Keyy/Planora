@@ -148,32 +148,41 @@ export function CategoryPopover({
   const reduce = useReducedMotion() ?? false
   const haloGroup = useId()
   const listId = useId()
-  const [creating,  setCreating]  = useState(false)
-  const [draftName, setDraftName] = useState("")
-  const [localCats, setLocalCats] = useState<Category[]>(categories)
+  const [draft, setDraft] = useState<{ key: number; name: string; selection: string | null } | null>(null)
+  const nextDraft = useRef(0)
+  const activeDraft = useRef<typeof draft>(null)
+  const creating = draft !== null
   const [query, setQuery] = useState("")
   const [wasOpen, setWasOpen] = useState(open)
   const searchRef = useRef<HTMLInputElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
 
-  if (creating && !canEdit) setCreating(false)
-  if (localCats !== categories && !creating) setLocalCats(categories)
+  if (draft && (!canEdit || draft.selection !== value)) setDraft(null)
   // Every opening starts from the whole list. Reset as it opens, not as it closes: the sheet
   // stays on screen while it folds away, and must not change under the fold.
   if (open !== wasOpen) {
     setWasOpen(open)
-    if (open) setQuery("")
+    if (open) {
+      setQuery("")
+      setDraft(null)
+    }
   }
+
+  // The form may still be mounted for its exit animation after Back or dismissal.
+  useLayoutEffect(() => {
+    activeDraft.current = open ? draft : null
+    return () => { activeDraft.current = null }
+  }, [open, draft])
 
   const folded = fold(query.trim())
   const found = useMemo(() => {
-    if (!folded) return localCats.map((cat) => ({ cat, start: -1 }))
-    return localCats
+    if (!folded) return categories.map((cat) => ({ cat, start: -1 }))
+    return categories
       .map((cat, index) => ({ cat, index, match: matchOf(cat.name, folded) }))
       .filter((entry): entry is { cat: Category; index: number; match: { rank: number; start: number } } => entry.match !== null)
       .sort((a, b) => a.match.rank - b.match.rank || a.index - b.index)
       .map(({ cat, match }) => ({ cat, start: match.start }))
-  }, [localCats, folded])
+  }, [categories, folded])
   // "No category" is a choice, not a name: it stays out of a search.
   const showNone = !folded
 
@@ -189,11 +198,11 @@ export function CategoryPopover({
   }
 
   const startCreating = (name = "") => {
-    setDraftName(name.trim())
-    setCreating(true)
+    setDraft({ key: ++nextDraft.current, name: name.trim(), selection: value })
   }
 
   const createCategory = async ({ name, color, icon }: NewCategoryDraft) => {
+    if (!draft || activeDraft.current !== draft) return
     const res = await api.post<ApiResponse<Category>>("/categories/api/v1/categories", {
       name,
       color,
@@ -201,11 +210,13 @@ export function CategoryPopover({
       displayOrder: 0,
     })
     const newCat = parseApiResponse<Category>(res.data)
-    setLocalCats((prev) => [...prev, newCat])
-    onChange(newCat.id)
-    setCreating(false)
+    // A successful POST always refreshes the list. Only its original form may pick the
+    // category or close the sheet, and a slow refresh must never close a later opening.
+    if (activeDraft.current === draft) {
+      setDraft(null)
+      selectCategory(newCat.id)
+    }
     await onCreateCategory()
-    onClose()
   }
 
   /* The tiles in grid order, for the arrow keys. */
@@ -294,7 +305,7 @@ export function CategoryPopover({
     layout: reduce ? false : ("position" as const),
   }
 
-  const total = localCats.length
+  const total = categories.length
   const noMatch = !!folded && found.length === 0
 
   return (
@@ -302,8 +313,8 @@ export function CategoryPopover({
       <AnimatePresence initial={false} mode="popLayout">
       {creating ? (
         /* ── CREATE PANEL ── */
-        <motion.div key="create" {...face(1)}>
-          <NewCategoryForm initialName={draftName} onCreate={createCategory} onBack={() => setCreating(false)} />
+        <motion.div key={draft.key} {...face(1)}>
+          <NewCategoryForm active={open} initialName={draft.name} onCreate={createCategory} onBack={() => setDraft(null)} />
         </motion.div>
       ) : (
         /* ── CATEGORY GRID ── */

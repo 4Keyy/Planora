@@ -44,7 +44,7 @@ interface CreateTodoPanelProps {
   onDeleteCategory: (id: string) => Promise<void>
   /**
    * A deliberate request to start typing a task: the `C` key, or the palette's "Create task".
-   * Each new `nonce` focuses the title (and fills it with `title`, when one is given) once the
+   * Each new `nonce` focuses the title (and prefills an empty title, if requested) once the
    * panel is open. Opening the panel any other way still focuses nothing.
    */
   titleRequest?: TitleRequest | null
@@ -81,6 +81,13 @@ function LimitCounter({ value, max }: { value: number; max: number }) {
  * with focus on the header or a selector plate, Space presses that button.
  */
 const PRINTABLE_KEY = /^\S$/u
+
+// Window capture runs before a dialog can stop propagation, even when focus is still moving.
+function hasActiveDialog() {
+  return Array.from(document.querySelectorAll("[role='dialog'], [role='alertdialog'], [aria-modal='true']")).some(
+    modal => !modal.closest("[hidden], [inert], [aria-hidden='true'], [data-state='closed']"),
+  )
+}
 
 /**
  * One of the four selector plates under the title area (Priority / Due date /
@@ -322,7 +329,13 @@ export function CreateTodoPanel({
   useEffect(() => {
     if (!isOpen || !titleRequest || handledTitleRequest.current === titleRequest.nonce) return
     const { nonce, title: text } = titleRequest
-    if (text) setTitle(text.slice(0, TITLE_MAX_LENGTH))
+    if (creatingRef.current) {
+      // Do not replay a request made while locked over a failed draft on the next opening.
+      handledTitleRequest.current = nonce
+      return
+    }
+    // The form owns the current draft. A delayed request can only prefill an empty field.
+    if (text) setTitle(current => current || text.slice(0, TITLE_MAX_LENGTH))
     setOpenPopover(null)
     let second = 0
     const first = requestAnimationFrame(() => {
@@ -369,7 +382,7 @@ export function CreateTodoPanel({
    *   scrolling focus would scroll that clipped container and leave the form shifted up.
    */
   useEffect(() => {
-    if (!isOpen || openPopover) return
+    if (!isOpen || openPopover || creating) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || !PRINTABLE_KEY.test(e.key)) return
       if ((e.ctrlKey || e.metaKey || e.altKey) && !e.getModifierState("AltGraph")) return
@@ -382,7 +395,7 @@ export function CreateTodoPanel({
         active === document.body ||
         active === openerRef.current ||
         (panel.contains(active) && !isTextEntry(active))
-      if (!idle) return
+      if (!idle || hasActiveDialog()) return
       const box = panel.getBoundingClientRect()
       if (box.height > 0 && (box.bottom <= 0 || box.top >= window.innerHeight)) return
       title.focus({ preventScroll: true })
@@ -390,7 +403,7 @@ export function CreateTodoPanel({
     }
     window.addEventListener("keydown", onKeyDown, true)
     return () => window.removeEventListener("keydown", onKeyDown, true)
-  }, [isOpen, openPopover])
+  }, [isOpen, openPopover, creating])
 
   const handleSubmit = async () => {
     // A ref, set before the first await: the `creating` state reaches the keyboard handler
@@ -402,6 +415,9 @@ export function CreateTodoPanel({
       return
     }
     creatingRef.current = true
+    // Both parents collapse on success. Freeze the submitted draft, including portaled pickers,
+    // until we know whether to clear it or let the user retry it.
+    setOpenPopover(null)
     setFormError(null)
     setCreating(true)
 
@@ -435,14 +451,15 @@ export function CreateTodoPanel({
     // popover's own (document-level) Escape handler closes it, so one Escape
     // closes the popover and only the next one closes the panel.
     const handler = (e: KeyboardEvent) => {
-      const meta = e.metaKey || e.ctrlKey
-      if (meta && e.key === "Enter") {
+      const submit = (e.metaKey || e.ctrlKey) && e.key === "Enter"
+      if (!submit && e.key !== "Escape") return
+      if (e.defaultPrevented || e.isComposing || openPopover || hasActiveDialog()) return
+      if (submit) {
         e.preventDefault()
         // Holding the keys repeats the event; one press is one task.
         if (e.repeat) return
         handleSubmit()
-      } else if (e.key === "Escape" && !creating) {
-        if (openPopover) return
+      } else if (!creating) {
         e.preventDefault()
         onToggle()
       }
@@ -629,6 +646,7 @@ export function CreateTodoPanel({
                   <input
                     ref={titleRef}
                     value={title}
+                    readOnly={creating}
                     onChange={e => setTitle(e.target.value)}
                     placeholder="What needs to be done?"
                     maxLength={TITLE_MAX_LENGTH}
@@ -645,6 +663,7 @@ export function CreateTodoPanel({
                 <div className="mt-2 flex items-start gap-3">
                   <textarea
                     value={description}
+                    readOnly={creating}
                     onChange={e => setDescription(e.target.value)}
                     placeholder="Add details — optional."
                     rows={2}
@@ -659,7 +678,7 @@ export function CreateTodoPanel({
 
               {/* Selector plates — auto-fit so the row is 4-up on the wide
                   tasks page and stacks gracefully in the dashboard sidebar. */}
-              <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-3">
+              <fieldset disabled={creating} className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-3">
                 <motion.div {...fieldMotion(0.08)}>
                   <SelectorCard
                     containerRef={priorityCardRef}
@@ -672,6 +691,7 @@ export function CreateTodoPanel({
                     onToggle={() => togglePopover("priority")}
                   >
                     <PriorityPopover
+                      readOnly={creating}
                       open={openPopover === "priority"}
                       onClose={() => setOpenPopover(null)}
                       value={priority}
@@ -698,6 +718,7 @@ export function CreateTodoPanel({
                     clearLabel="Clear due date"
                   >
                     <DatePopover
+                      readOnly={creating}
                       open={openPopover === "date"}
                       onClose={() => setOpenPopover(null)}
                       start={dueDateStart}
@@ -743,7 +764,7 @@ export function CreateTodoPanel({
                       onCreateCategory={onCreateCategory}
                       onDeleteCategory={handleDeleteCategory}
                       containerRef={categoryCardRef as RefObject<HTMLElement | null>}
-                      canEdit
+                      canEdit={!creating}
                       align="center"
                       portal
                     />
@@ -774,6 +795,7 @@ export function CreateTodoPanel({
                     onToggle={() => togglePopover("share")}
                   >
                     <VisibilityPopover
+                      readOnly={creating}
                       open={openPopover === "share"}
                       onClose={() => setOpenPopover(null)}
                       containerRef={shareCardRef as RefObject<HTMLElement | null>}
@@ -789,7 +811,7 @@ export function CreateTodoPanel({
                     />
                   </SelectorCard>
                 </motion.div>
-              </div>
+              </fieldset>
 
               <AnimatePresence>
                 {formError && (

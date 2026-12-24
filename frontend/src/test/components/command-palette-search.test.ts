@@ -13,12 +13,9 @@ import {
   type PaletteTask,
 } from "@/components/command-palette/search"
 import type { Todo } from "@/types/todo"
+import { day, instant, NOW } from "./command-palette-dates"
 
 const ME = "me"
-const NOW = new Date(2026, 9, 7, 9, 30) // Wed 7 Oct 2026, local time
-
-/** An ISO instant at local noon, `days` from NOW. */
-const day = (days: number) => new Date(2026, 9, 7 + days, 12).toISOString()
 
 function todo(over: Partial<Todo> = {}): Todo {
   return {
@@ -30,7 +27,7 @@ function todo(over: Partial<Todo> = {}): Todo {
     isPublic: false,
     isCompleted: false,
     tags: [],
-    createdAt: day(-30),
+    createdAt: instant(-30),
     ...over,
   }
 }
@@ -65,7 +62,7 @@ function task(over: Partial<PaletteTask> = {}): PaletteTask {
 }
 
 describe("fold", () => {
-  it("lower-cases and strips accents without changing the length", () => {
+  it("lower-cases and strips accents without expanding sharp s", () => {
     expect(fold("Éclair Café")).toBe("eclair cafe")
     expect(fold("Ёлка")).toBe("елка")
     expect(fold("Straße")).toHaveLength("Straße".length)
@@ -100,6 +97,22 @@ describe("fuzzyMatch", () => {
     expect(fuzzyMatch("Résumé review", "resume")?.indices).toEqual([0, 1, 2, 3, 4, 5])
   })
 
+  it("ranks decomposed titles equally and highlights original UTF-16 ranges", () => {
+    const title = "Résumé 😀 fin".normalize("NFD")
+    expect(fuzzyMatch(title, "resume")).toEqual({ score: 0, indices: [0, 1, 2, 3, 4, 5, 6, 7] })
+    expect(fuzzyMatch("Résumé", title.slice(0, 8))).toEqual({ score: 0, indices: [0, 1, 2, 3, 4, 5] })
+    const scattered = fuzzyMatch(title, "é😀f")!
+    expect(scattered.score).toBe(fuzzyMatch(title.normalize("NFC"), "é😀f")?.score)
+    expect(toRanges(scattered.indices)).toEqual([[1, 3], [9, 11], [12, 13]])
+    expect(fuzzyMatch(title, "fin")?.indices).toEqual([12, 13, 14])
+  })
+
+  it("keeps multiple marks with their base without matching everything for a lone mark", () => {
+    expect(fuzzyMatch("a\u0302\u0301b", "a")?.indices).toEqual([0, 1, 2])
+    expect(fuzzyMatch("abc", "\u0301")).toBeNull()
+    expect(matchTask(task({ keywords: "xyz" }), ["\u0301"])).toBeNull()
+  })
+
   it("returns null when the letters are not there in order, and matches everything for an empty needle", () => {
     expect(fuzzyMatch("Book the flights", "xyz")).toBeNull()
     expect(fuzzyMatch("abc", "cba")).toBeNull()
@@ -129,10 +142,20 @@ describe("parseQuery", () => {
 describe("matchTask", () => {
   const flights = task({ title: "Book the flights", keywords: fold("Lisbon in April Travel Ada Lovelace") })
 
-  it("requires every word, in the title or as a whole word of the keywords", () => {
+  it("requires every token, in the title or as a substring of the keywords", () => {
     expect(matchTask(flights, ["book", "lisbon"])?.indices).toEqual([0, 1, 2, 3])
     expect(matchTask(flights, ["ada"])).not.toBeNull()
+    expect(matchTask(flights, ["isbo"])).toEqual({ score: 25, indices: [] })
     expect(matchTask(flights, ["book", "paris"])).toBeNull()
+  })
+
+  it.each(["description", "categoryName"] as const)("matches decomposed %s like NFC", field => {
+    for (const value of ["Résumé", "Résumé".normalize("NFD")]) {
+      const item = toPaletteTask(todo({ title: "XYZ", [field]: value }), ME, new Map())
+      for (const token of ["resume", "Résumé".normalize("NFD")]) {
+        expect(matchTask(item, [token])).toEqual({ score: 25, indices: [] })
+      }
+    }
   })
 
   it("never matches the keywords as scattered letters", () => {

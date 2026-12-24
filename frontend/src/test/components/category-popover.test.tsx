@@ -21,6 +21,7 @@ const categories: Category[] = [
 function Harness({
   value = null,
   onChange = vi.fn(),
+  onCreateCategory = vi.fn().mockResolvedValue(undefined),
   onDeleteCategory,
   canEdit = true,
   list = categories,
@@ -28,6 +29,7 @@ function Harness({
 }: {
   value?: string | null
   onChange?: (id: string | null) => void
+  onCreateCategory?: () => Promise<void>
   onDeleteCategory?: (id: string) => void
   canEdit?: boolean
   list?: Category[]
@@ -46,7 +48,7 @@ function Harness({
         onChange={(id) => { setCurrent(id); onChange(id) }}
         categories={list}
         status={status}
-        onCreateCategory={vi.fn().mockResolvedValue(undefined)}
+        onCreateCategory={onCreateCategory}
         onDeleteCategory={onDeleteCategory}
         containerRef={ref}
         canEdit={canEdit}
@@ -57,7 +59,78 @@ function Harness({
 
 const tileNames = () => Array.from(document.querySelectorAll("[data-category-tile]")).map((tile) => tile.textContent)
 
+async function startPendingCategory() {
+  const user = userEvent.setup()
+  const onChange = vi.fn()
+  const reload = vi.fn().mockResolvedValue(undefined)
+  let finish!: (success: boolean) => void
+  vi.mocked(api.post).mockImplementationOnce(() => new Promise((resolve, reject) => {
+    finish = success => {
+      if (success) resolve({ data: { data: { id: "zoo", name: "Zoo", icon: null, color: null } } })
+      else reject(new Error("offline"))
+    }
+  }))
+  const view = render(<Harness onChange={onChange} onCreateCategory={reload} />)
+  await user.type(screen.getByRole("searchbox"), "Zoo{Enter}")
+  await user.click(await screen.findByRole("button", { name: "Create" }))
+  expect(finish).toBeDefined()
+  return { user, onChange, reload, finish, view, trigger: screen.getByRole("button", { name: "Trigger" }) }
+}
+
 describe("CategoryPopover", () => {
+  it("refreshes the list without selecting after unmount", async () => {
+    const { view, onChange, reload, finish } = await startPendingCategory()
+    view.unmount()
+    await act(async () => finish(true))
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("does not close a later opening when the list refresh settles", async () => {
+    const { user, onChange, reload, finish, trigger } = await startPendingCategory()
+    let refreshed!: () => void
+    reload.mockImplementationOnce(() => new Promise<void>(resolve => { refreshed = resolve }))
+    await act(async () => finish(true))
+    expect(onChange).toHaveBeenCalledWith("zoo")
+    expect(trigger).toHaveAttribute("aria-expanded", "false")
+    await user.click(trigger)
+    await act(async () => refreshed())
+    expect(trigger).toHaveAttribute("aria-expanded", "true")
+    expect(onChange).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([true, false])("keeps Work and the next opening after Back (POST success: %s)", async success => {
+    const { user, onChange, reload, finish, trigger } = await startPendingCategory()
+    await user.click(screen.getByRole("button", { name: "Back to categories" }))
+    await user.clear(await screen.findByRole("searchbox"))
+    await user.click(await screen.findByRole("button", { name: "Work" }))
+    expect(onChange).toHaveBeenCalledWith("c-work")
+    await user.click(trigger)
+    await act(async () => finish(success))
+    expect(reload).toHaveBeenCalledTimes(success ? 1 : 0)
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(trigger).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByRole("button", { name: "Work" })).toHaveAttribute("aria-pressed", "true")
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it.each([true, false])("isolates a fresh form after closing during POST (success: %s)", async success => {
+    const { user, onChange, reload, finish, trigger } = await startPendingCategory()
+    await user.keyboard("{Escape}")
+    expect(trigger).toHaveAttribute("aria-expanded", "false")
+    await user.click(trigger)
+    await user.click(await screen.findByRole("button", { name: "Create new category" }))
+    const name = await screen.findByRole("textbox", { name: "Category name" })
+    await user.type(name, "Garden")
+    await act(async () => finish(success))
+    expect(reload).toHaveBeenCalledTimes(success ? 1 : 0)
+    expect(onChange).not.toHaveBeenCalled()
+    expect(trigger).toHaveAttribute("aria-expanded", "true")
+    expect(name).toHaveValue("Garden")
+    expect(screen.getByRole("button", { name: "Create" })).toBeEnabled()
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
   it("only calls the list empty after a successful read", () => {
     const view = render(<Harness list={[]} status="loading" />)
     expect(screen.getByRole("status")).toHaveTextContent("Loading categories")

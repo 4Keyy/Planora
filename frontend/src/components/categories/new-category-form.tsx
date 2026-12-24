@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useId, useRef, useState } from "react"
-import { AnimatePresence, useReducedMotion } from "framer-motion"
+import { AnimatePresence, useIsPresent, useReducedMotion } from "framer-motion"
 import { ArrowLeft, Folder, Plus } from "lucide-react"
 import { motion } from "@/components/ui/motion"
 import { Button } from "@/components/ui/button"
@@ -31,6 +31,7 @@ export function NewCategoryForm({
   onCreate,
   onBack,
   initialName = "",
+  active = true,
 }: {
   /** Makes the category; reject to keep the draft and say it failed. */
   onCreate: (draft: NewCategoryDraft) => Promise<void>
@@ -38,7 +39,10 @@ export function NewCategoryForm({
   onBack: () => void
   /** The name it starts with — what was searched for and not found ("Create “Groceries”"). */
   initialName?: string
+  /** The containing popover can stay mounted while closing. */
+  active?: boolean
 }) {
+  const interactive = useIsPresent() && active
   const reduce = useReducedMotion() ?? false
   const titleId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
@@ -59,11 +63,12 @@ export function NewCategoryForm({
    * form Tab reaches every control while the first key typed goes to the name.
    */
   useEffect(() => {
-    rootRef.current?.focus({ preventScroll: true })
-  }, [])
+    if (interactive) rootRef.current?.focus({ preventScroll: true })
+  }, [interactive])
 
   /* Type-to-focus, as in the sheet and the New task panel. */
   useEffect(() => {
+    if (!interactive) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || !PRINTABLE_KEY.test(event.key)) return
       if ((event.ctrlKey || event.metaKey || event.altKey) && !event.getModifierState("AltGraph")) return
@@ -73,7 +78,7 @@ export function NewCategoryForm({
     }
     window.addEventListener("keydown", onKeyDown, true)
     return () => window.removeEventListener("keydown", onKeyDown, true)
-  }, [])
+  }, [interactive])
 
   const create = async () => {
     if (!trimmed) {
@@ -93,7 +98,7 @@ export function NewCategoryForm({
   }
 
   return (
-    <div ref={rootRef} tabIndex={-1} role="group" aria-labelledby={titleId} className="outline-none">
+    <div ref={rootRef} inert={!interactive} tabIndex={-1} role="group" aria-labelledby={titleId} className="outline-none">
       {/* ── The hero, in the category's colour ── */}
       <div
         className="relative isolate overflow-hidden border-b border-line px-3.5 pb-4 pt-3 transition-[background-color] duration-slow ease-emphasized"
@@ -154,7 +159,7 @@ export function NewCategoryForm({
         </div>
 
         <AnimatePresence initial={false}>
-          {error && (
+          {interactive && error && (
             <motion.p
               key={error}
               role="alert"

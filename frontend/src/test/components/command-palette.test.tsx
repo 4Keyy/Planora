@@ -5,12 +5,15 @@ import { CommandPalette, OPEN_PALETTE_EVENT, preparePalette, requestPalette } fr
 import { rememberRecent } from "@/components/command-palette/recent"
 import { PaletteHost } from "@/components/command-palette/host"
 import { requestPreparation } from "@/components/command-palette/request"
+import { CreateTodoPanel } from "@/components/todos/create-todo-panel"
+import { useNewTaskShortcut } from "@/hooks/use-new-task-shortcut"
 import { CREATE_TASK_EVENT, takeCreateTaskRequest } from "@/lib/create-task-request"
 import { OPEN_SHORTCUTS_EVENT } from "@/components/ui/shortcuts-overlay"
 import { invalidateFriends } from "@/hooks/use-friends"
 import { useAuthStore } from "@/store/auth"
 import type { FriendDto } from "@/types/auth"
 import type { Todo } from "@/types/todo"
+import { day, instant, NOW } from "./command-palette-dates"
 
 const push = vi.fn()
 let pathname = "/tasks"
@@ -30,27 +33,20 @@ vi.mock("@/lib/api", () => ({
 let me = ""
 let accounts = 0
 
-const at = (days: number) => {
-  const d = new Date()
-  d.setDate(d.getDate() + days)
-  d.setHours(12, 0, 0, 0)
-  return d.toISOString()
-}
-
 function todo(over: Partial<Todo> & Pick<Todo, "id" | "title">): Todo {
-  return { userId: me, status: "Todo", priority: "Medium", isPublic: false, isCompleted: false, tags: [], createdAt: at(-20), ...over }
+  return { userId: me, status: "Todo", priority: "Medium", isPublic: false, isCompleted: false, tags: [], createdAt: instant(-20), ...over }
 }
 
 const openTasks = () => [
-  todo({ id: "t1", title: "Book the flights for the spring trip", description: "Lisbon in April", categoryId: "travel", categoryName: "Travel", categoryColor: "#0ea5e9", categoryIcon: "Plane", dueDate: at(5) }),
-  todo({ id: "t2", title: "Renew the household insurance policy", categoryId: "home", categoryName: "Household", dueDate: at(-2), priority: "Urgent" }),
-  todo({ id: "t3", title: "Pay the electricity bill", dueDate: at(0), sharedWithUserIds: ["ada"] }),
+  todo({ id: "t1", title: "Book the flights for the spring trip", description: "Lisbon in April", categoryId: "travel", categoryName: "Travel", categoryColor: "#0ea5e9", categoryIcon: "Plane", dueDate: day(5) }),
+  todo({ id: "t2", title: "Renew the household insurance policy", categoryId: "home", categoryName: "Household", dueDate: day(-2), priority: "Urgent" }),
+  todo({ id: "t3", title: "Pay the electricity bill", dueDate: day(0), sharedWithUserIds: ["ada"] }),
   todo({ id: "t4", title: "Quarterly report", userId: "ada", isPublic: true, status: "In Progress" }),
   // Carries only its category's id, as some reads do.
   todo({ id: "t5", title: "Pack the bags", categoryId: "home" }),
 ]
 const doneTasks = () => [
-  todo({ id: "d1", title: "Buy milk", status: "Done", isCompleted: true, completedAt: at(-1) }),
+  todo({ id: "d1", title: "Buy milk", status: "Done", isCompleted: true, completedAt: instant(-1) }),
 ]
 const CATEGORIES = [
   { id: "travel", name: "Travel", description: "Trips", color: "#0ea5e9", icon: "Plane" },
@@ -58,14 +54,14 @@ const CATEGORIES = [
   { id: "nameless", name: "  " },
 ]
 const FRIENDS: FriendDto[] = [
-  { id: "ada", email: "ada@example.test", firstName: "Ada", lastName: "Lovelace", profilePictureUrl: null, friendsSince: at(-100) },
+  { id: "ada", email: "ada@example.test", firstName: "Ada", lastName: "Lovelace", profilePictureUrl: null, friendsSince: instant(-100) },
 ]
 
-function serve({ failTasks = false, open = openTasks(), done = doneTasks(), friends = FRIENDS } = {}) {
+function serve({ failTasks = false, failDone = false, open = openTasks(), done = doneTasks(), friends = FRIENDS } = {}) {
   get.mockImplementation((url: string, config?: { params?: { isCompleted?: boolean } }) => {
     if (url === "/todos/api/v1/todos") {
       const completed = Boolean(config?.params?.isCompleted)
-      if (failTasks && !completed) return Promise.reject(new Error("offline"))
+      if (completed ? failDone : failTasks) return Promise.reject(new Error("offline"))
       return Promise.resolve({ data: { items: completed ? done : open } })
     }
     if (url === "/categories/api/v1/categories") return Promise.resolve({ data: { value: CATEGORIES } })
@@ -93,6 +89,8 @@ function mockMotion(reduce = false) {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  vi.setSystemTime(NOW)
   vi.clearAllMocks()
   pathname = "/tasks"
   me = `me-${++accounts}`
@@ -112,6 +110,7 @@ afterEach(() => {
   window.localStorage.clear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -136,16 +135,42 @@ function activeOption() {
   return id ? document.getElementById(id) : null
 }
 
-function holdOpenTasks() {
+function holdTasks(completed = false) {
   let finish!: (items: Todo[]) => void
   const pending = new Promise<{ data: { items: Todo[] } }>((resolve) => {
     finish = items => resolve({ data: { items } })
   })
   const serveOther = get.getMockImplementation()!
   get.mockImplementation((url: string, config?: { params?: { isCompleted?: boolean } }) =>
-    url === "/todos/api/v1/todos" && !config?.params?.isCompleted ? pending : serveOther(url, config),
+    url === "/todos/api/v1/todos" && config?.params?.isCompleted === completed ? pending : serveOther(url, config),
   )
   return finish
+}
+
+function openOverDraft(initialTitle = "Original draft", initialDetails = "Original details") {
+  const onSubmit = vi.fn()
+  const onOpen = vi.fn()
+  function Draft() {
+    const { titleRequest } = useNewTaskShortcut({ enabled: true, onOpen })
+    return (
+      <CreateTodoPanel
+        isOpen
+        onToggle={vi.fn()}
+        categories={[]}
+        onSubmit={onSubmit}
+        onCreateCategory={vi.fn()}
+        onDeleteCategory={vi.fn()}
+        titleRequest={titleRequest}
+      />
+    )
+  }
+  render(<><Draft /><CommandPalette /></>)
+  const title = screen.getByPlaceholderText("What needs to be done?")
+  const details = screen.getByPlaceholderText(/Add details/)
+  fireEvent.change(title, { target: { value: initialTitle } })
+  fireEvent.change(details, { target: { value: initialDetails } })
+  act(() => requestPalette())
+  return { title, details, onSubmit, onOpen }
 }
 
 // ─── Opening and closing ────────────────────────────────────────────────────
@@ -249,7 +274,7 @@ describe("CommandPalette — opening and closing", () => {
 
   it.each([false, true])("keeps early typing and returns to the trigger after a cold read (reduced motion %s)", async (reduce) => {
     mockMotion(reduce)
-    const finish = holdOpenTasks()
+    const finish = holdTasks()
     const user = userEvent.setup()
     render(
       <>
@@ -486,6 +511,76 @@ describe("CommandPalette — searching", () => {
     expect(dialog()).not.toBeNull()
   })
 
+  it.each(["ready", "delayed"])("keeps a draft when searching with Enter (%s tasks)", async timing => {
+    const finish = timing === "delayed" ? holdTasks() : null
+    const { title, details, onSubmit, onOpen } = openOverDraft()
+    if (!finish) await screen.findByText("Up next")
+    fireEvent.change(field(), { target: { value: "flights" } })
+    if (finish) {
+      expect(screen.getByRole("status")).toHaveTextContent("Loading tasks")
+      fireEvent.keyDown(field(), { key: "Enter" })
+      await act(async () => finish(openTasks()))
+      await waitFor(() => expect(activeOption()).toHaveTextContent("Book the flights"))
+      expect(field()).toHaveFocus()
+      expect(field()).toHaveValue("flights")
+      expect(push).not.toHaveBeenCalled()
+    }
+    fireEvent.keyDown(field(), { key: "Enter" })
+    await waitFor(() => expect(dialog()).toBeNull())
+    expect(push).toHaveBeenCalledExactlyOnceWith("/branch/t1")
+    expect(onOpen).not.toHaveBeenCalled()
+    expect(title).toHaveValue("Original draft")
+    expect(details).toHaveValue("Original details")
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it("returns to the existing draft without replacing its title on explicit creation", async () => {
+    const { title, details, onSubmit, onOpen } = openOverDraft()
+    await screen.findByText("Up next")
+    fireEvent.change(field(), { target: { value: "zzzzzzz" } })
+    fireEvent.click(screen.getByRole("option", { name: /Create task/ }))
+    await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(title).toHaveFocus())
+    expect(title).toHaveValue("Original draft")
+    expect(details).toHaveValue("Original details")
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it("waits for a fresh Enter after an actual empty read before filling a blank panel", async () => {
+    serve({ done: [] })
+    const finish = holdTasks()
+    const { title, details, onSubmit, onOpen } = openOverDraft("", "")
+    fireEvent.change(field(), { target: { value: "flights" } })
+    expect(activeOption()).toBeNull()
+    fireEvent.keyDown(field(), { key: "Enter" })
+    await act(async () => finish([]))
+    expect(activeOption()).toHaveTextContent("Create task")
+    expect(onOpen).not.toHaveBeenCalled()
+    fireEvent.keyDown(field(), { key: "Enter" })
+    await waitFor(() => expect(title).toHaveValue("flights"))
+    expect(details).toHaveValue("")
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it.each(["click", "arrows"])("allows explicit creation during loading by %s", async method => {
+    const finish = holdTasks()
+    render(<CommandPalette />)
+    act(() => requestPalette())
+    fireEvent.change(field(), { target: { value: "flights" } })
+    const create = screen.getByRole("option", { name: /Create task/ })
+    if (method === "click") fireEvent.click(create)
+    else {
+      fireEvent.keyDown(field(), { key: "ArrowDown" })
+      expect(activeOption()).toBe(create)
+      fireEvent.keyDown(field(), { key: "Enter" })
+    }
+    await waitFor(() => expect(dialog()).toBeNull())
+    await act(async () => finish(openTasks()))
+    expect(takeCreateTaskRequest()).toMatchObject({ title: "flights" })
+    expect(push).not.toHaveBeenCalled()
+  })
+
   it("hands a query that matches nothing to the New task panel", async () => {
     const received: CustomEvent[] = []
     const listener = (e: Event) => received.push(e as CustomEvent)
@@ -573,6 +668,67 @@ describe("CommandPalette — searching", () => {
     expect(options().filter((o) => o.textContent?.includes("Book the flights"))).toHaveLength(1)
   })
 
+  it("reports an incomplete search on archive failure and retries the same query", async () => {
+    serve({ failDone: true })
+    const user = await openPalette()
+    await user.keyboard("milk")
+    expect(screen.getByRole("status")).toHaveTextContent(/incomplete/i)
+    expect(screen.getByText(/Completed tasks didn’t load/)).toBeVisible()
+    expect(screen.queryByText(/Nothing matches|No results/)).toBeNull()
+    expect(activeOption()).toBeNull()
+    await user.keyboard("{Enter}")
+    serve()
+    await user.click(screen.getByRole("button", { name: "Try again" }))
+    await waitFor(() => expect(activeOption()).toHaveTextContent("Buy milk"))
+    expect(field()).toHaveValue("milk")
+    expect(screen.getByRole("status")).toHaveTextContent(/^1 result$/)
+    expect(screen.queryByText(/didn’t load/)).toBeNull()
+    expect(takeCreateTaskRequest()).toBeNull()
+    await user.keyboard("{Enter}")
+    expect(push).toHaveBeenCalledExactlyOnceWith("/branch/d1")
+  })
+
+  it("keeps open task matches navigable on archive failure", async () => {
+    serve({ failDone: true })
+    const user = await openPalette()
+    await user.keyboard("flights")
+    expect(screen.getByRole("status")).toHaveTextContent(/1 result.*incomplete/i)
+    expect(activeOption()).toHaveTextContent("Book the flights")
+    await user.keyboard("{Enter}")
+    expect(push).toHaveBeenCalledExactlyOnceWith("/branch/t1")
+  })
+
+  it.each(["close", "switch account"])("discards a late archive retry after %s", async action => {
+    serve({ failDone: true })
+    const user = await openPalette()
+    serve()
+    const finish = holdTasks(true)
+    await user.click(screen.getByRole("button", { name: "Try again" }))
+    expect(get.mock.calls.filter(([url, config]) => url === "/todos/api/v1/todos" && config.params.isCompleted)).toHaveLength(2)
+    if (action === "close") await user.keyboard("{Escape}")
+    else act(() => useAuthStore.getState().setAuth({ userId: "other", accessToken: "other" }))
+    await waitFor(() => expect(dialog()).toBeNull())
+    serve({ done: [] })
+    act(() => requestPalette())
+    await screen.findByText("Up next")
+    await user.keyboard("milk")
+    await act(async () => finish(doneTasks()))
+    expect(screen.getByRole("status")).toHaveTextContent(/^No results$/)
+    expect(screen.getByText(/Nothing matches/)).toBeVisible()
+    expect(screen.queryByRole("option", { name: /Buy milk/ })).toBeNull()
+    expect(screen.queryByText(/didn’t load/)).toBeNull()
+  })
+
+  it("does not claim either source is searchable when both task reads fail", async () => {
+    serve({ failTasks: true, failDone: true })
+    const user = await openPalette()
+    await user.keyboard("milk")
+    expect(screen.getByText("Your tasks didn’t load. Screens and shortcuts still work.")).toBeVisible()
+    expect(screen.getByRole("status")).toHaveTextContent("Search incomplete")
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled()
+    expect(activeOption()).toBeNull()
+  })
+
   it("still navigates when the task read fails, and offers to try again", async () => {
     serve({ failTasks: true })
     const user = await openPalette()
@@ -594,7 +750,7 @@ describe("CommandPalette — hidden tasks", () => {
   const details = () => screen.getByRole("complementary", { name: "Details" })
 
   it("reads hidden tasks in full, never recommends one, and finds it blurred", async () => {
-    serve({ open: [...openTasks(), todo({ id: "h1", title: "Surprise party for Ada", description: "Saturday at eight", hidden: true, dueDate: at(-5) })] })
+    serve({ open: [...openTasks(), todo({ id: "h1", title: "Surprise party for Ada", description: "Saturday at eight", hidden: true, dueDate: day(-5) })] })
     const user = await openPalette()
     // The palette is the one reader that asks for hidden rows unredacted.
     const reads = get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")
@@ -637,7 +793,7 @@ describe("CommandPalette — hidden tasks", () => {
 describe("CommandPalette — hidden task privacy", () => {
   it("announces only a generic hidden option until the reader reveals its title and details", async () => {
     const title = "Surprise party for Ada"
-    serve({ open: [todo({ id: "secret", title, categoryName: "Private plans", hidden: true, dueDate: at(-5) })], done: [] })
+    serve({ open: [todo({ id: "secret", title, categoryName: "Private plans", hidden: true, dueDate: day(-5) })], done: [] })
     const user = await openPalette()
     await user.type(field(), "surprise")
 
@@ -672,14 +828,14 @@ describe("CommandPalette — hidden task privacy", () => {
 
   it("withholds previously visible tasks on reopening until a fresh hidden read arrives", async () => {
     const title = "Surprise party for Ada"
-    const task = todo({ id: "secret", title, dueDate: at(-5) })
+    const task = todo({ id: "secret", title, dueDate: day(-5) })
     serve({ open: [task], done: [] })
     const user = await openPalette()
     expect(screen.getByRole("option", { name: /Surprise party for Ada/ })).toBeInTheDocument()
     await user.keyboard("{Control>}k{/Control}")
     await waitFor(() => expect(dialog()).toBeNull())
 
-    const finishRead = holdOpenTasks()
+    const finishRead = holdTasks()
 
     await user.keyboard("{Control>}k{/Control}")
     await screen.findByRole("dialog", { name: "Command palette" })
@@ -698,7 +854,7 @@ describe("CommandPalette — hidden task privacy", () => {
 
   it("does not restore stale tasks after a failed reopen and keeps retry available", async () => {
     const title = "Surprise party for Ada"
-    const task = todo({ id: "secret", title, dueDate: at(-5) })
+    const task = todo({ id: "secret", title, dueDate: day(-5) })
     serve({ open: [task], done: [] })
     const user = await openPalette()
     expect(screen.getByRole("option", { name: /Surprise party for Ada/ })).toBeInTheDocument()

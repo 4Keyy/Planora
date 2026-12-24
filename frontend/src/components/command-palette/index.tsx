@@ -162,10 +162,14 @@ const PAGE = 5
 interface Snapshot {
   todos: Todo[]
   categories: Category[]
-  /** The open tasks could not be read. The palette still navigates and runs its shortcuts. */
-  tasksFailed: boolean
+  missingTasks: "open" | "completed" | "both" | null
 }
 
+const TASK_ERRORS = {
+  open: "Open tasks didn’t load. Completed tasks are still searchable.",
+  completed: "Completed tasks didn’t load. Open tasks are still searchable.",
+  both: "Your tasks didn’t load. Screens and shortcuts still work.",
+}
 
 type QuietConfig = NonNullable<Parameters<typeof api.get>[1]> & { suppressErrorLog?: boolean }
 const quiet = (params?: Record<string, unknown>) => ({ params, suppressErrorLog: true }) as QuietConfig
@@ -208,7 +212,9 @@ async function readSnapshot(): Promise<Snapshot> {
   return {
     todos,
     categories: list.filter((c) => Boolean(c?.id) && typeof c.name === "string" && c.name.trim() !== ""),
-    tasksFailed: open.status === "rejected",
+    missingTasks: open.status === "rejected"
+      ? done.status === "rejected" ? "both" : "open"
+      : done.status === "rejected" ? "completed" : null,
   }
 }
 
@@ -342,8 +348,8 @@ function SessionPalette() {
   const [scope, setScope] = useState<Scope | null>(null)
   /*
    * The highlighted row, and the row the user reached for — by pointing at it or by moving
-   * to it with the keys. Only a hidden task cares about the second: its row stays blurred
-   * until it is reached for. One state, so every reset of the highlight (a new query, tab
+   * to it with the keys. A hidden task stays blurred until it is reached for, and creating
+   * from incomplete results requires a choice. Every reset (a new query, tab
    * or scope) also veils again whatever was revealed: a reveal answers one gesture.
    */
   const [highlight, setHighlight] = useState<Highlighted>(TOP)
@@ -524,7 +530,13 @@ function SessionPalette() {
 
   // The selection survives the list changing under it, clamped to what is there.
   const current = Math.min(active, Math.max(items.length - 1, 0))
-  const activeItem = items[current] ?? null
+  const loading = snapshot === null
+  const missingTasks = snapshot?.missingTasks
+  const candidate = items[current]
+  // An early Enter is a search, not consent to turn a provisional miss into a task.
+  // Leave the row available for a click or deliberate keyboard selection.
+  const provisional = candidate?.kind === "create" && (loading || !!missingTasks) && highlight.reached !== candidate.key
+  const activeItem = provisional ? null : candidate ?? null
   // Reached for, and still the row the highlight is on.
   const revealed = activeItem !== null && highlight.reached === activeItem.key
 
@@ -576,13 +588,12 @@ function SessionPalette() {
     }
     setOpen(false)
     if (action.type === "capture") {
-      const request = { title: action.title }
       // On a screen with New task it opens in place, a frame after the palette has
       // handed focus back; anywhere else the request waits for Tasks to mount it.
       if (CREATE_ROUTES.has(pathname ?? "")) {
-        window.requestAnimationFrame(() => requestNewTask(request))
+        window.requestAnimationFrame(() => requestNewTask({ title: action.title }))
       } else {
-        requestNewTask(request)
+        requestNewTask({ title: action.title })
         router.push("/tasks")
       }
       return
@@ -791,11 +802,11 @@ function SessionPalette() {
 
   const searching = parsed.tokens.length > 0
   const home = !scope && !searching && !parsed.narrow && tab === "all"
-  const loading = snapshot === null
   const found = items.filter((item) => item.kind !== "create").length
+  const incomplete = missingTasks && (scope !== null || shownTab === "all" || shownTab === "tasks")
 
   let empty: { title: string; hint: string } | null = null
-  if (!loading && found === 0) {
+  if (!loading && !incomplete && found === 0) {
     if (searching) {
       const canCreate = !parsed.narrow && (scope !== null || tab === "all" || tab === "tasks")
       empty = {
@@ -815,11 +826,10 @@ function SessionPalette() {
     }
   }
 
-  const status = loading
-    ? "Loading tasks"
-    : searching
-      ? found ? `${found} ${found === 1 ? "result" : "results"}` : "No results"
-      : ""
+  const resultCount = `${found} ${found === 1 ? "result" : "results"}`
+  let status = searching ? (found ? resultCount : "No results") : ""
+  if (loading) status = "Loading tasks"
+  else if (incomplete) status = searching && found ? `${resultCount}. Search incomplete` : "Search incomplete"
 
   const verb: FooterVerb | null = activeItem ? footerVerb(activeItem) : null
   const escape = query ? "clear" : scope ? "back" : "close"
@@ -930,10 +940,10 @@ function SessionPalette() {
                   layoutScroll
                   className="max-h-[min(27rem,62dvh)] min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-2 md:h-[min(27rem,58vh)] md:max-h-none"
                 >
-                  {snapshot?.tasksFailed ? (
+                  {missingTasks ? (
                     <div className="mx-1 mt-3 flex items-center gap-3 rounded-md bg-paper-sunken px-3 py-2.5 text-caption font-medium text-ink-muted">
                       <CloudOff className="h-4 w-4 flex-shrink-0 text-ink-subtle" aria-hidden="true" />
-                      <span className="min-w-0 flex-1">Your tasks didn’t load. Screens and shortcuts still work.</span>
+                      <span className="min-w-0 flex-1">{TASK_ERRORS[missingTasks]}</span>
                       <button
                         type="button"
                         onMouseDown={keepFocus}
@@ -991,7 +1001,7 @@ function SessionPalette() {
                                 item={item}
                                 index={index}
                                 id={optionId(index)}
-                                active={index === current}
+                                active={index === current && activeItem !== null}
                                 revealed={index === current && revealed}
                                 now={now}
                                 names={names}
