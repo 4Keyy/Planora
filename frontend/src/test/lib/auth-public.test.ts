@@ -266,8 +266,19 @@ describe("auth public client", () => {
     expect(getAuthRetryAfterMs(limited("0"))).toBe(1000)
     expect(getAuthRetryAfterMs(limited("9000"))).toBe(300000)
     expect(getAuthRetryAfterMs(limited("garbage"))).toBe(60000)
+    expect(getAuthRetryAfterMs(limited("-1"))).toBe(60000)
     expect(getAuthRetryAfterMs(limited())).toBe(60000)
     expect(getAuthRetryAfterMs(null)).toBe(60000)
+  })
+
+  it("uses the gateway body or the typed refresh delay when Retry-After is hidden", () => {
+    const body = { retryAfter: 3 }
+    expect(getAuthRetryAfterMs({ response: { status: 429, data: body } })).toBe(3000)
+    expect(getAuthRetryAfterMs({ response: { status: 429, data: body, headers: { "retry-after": "9" } } })).toBe(9000)
+    expect(getAuthRetryAfterMs({ response: { status: 429, data: { retryAfter: 9999 } } })).toBe(300000)
+    expect(getAuthRetryAfterMs({ response: { status: 429, data: { retryAfter: -2 } } })).toBe(60000)
+    expect(getAuthRetryAfterMs({ response: { status: 503, data: { code: "REFRESH_UNAVAILABLE" } } })).toBe(5000)
+    expect(getAuthRetryAfterMs({ response: { status: 503, data: body } })).toBe(60000)
   })
 
   it("rethrows non-CSRF errors without retrying", async () => {

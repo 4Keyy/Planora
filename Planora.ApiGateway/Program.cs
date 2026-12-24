@@ -129,12 +129,14 @@ public class Program
                             IsLoopbackOrPrivateLanOrigin(origin))
                         .AllowAnyMethod()
                         .AllowAnyHeader()
+                        .WithExposedHeaders("Retry-After")
                         .AllowCredentials());
 
                 options.AddPolicy("Production", policy =>
                     policy.WithOrigins(origins)
                         .AllowAnyMethod()
                         .AllowAnyHeader()
+                        .WithExposedHeaders("Retry-After")
                         .AllowCredentials());
             });
 

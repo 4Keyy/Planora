@@ -101,6 +101,7 @@ namespace Planora.Messaging.Api
                     policy.WithOrigins(origins)
                         .AllowAnyMethod()
                         .AllowAnyHeader()
+                        .WithExposedHeaders("Retry-After")
                         .AllowCredentials());
             });
 

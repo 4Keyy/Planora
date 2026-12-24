@@ -65,6 +65,7 @@ namespace Planora.Auth.Api
                     policy.WithOrigins(origins.Length > 0 ? origins : ["http://localhost:3000", "http://127.0.0.1:3000"])
                         .AllowAnyMethod()
                         .AllowAnyHeader()
+                        .WithExposedHeaders("Retry-After")
                         .AllowCredentials());
 
                 // Production policy: explicit origin list, credentials required for cookie flow.
@@ -72,6 +73,7 @@ namespace Planora.Auth.Api
                     policy.WithOrigins(origins)
                         .AllowAnyMethod()
                         .AllowAnyHeader()
+                        .WithExposedHeaders("Retry-After")
                         .AllowCredentials());
             });
 

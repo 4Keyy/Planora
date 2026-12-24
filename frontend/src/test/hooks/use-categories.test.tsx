@@ -117,6 +117,20 @@ describe("use-categories", () => {
     expect(get).toHaveBeenCalledTimes(2)
   })
 
+  it("waits for retryAfter in the 429 body when the response header is unavailable", async () => {
+    vi.useFakeTimers()
+    const limited = failure(429)
+    limited.response!.data = { retryAfter: 3 }
+    get.mockRejectedValueOnce(limited).mockResolvedValueOnce(ok([WORK]))
+    signIn()
+    const read = getCachedCategories()
+    await vi.advanceTimersByTimeAsync(2999)
+    expect(get).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(read).resolves.toEqual([WORK])
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
   it("keeps the first read pending through a full gateway window, then distinguishes an empty account", async () => {
     vi.useFakeTimers()
     get.mockRejectedValueOnce(failure(429, { "retry-after": "60" })).mockResolvedValueOnce(ok([]))

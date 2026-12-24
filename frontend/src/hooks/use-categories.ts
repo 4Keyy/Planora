@@ -4,7 +4,7 @@ import { useCallback, useEffect, useSyncExternalStore } from "react"
 import axios from "axios"
 import { api, parseApiResponse, type ApiResponse } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
-import { waitForRetry } from "@/lib/retry-delay"
+import { readRetryAfterMs, waitForRetry } from "@/lib/retry-delay"
 import { toCategoryList, type Category, type CategoryListResponse } from "@/types/category"
 
 /**
@@ -57,8 +57,7 @@ function retryDelay(error: unknown, attempt: number): number | null {
   const status = error.response?.status
   if (status === undefined) return RETRY_DELAYS_MS[attempt]
   if (status === 429) {
-    const header = Number(error.response?.headers?.["retry-after"])
-    const after = Number.isFinite(header) && header > 0 ? header * 1000 : RETRY_DELAYS_MS[attempt]
+    const after = readRetryAfterMs(error) ?? RETRY_DELAYS_MS[attempt]
     return after <= MAX_RETRY_AFTER_MS ? after : null
   }
   return status >= 500 ? RETRY_DELAYS_MS[attempt] : null

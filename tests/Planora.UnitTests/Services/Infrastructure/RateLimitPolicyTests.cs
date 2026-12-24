@@ -50,6 +50,25 @@ public sealed class RateLimitPolicyTests
             $"{program} runs UseRateLimiter() before UseAuthentication(): every user would share the gateway's bucket.");
     }
 
+    [Theory]
+    [MemberData(nameof(Programs))]
+    [Trait("TestType", "Regression")]
+    public void BrowserPolicies_ExposeTheRetryWindowBeforeLimiting(string program)
+    {
+        var source = File.ReadAllText(Path.Combine(FindRepositoryRoot(), program));
+        // Realtime is reached through the gateway and has no independent browser policy.
+        var cors = source.IndexOf("app.UseCors(", StringComparison.Ordinal);
+        if (cors < 0 && program.Contains("RealtimeApi", StringComparison.Ordinal))
+            return;
+
+        Assert.True(cors >= 0 && cors < source.IndexOf("app.UseRateLimiter()", StringComparison.Ordinal), program);
+        var policies = source.Split("options.AddPolicy(", StringSplitOptions.None).Skip(1)
+            .Select(part => part.Split(");", 2, StringSplitOptions.None)[0])
+            .Where(part => part.Contains(".AllowCredentials()", StringComparison.Ordinal)).ToArray();
+        Assert.NotEmpty(policies);
+        Assert.All(policies, policy => Assert.Contains(".WithExposedHeaders(\"Retry-After\")", policy, StringComparison.Ordinal));
+    }
+
     public static TheoryData<string> Programs()
     {
         var data = new TheoryData<string>();
