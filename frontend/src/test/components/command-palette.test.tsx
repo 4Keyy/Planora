@@ -512,11 +512,15 @@ describe("CommandPalette — searching", () => {
   })
 
   it.each(["ready", "delayed"])("keeps a draft when searching with Enter (%s tasks)", async timing => {
-    const finish = timing === "delayed" ? holdTasks() : null
+    const finish = holdTasks()
     const { title, details, onSubmit, onOpen } = openOverDraft()
-    if (!finish) await screen.findByText("Up next")
+    // Control the order of the read and Enter without racing the draft's entrance.
+    if (timing === "ready") {
+      await act(async () => finish(openTasks()))
+      expect(screen.getByText("Up next")).toBeInTheDocument()
+    }
     fireEvent.change(field(), { target: { value: "flights" } })
-    if (finish) {
+    if (timing === "delayed") {
       expect(screen.getByRole("status")).toHaveTextContent("Loading tasks")
       fireEvent.keyDown(field(), { key: "Enter" })
       await act(async () => finish(openTasks()))
@@ -535,8 +539,10 @@ describe("CommandPalette — searching", () => {
   })
 
   it("returns to the existing draft without replacing its title on explicit creation", async () => {
+    const finish = holdTasks()
     const { title, details, onSubmit, onOpen } = openOverDraft()
-    await screen.findByText("Up next")
+    await act(async () => finish(openTasks()))
+    expect(screen.getByText("Up next")).toBeInTheDocument()
     fireEvent.change(field(), { target: { value: "zzzzzzz" } })
     fireEvent.click(screen.getByRole("option", { name: /Create task/ }))
     await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1))
