@@ -75,8 +75,12 @@ test('Escape closes shortcut help before the category draft underneath', async (
   await expect(trigger).toBeFocused();
 });
 
-function assertFade(evidence: FrameEvidence, opening: boolean, reduce: boolean) {
-  const frames = evidence.frames.filter(frame => frame.time >= (evidence.actionTime ?? 0));
+type FadeRecording = { actionTime: number | null; frames: Pick<FrameEvidence['frames'][number], 'time' | 'dialog'>[] };
+
+function assertFade(evidence: FadeRecording, opening: boolean, reduce: boolean) {
+  const { actionTime } = evidence;
+  if (actionTime === null) throw new Error('Missing dialog action marker');
+  const frames = evidence.frames.filter(frame => frame.time >= actionTime);
   const visible = frames.filter(frame => frame.dialog !== null);
   expect(visible.length, 'The recorder observes the moving dialog').toBeGreaterThan(2);
   const opacity = visible.map(frame => frame.dialog!.opacity);
@@ -87,12 +91,30 @@ function assertFade(evidence: FrameEvidence, opening: boolean, reduce: boolean) 
     expect(opacity.at(-1)).toBe(1);
     expect(opacity.some(value => value > 0 && value < 1), 'Entrance paints intermediate opacity').toBe(true);
   } else {
+    // Overlay keeps its opacity tween under reduced motion, only scale is removed.
+    const fading = visible.some(({ dialog }) => dialog!.visible && dialog!.opacity > 0 && dialog!.opacity < 1);
+    expect(fading, 'Exit paints intermediate opacity before unmount').toBe(true);
+    expect(opacity.at(-1)!, 'Exit opacity decreases after the action').toBeLessThan(opacity[0]);
     expect(frames.at(-1)?.dialog).toBeNull();
     const firstAbsent = frames.findIndex(frame => frame.dialog === null);
     expect(frames.slice(firstAbsent).every(frame => frame.dialog === null), 'A closed dialog never flashes back into the DOM').toBe(true);
   }
   if (reduce) expect(visible.every(frame => Math.abs(frame.dialog!.scale - 1) < 0.00001)).toBe(true);
 }
+
+test('motion probe: exit needs visible fade evidence in both motion modes', () => {
+  const trace = (values: Array<number | null>): FadeRecording => ({
+    actionTime: 1,
+    frames: values.map((opacity, time) => ({ time, dialog: opacity === null ? null :
+      { opacity, visible: opacity > 0, scale: 1, transformAnimations: 0 } })),
+  });
+  for (const reduce of [false, true]) {
+    assertFade(trace([1, 1, 0.6, 0.1, null]), false, reduce);
+    expect(() => assertFade(trace([0.6, 1, 1, 1, null]), false, reduce)).toThrow(/intermediate opacity/);
+    expect(() => assertFade(trace([1, 1, 0.2, null]), false, reduce)).toThrow(/recorder observes/);
+    expect(() => assertFade(trace([1, 1, 0.6, 0.1, null, 0.05, null]), false, reduce)).toThrow(/flashes back/);
+  }
+});
 
 async function record(page: Page, info: TestInfo, name: string, action: () => Promise<unknown>, opening: boolean, reduce: boolean) {
   await startFrames(page);

@@ -35,6 +35,42 @@ const TITLES = [
   'Prepare the quarterly report for the board meeting and send the draft to finance',
 ];
 
+function assertCondensation(widths: Array<{ width: number; time: number }>) {
+  const start = widths[0].width, end = widths.at(-1)!.width;
+  const travel = start - end;
+  expect(travel, 'the capsule finishes narrower').toBeGreaterThan(20);
+  const intermediate = widths.filter(({ width }) => width < start - 1 && width > end + 1);
+  expect(new Set(intermediate.map(({ width }) => Math.round(width))).size, 'distinct intermediate widths').toBeGreaterThanOrEqual(2);
+  // Normalize displacement to a 60Hz frame using actual RAF timestamps. A delayed
+  // browser frame must not turn two legitimate spring frames into a synthetic snap.
+  const steps = widths.slice(1).map((sample, i) =>
+    Math.abs(sample.width - widths[i].width) * (1000 / 60) / (sample.time - widths[i].time)
+  ).filter((d, i, all) => d > 0.05 || all.slice(0, i).some((x) => x > 0.05));
+  expect(steps.length, 'the capsule condensed').toBeGreaterThan(3);
+  // Include the first two steps, before the relative acceleration guard applies.
+  expect(Math.max(...steps) / travel, 'one normalized frame cannot consume half the path').toBeLessThan(0.5);
+  const series = steps.map((s) => s.toFixed(1)).join(' ');
+  // One spring is a single bell: its fastest frame comes early (~70ms in), not ~13 frames in
+  // as the old snap did, where the snap itself was the largest frame of the whole motion.
+  const peak = steps.indexOf(Math.max(...steps));
+  expect(peak, `peak at frame ${peak} of ${series}`).toBeLessThanOrEqual(8);
+  // And no frame jumps against the one before it: the old snap was 70.6px after 11.7px. A
+  // spring ramping up grows by well under 1.6x a frame; a near-still frame may be followed
+  // by at most 6px (the settle reversing).
+  for (let i = 2; i < steps.length; i++) {
+    const limit = steps[i - 1] > 3 ? steps[i - 1] * 1.6 + 2 : 6;
+    expect(steps[i], `frame ${i} of ${series}`).toBeLessThanOrEqual(limit);
+  }
+}
+
+test('motion probe: the header cannot snap on the first frame or stall', () => {
+  const sample = (values: number[]) => values.map((width, i) => ({ width, time: i * 1000 / 60 }));
+  assertCondensation(sample([300, 290, 270, 250, 236, 230, 230]));
+  expect(() => assertCondensation(sample([300, 230, 230, 230, 230, 230]))).toThrow(/intermediate widths/);
+  expect(() => assertCondensation(sample([300, 240, 236, 232, 230, 230]))).toThrow(/half the path/);
+  expect(() => assertCondensation(sample([300, 300, 300, 300, 300]))).toThrow(/finishes narrower/);
+});
+
 async function signIn(page: Page, user: UiUser) {
   await submitLoginForm(page, user.email, UI_PASSWORD);
   await expect(page).toHaveURL(/\/(dashboard|tasks)(\/|$|\?)/, { timeout: 20_000 });
@@ -207,6 +243,8 @@ test.describe.serial('motion and geometry contracts (browser, post-login)', () =
       await new Promise((r) => setTimeout(r, 600));
       const capsule = document.querySelector('div.fixed > header') as HTMLElement;
       const samples: Array<{ width: number; time: number; transform: string; layoutWidth: number }> = [];
+      // The first scroll must not precede the baseline.
+      samples.push({ width: capsule.getBoundingClientRect().width, time: performance.now(), transform: getComputedStyle(capsule).transform, layoutWidth: capsule.offsetWidth });
       let running = true;
       // Read after all RAF writers have rendered this frame. Otherwise Framer's callback
       // can run after the reader, and variable frame intervals produce false velocity spikes.
@@ -230,24 +268,7 @@ test.describe.serial('motion and geometry contracts (browser, post-login)', () =
     await writeFile(framePath, JSON.stringify(widths, null, 2));
     await testInfo.attach('droplet-frames.json', { path: framePath, contentType: 'application/json' });
 
-    // Normalize displacement to a 60Hz frame using actual RAF timestamps. A delayed
-    // browser frame must not turn two legitimate spring frames into a synthetic snap.
-    const steps = widths.slice(1).map((sample, i) =>
-      Math.abs(sample.width - widths[i].width) * (1000 / 60) / (sample.time - widths[i].time)
-    ).filter((d, i, all) => d > 0.05 || all.slice(0, i).some((x) => x > 0.05));
-    expect(steps.length, 'the capsule condensed').toBeGreaterThan(3);
-    const series = steps.map((s) => s.toFixed(1)).join(' ');
-    // One spring is a single bell: its fastest frame comes early (~70ms in), not ~13 frames in
-    // as the old snap did, where the snap itself was the largest frame of the whole motion.
-    const peak = steps.indexOf(Math.max(...steps));
-    expect(peak, `peak at frame ${peak} of ${series}`).toBeLessThanOrEqual(8);
-    // And no frame jumps against the one before it: the old snap was 70.6px after 11.7px. A
-    // spring ramping up grows by well under 1.6x a frame; a near-still frame may be followed
-    // by at most 6px (the settle reversing).
-    for (let i = 2; i < steps.length; i++) {
-      const limit = steps[i - 1] > 3 ? steps[i - 1] * 1.6 + 2 : 6;
-      expect(steps[i], `frame ${i} of ${series}`).toBeLessThanOrEqual(limit);
-    }
+    assertCondensation(widths);
   });
 });
 
@@ -276,8 +297,8 @@ test.describe.serial('card rail state, viewport and DPR matrix (real services)',
           baseURL: FRONTEND_BASE, viewport: { width, height: 1000 }, deviceScaleFactor: dpr,
           storageState: fixtures.storage,
         });
-        const matrixPage = await context.newPage();
-        const rateBudget = new GeometryRateBudget(matrixPage);
+        const failures: unknown[] = [];
+        let saveEvidence: (() => Promise<void>) | undefined;
         const measurements: Array<{ surface: string; render: string; fixture: string; phase: string; rect: GeometryMeasurement }> = [];
         const settledHeights = new Map<string, number>();
         const layoutShifts: Array<{ surface: string; render: string; fixture: string; score: number; shifts: unknown[] }> = [];
@@ -286,6 +307,13 @@ test.describe.serial('card rail state, viewport and DPR matrix (real services)',
           { surface: '/tasks/completed', state: 'active/in-progress/revealed-active', reason: 'The archive requests isCompleted=true.' },
         ];
         try {
+          const matrixPage = await context.newPage();
+          const rateBudget = new GeometryRateBudget(matrixPage);
+          saveEvidence = async () => {
+            const evidencePath = testInfo.outputPath('card-geometry.json');
+            await writeFile(evidencePath, JSON.stringify({ width, dpr, browserVersion: browser.version(), measurements, layoutShifts, rateLimits: rateBudget.events, rateWaitsMs: rateBudget.waits, notApplicable }, null, 2));
+            await testInfo.attach('card-geometry.json', { path: evidencePath, contentType: 'application/json' });
+          };
           await matrixPage.goto('/tasks');
           await waitForGeometryTasks(matrixPage, rateBudget);
           await expect(matrixPage.getByRole('button', { name: 'Expand task card' })).toHaveCount(1, { timeout: 20_000 });
@@ -370,14 +398,22 @@ test.describe.serial('card rail state, viewport and DPR matrix (real services)',
               }
             }
           }
+        } catch (error) {
+          failures.push(error);
         } finally {
-          const evidencePath = testInfo.outputPath('card-geometry.json');
-          await writeFile(evidencePath, JSON.stringify({ width, dpr, browserVersion: browser.version(), measurements, layoutShifts, rateLimits: rateBudget.events, rateWaitsMs: rateBudget.waits, notApplicable }, null, 2));
-          await testInfo.attach('card-geometry.json', { path: evidencePath, contentType: 'application/json' });
-          // Keep this fixture's own rotated refresh cookie in memory for the next DPR context.
-          fixtures.storage = await context.storageState();
-          await context.close();
+          try {
+            await saveEvidence?.();
+          } catch (error) {
+            failures.push(error);
+          } finally {
+            // Attempt cookie rotation even when writing fails. Never serialize storage.
+            try { fixtures.storage = await context.storageState(); }
+            catch (error) { failures.push(error); }
+            finally { await context.close().catch(error => failures.push(error)); }
+          }
         }
+        if (failures.length > 1) testInfo.annotations.push({ type: 'cleanup error', description: 'Additional diagnostics, storage or close failed.' });
+        if (failures.length) throw failures[0];
       });
     }
   }

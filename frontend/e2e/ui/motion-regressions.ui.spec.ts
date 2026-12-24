@@ -51,22 +51,34 @@ async function onPage(
   const context = await browser.newContext({ baseURL: FRONTEND_BASE, storageState: actor.storage,
     viewport: options.viewport ?? desktop, deviceScaleFactor: 1,
     hasTouch: options.touch ?? false, reducedMotion: options.reduced ? 'reduce' : 'no-preference' });
-  await installMotionFrames(context);
-  const page = await context.newPage();
-  const budget = new GeometryRateBudget(page);
+  const failures: unknown[] = [];
+  let page: Page | undefined;
+  let budget: GeometryRateBudget | undefined;
   try {
+    await installMotionFrames(context);
+    page = await context.newPage();
+    budget = new GeometryRateBudget(page);
+    const cards = page.locator('[data-task-card]');
     await page.goto(options.surface ?? '/dashboard');
-    await budget.loaded(async () => await page.locator('[data-task-card]').count() === 6);
+    await budget.loaded(async () => await cards.count() === 6);
     await page.waitForTimeout(800);
     await run(page);
   } catch (error) {
-    await screenshot(page, info, name + '-failure');
-    throw error;
+    failures.push(error);
+    if (page) await screenshot(page, info, name + '-failure').catch(error => failures.push(error));
   } finally {
-    await saveEvidence(info, name + '-rate-limits', { events: budget.events, waits: budget.waits });
-    actor.storage = await context.storageState();
-    await context.close();
+    try {
+      if (budget) await saveEvidence(info, name + '-rate-limits', { events: budget.events, waits: budget.waits });
+    } catch (error) {
+      failures.push(error);
+    } finally {
+      try { actor.storage = await context.storageState(); }
+      catch (error) { failures.push(error); }
+      finally { await context.close().catch(error => failures.push(error)); }
+    }
   }
+  if (failures.length > 1) info.annotations.push({ type: 'cleanup error', description: name + ': additional screenshot, evidence, storage or close failed.' });
+  if (failures.length) throw failures[0];
 }
 
 async function markHiddenCard(page: Page): Promise<Locator> {

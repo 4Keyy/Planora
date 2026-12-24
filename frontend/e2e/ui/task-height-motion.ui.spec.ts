@@ -4,7 +4,64 @@ import { persistJsonEvidence, createGeometryFixtures, geometryCard, hideRevealFi
 import { retryRateLimited } from '../_rate-limit';
 import { watchRequests } from './_motion-frames';
 
-type Frame = { time: number; height: number; nextTop: number | null; pagerTop: number | null; controlsPager: boolean; animations: number; pending: boolean; samePlacement: boolean };
+type Frame = { time: number; height: number; nextTop: number | null; pagerTop: number | null; tallestBottom: number; controlsPager: boolean; animations: number; pending: boolean; samePlacement: boolean };
+type PagerFrame = Pick<Frame, 'height' | 'pagerTop' | 'samePlacement' | 'controlsPager' | 'tallestBottom'>;
+
+function assertPager(frames: PagerFrame[]) {
+  let movingPairs = 0;
+  for (let i = 1; i < frames.length; i++) {
+    const previous = frames[i - 1], current = frames[i];
+    if (previous.pagerTop === null || current.pagerTop === null) throw new Error('Missing pagination during the height recording');
+    // A re-deal after settling animates the wrappers to new positions independently.
+    // Only the stable placement describes a height change of this column.
+    if (!previous.samePlacement || !current.samePlacement) continue;
+    const shift = current.pagerTop - previous.pagerTop;
+    // At a handoff only part of the card's travel moves the pager. Measure the
+    // envelope of the columns independently of the grid's own declared height.
+    const expected = current.tallestBottom - previous.tallestBottom;
+    const handoff = previous.controlsPager !== current.controlsPager;
+    expect(Math.abs(shift - expected), handoff ? 'pager follows the column handoff' : 'pager tracks the tallest bottom').toBeLessThanOrEqual(1);
+    if (previous.controlsPager && current.controlsPager) {
+      const delta = current.height - previous.height;
+      expect(Math.abs(shift - delta), 'pager tracks highest column').toBeLessThanOrEqual(1);
+      if (Math.abs(delta) > 1) movingPairs++;
+    }
+  }
+  expect(movingPairs, 'pager needs adjacent samples while the controlling card moves').toBeGreaterThan(0);
+}
+
+test('motion probe: pager needs moving pairs and follows the maximum across columns', () => {
+  const sample = (height: number, pagerTop: number): PagerFrame => ({
+    height, pagerTop, samePlacement: true, controlsPager: height >= 80, tallestBottom: 300 + Math.max(80, height),
+  });
+  const reveal = [sample(60, 400), sample(88, 408), sample(96, 416)];
+  assertPager(reveal);
+  assertPager([...reveal].reverse());
+  expect(() => assertPager([...reveal.slice(0, 2), reveal[1]])).toThrow(/adjacent samples/);
+  expect(() => assertPager([...reveal.slice(0, 2), { ...reveal[2], samePlacement: false }])).toThrow(/adjacent samples/);
+  expect(() => assertPager([reveal[0], reveal[1], { ...reveal[2], pagerTop: 430 }])).toThrow(/tallest bottom/);
+  expect(() => assertPager([sample(60, 390), ...reveal.slice(1)])).toThrow(/handoff/);
+  expect(() => assertPager([...reveal, { ...reveal[2], pagerTop: null }])).toThrow(/Missing pagination/);
+});
+
+// A failed attachment or storage read must never prevent the final close.
+async function finishRecording(failures: unknown[], ...steps: Array<() => Promise<void>>) {
+  for (const step of steps) {
+    try { await step(); }
+    catch (error) { failures.push(error); }
+  }
+  if (failures.length) throw failures[0];
+}
+
+test('motion probe: failed evidence and storage still close the context and retain the first error', async () => {
+  const calls: string[] = [];
+  const fail = (step: string) => async () => { calls.push(step); throw new Error(step); };
+  const primary = new Error('motion');
+  await expect(finishRecording([primary], fail('write'), fail('storage'), fail('close'))).rejects.toBe(primary);
+  expect(calls).toEqual(['write', 'storage', 'close']);
+  await expect(finishRecording([], fail('write'), fail('close'))).rejects.toThrow('write');
+});
+
 let fixtures: GeometryFixtures;
 test.describe('real-service card height and layout motion', () => {
   test.beforeAll(async ({ browser }) => {
@@ -49,7 +106,8 @@ test.describe('real-service card height and layout motion', () => {
         const frame = {
           time: time - start, height: element.getBoundingClientRect().height,
           nextTop: next ? next.getBoundingClientRect().top + window.scrollY : null,
-          pagerTop: pager ? pager.getBoundingClientRect().top + window.scrollY : null,
+          pagerTop: pager?.isConnected ? pager.getBoundingClientRect().top + window.scrollY : null,
+          tallestBottom: Math.max(...all.flat().map(child => child.getBoundingClientRect().bottom)) + window.scrollY,
           controlsPager: all.every(column => columnHeight(column) <= ownHeight + 1),
           animations: element.getAnimations().length,
           pending: element.querySelector('button[aria-busy="true"]') !== null,
@@ -116,6 +174,7 @@ test.describe('real-service card height and layout motion', () => {
         const context = await browser.newContext({ baseURL: FRONTEND_BASE, storageState: fixtures.storage, viewport: { width: 390, height: 1000 } });
         const page = await context.newPage();
         const requests = watchRequests(page);
+        const failures: unknown[] = [];
         try {
           const item = fixtures.cases.find(value => value.key === key)!;
           await page.goto(surface);
@@ -140,12 +199,15 @@ test.describe('real-service card height and layout motion', () => {
           assertFrames(show, true);
           expect(Math.abs(show.at(-1)!.height - natural)).toBeLessThanOrEqual(1);
           expect(await card.evaluate(element => (element as HTMLElement).style.height)).toBe('');
+        } catch (error) {
+          failures.push(error);
         } finally {
-          requests.stop();
-          try {
+          await finishRecording(failures, async () => {
+            requests.stop();
             await persistJsonEvidence(info, 'real-height-requests', { body: JSON.stringify(requests.events), contentType: 'application/json' });
+          }, async () => {
             if (!page.isClosed()) fixtures.storage = await context.storageState();
-          } finally { await context.close(); }
+          }, () => context.close());
         }
       });
     }
@@ -172,11 +234,13 @@ test.describe('real-service card height and layout motion', () => {
     const context = await browser.newContext({ baseURL: FRONTEND_BASE, storageState: fixtures.storage, viewport: { width: 768, height: 1000 } });
     const page = await context.newPage();
     const requests = watchRequests(page);
+    const failures: unknown[] = [];
     const progress: Array<{ step: string; epoch: number }> = [];
     const mark = (step: string) => progress.push({ step, epoch: Date.now() });
     try {
       mark('navigate');
       await page.goto('/dashboard');
+      await expect(page.locator('[data-task-card]')).toHaveCount(6);
       await expect(page.locator('[data-task-card]').first()).toBeVisible();
       await expect(page.locator('nav[aria-label="Pagination"]')).toBeVisible();
       mark('expand fixture cards');
@@ -214,14 +278,18 @@ test.describe('real-service card height and layout motion', () => {
       mark('record reveal');
       const frames = await collect(card, 'Expand task card');
       await persistJsonEvidence(info, 'bottom-card-pager', { body: JSON.stringify(frames), contentType: 'application/json' });
-      expect(frames.some(frame => frame.controlsPager && frame.pagerTop !== null)).toBe(true);
+      assertPager(hide);
+      assertPager(frames);
       assertFrames(frames);
+    } catch (error) {
+      failures.push(error);
     } finally {
-      requests.stop();
-      try {
+      await finishRecording(failures, async () => {
+        requests.stop();
         await persistJsonEvidence(info, 'bottom-card-requests', { body: JSON.stringify({ progress, requests: requests.events }), contentType: 'application/json' });
+      }, async () => {
         if (!page.isClosed()) fixtures.storage = await context.storageState();
-      } finally { await context.close(); }
+      }, () => context.close());
     }
   });
 
@@ -236,8 +304,9 @@ test.describe('real-service card height and layout motion', () => {
       expect(result.ok(), 'real task fixture creation').toBe(true);
     }
     const context = await browser.newContext({ baseURL: FRONTEND_BASE, storageState: fixtures.storage, viewport: { width: 1280, height: 1000 } });
-    const page = await context.newPage();
+    const failures: unknown[] = [];
     try {
+      const page = await context.newPage();
       await page.goto('/tasks');
       await expect(page.locator('[data-task-card]').first()).toBeVisible();
       for (let i = 0; i < 12 && await page.locator('[data-task-card]').count() < 60; i++) {
@@ -292,6 +361,12 @@ test.describe('real-service card height and layout motion', () => {
       expect(metrics.fps).toBeGreaterThanOrEqual(55);
       if (metrics.longTasksSupported) expect(metrics.longTasks.filter(duration => duration > 50)).toEqual([]);
       else info.annotations.push({ type: 'unsupported metric', description: 'This engine does not expose longtask; no zero-long-task claim.' });
-    } finally { fixtures.storage = await context.storageState(); await context.close(); }
+    } catch (error) {
+      failures.push(error);
+    } finally {
+      await finishRecording(failures, async () => {
+        fixtures.storage = await context.storageState();
+      }, () => context.close());
+    }
   });
 });

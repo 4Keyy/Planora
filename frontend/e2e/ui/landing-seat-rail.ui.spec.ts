@@ -18,6 +18,7 @@ type RailFrame = {
 declare global {
   interface Window {
     seatRailFrames: RailFrame[]
+    seatPointerId: number
     seatRailRaf: number
     seatRailRead: (time: number) => void
   }
@@ -35,6 +36,7 @@ async function record(page: Page) {
   await page.evaluate(() => {
     const rail = document.querySelector<HTMLElement>('[role="slider"][aria-labelledby="ring-people"]')!
     window.seatRailFrames = []
+    rail.addEventListener('pointerdown', event => { window.seatPointerId = event.pointerId })
     const sample = (time: number) => {
       const box = rail.getBoundingClientRect()
       const ring = rail.lastElementChild!.getBoundingClientRect()
@@ -60,6 +62,19 @@ async function record(page: Page) {
   })
 }
 
+function checkFill(frame: RailFrame, tolerance: number) {
+  const span = frame.last - frame.first
+  expect(span, 'the first and last seats are distinct').toBeGreaterThan(0)
+  expect(Math.abs(frame.fill - frame.column / 10) * span, 'painted fill tracks the selected column').toBeLessThan(tolerance)
+  expect(Math.abs(frame.fill - frame.position) * span, 'painted fill reaches the ring').toBeLessThan(tolerance)
+}
+
+test('motion probe: a matching transform cannot hide a half-width fill', () => {
+  const end = { time: 0, left: 0, right: 110, center: 105, first: 5, last: 105, fill: 1, position: 1, value: 10, column: 10, scale: 1 }
+  checkFill(end, 0.25)
+  expect(() => checkFill({ ...end, fill: 0.5 }, 0.25)).toThrow(/painted fill/)
+})
+
 function verify(frames: RailFrame[], geometryTolerance: number) {
   expect(frames.length).toBeGreaterThan(5)
   for (const frame of frames) {
@@ -73,6 +88,7 @@ function verify(frames: RailFrame[], geometryTolerance: number) {
     expect(frame.column).toBeGreaterThanOrEqual(0)
     expect(frame.column).toBeLessThanOrEqual(10)
     expect(Math.abs(frame.scale - frame.column / 10)).toBeLessThan(0.001)
+    checkFill(frame, geometryTolerance)
   }
   const last = frames.at(-1)!
   // Subpixel residuals are visually settled; keep the 450ms deadline and a 1px limit.
@@ -92,14 +108,35 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     for (let gesture = 0; gesture < 4; gesture++) {
       await page.mouse.move(box.x + box.width / 2, y)
       await page.mouse.down()
-      for (let i = 0; i < 8; i++) await page.mouse.move(box.x + box.width * (i % 2 ? -0.5 : 1.5), y)
-      if (gesture === 1) await rail.dispatchEvent('pointercancel', { pointerId: 1, pointerType: 'mouse' })
+      await expect(rail).toHaveAttribute('aria-valuenow', '5')
+      for (let i = 0; i < 8; i++) {
+        await page.mouse.move(box.x + box.width * (i % 2 ? -0.5 : 1.5), y)
+        await expect(rail).toHaveAttribute('aria-valuenow', i % 2 ? '0' : '10')
+      }
+      if (gesture === 1) {
+        const pointerId = await rail.evaluate(el => {
+          const id = window.seatPointerId
+          if (!el.hasPointerCapture(id)) throw new Error('Cancel needs an active drag')
+          return id
+        })
+        await rail.dispatchEvent('pointercancel', { pointerId, pointerType: 'mouse' })
+        expect(await rail.evaluate((el, id) => el.hasPointerCapture(id), pointerId)).toBe(false)
+        // Move back inside while the mouse is still down. A stale drag would select 5.
+        await page.mouse.move(box.x + box.width / 2, y)
+        await rail.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        await expect(rail).toHaveAttribute('aria-valuenow', '0')
+      }
       await page.mouse.up()
+      await expect(rail).toHaveAttribute('aria-valuenow', '0')
     }
     for (const seat of [10, 0, 8, 1, 9, 2, 7, 3]) {
       await page.mouse.click(box.x + box.width * (seat + 0.5) / 11, y)
+      await expect(rail).toHaveAttribute('aria-valuenow', String(seat))
       await page.waitForTimeout(100)
     }
+    // A keyboard update must not be the first visible motion of the ring.
+    const pointerColumns = await rail.evaluate(() => window.seatRailFrames.map(frame => frame.column))
+    expect(Math.max(...pointerColumns) - Math.min(...pointerColumns)).toBeGreaterThan(1)
     await rail.focus()
     await page.evaluate(async () => {
       const rail = document.querySelector<HTMLElement>('[role="slider"][aria-labelledby="ring-people"]')!
@@ -140,14 +177,23 @@ test('reduced motion puts the ring and fill on the selected seat immediately', a
     await page.keyboard.press(key)
     await expect(rail).toHaveAttribute('aria-valuenow', key === 'End' ? '10' : '0')
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-    expect(await rail.evaluate((el, key) => {
-      const wrapper = el.lastElementChild!.getBoundingClientRect()
+    const { fill, span, distance } = await rail.evaluate((el, endSelected) => {
+      const ring = el.lastElementChild!.getBoundingClientRect()
       const seats = el.children[3]
-      const seat = (key === 'End' ? seats.lastElementChild! : seats.firstElementChild!).getBoundingClientRect()
-      return Math.abs(wrapper.left + wrapper.width / 2 - seat.left - seat.width / 2)
-    }, key)).toBeLessThan(browserName === 'webkit' ? 2 : 0.25)
-    const fill = await rail.evaluate(el => el.children[2].getBoundingClientRect().width)
-    if (key === 'End') expect(fill).toBeGreaterThan(0)
-    else expect(fill).toBe(0)
+      const first = seats.firstElementChild!.getBoundingClientRect()
+      const last = seats.lastElementChild!.getBoundingClientRect()
+      const seat = endSelected ? last : first
+      return {
+        fill: el.children[2].getBoundingClientRect().width,
+        span: last.left + last.width / 2 - first.left - first.width / 2,
+        distance: Math.abs(ring.left + ring.width / 2 - seat.left - seat.width / 2),
+      }
+    }, key === 'End')
+    expect(distance).toBeLessThan(browserName === 'webkit' ? 2 : 0.25)
+    expect(span).toBeGreaterThan(0)
+    if (key === 'End') {
+      expect(fill).toBeGreaterThan(0)
+      expect(Math.abs(fill - span)).toBeLessThan(browserName === 'webkit' ? 2 : 0.25)
+    } else expect(fill).toBe(0)
   }
 })

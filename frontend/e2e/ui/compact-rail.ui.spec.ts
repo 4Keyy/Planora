@@ -7,32 +7,59 @@ test.beforeAll(async () => { await requireFrontendReachable(); });
 // one file group, the DPR-2 matrix alone kept a shard busy for most of an hour.
 test.describe.configure({ mode: 'parallel' });
 
+async function waitForScale(card: Locator) {
+  await expect.poll(() => card.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return Math.abs(rect.height / parseFloat(getComputedStyle(element).height) - 1);
+  }), { message: 'entrance scale settles before measuring 44px targets' }).toBeLessThanOrEqual(0.000001);
+}
+
 for (const dpr of [1, 2]) {
   for (const width of [390, 768, 1280, 1600]) {
     test('public shipped cards keep the eye aligned at ' + width + 'px DPR ' + dpr, async ({ browser }, info) => {
       // The 1280 and 1600px DPR-2 cases measured 4-5 minutes on one CI run and passed 8 on another.
       test.setTimeout(900_000);
       const context = await browser.newContext({ baseURL: process.env.E2E_FRONTEND_URL ?? 'http://127.0.0.1:3000', viewport: { width, height: 1000 }, deviceScaleFactor: dpr });
-      const page = await context.newPage();
+      const failures: unknown[] = [];
+      let saveEvidence: (() => Promise<void>) | undefined;
       const measurements: unknown[] = [];
       try {
+        const page = await context.newPage();
+        const cards = page.locator('[data-task-card]').filter({ has: page.getByRole('button', { name: 'Collapse task card', exact: true }) });
+        // Two cards deliberately show the same shared task. Keep multiplicity.
+        const titles = () => cards.evaluateAll(nodes => nodes.map(node => node.querySelector('h3')?.textContent?.trim() ?? '').sort());
+        let expectedTitles: string[] | undefined;
+        saveEvidence = async () => {
+          const transforms = await page.locator('[data-task-card]').evaluateAll(elements => elements.map(element => {
+            const ancestors = [];
+            for (let current: Element | null = element; current; current = current.parentElement) {
+              const style = getComputedStyle(current), rect = current.getBoundingClientRect();
+              if (current === element || style.transform !== 'none') ancestors.push({ tag: current.tagName, transform: style.transform, cssHeight: style.height, rectHeight: rect.height, boxSizing: style.boxSizing });
+            }
+            return { title: element.querySelector('h3')?.textContent, ancestors };
+          }));
+          await persistJsonEvidence(info, 'compact-geometry', { body: JSON.stringify({ width, dpr, browser: browser.version(), measurements, transforms }), contentType: 'application/json' });
+        };
         for (const mount of ['first', 'repeat']) {
           await page.goto('/');
-          const cards = page.locator('[data-task-card]').filter({ has: page.getByRole('button', { name: 'Collapse task card', exact: true }) });
           // Session restore may await a 10s request and its CSRF retry before installing the sandbox,
           // and in CI every page load shares one IP: once the auth limiter (10 a minute) answers 429
           // with Retry-After 60, "Your list" arrives only after that minute.
           await expect(cards).toHaveCount(6, { timeout: 75_000 });
           await page.evaluate(() => document.fonts.ready);
+          if (!expectedTitles) {
+            expectedTitles = await titles();
+            expect(expectedTitles).toHaveLength(6);
+            expect(expectedTitles).not.toContain('');
+          }
+          await expect.poll(titles).toEqual(expectedTitles);
           await page.waitForTimeout(800);
-          for (const card of await cards.all()) {
+          for (let index = 0; index < 6; index++) {
+            const card = cards.nth(index);
             await card.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
             await page.mouse.move(0, 0);
             await page.waitForTimeout(650);
-            await expect.poll(() => card.evaluate(element => {
-              const rect = element.getBoundingClientRect();
-              return Math.abs(rect.height / parseFloat(getComputedStyle(element).height) - 1);
-            }), { message: 'entrance scale settles before measuring 44px targets' }).toBeLessThanOrEqual(0.000001);
+            await waitForScale(card);
             const baseline = await measureCard(card);
             assertGeometry(baseline, false, mount + '/settled');
             expect(baseline.height).toBeGreaterThanOrEqual(148 - 0.02);
@@ -56,10 +83,19 @@ for (const dpr of [1, 2]) {
         // Resize through every breakpoint and back without moving the eye into the body.
         for (const resized of [390, 768, 1280, 1600, width]) {
           await page.setViewportSize({ width: resized, height: 1000 });
-          await page.waitForTimeout(750);
-          for (const card of await page.locator('[data-task-card]').filter({ has: page.getByRole('button', { name: 'Collapse task card', exact: true }) }).all()) {
-            assertGeometry(await measureCard(card), false, 'resize/' + resized);
+          // Let resize observers apply the new breakpoint before checking its inventory.
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          await expect(cards).toHaveCount(6);
+          await expect.poll(titles, { message: 'six original titles after resize to ' + resized }).toEqual(expectedTitles);
+          for (let index = 0; index < 6; index++) {
+            const card = cards.nth(index);
+            await expect(card).toBeVisible();
+            await waitForScale(card);
+            const current = await measureCard(card);
+            measurements.push({ resized, index, title: await card.locator('h3').innerText(), ...current });
+            assertGeometry(current, false, 'resize/' + resized);
           }
+          expect(await titles()).toEqual(expectedTitles);
         }
         const evidenceCard = page.locator('[data-task-card]').filter({ has: page.getByRole('heading', { name: 'Renew the household insurance policy', exact: true }) });
         await evidenceCard.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
@@ -67,18 +103,15 @@ for (const dpr of [1, 2]) {
         await page.waitForTimeout(650);
         // A viewport capture avoids waiting on floating-point element stability at high DPR.
         await page.screenshot({ path: info.outputPath('compact-card.png'), animations: 'disabled', timeout: 10_000 });
+      } catch (error) {
+        failures.push(error);
       } finally {
-        const transforms = await page.locator('[data-task-card]').evaluateAll(elements => elements.map(element => {
-          const ancestors = [];
-          for (let current: Element | null = element; current; current = current.parentElement) {
-            const style = getComputedStyle(current), rect = current.getBoundingClientRect();
-            if (current === element || style.transform !== 'none') ancestors.push({ tag: current.tagName, transform: style.transform, cssHeight: style.height, rectHeight: rect.height, boxSizing: style.boxSizing });
-          }
-          return { title: element.querySelector('h3')?.textContent, ancestors };
-        }));
-        await persistJsonEvidence(info, 'compact-geometry', { body: JSON.stringify({ width, dpr, browser: browser.version(), measurements, transforms }), contentType: 'application/json' });
-        await context.close();
+        try { await saveEvidence?.(); }
+        catch (error) { failures.push(error); }
+        finally { await context.close().catch(error => failures.push(error)); }
       }
+      if (failures.length > 1) info.annotations.push({ type: 'cleanup error', description: 'Additional compact-card diagnostics or close failed.' });
+      if (failures.length) throw failures[0];
     });
   }
 }
@@ -138,6 +171,7 @@ for (const who of ["Victoria's list", 'Your list']) {
     await page.waitForTimeout(800);
     const natural = (await card.boundingBox())!.height;
     let hide: Frame[] = [], show: Frame[] = [];
+    const failures: unknown[] = [];
     try {
       hide = await sampleToggle(card, 'Collapse task card');
       assertGlide(hide);
@@ -145,9 +179,13 @@ for (const who of ["Victoria's list", 'Your list']) {
       assertGlide(show);
       expect(Math.abs(show.at(-1)!.height - natural)).toBeLessThanOrEqual(1);
       expect(await card.evaluate(element => (element as HTMLElement).style.height)).toBe('');
+    } catch (error) {
+      failures.push(error);
     } finally {
-      await persistJsonEvidence(info, 'height-frames', { body: JSON.stringify({ who, hide, show }), contentType: 'application/json' });
+      await persistJsonEvidence(info, 'height-frames', { body: JSON.stringify({ who, hide, show }), contentType: 'application/json' })
+        .catch(error => failures.push(error));
     }
+    if (failures.length) throw failures[0];
   });
 }
 test('public hide/show restores focus after rapid toggles', async ({ page }) => {

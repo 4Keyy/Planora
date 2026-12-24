@@ -86,8 +86,40 @@ async function navigate(page: Page, surface: Surface, cases: ExpandedGeometryCas
   await settled(page);
 }
 
+type ContentBox = { label: string; box: Rect };
+
+function findCollisions(boxes: ContentBox[]) {
+  // A single clamped text block can produce several overlapping Range fragments.
+  // Distinct chips, including two on the same row, are independent elements.
+  const group = (label: string) => label.replace(/^(title|description)-\d+$/, '$1');
+  const collisions: string[] = [];
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const first = boxes[i], second = boxes[j];
+      if (group(first.label) === group(second.label)) continue;
+      const a = first.box, b = second.box;
+      if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.02
+        && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.02) {
+        collisions.push(first.label + '/' + second.label);
+      }
+    }
+  }
+  return collisions;
+}
+
+test('motion probe: visible content groups collide independently of card overflow', () => {
+  const item = (label: string, left: number) => ({
+    label, box: { left, right: left + 10, top: 0, bottom: 10, width: 10, height: 10 },
+  });
+  const boxes = [item('title-0', 0), item('title-1', 1), item('description-0', 11), item('metadata-0-0', 21)];
+  expect(findCollisions(boxes)).toEqual([]);
+  expect(findCollisions([...boxes, item('metadata-0-1', 16), item('eye', 30)])).toEqual([
+    'description-0/metadata-0-1', 'metadata-0-0/metadata-0-1', 'metadata-0-0/eye',
+  ]);
+});
+
 async function measureContent(card: Locator): Promise<ContentMeasurement> {
-  return card.evaluate(element => {
+  const { boxes, ...content } = await card.evaluate(element => {
     const rect = (item: Element): Rect => {
       const box = item.getBoundingClientRect();
       return { left: box.left, top: box.top, right: box.right, bottom: box.bottom, width: box.width, height: box.height };
@@ -139,21 +171,10 @@ async function measureContent(card: Locator): Promise<ContentMeasurement> {
     ];
     const overflow = boxes.filter(({ box }) => box.left < bounds.left - 0.02 || box.right > bounds.right + 0.02
       || box.top < bounds.top - 0.02 || box.bottom > bounds.bottom + 0.02).map(item => item.label);
-    const intersects = (a: Rect, b: Rect) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.02
-      && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.02;
-    const collisions: string[] = [];
-    for (const title of titleRects) {
-      for (const item of chips) if (intersects(title, item.box)) collisions.push('title/' + item.label);
-      if (eye && intersects(title, rect(eye))) collisions.push('title/eye');
-      if (mobileDelete && intersects(title, mobileDelete)) collisions.push('title/mobile-delete');
-    }
-    if (mobileDelete) {
-      for (const item of chips) if (intersects(mobileDelete, item.box)) collisions.push('mobile-delete/' + item.label);
-      if (eye && intersects(mobileDelete, rect(eye))) collisions.push('mobile-delete/eye');
-    }
     return { card: bounds, titleRects, descriptionRects, chipRows: centers.length,
-      dueRows: rows.filter(row => row.classList.contains('mt-3')).length, overflow, collisions, mobileDelete };
+      dueRows: rows.filter(row => row.classList.contains('mt-3')).length, overflow, boxes, mobileDelete };
   });
+  return { ...content, collisions: findCollisions(boxes) };
 }
 
 async function measureCollapsed(card: Locator): Promise<CollapsedMeasurement> {
@@ -239,14 +260,27 @@ test.describe('expanded real-service card geometry', () => {
         test.setTimeout(660_000);
         await hideRevealFixture(fixtures);
         const context = await browser.newContext({ baseURL: FRONTEND_BASE, viewport: { width, height: 1000 }, deviceScaleFactor: dpr, storageState: fixtures.storage });
-        const page = await context.newPage();
-        const budget = new GeometryRateBudget(page);
+        const failures: unknown[] = [];
+        let saveEvidence: (() => Promise<void>) | undefined;
         const measurements: CardMeasurement[] = [];
         const grids: GridMeasurement[] = [];
         const layoutShifts: Array<{ surface: Surface; mount: string; fixture: string; score: number | null; shifts: unknown[] }> = [];
         const baselineHeights = new Map<string, number>();
         let clsSupported = false;
         try {
+          const page = await context.newPage();
+          const budget = new GeometryRateBudget(page);
+          saveEvidence = async () => {
+            await persistJsonEvidence(info, 'expanded-card-geometry.json', {
+              body: JSON.stringify({ width, dpr, browser: browser.version(), cases: fixtures.cases.map(item => item.key), measurements,
+                grids, layoutShifts, clsSupported, rateLimits: budget.events, rateWaitsMs: budget.waits,
+                notApplicable: [
+                  { surface: '/dashboard', state: 'completed', reason: 'Dashboard requests active tasks only' },
+                  { surface: '/tasks/completed', state: 'active/hidden', reason: 'Archive requests completed tasks only' },
+                  { state: 'hidden', metric: 'completion rail', reason: 'Collapsed cards expose only an expand control' },
+                ] }, null, 2), contentType: 'application/json',
+            });
+          };
           await page.goto('/tasks');
           clsSupported = await page.evaluate(() => PerformanceObserver.supportedEntryTypes.includes('layout-shift'));
           if (!clsSupported) info.annotations.push({ type: 'unsupported metric', description: 'This browser does not expose layout-shift; no zero-CLS claim.' });
@@ -271,7 +305,7 @@ test.describe('expanded real-service card geometry', () => {
             measurements.push({ surface, mount, pageNumber, fixture: item.key, phase, mode: item.completed ? 'completed' : 'rail', rail, content, collapsed: null });
             assertGeometry(rail, item.completed, `${surface}/${mount}/${item.key}/${phase}`);
             expect(content.overflow, 'Title, description, chips, eye and mobile delete stay inside the card').toEqual([]);
-            expect(content.collisions, 'Visible title/chips/eye/mobile delete do not overlap').toEqual([]);
+            expect(content.collisions, 'Visible title/description/chips/eye/mobile delete do not overlap').toEqual([]);
             expect(content.titleRects.length).toBeGreaterThan(0);
             if (!item.completed) {
               expect(rail.height).toBeGreaterThanOrEqual(148 - 0.02);
@@ -367,20 +401,22 @@ test.describe('expanded real-service card geometry', () => {
               if (resized === width) expect(Math.abs(height - baselineHeights.get('/tasks/' + item.key)!), 'Round-trip resize retains the same natural height').toBeLessThanOrEqual(0.02);
             }
           }
+        } catch (error) {
+          failures.push(error);
         } finally {
-          await persistJsonEvidence(info, 'expanded-card-geometry.json', {
-            body: JSON.stringify({ width, dpr, browser: browser.version(), cases: fixtures.cases.map(item => item.key), measurements,
-              grids, layoutShifts, clsSupported, rateLimits: budget.events, rateWaitsMs: budget.waits,
-              notApplicable: [
-                { surface: '/dashboard', state: 'completed', reason: 'Dashboard requests active tasks only' },
-                { surface: '/tasks/completed', state: 'active/hidden', reason: 'Archive requests completed tasks only' },
-                { state: 'hidden', metric: 'completion rail', reason: 'Collapsed cards expose only an expand control' },
-              ] }, null, 2), contentType: 'application/json',
-          });
-          // Rotated fixture cookies remain in memory only, never in the JSON artifact.
-          fixtures.storage = await context.storageState();
-          await context.close();
+          try {
+            await saveEvidence?.();
+          } catch (error) {
+            failures.push(error);
+          } finally {
+            // Attempt cookie rotation even when writing fails. Never serialize storage.
+            try { fixtures.storage = await context.storageState(); }
+            catch (error) { failures.push(error); }
+            finally { await context.close().catch(error => failures.push(error)); }
+          }
         }
+        if (failures.length > 1) info.annotations.push({ type: 'cleanup error', description: 'Additional diagnostics, storage or close failed.' });
+        if (failures.length) throw failures[0];
       });
     }
   }
