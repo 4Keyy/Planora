@@ -121,6 +121,10 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetPublicTodos
 
                 return Result<PagedResult<TodoItemDto>>.Success(pagedResult);
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to retrieve public todos for user {UserId}", userId);

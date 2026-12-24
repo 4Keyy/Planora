@@ -28,6 +28,9 @@ namespace Planora.UnitTests.Services.TodoApi.Handlers;
 
 public class TodoQueryHandlerTests
 {
+    private static TodoDbContext CreateInMemoryContext() => new(new DbContextOptionsBuilder<TodoDbContext>()
+        .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+
     [Fact]
     public async Task GetUserTodos_ShouldRejectMissingUserContext()
     {
@@ -64,6 +67,13 @@ public class TodoQueryHandlerTests
         var inaccessible = TodoItem.Create(friend, "No access");
         var todos = new[] { unrelated, onlyAuthor, own, shared, inaccessible };
         foreach (var item in todos) item.MarkAsDone(item.UserId);
+        var completed = new DateTime(2026, 10, 7, 12, 0, 0, DateTimeKind.Utc);
+        SetCompletedAt(own, completed.AddHours(-1));
+        SetCompletedAt(shared, completed);
+        await using var db = CreateInMemoryContext();
+        db.TodoItems.AddRange(todos);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
         fixture.FriendshipService.Setup(x => x.GetFriendIdsAsync(viewer, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new[] { friend });
         fixture.ViewerPreferences.Setup(x => x.GetTodoIdsByViewerCategoriesAsync(viewer,
@@ -75,23 +85,16 @@ public class TodoQueryHandlerTests
             {
                 [shared.Id] = new() { ViewerId = viewer, TodoItemId = shared.Id, ViewerCategoryId = first },
             });
-        fixture.Repository.Setup(x => x.GetPagedWithIncludesAsync(
-                It.IsAny<Expression<Func<TodoItem, bool>>>(), It.IsAny<int>(), 1, true, viewer, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((Expression<Func<TodoItem, bool>> predicate, int page, int size, bool _, Guid? _, CancellationToken _) =>
-            {
-                var matches = todos.Where(predicate.Compile()).ToList();
-                return (matches.Skip((page - 1) * size).Take(size).ToList(), matches.Count);
-            });
-        var handler = fixture.CreateGetUserTodosHandler();
+        var handler = fixture.CreateGetUserTodosHandler(new TodoRepository(db));
         var query = new GetUserTodosQuery(viewer, PageSize: 1, IsCompleted: true) { CategoryIds = [first, second, second] };
         var page1 = await handler.Handle(query, CancellationToken.None);
         var page2 = await handler.Handle(query with { PageNumber = 2 }, CancellationToken.None);
 
         Assert.Equal(2, page1.TotalCount);
         Assert.Equal(2, page2.TotalCount);
-        Assert.Equal(own.Id, Assert.Single(page1.Items).Id);
-        Assert.Equal(shared.Id, Assert.Single(page2.Items).Id);
-        Assert.Equal(first, page2.Items.Single().CategoryId);
+        Assert.Equal(shared.Id, Assert.Single(page1.Items).Id);
+        Assert.Equal(first, page1.Items.Single().CategoryId);
+        Assert.Equal(own.Id, Assert.Single(page2.Items).Id);
     }
 
     [Fact]
@@ -104,8 +107,6 @@ public class TodoQueryHandlerTests
         var ownTodo = TodoItem.Create(userId, "Own task", categoryId: categoryId);
         var sharedTodo = TodoItem.Create(friendId, "Shared task", isPublic: true, sharedWithUserIds: new[] { userId });
         var strangerTodo = TodoItem.Create(Guid.NewGuid(), "Stranger task", categoryId: categoryId);
-        bool? sortCompletedByCompletionTime = null;
-
         fixture.FriendshipService
             .Setup(x => x.GetFriendIdsAsync(userId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new[] { friendId });
@@ -130,26 +131,24 @@ public class TodoQueryHandlerTests
         fixture.Repository
             .Setup(x => x.GetPagedWithIncludesAsync(
                 It.IsAny<Expression<Func<TodoItem, bool>>>(),
-                2,
+                1,
                 10,
-                It.IsAny<bool>(),
-                It.IsAny<Guid?>(),
+                false,
+                userId,
                 It.IsAny<CancellationToken>()))
-            .Callback<Expression<Func<TodoItem, bool>>, int, int, bool, Guid?, CancellationToken>(
-                (_, _, _, sortFlag, _, _) => sortCompletedByCompletionTime = sortFlag)
-            .ReturnsAsync((Expression<Func<TodoItem, bool>> predicate, int _, int _, bool _, Guid? _, CancellationToken _) =>
+            .ReturnsAsync((Expression<Func<TodoItem, bool>> predicate, int page, int size, bool _, Guid? _, CancellationToken _) =>
             {
                 var matches = new[] { ownTodo, sharedTodo, strangerTodo }
                     .Where(predicate.Compile())
                     .ToList();
-                return (matches, matches.Count);
+                return (matches.Skip((page - 1) * size).Take(size).ToList(), matches.Count);
             });
         fixture.CategoryGrpcClient
             .Setup(x => x.GetCategoryInfoAsync(categoryId, userId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new CategoryInfo(categoryId, userId, "Work", "#123456", "briefcase"));
 
         var result = await fixture.CreateGetUserTodosHandler().Handle(
-            new GetUserTodosQuery(userId, PageNumber: 2, PageSize: 10, CategoryId: categoryId),
+            new GetUserTodosQuery(userId, PageNumber: 1, PageSize: 10, CategoryId: categoryId),
             CancellationToken.None);
 
         Assert.Equal(2, result.Items.Count);
@@ -164,7 +163,8 @@ public class TodoQueryHandlerTests
         Assert.DoesNotContain(result.Items, item => item.Id == strangerTodo.Id);
         Assert.DoesNotContain(fixture.ListLogger.Invocations, call => call.Method.Name == "Log" &&
             call.Arguments[2].ToString()!.Contains("briefcase", StringComparison.Ordinal));
-        Assert.False(sortCompletedByCompletionTime);
+        fixture.Repository.Verify(x => x.GetPagedWithIncludesAsync(
+            It.IsAny<Expression<Func<TodoItem, bool>>>(), 1, 10, false, userId, CancellationToken.None), Times.Once);
         fixture.CategoryGrpcClient.Verify(
             x => x.GetCategoryInfoAsync(categoryId, userId, It.IsAny<CancellationToken>()),
             Times.Once);
@@ -480,33 +480,56 @@ public class TodoQueryHandlerTests
         SetCompletedAt(ownBefore, windowFrom.AddDays(-20));
         var friendInWindow = TodoItem.Create(friendId, "Friend's, I finished it in the window", sharedWithUserIds: new[] { userId });
         var friendBefore = TodoItem.Create(friendId, "Friend's, I finished it before", sharedWithUserIds: new[] { userId });
-        var todos = new[] { ownInWindow, ownBefore, friendInWindow, friendBefore };
-        var completionViewers = new List<Guid?>();
+        var closedByAuthor = TodoItem.Create(friendId, "Completed by both", sharedWithUserIds: [userId]);
+        closedByAuthor.MarkAsDone(friendId);
+        var authorTime = windowFrom.AddDays(3);
+        SetCompletedAt(closedByAuthor, authorTime);
+        // Without the viewer's time this task would fall behind both global completions.
+        RetentionTestKit.Set(friendInWindow, nameof(TodoItem.CreatedAt), windowFrom.AddDays(-3));
+        RetentionTestKit.Set(friendInWindow, nameof(TodoItem.UpdatedAt), windowFrom.AddDays(-2));
+        var todos = new[] { ownInWindow, ownBefore, friendInWindow, friendBefore, closedByAuthor };
+        await using var db = CreateInMemoryContext();
+        db.TodoItems.AddRange(todos);
+        var viewerTime = windowFrom.AddDays(4);
+        db.UserTodoViewPreferences.AddRange(
+            new UserTodoViewPreference
+            {
+                ViewerId = userId, TodoItemId = closedByAuthor.Id,
+                CompletedByViewer = true, CompletedByViewerAt = windowFrom.AddDays(1)
+            },
+            new UserTodoViewPreference
+            {
+                ViewerId = userId, TodoItemId = friendInWindow.Id,
+                CompletedByViewer = true, CompletedByViewerAt = viewerTime
+            },
+            new UserTodoViewPreference
+            {
+                ViewerId = userId, TodoItemId = friendBefore.Id,
+                CompletedByViewer = true, CompletedByViewerAt = windowFrom.AddDays(-1)
+            });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var repository = new TodoRepository(db);
+        var preferences = new UserTodoViewPreferenceRepository(db);
 
         fixture.FriendshipService
             .Setup(x => x.GetFriendIdsAsync(userId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new[] { friendId });
         fixture.ViewerPreferences
-            .Setup(x => x.GetCompletedTodoIdsByViewerAsync(userId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<Guid> { friendInWindow.Id, friendBefore.Id });
-        fixture.ViewerPreferences
             .Setup(x => x.GetCompletedTodoIdsByViewerInWindowAsync(userId, windowFrom, windowTo, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<Guid> { friendInWindow.Id });
+            .Returns((Guid viewer, DateTime? from, DateTime? to, CancellationToken ct) =>
+                preferences.GetCompletedTodoIdsByViewerInWindowAsync(viewer, from, to, ct));
+        fixture.ViewerPreferences.Setup(x => x.GetCompletedTodoIdsByViewerAsync(userId, It.IsAny<CancellationToken>()))
+            .Returns((Guid viewer, CancellationToken ct) => preferences.GetCompletedTodoIdsByViewerAsync(viewer, ct));
+        fixture.ViewerPreferences.Setup(x => x.GetByViewerIdForTodosAsync(userId, It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid viewer, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+                preferences.GetByViewerIdForTodosAsync(viewer, ids, ct));
         fixture.Repository
             .Setup(x => x.GetPagedWithIncludesAsync(
                 It.IsAny<Expression<Func<TodoItem, bool>>>(),
-                It.IsAny<int>(),
-                It.IsAny<int>(),
-                It.IsAny<bool>(),
-                It.IsAny<Guid?>(),
-                It.IsAny<CancellationToken>()))
-            .Callback<Expression<Func<TodoItem, bool>>, int, int, bool, Guid?, CancellationToken>(
-                (_, _, _, _, viewer, _) => completionViewers.Add(viewer))
-            .ReturnsAsync((Expression<Func<TodoItem, bool>> predicate, int _, int _, bool _, Guid? _, CancellationToken _) =>
-            {
-                var matches = todos.Where(predicate.Compile()).ToList();
-                return (matches, matches.Count);
-            });
+                1, 10, It.IsAny<bool>(), userId, It.IsAny<CancellationToken>()))
+            .Returns((Expression<Func<TodoItem, bool>> predicate, int page, int size, bool archive, Guid? viewer, CancellationToken ct) =>
+                repository.GetPagedWithIncludesAsync(predicate, page, size, archive, viewer, ct));
 
         var windowed = await fixture.CreateGetUserTodosHandler().Handle(
             new GetUserTodosQuery(userId, IsCompleted: true, CompletedFrom: windowFrom, CompletedTo: windowTo),
@@ -514,11 +537,14 @@ public class TodoQueryHandlerTests
         var active = await fixture.CreateGetUserTodosHandler().Handle(
             new GetUserTodosQuery(userId, IsCompleted: false), CancellationToken.None);
 
-        Assert.Equal(
-            new[] { ownInWindow.Id, friendInWindow.Id }.OrderBy(id => id),
-            windowed.Items.Select(item => item.Id).OrderBy(id => id));
+        Assert.Equal(3, windowed.TotalCount);
+        Assert.Equal(new[] { friendInWindow.Id, closedByAuthor.Id, ownInWindow.Id }, windowed.Items.Select(item => item.Id));
+        Assert.Equal(viewerTime, windowed.Items[0].CompletedAt);
+        Assert.Equal(authorTime, windowed.Items[1].CompletedAt);
         // Both lists need the viewer: completion times in the archive, hidden ordering when active.
-        Assert.Equal(new Guid?[] { userId, userId }, completionViewers);
+        foreach (var archive in new[] { true, false })
+            fixture.Repository.Verify(x => x.GetPagedWithIncludesAsync(
+                It.IsAny<Expression<Func<TodoItem, bool>>>(), 1, 10, archive, userId, CancellationToken.None), Times.Once);
         fixture.ViewerPreferences.Verify(
             x => x.GetCompletedTodoIdsByViewerInWindowAsync(It.IsAny<Guid>(), It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()),
             Times.Once);
@@ -526,8 +552,7 @@ public class TodoQueryHandlerTests
     }
 
     private static void SetCompletedAt(TodoItem todo, DateTime value) =>
-        typeof(TodoItem).GetProperty(nameof(TodoItem.CompletedAt))!
-            .GetSetMethod(nonPublic: true)!.Invoke(todo, new object?[] { value });
+        RetentionTestKit.Set(todo, nameof(TodoItem.CompletedAt), value);
 
     [PostgresFact]
     [Trait("TestType", "Integration")]
@@ -550,6 +575,9 @@ public class TodoQueryHandlerTests
             todo.MarkAsDone(todo.UserId);
             db.TodoItems.Add(todo);
         }
+        var completed = new DateTime(2026, 10, 7, 12, 0, 0, DateTimeKind.Utc);
+        SetCompletedAt(own, completed.AddHours(-1));
+        SetCompletedAt(shared, completed);
         db.UserTodoViewPreferences.Add(new UserTodoViewPreference
         {
             ViewerId = viewer, TodoItemId = shared.Id, ViewerCategoryId = work,
@@ -569,9 +597,12 @@ public class TodoQueryHandlerTests
         var second = await handler.Handle(query with { PageNumber = 2 }, CancellationToken.None);
         Assert.Equal(2, first.TotalCount);
         Assert.Equal(2, second.TotalCount);
-        var matches = new[] { Assert.Single(first.Items), Assert.Single(second.Items) };
-        Assert.Contains(matches, item => item.Id == own.Id && item.CategoryId == home);
-        Assert.Contains(matches, item => item.Id == shared.Id && item.CategoryId == work);
+        var sharedDto = Assert.Single(first.Items);
+        Assert.Equal(shared.Id, sharedDto.Id);
+        Assert.Equal(work, sharedDto.CategoryId);
+        var ownDto = Assert.Single(second.Items);
+        Assert.Equal(own.Id, ownDto.Id);
+        Assert.Equal(home, ownDto.CategoryId);
         var single = await handler.Handle(query with { CategoryIds = null }, CancellationToken.None);
         Assert.Equal(1, single.TotalCount);
         Assert.Equal(own.Id, Assert.Single(single.Items).Id);
@@ -605,6 +636,9 @@ public class TodoQueryHandlerTests
         var ownVisible = TodoItem.Create(userId, "Visible owner completion");
         foreach (var todo in new[] { privateHidden, ownerLegacyHidden, friendLegacyHidden, ownVisible })
             todo.MarkAsDone(todo.UserId);
+        SetCompletedAt(privateHidden, now.AddHours(-12));
+        SetCompletedAt(friendLegacyHidden, now.AddDays(-2));
+        SetCompletedAt(ownVisible, now.AddDays(-3));
         db.TodoItems.AddRange(expired, recent, privateHidden, ownerLegacyHidden, friendLegacyHidden, ownVisible);
         db.UserTodoViewPreferences.AddRange(
             new UserTodoViewPreference
@@ -645,8 +679,8 @@ public class TodoQueryHandlerTests
         Assert.Equal(2, secondPage.Items.Count);
         var completedItems = firstPage.Items.Concat(secondPage.Items).ToList();
         Assert.Equal(
-            new[] { recent.Id, privateHidden.Id, friendLegacyHidden.Id, ownVisible.Id }.OrderBy(id => id),
-            completedItems.Select(item => item.Id).OrderBy(id => id));
+            new[] { privateHidden.Id, recent.Id, friendLegacyHidden.Id, ownVisible.Id },
+            completedItems.Select(item => item.Id));
         Assert.DoesNotContain(completedItems, item => item.Title == "Hidden task");
         Assert.Equal("Readable private completion", completedItems.Single(item => item.Id == privateHidden.Id).Title);
         Assert.False(completedItems.Single(item => item.Id == friendLegacyHidden.Id).Hidden);
@@ -660,6 +694,57 @@ public class TodoQueryHandlerTests
         var expiredPreference = await viewerPreferences.GetAsync(userId, expired.Id);
         Assert.True(expiredPreference!.HiddenByViewer);
         Assert.True(expiredPreference.CompletedByViewer);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task GetUserTodos_OnlyPropagatesCallerCancellationDuringEnrichment(
+        bool authorCategory, bool cancelCaller)
+    {
+        using var caller = new CancellationTokenSource();
+        var viewer = Guid.NewGuid();
+        var author = Guid.NewGuid();
+        var category = Guid.NewGuid();
+        var task = TodoItem.Create(author, "Shared", categoryId: authorCategory ? category : null,
+            sharedWithUserIds: [viewer]);
+        var fixture = new TodoQueryFixture(viewer);
+        fixture.FriendshipService.Setup(x => x.GetFriendshipsAsync(viewer, caller.Token))
+            .ReturnsAsync([new FriendshipInfo(author, null)]);
+        fixture.Repository.Setup(x => x.GetPagedWithIncludesAsync(
+                It.IsAny<Expression<Func<TodoItem, bool>>>(), 1, 10, false, viewer, caller.Token))
+            .ReturnsAsync((new[] { task }, 1));
+        if (!authorCategory)
+        {
+            fixture.ViewerPreferences.Setup(x => x.GetByViewerIdForTodosAsync(
+                    viewer, It.IsAny<IReadOnlyCollection<Guid>>(), caller.Token))
+                .ReturnsAsync(new Dictionary<Guid, UserTodoViewPreference>
+                {
+                    [task.Id] = new() { ViewerId = viewer, TodoItemId = task.Id, ViewerCategoryId = category }
+                });
+        }
+
+        var categoryOwner = authorCategory ? author : viewer;
+        fixture.CategoryGrpcClient.Setup(x => x.GetCategoryInfoAsync(category, categoryOwner, caller.Token))
+            .Callback(() => { if (cancelCaller) caller.Cancel(); })
+            .ThrowsAsync(new OperationCanceledException(cancelCaller ? caller.Token : new CancellationToken(true)));
+
+        var read = fixture.CreateGetUserTodosHandler().Handle(new GetUserTodosQuery(viewer), caller.Token);
+        if (cancelCaller)
+        {
+            var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read);
+            Assert.Equal(caller.Token, error.CancellationToken);
+        }
+        else
+        {
+            var dto = Assert.Single((await read).Items);
+            Assert.Equal(task.Id, dto.Id);
+            Assert.Null(dto.CategoryName);
+            Assert.Null(dto.AuthorCategoryName);
+        }
+        fixture.CategoryGrpcClient.Verify(x => x.GetCategoryInfoAsync(category, categoryOwner, caller.Token), Times.Once);
     }
 
     [Fact]
@@ -1076,7 +1161,7 @@ public class TodoQueryHandlerTests
         var userId = Guid.NewGuid();
         var friendId = Guid.NewGuid();
         var otherFriendId = Guid.NewGuid();
-        var hiddenTodoId = Guid.NewGuid();
+        var hiddenTodo = TodoItem.Create(friendId, "Hidden by viewer", isPublic: true, sharedWithUserIds: [userId]);
         var friendTodo = TodoItem.Create(friendId, "Friend task", categoryId: Guid.NewGuid(), isPublic: true);
         friendTodo.MarkAsDone(friendId); // owner-completed → OwnerCompleted must surface on the public feed
         var otherFriendTodo = TodoItem.Create(otherFriendId, "Other friend task", categoryId: Guid.NewGuid(), isPublic: true, sharedWithUserIds: new[] { userId });
@@ -1088,26 +1173,19 @@ public class TodoQueryHandlerTests
             .ReturnsAsync(new[] { friendId, otherFriendId });
         fixture.ViewerPreferences
             .Setup(x => x.GetHiddenTodoIdsAsync(userId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<Guid> { hiddenTodoId });
-        fixture.Repository
-            .Setup(x => x.FindPageWithIncludesAsync(
-                It.IsAny<Expression<Func<TodoItem, bool>>>(),
-                It.IsAny<bool>(),
-                It.IsAny<int>(),
-                It.IsAny<int>(),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync((Expression<Func<TodoItem, bool>> predicate, bool _, int _, int _, CancellationToken _) =>
-            {
-                var items = new[] { friendTodo, otherFriendTodo, privateFriendTodo }
-                    .Where(predicate.Compile())
-                    .ToList();
-                return ((IReadOnlyList<TodoItem>)items, items.Count);
-            });
+            .ReturnsAsync(new List<Guid> { hiddenTodo.Id });
+        await using var db = CreateInMemoryContext();
+        db.TodoItems.AddRange(hiddenTodo, friendTodo, otherFriendTodo, privateFriendTodo);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var handler = fixture.CreateGetPublicTodosHandler(new TodoRepository(db));
 
-        var friendOnly = await fixture.CreateGetPublicTodosHandler().Handle(
+        var friendOnly = await handler.Handle(
             new GetPublicTodosQuery(FriendId: friendId),
             CancellationToken.None);
-        var friendDto = Assert.Single(friendOnly.Value!.Items);
+        Assert.True(friendOnly.IsSuccess);
+        Assert.Equal(1, friendOnly.Value!.TotalCount);
+        var friendDto = Assert.Single(friendOnly.Value.Items);
         Assert.Equal(friendTodo.Id, friendDto.Id);
         Assert.Null(friendDto.CategoryId);
         // REGRESSION: the single-friend branch used to drop OwnerCompleted entirely, and the
@@ -1115,16 +1193,28 @@ public class TodoQueryHandlerTests
         // real owner-completion from the entity so the frontend reopen gate works on the public feed.
         Assert.True(friendDto.OwnerCompleted);
 
-        var allFriends = await fixture.CreateGetPublicTodosHandler().Handle(
+        var allFriends = await handler.Handle(
             new GetPublicTodosQuery(),
             CancellationToken.None);
-        Assert.Equal(2, allFriends.Value!.Items.Count);
+        Assert.True(allFriends.IsSuccess);
+        Assert.Equal(2, allFriends.Value!.TotalCount);
+        Assert.Equal(2, allFriends.Value.Items.Count);
+        Assert.Contains(allFriends.Value.Items, item => item.Id == otherFriendTodo.Id);
+        Assert.DoesNotContain(allFriends.Value.Items, item => item.Id == hiddenTodo.Id);
         Assert.All(allFriends.Value.Items, item => Assert.Null(item.CategoryId));
         Assert.True(allFriends.Value.Items.Single(item => item.Id == friendTodo.Id).OwnerCompleted);
+        Assert.All(allFriends.Value.Items, item => Assert.Empty(item.SharedWithUserIds));
+
+        // The same row is otherwise eligible: removing only the preference must restore it.
+        fixture.ViewerPreferences.Setup(x => x.GetHiddenTodoIdsAsync(userId, CancellationToken.None))
+            .ReturnsAsync([]);
+        var unhidden = await handler.Handle(new GetPublicTodosQuery(FriendId: friendId), CancellationToken.None);
+        Assert.Equal(2, unhidden.Value!.TotalCount);
+        Assert.Contains(unhidden.Value.Items, item => item.Id == hiddenTodo.Id);
     }
 
     [Fact]
-    public async Task GetPublicTodos_ShouldReturnEmptyWithoutFriends_AndFailureWhenRepositoryThrows()
+    public async Task GetPublicTodos_ShouldReturnEmptyWithoutFriends()
     {
         var userId = Guid.NewGuid();
         var fixture = new TodoQueryFixture(userId);
@@ -1140,17 +1230,79 @@ public class TodoQueryHandlerTests
             CancellationToken.None);
         Assert.True(empty.IsSuccess);
         Assert.Empty(empty.Value!.Items);
+        Assert.Equal(0, empty.Value.TotalCount);
+        fixture.Repository.VerifyNoOtherCalls();
+    }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetPublicTodos_ShouldFailBeforePagingWhenFriendshipLookupThrows(bool upstreamCancelled)
+    {
+        var userId = Guid.NewGuid();
         var failing = new TodoQueryFixture(userId);
         failing.FriendshipService
-            .Setup(x => x.GetFriendIdsAsync(userId, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("auth service unavailable"));
+            .Setup(x => x.GetFriendshipsAsync(userId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(upstreamCancelled
+                ? new OperationCanceledException(new CancellationToken(true))
+                : new InvalidOperationException("auth service unavailable"));
 
         var failed = await failing.CreateGetPublicTodosHandler().Handle(
             new GetPublicTodosQuery(),
             CancellationToken.None);
         Assert.True(failed.IsFailure);
         Assert.Equal("QUERY_FAILED", failed.Error!.Code);
+        failing.FriendshipService.Verify(x => x.GetFriendshipsAsync(userId, CancellationToken.None), Times.Once);
+        failing.Repository.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetPublicTodos_ShouldFailWhenPageReadThrows(bool singleFriend)
+    {
+        var viewer = Guid.NewGuid();
+        var friend = Guid.NewGuid();
+        var fixture = new TodoQueryFixture(viewer);
+        fixture.FriendshipService.Setup(x => x.GetFriendshipsAsync(viewer, CancellationToken.None))
+            .ReturnsAsync([new FriendshipInfo(friend, null)]);
+        fixture.Repository.Setup(x => x.FindPageWithIncludesAsync(
+                It.IsAny<Expression<Func<TodoItem, bool>>>(), false, 2, 5, CancellationToken.None))
+            .ThrowsAsync(new InvalidOperationException("page unavailable"));
+
+        var failed = await fixture.CreateGetPublicTodosHandler().Handle(
+            new GetPublicTodosQuery(2, 5, singleFriend ? friend : null), CancellationToken.None);
+
+        Assert.True(failed.IsFailure);
+        Assert.Equal("QUERY_FAILED", failed.Error!.Code);
+        fixture.ViewerPreferences.Verify(x => x.GetHiddenTodoIdsAsync(viewer, CancellationToken.None), Times.Once);
+        fixture.Repository.Verify(x => x.FindPageWithIncludesAsync(
+            It.IsAny<Expression<Func<TodoItem, bool>>>(), false, 2, 5, CancellationToken.None), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetPublicTodos_PropagatesCallerCancellation(bool duringFriendshipLookup)
+    {
+        using var caller = new CancellationTokenSource();
+        var viewer = Guid.NewGuid();
+        var fixture = new TodoQueryFixture(viewer);
+        var friends = fixture.FriendshipService.Setup(x => x.GetFriendshipsAsync(viewer, caller.Token));
+        if (duringFriendshipLookup)
+            friends.Callback(caller.Cancel).ThrowsAsync(new OperationCanceledException(caller.Token));
+        else
+        {
+            friends.ReturnsAsync([new FriendshipInfo(Guid.NewGuid(), null)]);
+            fixture.Repository.Setup(x => x.FindPageWithIncludesAsync(
+                    It.IsAny<Expression<Func<TodoItem, bool>>>(), false, 1, 10, caller.Token))
+                .Callback(caller.Cancel).ThrowsAsync(new OperationCanceledException(caller.Token));
+        }
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            fixture.CreateGetPublicTodosHandler().Handle(new GetPublicTodosQuery(), caller.Token));
+        Assert.Equal(caller.Token, error.CancellationToken);
+        Assert.True(caller.IsCancellationRequested);
     }
 
     private sealed class TodoQueryFixture
@@ -1217,9 +1369,9 @@ public class TodoQueryHandlerTests
                 CategoryGrpcClient.Object,
                 ViewerPreferences.Object);
 
-        public GetPublicTodosQueryHandler CreateGetPublicTodosHandler()
+        public GetPublicTodosQueryHandler CreateGetPublicTodosHandler(ITodoRepository? repository = null)
             => new(
-                Repository.Object,
+                repository ?? Repository.Object,
                 _mapper.Object,
                 Mock.Of<ILogger<GetPublicTodosQueryHandler>>(),
                 CurrentUserContext.Object,

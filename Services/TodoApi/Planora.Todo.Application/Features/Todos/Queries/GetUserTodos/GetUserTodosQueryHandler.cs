@@ -164,6 +164,10 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
                     var info = await _categoryGrpcClient.GetCategoryInfoAsync(categoryId, userId, cancellationToken);
                     return (categoryId, info);
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
                 catch (Exception ex)
                 {
                     _logger.LogWarning(ex, "Failed to fetch category {Id}", categoryId);
@@ -186,6 +190,10 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
                 {
                     var info = await _categoryGrpcClient.GetCategoryInfoAsync(fetch.categoryId, fetch.ownerUserId, cancellationToken);
                     return (fetch.categoryId, info);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {

@@ -133,6 +133,7 @@ namespace Planora.Todo.Infrastructure.Persistence.Repositories
                     .OrderByDescending(t => t.CompletedAt ?? t.UpdatedAt ?? t.CreatedAt)
                     .ThenByDescending(t => t.UpdatedAt ?? t.CreatedAt)
                     .ThenByDescending(t => t.CreatedAt)
+                    .ThenBy(t => t.Id)
                 : query.OrderByDescending(t => t.CreatedAt);
 
             var items = await query
@@ -272,14 +273,16 @@ namespace Planora.Todo.Infrastructure.Persistence.Repositories
                         ?? x.UpdatedAt
                         ?? x.CreatedAt)
                     .ThenByDescending(x => x.UpdatedAt ?? x.CreatedAt)
-                    .ThenByDescending(x => x.CreatedAt);
+                    .ThenByDescending(x => x.CreatedAt)
+                    .ThenBy(x => x.Id);
             }
             else
             {
                 query = query
                     .OrderByDescending(x => x.CompletedAt ?? x.UpdatedAt ?? x.CreatedAt)
                     .ThenByDescending(x => x.UpdatedAt ?? x.CreatedAt)
-                    .ThenByDescending(x => x.CreatedAt);
+                    .ThenByDescending(x => x.CreatedAt)
+                    .ThenBy(x => x.Id);
             }
 
             var items = await query

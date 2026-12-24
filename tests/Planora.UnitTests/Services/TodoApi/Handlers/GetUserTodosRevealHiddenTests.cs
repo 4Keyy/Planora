@@ -4,6 +4,7 @@ using System.Text.Json;
 using AutoMapper;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Planora.BuildingBlocks.Application.Context;
@@ -16,6 +17,9 @@ using Planora.Todo.Application.Services;
 using Planora.Todo.Domain.Entities;
 using Planora.Todo.Domain.Enums;
 using Planora.Todo.Domain.Repositories;
+using Planora.Todo.Infrastructure.Persistence;
+using Planora.Todo.Infrastructure.Persistence.Repositories;
+using Planora.UnitTests.BuildingBlocks.Retention.Postgres;
 
 namespace Planora.UnitTests.Services.TodoApi.Handlers;
 
@@ -175,7 +179,9 @@ public sealed class GetUserTodosRevealHiddenTests
     [InlineData(true)]
     public async Task Flag_NeverRestoresHiddenSharedRowsToCompletedArchive(bool revealHidden)
     {
-        var fixture = new Fixture();
+        await using var db = new TodoDbContext(new DbContextOptionsBuilder<TodoDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var fixture = new Fixture(new TodoRepository(db));
         var ownerId = Guid.NewGuid();
         fixture.FriendIds.Add(ownerId);
         var privateCompleted = fixture.AddRichTodo(fixture.ViewerId);
@@ -188,12 +194,19 @@ public sealed class GetUserTodosRevealHiddenTests
         ownSharedHidden.MarkAsDone(fixture.ViewerId);
         var visibleCompleted = fixture.AddRichTodo(fixture.ViewerId);
         visibleCompleted.MarkAsDone(fixture.ViewerId);
+        var completed = new DateTime(2026, 10, 7, 12, 0, 0, DateTimeKind.Utc);
+        RetentionTestKit.Set(privateCompleted, nameof(TodoItem.CompletedAt), completed.AddHours(-1));
+        RetentionTestKit.Set(visibleCompleted, nameof(TodoItem.CompletedAt), completed);
+        db.TodoItems.AddRange(fixture.Todos);
+        db.UserTodoViewPreferences.AddRange(fixture.Preferences.Values);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
 
         var result = await fixture.Handler.Handle(new GetUserTodosQuery(null, IsCompleted: true, RevealHidden: revealHidden), CancellationToken.None);
 
         Assert.Equal(2, result.TotalCount);
-        Assert.Equal(new[] { privateCompleted.Id, visibleCompleted.Id }, result.Items.Select(dto => dto.Id));
-        Assert.True(result.Items[0].Hidden);
+        Assert.Equal(new[] { visibleCompleted.Id, privateCompleted.Id }, result.Items.Select(dto => dto.Id));
+        Assert.True(result.Items[1].Hidden);
     }
 
     [Fact]
@@ -291,7 +304,7 @@ public sealed class GetUserTodosRevealHiddenTests
         private readonly Dictionary<Guid, CategoryInfo> _categories = [];
         public GetUserTodosQueryHandler Handler { get; }
 
-        public Fixture()
+        public Fixture(ITodoRepository? todoRepository = null)
         {
             ViewerCategory = new CategoryInfo(Guid.NewGuid(), ViewerId, "Viewer category", "#778899", "Book");
             _categories[ViewerCategory.Id] = ViewerCategory;
@@ -322,7 +335,7 @@ public sealed class GetUserTodosRevealHiddenTests
             categoryClient.Setup(c => c.GetCategoryInfoAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Guid category, Guid userId, CancellationToken _) => _categories.TryGetValue(category, out var info) && info.UserId == userId ? info : null);
             var mapper = new MapperConfiguration(cfg => cfg.AddProfile<TodoItemMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
-            Handler = new GetUserTodosQueryHandler(repository.Object, mapper, NullLogger<GetUserTodosQueryHandler>.Instance,
+            Handler = new GetUserTodosQueryHandler(todoRepository ?? repository.Object, mapper, NullLogger<GetUserTodosQueryHandler>.Instance,
                 currentUser.Object, categoryClient.Object, friendship.Object, preferences.Object);
         }
 
