@@ -1,10 +1,11 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { Navbar } from "@/components/layout/navbar"
 import { OPEN_PALETTE_EVENT } from "@/components/command-palette"
 import { api } from "@/lib/api"
 import { clearCsrfToken } from "@/lib/csrf"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
 
@@ -37,6 +38,7 @@ describe("Navbar", () => {
     routerMocks.pathname = "/dashboard"
     vi.mocked(clearCsrfToken).mockClear()
     vi.spyOn(api, "post").mockResolvedValue({ data: {} })
+    vi.spyOn(api, "get").mockResolvedValue({ data: [] })
     useToastStore.setState({ toasts: [] })
     useAuthStore.setState({
       user: {
@@ -47,6 +49,7 @@ describe("Navbar", () => {
       },
       accessToken: "access-token",
       isAuthenticated: true,
+      hasRestoredSession: true,
     })
   })
 
@@ -108,7 +111,7 @@ describe("Navbar", () => {
     await user.click(await screen.findByRole("button", { name: /Ada Lovelace/i }))
     await user.click(screen.getByRole("button", { name: "Sign out" }))
 
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/auth/api/v1/auth/logout"))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/auth/api/v1/auth/logout", undefined, { signal: expect.any(AbortSignal) }))
     expect(useAuthStore.getState().isAuthenticated).toBe(false)
     expect(clearCsrfToken).toHaveBeenCalledOnce()
     expect(useToastStore.getState().toasts[0]).toMatchObject({ type: "success", title: "Signed out" })
@@ -123,6 +126,45 @@ describe("Navbar", () => {
     await user.click(screen.getByRole("button", { name: "Sign out" }))
     await waitFor(() => expect(useAuthStore.getState().isAuthenticated).toBe(false))
     expect(routerMocks.push).toHaveBeenCalledWith("/auth/login")
+    expect(useToastStore.getState().toasts[0]).toMatchObject({ type: "warning", title: "Signed out locally" })
+    expect(clearCsrfToken).toHaveBeenCalledOnce()
+  })
+
+  it.each(["user-1", "user-2"])("leaves a replacement session for %s alone when an old logout settles", async (userId) => {
+    const pending = Promise.withResolvers<{ data: object }>()
+    vi.mocked(api.post).mockReturnValueOnce(pending.promise)
+    const user = userEvent.setup()
+    render(<Navbar />)
+    await user.click(await screen.findByRole("button", { name: /Ada Lovelace/i }))
+    await user.click(screen.getByRole("button", { name: "Sign out" }))
+    expect(api.post).toHaveBeenCalledOnce()
+    await act(async () => {
+      advanceSessionEpoch()
+      useAuthStore.setState({
+        user: { ...useAuthStore.getState().user!, userId },
+        accessToken: "replacement",
+      })
+      if (userId === "user-1") pending.resolve({ data: {} })
+      else pending.reject(new Error("offline"))
+    })
+    expect(useAuthStore.getState().accessToken).toBe("replacement")
+    expect(clearCsrfToken).not.toHaveBeenCalled()
+    expect(useToastStore.getState().toasts).toEqual([])
+    expect(routerMocks.push).not.toHaveBeenCalled()
+  })
+
+  it("coalesces repeated sign out attempts during a pending logout", async () => {
+    const pending = Promise.withResolvers<{ data: object }>()
+    vi.mocked(api.post).mockReturnValueOnce(pending.promise)
+    const user = userEvent.setup()
+    render(<Navbar />)
+    for (let i = 0; i < 2; i++) {
+      await user.click(await screen.findByRole("button", { name: /Ada Lovelace/i }))
+      await user.click(screen.getByRole("button", { name: "Sign out" }))
+    }
+    await act(async () => pending.resolve({ data: {} }))
+    expect(api.post).toHaveBeenCalledOnce()
+    expect(routerMocks.push).toHaveBeenCalledOnce()
   })
 
   it("closes the account menu on an outside click, and on Escape with focus returned", async () => {

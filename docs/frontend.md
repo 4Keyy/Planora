@@ -179,7 +179,10 @@ is not persisted; cookie-based restoration remains the reload path.
 `lib/auth-broadcast.ts` uses `BroadcastChannel` for best-effort logout notification
 to other tabs. `clearAuth()` clears local state and broadcasts; it does not itself
 revoke a server session or expire the cookie. The navbar calls the logout endpoint
-first, then clears local state even when that request fails.
+first. It coalesces pending requests within one session and clears that session
+even on failure, with a warning when the server could not confirm sign-out.
+A later login invalidates the old request and its local effects, including the
+redirect and broadcast, even when both logins belong to the same account.
 
 `scheduleTokenRefresh()` keeps one timer per tab: it plans a refresh five minutes
 before the access-token expiry, and `setAuth` (a login) and `applyRefresh` (any

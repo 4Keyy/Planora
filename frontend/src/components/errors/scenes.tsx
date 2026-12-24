@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useEffectEvent, useState } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import { ArrowLeft, Home, LayoutDashboard, ListChecks, LogIn, RotateCw, Search } from "lucide-react"
 import { useAuthStore } from "@/store/auth"
@@ -88,8 +88,11 @@ export function CrashScene({
 }) {
   const signedIn = useSignedIn()
   const back = useBack()
-  const [online, setOnline] = useState(true)
-  const [reconnected, setReconnected] = useState(false)
+  const [connection, setConnection] = useState<"online" | "offline" | "reconnected">("online")
+  const online = connection !== "offline"
+  const reconnected = connection === "reconnected"
+  const [manualRetry, setManualRetry] = useState(false)
+  const retryAfterReconnect = useEffectEvent(reset)
 
   useEffect(() => {
     // The raw message is never shown — it can carry a stack trace or someone else's data —
@@ -100,12 +103,9 @@ export function CrashScene({
   }, [error, segmentLabel])
 
   useEffect(() => {
-    setOnline(navigator.onLine)
-    const goOffline = () => setOnline(false)
-    const goOnline = () => {
-      setOnline(true)
-      setReconnected(true)
-    }
+    const goOffline = () => setConnection("offline")
+    const goOnline = () => setConnection(state => state === "offline" ? "reconnected" : state)
+    if (!navigator.onLine) goOffline()
     window.addEventListener("offline", goOffline)
     window.addEventListener("online", goOnline)
     return () => {
@@ -116,12 +116,28 @@ export function CrashScene({
 
   // Back online after being offline here: close the ring, then try again by itself.
   useEffect(() => {
-    if (!reconnected) return
-    const timer = window.setTimeout(reset, 650)
+    if (!reconnected || manualRetry) return
+    const timer = window.setTimeout(() => {
+      if (!navigator.onLine) {
+        setConnection("offline")
+        return
+      }
+      setConnection("online")
+      retryAfterReconnect()
+    }, 650)
     return () => window.clearTimeout(timer)
-  }, [reconnected, reset])
+  }, [reconnected, manualRetry])
 
-  const retry: Destination = { label: "Retry", hint: "Load this screen again", icon: RotateCw, onSelect: reset }
+  const retry: Destination = {
+    label: "Retry", hint: "Load this screen again", icon: RotateCw,
+    // Claim the retry on click, before the checkmark animation finishes.
+    onStart: () => setManualRetry(true),
+    onSelect: () => {
+      setManualRetry(false)
+      if (reconnected) setConnection("online")
+      reset()
+    },
+  }
   // Inside the app the visitor is signed in by definition: the guard let the page through.
   const dashboard: Destination = signedIn || variant === "inline"
     ? { label: "Back to dashboard", hint: "Everything else is where you left it", icon: LayoutDashboard, href: "/dashboard" }

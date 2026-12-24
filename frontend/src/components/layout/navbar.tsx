@@ -17,6 +17,7 @@ import { preloadPalette } from "@/components/command-palette/host"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
 import { api } from "@/lib/api"
+import { sessionSignal } from "@/lib/session-epoch"
 import { clearCsrfToken } from "@/lib/csrf"
 import { DropletFrame, isKeyboardFocus, useDropletScroll, useIsPhone } from "@/components/layout/droplet"
 import { useExitPresence } from "@/hooks/use-exit-presence"
@@ -98,6 +99,9 @@ const TAB_PREFETCH = true
  * value is this string.
  */
 const FULL_PREFETCH = { kind: "full" } as unknown as Parameters<ReturnType<typeof useRouter>["prefetch"]>[1]
+
+// A route change may replace the navbar while its request is still in flight.
+const pendingLogouts = new WeakSet<AbortSignal>()
 
 export function Navbar() {
   const router = useRouter()
@@ -212,16 +216,25 @@ export function Navbar() {
 
   const handleLogout = async () => {
     setOpen(null)
+    const session = sessionSignal()
+    if (pendingLogouts.has(session) || !user?.userId || useAuthStore.getState().user?.userId !== user?.userId) return
+    pendingLogouts.add(session)
+    let confirmed = false
     try {
-      await api.post("/auth/api/v1/auth/logout")
+      await api.post("/auth/api/v1/auth/logout", undefined, { signal: session })
+      confirmed = true
     } catch {
-      // The local session ends either way.
+      // A failure ends this local session but cannot confirm server revocation.
     } finally {
-      clearAuth()
-      clearCsrfToken()
-      addToast({ type: "success", title: "Signed out" })
-      router.push("/auth/login")
+      pendingLogouts.delete(session)
     }
+    if (session.aborted || useAuthStore.getState().user?.userId !== user?.userId) return
+    clearAuth()
+    clearCsrfToken()
+    addToast(confirmed
+      ? { type: "success", title: "Signed out" }
+      : { type: "warning", title: "Signed out locally", description: "We couldn't confirm sign-out on the server. Your session may still be active." })
+    router.push("/auth/login")
   }
 
   // Whole unless the reader is scrolling down into the page and not reaching for the bar.

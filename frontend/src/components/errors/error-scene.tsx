@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { useMotionValue, useReducedMotion, useSpring, useTransform } from "framer-motion"
 import { ArrowRight, type LucideIcon } from "lucide-react"
@@ -34,10 +34,28 @@ export interface Destination {
   href?: string
   /** Or something to do — try again, go back. */
   onSelect?: () => void
+  onStart?: () => void
 }
 
 /** How long a ticked card shows its check before the page moves on. */
 const TICK_MS = 420
+
+/** A delayed check belongs to this mounted action, even if its handler changes. */
+function useDelayedAction(action: () => void) {
+  const latest = useRef(action)
+  const timer = useRef<number | null>(null)
+  useLayoutEffect(() => { latest.current = action }, [action])
+  useLayoutEffect(() => () => {
+    if (timer.current !== null) window.clearTimeout(timer.current)
+  }, [])
+  return (delay: number) => {
+    if (timer.current !== null) return
+    timer.current = window.setTimeout(() => {
+      timer.current = null
+      latest.current()
+    }, delay)
+  }
+}
 
 export function ErrorScene({
   variant = "page",
@@ -104,23 +122,43 @@ export function PathChip({ path }: { path: string }) {
 
 /** A reference a person can quote in a report, with a button that copies it. */
 export function ReferenceChip({ id }: { id: string }) {
-  const [copied, setCopied] = useState(false)
+  return <CopyReference key={id} id={id} />
+}
+
+function CopyReference({ id }: { id: string }) {
+  const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle")
+  const attempt = useRef(0)
+
+  useEffect(() => () => { attempt.current++ }, [])
+  useEffect(() => {
+    if (status !== "copied") return
+    const timer = window.setTimeout(() => setStatus("idle"), 1600)
+    return () => window.clearTimeout(timer)
+  }, [status])
+
+  const copy = async () => {
+    const current = ++attempt.current
+    setStatus("idle")
+    try {
+      await navigator.clipboard.writeText(id)
+      if (current === attempt.current) setStatus("copied")
+    } catch {
+      if (current === attempt.current) setStatus("failed")
+    }
+  }
+
   return (
-    <p className="inline-flex max-w-full items-center gap-2 text-caption text-ink-muted">
+    <p className="inline-flex max-w-full flex-wrap items-center justify-center gap-2 text-caption text-ink-muted">
       <span>Reference</span>
-      <code className="truncate rounded-sm border border-line bg-paper-sunken px-1.5 py-0.5 font-mono text-ink">{id}</code>
+      <code className="max-w-full select-all break-all rounded-sm border border-line bg-paper-sunken px-1.5 py-0.5 font-mono text-ink">{id}</code>
       <button
         type="button"
-        onClick={() => {
-          void navigator.clipboard?.writeText(id).then(() => {
-            setCopied(true)
-            window.setTimeout(() => setCopied(false), 1600)
-          })
-        }}
+        onClick={() => void copy()}
         className="touch-target rounded-sm px-1.5 py-0.5 font-semibold text-ink underline-offset-2 hover:underline"
       >
-        {copied ? "Copied" : "Copy"}
+        {status === "copied" ? "Copied" : "Copy"}
       </button>
+      {status === "failed" && <span role="status" className="basis-full">Select the reference and copy it manually.</span>}
     </p>
   )
 }
@@ -213,6 +251,11 @@ function DestinationCard({
     }
   }, [destination])
 
+  const followAfterTick = useDelayedAction(() => {
+    follow()
+    setTicked(false)
+  })
+
   const tick = (event: React.MouseEvent) => {
     if (passThrough.current) {
       passThrough.current = false
@@ -227,11 +270,9 @@ function DestinationCard({
     if (destination.href && (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1)) return
     event.preventDefault()
     if (ticked) return
+    destination.onStart?.()
     setTicked(true)
-    window.setTimeout(() => {
-      follow()
-      setTicked(false)
-    }, reduce ? 0 : TICK_MS)
+    followAfterTick(reduce ? 0 : TICK_MS)
   }
 
   const body = (
@@ -299,6 +340,7 @@ function DestinationCard({
 export function MissingNumeral({ label, onTick }: { label: string; onTick: () => void }) {
   const reduce = useReducedMotion() ?? false
   const [ticked, setTicked] = useState(false)
+  const navigate = useDelayedAction(onTick)
   return (
     <div
       className="flex select-none items-center font-bold leading-none tracking-tight text-ink"
@@ -311,7 +353,7 @@ export function MissingNumeral({ label, onTick }: { label: string; onTick: () =>
         onClick={() => {
           if (ticked) return
           setTicked(true)
-          window.setTimeout(onTick, reduce ? 0 : TICK_MS + 80)
+          navigate(reduce ? 0 : TICK_MS + 80)
         }}
         whileHover={reduce ? undefined : { scale: 1.04 }}
         whileTap={reduce ? undefined : { scale: 0.96 }}
