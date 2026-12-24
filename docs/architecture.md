@@ -181,7 +181,9 @@ Anonymous and gateway auth partitioning depend on seeing the real client IP. `Us
 **only** when `ForwardedHeaders:KnownProxies` is non-empty: unconditional trust would let any
 client spoof `X-Forwarded-For` and poison another user's bucket, while ignoring the header
 behind an edge proxy collapses every client into one bucket. Outside Development with an empty
-proxy list the gateway logs a warning at boot rather than failing silently.
+proxy list the gateway logs a warning at boot. Gateway and Auth reject malformed entries at
+startup, including CIDR ranges. Both limit forwarding to one hop. Auth keeps the framework's
+loopback defaults for a gateway on the same host.
 
 ### CORS
 

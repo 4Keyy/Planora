@@ -529,7 +529,7 @@ defaults, not a compliance certification.
 
 | Key / concern | Actual behavior |
 |---|---|
-| `ForwardedHeaders__KnownProxies__0` (numbered array) | Gateway enables forwarded headers when its configured proxy list is non-empty and accepts literal IP addresses only; CIDR is not parsed. |
+| `ForwardedHeaders__KnownProxies__0` (numbered array) | Use consecutive indices for the IP addresses of direct proxies. Gateway requires a non-empty list to enable forwarding. Auth also accepts loopback. A scalar, a blank entry, a port or a CIDR range stops startup. |
 | `Kestrel__Endpoints__<name>__Url`, `Protocols` | Explicit endpoint configuration can override `ASPNETCORE_URLS`; verify each REST/HTTP2 listener against the manifest port. |
 | Ocelot production targets | Gateway selects Docker route file only for environment `Docker`; Production selects the local loopback-target file unless configuration is corrected. |
 | `ConnectionStrings__RealtimeDatabase` on Fly | Selected for both Realtime and migrator by `set-secrets.ps1`; supply the actual connection string. |

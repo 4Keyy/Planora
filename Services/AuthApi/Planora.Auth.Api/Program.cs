@@ -48,22 +48,7 @@ namespace Planora.Auth.Api
             // OpenTelemetry — canonical entry point shared by every service (INV-OBS-5).
             builder.Services.AddPlanoraTelemetry(builder.Configuration, defaultServiceName: "AuthService");
 
-            builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(options =>
-            {
-                options.ForwardedHeaders =
-                    Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor
-                    | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto
-                    | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedHost;
-                options.ForwardLimit = 1;
-
-                foreach (var proxy in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? [])
-                {
-                    if (System.Net.IPAddress.TryParse(proxy, out var address))
-                    {
-                        options.KnownProxies.Add(address);
-                    }
-                }
-            });
+            builder.Services.AddPlanoraForwardedHeaders(builder.Configuration, includeLoopback: true);
 
             // Swagger/OpenAPI
             builder.Services.AddSwaggerDocumentation();

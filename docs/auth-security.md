@@ -471,10 +471,12 @@ Auth traffic must satisfy both windows; this is a coarse edge layer on top of th
 Both committed Ocelot route files disable their per-route limiter; the active gateway
 throttle is the ASP.NET Core limiter. Gateway auth traffic must pass both 250/minute
 global and 60/minute auth windows, then the stricter Auth service window.
-Gateway forwarded headers are opt-in with `ForwardedHeaders:KnownProxies`. The parser
-accepts individual IP addresses with `IPAddress.TryParse`, **not CIDR ranges** despite
-comments suggesting CIDR support. Configure actual trusted proxy addresses and verify
-`RemoteIpAddress`; otherwise multiple clients can share one proxy bucket.
+Gateway and Auth validate all numbered `ForwardedHeaders:KnownProxies` entries at startup.
+Set `ForwardedHeaders__KnownProxies__0` to the literal IP of the immediate proxy. Use
+additional indices for other trusted peers. Any malformed entry, including a CIDR range,
+stops startup. Both services process one hop. Gateway leaves forwarding disabled when
+the list is absent or empty. Check the observed client address after deployment because
+multiple clients behind a proxy can otherwise share the same anonymous quota.
 
 Behind the gateway the Auth service sees the gateway's address, so its anonymous per-IP
 windows (`auth` for refresh, `login`, `register`, `client-errors`) would otherwise be one
