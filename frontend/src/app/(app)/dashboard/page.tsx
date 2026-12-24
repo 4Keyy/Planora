@@ -6,9 +6,7 @@ import { useRouter } from "next/navigation"
 import { AnimatePresence, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { Plus, CheckCircle2, AlertTriangle, CalendarClock, Users, ArrowRight } from "lucide-react"
-import axios from "axios"
 import { api, parseApiResponse, type ApiResponse } from "@/lib/api"
-import { describeError } from "@/lib/errors"
 import { useAuthStore } from "@/store/auth"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -34,7 +32,8 @@ import { TASK_GRID_BREAKPOINTS, TASK_GRID_COLUMNS } from "@/lib/task-grid"
 import { CreatePlatePlaceholder } from "@/components/todos/plate-placeholder"
 import { sortTasks, getTaskWeight } from "@/utils/sort-tasks"
 import { putBack } from "@/utils/todo-utils"
-import { calendarDayOf, localDay } from "@/lib/calendar-date"
+import { addDays, calendarDayOf, localDay } from "@/lib/calendar-date"
+import { buildCompletionWindow } from "@/utils/completion-window"
 import { TodoSkeleton } from "@/components/todos/todo-skeleton"
 import { StatusPanel } from "@/components/ui/status-panel"
 import { Pagination } from "@/components/ui/pagination"
@@ -129,17 +128,17 @@ export default function DashboardPage() {
 
   const [todos, setTodos] = useState<Todo[]>([])
   const [statsTodos, setStatsTodos] = useState<Todo[]>([])
-  /** The week's numbers have been read once (or failed to be): the ring and bars may arrive. */
-  const [statsLoaded, setStatsLoaded] = useState(false)
+  // Undefined while loading, null on failure. Only the server can report a real zero.
+  const [weekTotal, setWeekTotal] = useState<number | null>()
   /** The active list has been read once: the counts may arrive, already right. */
   const [todosLoaded, setTodosLoaded] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [pageSize] = useState(6)
+  const pageSize = 6
   const [currentPage, setCurrentPage] = useState(1)
   // The next page is on its way; the cards on screen stay until it is here.
-  const [paging, setPaging] = useState(false)
   const [lastFetchedPage, setLastFetchedPage] = useState(1)
+  const paging = currentPage !== lastFetchedPage
   const [totalCount, setTotalCount] = useState(0)
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [editingTodo, setEditingTodo] = useState<Todo | null>(null)
@@ -160,7 +159,7 @@ export default function DashboardPage() {
   const firstRunAutoOpenedRef = useRef(false)
   // Friends' names on the page's tasks, read once per friend (`useAuthorNames`).
   const { enrich: enrichTodosWithAuthorNames, nameOf: authorNameOf } = useAuthorNames(user?.userId)
-  const currentPageRef = useRef(currentPage)
+  const view = useRef({ page: 1, shown: 0, seq: 0, stats: 0, deleting: new Map<string, number>(), signal: undefined as AbortSignal | undefined })
 
   // PERF: TodoCard is memoized and ignores callback identity, so the handlers it
   // holds may be from an earlier render. We mirror the live lists into refs and
@@ -170,6 +169,8 @@ export default function DashboardPage() {
   const statsTodosRef = useRef(statsTodos)
   todosRef.current = todos
   statsTodosRef.current = statsTodos
+  const findTodo = useCallback((id: string) =>
+    todosRef.current.find(t => t.id === id) ?? statsTodosRef.current.find(t => t.id === id), [])
 
   // Smooth scroll to top when create panel collapses
   useCollapseScroll(isCreateOpen)
@@ -179,39 +180,36 @@ export default function DashboardPage() {
   // Shared with every screen and read as soon as the session is restored (`use-categories.ts`).
   const { categories, status: categoryStatus, reload: fetchCategories } = useCategories(isAuthenticated && hasHydrated && mounted)
 
-  const fetchStats = useCallback(async (signal?: AbortSignal) => {
+  const fetchStats = useCallback(async () => {
+    const state = view.current
+    const { signal } = state
+    if (signal?.aborted) return
+    const seq = ++state.stats
+    const latest = () => seq === state.stats && !signal?.aborted
+    const today = localDay()
+    const range = buildCompletionWindow(addDays(today, -6), today)
+    const pageSize = STATS_COMPLETED_PREVIEW_SIZE
+    const read = (pageNumber: number) => api.get<{ items: Todo[]; totalCount: number }>("/todos/api/v1/todos", {
+      params: { pageNumber, pageSize, isCompleted: true, includeSubtasks: true, ...range },
+      signal,
+      timeout: STATS_REQUEST_TIMEOUT_MS,
+    })
     try {
-      const res = await api.get<{ items: Todo[] }>("/todos/api/v1/todos", {
-        // Only completed items are needed for the weekly stats. Active task count
-        // comes from fetchTodos(totalCount), keeping this request small even when
-        // a user has a large backlog. Completed subtasks still count toward the
-        // weekly total, so this stats-only fetch opts into them.
-        params: {
-          pageNumber: 1,
-          pageSize: STATS_COMPLETED_PREVIEW_SIZE,
-          isCompleted: true,
-          includeSubtasks: true,
-        },
-        signal,
-        timeout: STATS_REQUEST_TIMEOUT_MS,
-      })
-      if (signal?.aborted) return
-      const items = res.data.items ?? []
-      const enriched = await enrichTodosWithAuthorNames(items)
-      if (signal?.aborted) return
-      setStatsTodos(enriched)
-    } catch (err) {
-      if (axios.isCancel(err) || signal?.aborted) return
-      console.error("Failed to fetch stats:", describeError(err))
-    } finally {
-      if (!signal?.aborted) setStatsLoaded(true)
+      const { data: { items, totalCount } } = await read(1)
+      if (!latest()) return
+      // The count covers the full window. Only draw a chart we can finish in two reads.
+      let rows = items
+      if (totalCount > pageSize && totalCount <= 2 * pageSize) {
+        const second = await read(2).catch(() => null)
+        if (!latest()) return
+        if (second?.data.totalCount === totalCount) rows = items.concat(second.data.items)
+      }
+      setStatsTodos(rows)
+      setWeekTotal(totalCount)
+    } catch {
+      if (latest()) setWeekTotal(null)
     }
-  }, [enrichTodosWithAuthorNames])
-
-  // Keep ref in sync so fetchTodos can default to the current page without
-  // capturing it in its dep array (which would cause the event listener to
-  // be torn down and re-added on every pagination click).
-  useEffect(() => { currentPageRef.current = currentPage }, [currentPage])
+  }, [])
 
   /*
    * The last request wins: a page asked for after another one is the one shown, however the
@@ -220,16 +218,20 @@ export default function DashboardPage() {
    * pager jumped twice (measured, 2026-10-12) — and goes back to the page still shown if the next
    * one cannot be had.
    */
-  const fetchSeqRef = useRef(0)
-  const lastFetchedPageRef = useRef(lastFetchedPage)
-  lastFetchedPageRef.current = lastFetchedPage
-  const fetchTodos = useCallback(async (page = currentPageRef.current, { signal, silent = false, paging = false }: { signal?: AbortSignal; silent?: boolean; paging?: boolean } = {}) => {
-    const seq = ++fetchSeqRef.current
-    const latest = () => seq === fetchSeqRef.current
+  const fetchTodos = useCallback(async (page = view.current.page, silent = true) => {
+    const state = view.current
+    const { signal } = state
+    if (signal?.aborted) return
+    const seq = ++state.seq
+    const latest = () => seq === state.seq && !signal?.aborted
+    state.page = page
+    setCurrentPage(page)
     try {
-      // Mutation-triggered refreshes pass silent:true so the page reconciles in the
-      // background without flashing the skeleton grid over cards already on screen.
-      if (!silent && !paging) setLoading(true)
+      // A newer silent read inherits the initial load or the page transition it replaces.
+      if (!silent) {
+        state.shown = 0
+        setLoading(true)
+      }
       const res = await api.get<{ items: Todo[]; totalCount: number }>("/todos/api/v1/todos", {
         params: {
           pageNumber: page,
@@ -239,28 +241,42 @@ export default function DashboardPage() {
         },
         signal,
       })
-      if (signal?.aborted || !latest()) return
-      const items = res.data.items ?? []
-      const enriched = await enrichTodosWithAuthorNames(items)
-      if (signal?.aborted || !latest()) return
-      setTodos(enriched)
-      setTotalCount(res.data.totalCount ?? 0)
+      if (!latest()) return
+      const items = await enrichTodosWithAuthorNames(res.data.items ?? [])
+      if (!latest()) return
+      // The server still counts an Undo on another page. On this page it may
+      // already have applied a DELETE whose response hasn't reached us yet.
+      const total = res.data.totalCount ?? 0
+      let hidden = 0
+      for (const [id, origin] of state.deleting) {
+        if (items.some(t => t.id === id)) {
+          state.deleting.set(id, page)
+          hidden++
+        } else if (items.length === total) {
+          // A complete response confirms this task has already left the active list.
+          state.deleting.set(id, 0)
+        } else if (origin && origin !== page) hidden++
+      }
+      setTodos(items.filter(t => !state.deleting.has(t.id)))
+      setTotalCount(Math.max(0, total - hidden))
+      state.shown = page
       setLastFetchedPage(page)
       // A page that loaded answers the failure before it: without this, Try again read the tasks
       // and still showed "Couldn't load your tasks" until the page was reloaded.
       setError(null)
     } catch (err) {
-      if (axios.isCancel(err) || signal?.aborted) return
-      if (paging) {
-        if (latest()) {
-          setCurrentPage(lastFetchedPageRef.current)
-          addToast({ type: "error", title: "Couldn't load that page" })
-        }
-      } else if (!silent) setError(err instanceof Error ? err.message : "Failed to load todos")
+      if (!latest()) return
+      if (!state.shown) setError(err instanceof Error ? err.message : "Failed to load todos")
+      else if (page !== state.shown) {
+        state.page = state.shown
+        setCurrentPage(state.page)
+        addToast({ type: "error", title: "Couldn't load that page" })
+      }
     } finally {
-      if (!silent && !paging && !signal?.aborted) setLoading(false)
-      if (!signal?.aborted) setTodosLoaded(true)
-      if (latest()) setPaging(false)
+      if (latest()) {
+        setLoading(false)
+        setTodosLoaded(true)
+      }
     }
   }, [pageSize, enrichTodosWithAuthorNames, addToast])
 
@@ -289,7 +305,7 @@ export default function DashboardPage() {
   const scheduleLiveSync = useCallback(() => {
     if (liveSyncTimerRef.current) clearTimeout(liveSyncTimerRef.current)
     liveSyncTimerRef.current = setTimeout(() => {
-      void Promise.all([fetchTodos(undefined, { silent: true }), fetchStats()])
+      void Promise.all([fetchTodos(), fetchStats()])
     }, 400)
   }, [fetchTodos, fetchStats])
   useFeedSync(useCallback((signal) => {
@@ -325,37 +341,19 @@ export default function DashboardPage() {
     // Cancel both mount-time fetches on unmount or auth change so a
     // rapid route switch does not race setState on an unmounted component.
     const controller = new AbortController()
+    const state = view.current
+    state.signal = controller.signal
     void Promise.all([
-      fetchTodos(currentPageRef.current, { signal: controller.signal }),
-      fetchStats(controller.signal),
+      fetchTodos(state.page, false),
+      fetchStats(),
     ])
     return () => controller.abort()
   }, [isAuthenticated, hasHydrated, mounted, fetchTodos, fetchStats, clearAuth, router])
 
   const activeStatsCount = totalCount
 
-  // Completed-this-week deliberately includes completed subtasks so finishing a step in a
-  // task's branch contributes to the weekly statistics.
-  const allCompletedStatsTodos = useMemo(() =>
-    statsTodos.filter(t => {
-      const s = String(t.status).toLowerCase();
-      const isDone = s === "done" || s === "completed";
-      return isDone || t.isCompletedByViewer === true;
-    }),
-    [statsTodos]
-  )
-
-  const recentCompletedStatsTodos = useMemo(() => {
-    const oneWeekAgo = new Date()
-    oneWeekAgo.setDate(oneWeekAgo.getDate() - 7)
-
-    return allCompletedStatsTodos.filter(t => {
-      const completedDate = t.completedAt ? new Date(t.completedAt) : (t.updatedAt ? new Date(t.updatedAt) : null)
-      return completedDate ? completedDate >= oneWeekAgo : false
-    })
-  }, [allCompletedStatsTodos])
-
-  const totalForStats = activeStatsCount + recentCompletedStatsTodos.length
+  const chartReady = statsTodos.length === weekTotal && statsTodos.every(t => t.completedAt)
+    && new Set(statsTodos.map(t => t.id)).size === weekTotal
 
   // Filter out tasks that are completed by the viewer (for shared/public tasks)
   const activeTodos = useMemo(() => {
@@ -385,29 +383,17 @@ export default function DashboardPage() {
         if (dueDay < today) overdue++
         else if (dueDay === today) dueToday++
       }
-      if (t.isPublic || (t.sharedWithUserIds?.length ?? 0) > 0) shared++
+      if (t.hasSharedAudience ?? (t.isPublic || (t.sharedWithUserIds?.length ?? 0) > 0)) shared++
     }
     return { overdue, dueToday, shared }
   }, [activeTodos])
 
+  const totalPages = Math.ceil(totalCount / pageSize)
+  const lastPage = Math.max(1, totalPages)
+  const correcting = currentPage > lastPage && !error
   useEffect(() => {
-    if (loading) return
-
-    if (totalCount === 0) {
-      if (currentPage !== 1) setCurrentPage(1)
-      return
-    }
-
-    const pages = Math.ceil(totalCount / pageSize)
-    if (currentPage > pages) {
-      setCurrentPage(pages)
-      return
-    }
-
-    if (activeTodos.length === 0 && currentPage > 1 && lastFetchedPage === currentPage) {
-      setCurrentPage(currentPage - 1)
-    }
-  }, [loading, totalCount, currentPage, pageSize, activeTodos.length, lastFetchedPage])
+    if (correcting && !loading) void fetchTodos(lastPage, false)
+  }, [correcting, loading, lastPage, fetchTodos])
 
   const handleCreate = async (payload: CreateTodoPayload) => {
     const res = await api.post<ApiResponse<Todo>>("/todos/api/v1/todos", payload)
@@ -417,18 +403,16 @@ export default function DashboardPage() {
       sessionStorage.removeItem(FIRST_RUN_STORAGE_KEY)
     } catch { }
     addToast({ type: "success", title: "Task created" })
-    setCurrentPage(1)
     // Surface the new task immediately, then reconcile silently in the background.
     const created = parseApiResponse<Todo>(res.data)
     if (created?.id) {
       const [enriched] = await enrichTodosWithAuthorNames([created])
       setTodos((prev) => prev.some((t) => t.id === created.id) ? prev : [enriched, ...prev])
-      setStatsTodos((prev) => prev.some((t) => t.id === created.id) ? prev : [enriched, ...prev])
       setTotalCount((c) => c + 1)
     }
     // Reconcile in the background — don't block on the slow refetch. The create panel's resetForm
     // runs only after onSubmit resolves, so awaiting here left the fields filled for seconds.
-    void Promise.all([fetchTodos(1, { silent: true }), fetchStats()])
+    void Promise.all([fetchTodos(1), fetchStats()])
   }
 
   /**
@@ -440,8 +424,8 @@ export default function DashboardPage() {
    * false of the intent — the whole point of the window is that the request has
    * not been sent yet.
    *
-   * The card leaves both lists at once and remembers where it was in each, so undo
-   * puts it back in place rather than on top. The request is sent only when the
+   * Remember the card's page and place. The completed chart is independent of
+   * these active cards. The request is sent only when the
    * five-second window closes; undo cancels the timer and nothing reaches the
    * server. See components/ui/undo-bar.tsx for why that is the honest shape: the
    * API has no restore endpoint.
@@ -449,22 +433,28 @@ export default function DashboardPage() {
   const runUndoable = undoable.run
   const requestDelete = useCallback((todo: Todo) => {
     const listIndex = todosRef.current.findIndex((t) => t.id === todo.id)
-    const statsIndex = statsTodosRef.current.findIndex((t) => t.id === todo.id)
     const wasCompleted = isCompletedTodoStatus(todo.status)
+    const { deleting, shown } = view.current
 
     actions.removeWithUndo(todo, runUndoable, {
       take: () => {
+        deleting.set(todo.id, shown)
         setTodos((prev) => prev.filter((t) => t.id !== todo.id))
-        setStatsTodos((prev) => prev.filter((t) => t.id !== todo.id))
         if (!wasCompleted) setTotalCount((c) => Math.max(0, c - 1))
       },
       restore: () => {
-        setTodos((prev) => putBack(prev, todo, listIndex))
-        setStatsTodos((prev) => putBack(prev, todo, statsIndex))
+        const origin = deleting.get(todo.id)
+        deleting.delete(todo.id)
+        if (!origin) return
+        if (view.current.shown === origin) setTodos((prev) => putBack(prev, todo, listIndex).slice(0, pageSize))
         if (!wasCompleted) setTotalCount((c) => c + 1)
       },
+      after: () => {
+        deleting.delete(todo.id)
+        void fetchTodos()
+      },
     })
-  }, [actions, runUndoable])
+  }, [actions, runUndoable, fetchTodos, pageSize])
 
   /*
    * What the press sends and says is `useTaskActions`'s; here only where it lands. A completed card
@@ -472,29 +462,26 @@ export default function DashboardPage() {
    * the week's numbers take the server's answer.
    */
   const handleComplete = useCallback(async (todoId: string) => {
-    const existing = todosRef.current.find(t => t.id === todoId) || statsTodosRef.current.find(t => t.id === todoId)
-    await actions.complete(existing, (done) => {
-      if (!done.reopened) {
+    await actions.complete(findTodo(todoId), (done) => {
+      const state = view.current
+      if (!done.reopened && state.page === state.shown && todosRef.current.some(t => t.id === todoId)) {
+        // A refresh started before confirmation still counts this card as open.
+        state.seq++
         setTodos(prev => prev.filter(t => t.id !== todoId))
         setTotalCount(prev => Math.max(0, prev - 1))
       } else {
-        void fetchTodos(undefined, { silent: true })
+        void fetchTodos()
       }
-      setStatsTodos(prev => prev.map(t => {
-        if (t.id !== todoId) return t
-        if (done.via === "viewer") return done.patch(t)
-        const authorName = t.authorName ?? authorNameOf(done.updated.userId)
-        return { ...done.updated, authorName }
-      }))
+      void fetchStats()
     })
-  }, [actions, fetchTodos, authorNameOf])
+  }, [actions, findTodo, fetchTodos, fetchStats])
 
 
   // Autosave path: keep the modal open and quiet (the in-modal indicator confirms it); do not
   // refresh `editingTodo` so the open modal's local field state is never clobbered. A failure
   // reaches the modal's autosave indicator.
   const handleUpdate = (todoId: string, payload: UpdateTodoPayload) => actions.save(
-    todos.find(t => t.id === todoId) || statsTodos.find(t => t.id === todoId),
+    findTodo(todoId),
     payload,
     (saved) => {
       const applyMerge = (t: Todo) =>
@@ -505,7 +492,7 @@ export default function DashboardPage() {
   )
 
   const handleSaveViewerPreference = useCallback((todoId: string, viewerCategoryId: string | null) => actions.saveViewerCategory(
-    todos.find(t => t.id === todoId) || statsTodos.find(t => t.id === todoId),
+    findTodo(todoId),
     viewerCategoryId,
     (fullTask, existing) => {
       const authorName = existing.authorName ?? authorNameOf(fullTask.userId)
@@ -513,11 +500,11 @@ export default function DashboardPage() {
       setTodos(prev => prev.map(t => t.id === todoId ? { ...t, ...enriched } : t))
       setStatsTodos(prev => prev.map(t => t.id === todoId ? { ...t, ...enriched } : t))
     },
-  ), [todos, statsTodos, actions, authorNameOf])
+  ), [findTodo, actions, authorNameOf])
 
   // Taking a friend's task shows the task as joined, with its author's name kept.
   const handleJoin = useCallback((todoId: string) => actions.startWork(
-    todosRef.current.find(t => t.id === todoId) ?? statsTodosRef.current.find(t => t.id === todoId),
+    findTodo(todoId),
     (work) => {
       let change = work.patch
       if (work.via === "worker") {
@@ -530,10 +517,10 @@ export default function DashboardPage() {
       setStatsTodos(prev => prev.map(upd))
       setEditingTodo(prev => prev ? upd(prev) : prev)
     },
-  ), [actions, authorNameOf])
+  ), [actions, findTodo, authorNameOf])
 
   const handleLeave = useCallback((todoId: string) => actions.stopWork(
-    todos.find(t => t.id === todoId) ?? statsTodos.find(t => t.id === todoId),
+    findTodo(todoId),
     (work) => {
       const upd = (t: Todo) => t.id !== todoId ? t : work.patch(t)
       setTodos(prev => prev.map(upd))
@@ -542,12 +529,12 @@ export default function DashboardPage() {
       // keeps the modal open so the "left the task" event is read in place (BranchFeed polls it in).
       setEditingTodo(prev => prev ? upd(prev) : prev)
     },
-  ), [todos, statsTodos, actions])
+  ), [findTodo, actions])
 
   // The copy arrives with a silent re-read of the page. The editor shows a failure as its own line,
   // which here has always read "duplicate failed" rather than the server's message.
   const handleDuplicate = useCallback((todoId: string) =>
-    actions.duplicate(todoId, () => { void fetchTodos(undefined, { silent: true }) }).catch(() => {
+    actions.duplicate(todoId, () => { void fetchTodos() }).catch(() => {
       throw new Error("duplicate failed")
     }), [actions, fetchTodos])
 
@@ -557,7 +544,7 @@ export default function DashboardPage() {
    * card opens once with everything in it — and keeps its place in the list.
    */
   const visibility = useTaskVisibility({
-    find: (id) => todosRef.current.find(t => t.id === id) ?? statsTodosRef.current.find(t => t.id === id),
+    find: findTodo,
     update: (id, change) => {
       const apply = (prev: Todo[]) => prev.map(t => t.id === id ? change(t) : t)
       setTodos(apply)
@@ -584,7 +571,7 @@ export default function DashboardPage() {
     if (hideSettleRef.current) clearTimeout(hideSettleRef.current)
     hideSettleRef.current = setTimeout(() => {
       hideSettleRef.current = null
-      void fetchTodos(undefined, { silent: true })
+      void fetchTodos()
     }, HIDE_SETTLE_MS)
   }, [toggleVisibility, fetchTodos])
   useEffect(() => () => {
@@ -593,7 +580,7 @@ export default function DashboardPage() {
 
   const handleDeleteCategory = async (categoryId: string) => {
     await api.delete(`/categories/api/v1/categories/${categoryId}`)
-    void Promise.all([fetchCategories(), fetchTodos(undefined, { silent: true }), fetchStats()])
+    void Promise.all([fetchCategories(), fetchTodos(), fetchStats()])
   }
 
   // ── The keyboard ───────────────────────────────────────────────────────────
@@ -604,7 +591,7 @@ export default function DashboardPage() {
    * the cursor's. No selection here: there is no bulk action on this screen to spend it on.
    */
   const writePriority = usePriorityWriter({
-    read: (id) => todosRef.current.find(t => t.id === id) ?? statsTodosRef.current.find(t => t.id === id),
+    read: findTodo,
     patch: (id, fields) => {
       const merge = (prev: Todo[]) => prev.map(t => t.id === id ? { ...t, ...fields } : t)
       setTodos(merge)
@@ -668,12 +655,8 @@ export default function DashboardPage() {
   const listStartRef = useRef<HTMLElement>(null)
   const pagingHoldRef = useRef<(() => void) | null>(null)
   const handlePageChange = useCallback((page: number) => {
-    const maxPage = Math.max(1, Math.ceil(totalCount / pageSize))
-    const nextPage = Math.max(1, Math.min(maxPage, page))
-    if (nextPage === currentPage) return
-    setCurrentPage(nextPage)
-    setPaging(true)
-    void fetchTodos(nextPage, { paging: true })
+    if (page === currentPage) return
+    void fetchTodos(page)
     const start = listStartRef.current
     if (!start) return
     const to = Math.max(0, start.getBoundingClientRect().top + window.scrollY - barClearance() - 12)
@@ -682,7 +665,7 @@ export default function DashboardPage() {
     pagingHoldRef.current = holdScroll({ to })
     // Reduced motion holds nothing and glides nothing: it simply goes there.
     if (!isScrollHeld()) window.scrollTo({ top: to, behavior: "auto" })
-  }, [currentPage, totalCount, pageSize, fetchTodos])
+  }, [currentPage, fetchTodos])
 
   // The view is let go once the next page is on screen and its grid has begun its glide.
   useEffect(() => {
@@ -692,9 +675,6 @@ export default function DashboardPage() {
   }, [paging, todos])
   useEffect(() => () => pagingHoldRef.current?.(), [])
 
-  const totalPages = Math.ceil(totalCount / pageSize)
-  const totalCountForStats = totalForStats
-  const completedCountForStats = recentCompletedStatsTodos.length
 
   return (
     <div className="space-y-10">
@@ -739,10 +719,11 @@ export default function DashboardPage() {
               </span>{" "}
               {activeStatsCount === 1 ? "open task." : "open tasks."}
             </Enter>
-            {/* Each of these is a filter, not a label: the number is half an answer and
-                pressing it should show the tasks it counted. */}
+            <p className="mt-4 flex gap-2 text-caption text-ink-muted">
+              <span>On this page</span>·<span>Opens all tasks</span>
+            </p>
             <StatRow
-              className="mt-6"
+              className="mt-2"
               entranceAt={DASH.stats}
               ready={todosLoaded}
               stats={[
@@ -754,26 +735,28 @@ export default function DashboardPage() {
           </div>
 
           <div className="flex items-center gap-6 border-t border-line pt-6 lg:w-96 lg:flex-shrink-0 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
-            <Enter tier="chip" at={DASH.ring} ready={statsLoaded} className="flex-shrink-0">
-              <ProgressCircle key={statsLoaded ? "known" : "loading"} value={completedCountForStats} total={totalCountForStats} />
-            </Enter>
-            <div className="min-w-0 flex-1">
-              <Enter as="p" tier="text" at={DASH.weekLabel} className={FIELD_LABEL_CLASS}>This week</Enter>
-              <Enter as="p" tier="text" at={DASH.weekCount} ready={statsLoaded} className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-title font-bold tabular-nums text-ink">
-                  <NumberRoll key={statsLoaded ? "known" : "loading"} value={completedCountForStats} />
-                </span>
-                <span className="text-body-sm font-medium text-ink-muted">completed</span>
+            {weekTotal != null && !error && todosLoaded && (
+              <Enter tier="chip" at={DASH.ring} className="flex-shrink-0">
+                <ProgressCircle value={weekTotal} total={activeStatsCount + weekTotal} />
               </Enter>
-              {/* The shape of the week, not just its total. Built from the completion
-                  timestamps already loaded for the ring, so it costs no request and
-                  cannot disagree with the number above it. */}
-              <WeekBars
-                className="mt-3"
-                entranceAt={DASH.week}
-                ready={statsLoaded}
-                completions={recentCompletedStatsTodos.map((t) => t.completedAt ?? t.updatedAt)}
-              />
+            )}
+            <div className="min-w-0 flex-1">
+              <Enter as="p" tier="text" at={DASH.weekLabel} className={FIELD_LABEL_CLASS}>Last 7 days</Enter>
+              {weekTotal === null ? (
+                <Button size="sm" variant="ghost" onClick={fetchStats}>Retry weekly stats</Button>
+              ) : weekTotal === undefined ? <div className="h-24" /> : (
+                <>
+                  <Enter as="p" tier="text" at={DASH.weekCount} className="mt-1 flex items-baseline gap-1.5">
+                    <span className="text-title font-bold tabular-nums text-ink">
+                      <NumberRoll value={weekTotal} />
+                    </span>
+                    <span className="text-body-sm font-medium text-ink-muted">completed</span>
+                  </Enter>
+                  {chartReady ? (
+                    <WeekBars className="mt-3" entranceAt={DASH.week} completions={statsTodos.map(t => t.completedAt)} />
+                  ) : <p className="mt-3 text-caption text-ink-muted">Daily breakdown unavailable</p>}
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -826,7 +809,7 @@ export default function DashboardPage() {
         </Enter>
 
         <SkeletonSwap
-          loading={loading}
+          loading={loading || correcting}
           skeleton={
             <MasonryColumns
               items={[...Array(pageSize)].map((_, i) => ({ id: `skeleton-${i}` }))}
@@ -844,7 +827,7 @@ export default function DashboardPage() {
                 icon={AlertTriangle}
                 title="Couldn't load your tasks"
                 description={error}
-                action={{ label: "Try again", onClick: () => void fetchTodos() }}
+                action={{ label: "Try again", onClick: () => void fetchTodos(undefined, false) }}
               />
             </Enter>
           ) : (

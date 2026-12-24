@@ -127,11 +127,35 @@ const task = (overrides: Partial<Todo> = {}): Todo => ({
 let active: Todo[] = []
 let completed: Todo[] = []
 let failActive = false
+const reads: number[] = []
+const answers: Promise<{ data: { items: Todo[]; totalCount: number } }>[] = []
+const weekAnswers: typeof answers = []
+type ListParams = {
+  isCompleted: boolean
+  completedFrom?: string
+  completedTo?: string
+  pageNumber: number
+  pageSize: number
+  includeSubtasks?: boolean
+}
+const weekReads: ListParams[] = []
+
+function deferPage(queue = answers) {
+  let resolve!: (value: { data: { items: Todo[]; totalCount: number } }) => void
+  let reject!: (error: Error) => void
+  queue.push(new Promise((ok, fail) => { resolve = ok; reject = fail }))
+  return {
+    show: (items: Todo[], totalCount = items.length) => resolve({ data: { items, totalCount } }),
+    fail: () => reject(new Error("Late failure")),
+  }
+}
 
 beforeEach(() => {
   active = []
   completed = []
   failActive = false
+  reads.length = answers.length = 0
+  weekReads.length = weekAnswers.length = 0
   router.push.mockReset()
   router.replace.mockReset()
   panel.props = undefined
@@ -140,9 +164,19 @@ beforeEach(() => {
   useToastStore.setState({ toasts: [] })
   vi.mocked(api.get).mockReset().mockImplementation(async (url, config) => {
     if (url === "/categories/api/v1/categories") return { data: [] }
-    if ((config?.params as { isCompleted?: boolean } | undefined)?.isCompleted) return { data: { items: completed, totalCount: completed.length } }
+    const params = config?.params as ListParams
+    if (params.isCompleted) {
+      weekReads.push(params)
+      if (weekAnswers.length) return weekAnswers.shift()!
+      const { completedFrom, completedTo, pageNumber, pageSize } = params
+      const matches = completed.filter(t => (!completedFrom || t.completedAt! >= completedFrom)
+        && (!completedTo || t.completedAt! <= completedTo))
+      return { data: { items: matches.slice((pageNumber - 1) * pageSize, pageNumber * pageSize), totalCount: matches.length } }
+    }
+    const page = params.pageNumber
+    reads.push(page)
+    if (answers.length) return answers.shift()!
     if (failActive) throw new Error("The task service is unavailable")
-    const page = (config?.params as { pageNumber?: number } | undefined)?.pageNumber ?? 1
     return { data: { items: active.slice((page - 1) * 6, page * 6), totalCount: active.length } }
   })
   vi.mocked(api.post).mockReset()
@@ -186,6 +220,8 @@ describe("Dashboard", () => {
       task({ id: "late", title: "Late one", dueDate: day(-2) }),
       task({ id: "today", title: "Today one", dueDate: day(0) }),
       task({ id: "shared", title: "Shared one", isPublic: true }),
+      task({ id: "masked", title: "Hidden task", hidden: true, isPublic: false,
+        hasSharedAudience: true, sharedWithUserIds: [] }),
       task({ id: "later", title: "Later one", dueDate: day(5), sharedWithUserIds: [FRIEND] }),
     ]
     render(<DashboardPage />)
@@ -194,7 +230,7 @@ describe("Dashboard", () => {
     const overdue = screen.getByRole("button", { name: /overdue/ })
     expect(overdue).toHaveTextContent("1")
     expect(screen.getByRole("button", { name: /due today/ })).toHaveTextContent("1")
-    expect(screen.getByRole("button", { name: /shared/ })).toHaveTextContent("2")
+    expect(screen.getByRole("button", { name: /shared/ })).toHaveTextContent("3")
 
     await user.click(overdue)
     expect(router.push).toHaveBeenCalledWith("/tasks")
@@ -542,6 +578,363 @@ describe("Dashboard", () => {
     await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(2))
     expect(vi.mocked(api.get).mock.calls.some(([url, config]) =>
       url === "/todos/api/v1/todos" && (config as { params?: { pageNumber?: number } })?.params?.pageNumber === 2)).toBe(true)
+  })
+
+  describe("page reconciliation", () => {
+    const rows = (n: number) => Array.from({ length: n }, (_, i) => task({ id: String(i + 1), title: `Row ${i + 1}` }))
+    const count = (n: number) => expect(screen.getByRole("heading", { name: /Active tasks/ })).toHaveTextContent(new RegExp(`Active tasks\\s*${n}$`))
+    const cards = () => screen.queryAllByRole("article").map(card => card.getAttribute("aria-label")).sort()
+    const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }))
+    const remove = (n: number) => fireEvent.click(within(screen.getByRole("article", { name: `Row ${n}` })).getByText("Delete"))
+    const offer = () => useToastStore.getState().toasts.find(t => t.title === "Task deleted")!
+    const undo = () => act(() => offer().action!.onClick())
+    const refresh = async () => {
+      act(() => live.feed!({ actorId: FRIEND }))
+      await act(() => vi.advanceTimersByTimeAsync(401))
+    }
+    const start = async (n: number) => {
+      active = rows(n)
+      await act(async () => { render(<DashboardPage />) })
+    }
+    const go = async (page: number) => act(async () => { click(`Page ${page}`) })
+
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }) })
+    afterEach(() => { vi.useRealTimers() })
+
+    it("keeps a pending deletion out of a refreshed page and restores it once on Undo", async () => {
+      await start(2)
+      remove(1)
+      active[1] = { ...active[1], title: "Friend edit" }
+      await refresh()
+      expect(cards()).toEqual(["Friend edit"])
+      count(1)
+      undo()
+      expect(cards()).toEqual(["Friend edit", "Row 1"])
+      count(2)
+      expect(screen.getByText("Nothing completed in the last seven days.")).toBeInTheDocument()
+      expect(api.delete).not.toHaveBeenCalled()
+    })
+
+    it("tracks both deletions when the second DELETE finishes before the first", async () => {
+      await start(3)
+      let finish!: () => void
+      vi.mocked(api.delete).mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ data: null }) }))
+      remove(1)
+      remove(2)
+      active.splice(1, 1)
+      await act(async () => { offer().onDismiss!() })
+      expect(api.delete).toHaveBeenCalledTimes(2)
+      await refresh()
+      expect(cards()).toEqual(["Row 3"])
+      count(1)
+      active.shift()
+      await act(async () => finish())
+      expect(cards()).toEqual(["Row 3"])
+      count(1)
+    })
+
+    it("ignores an old active page arriving after the delete was accepted", async () => {
+      await start(2)
+      remove(1)
+      const old = deferPage()
+      await refresh()
+      const stale = active
+      active = active.slice(1)
+      await act(async () => { offer().onDismiss!() })
+      await act(async () => old.show(stale))
+      expect(cards()).toEqual(["Row 2"])
+      count(1)
+    })
+
+    it("reads page one after deleting the last card on two and never splices Undo into one", async () => {
+      await start(7)
+      await go(2)
+      await act(async () => { remove(7) })
+      expect(reads).toEqual([1, 2, 1])
+      expect(cards()).toEqual(rows(6).map(t => t.title))
+      count(6)
+      await refresh()
+      count(6)
+      undo()
+      count(7)
+      expect(cards()).toEqual(rows(6).map(t => t.title))
+      await go(2)
+      expect(cards()).toEqual(["Row 7"])
+      expect(api.delete).not.toHaveBeenCalled()
+    })
+
+    it("recovers a refused deletion without inserting a seventh card on the wrong page", async () => {
+      await start(7)
+      await go(2)
+      await act(async () => { remove(7) })
+      vi.mocked(api.delete).mockRejectedValueOnce(new Error("refused"))
+      await act(async () => { offer().onDismiss!() })
+      expect(toastTitles()).toContain("Couldn't delete task")
+      count(7)
+      expect(cards()).toEqual(rows(6).map(t => t.title))
+      await go(2)
+      expect(cards()).toEqual(["Row 7"])
+    })
+
+    it.each([false, true])("loads the corrected page after completion, retry needed: %s", async fail => {
+      await start(7)
+      await go(2)
+      const last = active.pop()!
+      vi.mocked(api.put).mockResolvedValue({ data: { ...last, status: TodoStatus.Done, isCompleted: true } })
+      const corrected = deferPage()
+      await act(async () => { click("Complete") })
+      expect(reads).toEqual([1, 2, 1])
+      expect(screen.queryByText("Nothing open right now")).toBeNull()
+      if (fail) {
+        await act(async () => corrected.fail())
+        expect(screen.getByText("Couldn't load your tasks")).toBeInTheDocument()
+        expect(reads).toHaveLength(3)
+        await act(async () => { click("Try again") })
+        expect(reads).toEqual([1, 2, 1, 1])
+      } else await act(async () => corrected.show(active))
+      expect(cards()).toEqual(rows(6).map(t => t.title))
+      count(6)
+    })
+
+    it("follows a silent shrink from page three directly to the new last page", async () => {
+      await start(13)
+      await go(3)
+      active = rows(7)
+      await refresh()
+      expect(reads).toEqual([1, 3, 3, 2])
+      expect(cards()).toEqual(["Row 7"])
+      expect(screen.getByRole("button", { name: "Page 2" })).toHaveAttribute("aria-current", "page")
+    })
+
+    it.each([true, false])("a silent page failure rolls back to the displayed page, stale GET first: %s", async early => {
+      await start(8)
+      const page = deferPage()
+      await go(2)
+      const silent = deferPage()
+      await refresh()
+      expect(reads).toEqual([1, 2, 2])
+      if (early) await act(async () => page.show(active.slice(6), 8))
+      await act(async () => silent.fail())
+      if (!early) await act(async () => page.show(active.slice(6), 8))
+      expect(screen.getByRole("button", { name: "Page 1" })).toHaveAttribute("aria-current", "page")
+      expect(cards()).toEqual(rows(6).map(t => t.title))
+      expect(toastTitles()).toContain("Couldn't load that page")
+      await go(2)
+      expect(cards()).toEqual(["Row 7", "Row 8"])
+    })
+
+    it.each([false, true])("only the latest read settles initial loading and errors, stale failure first: %s", async early => {
+      const initial = deferPage()
+      await start(1)
+      const silent = deferPage()
+      await refresh()
+      if (early) {
+        await act(async () => initial.fail())
+        expect(screen.queryByText("Nothing open right now")).toBeNull()
+        expect(screen.queryByText("Couldn't load your tasks")).toBeNull()
+      }
+      await act(async () => silent.show(active))
+      expect(cards()).toEqual(["Row 1"])
+      if (!early) await act(async () => initial.fail())
+      expect(screen.queryByText("Couldn't load your tasks")).toBeNull()
+      expect(cards()).toEqual(["Row 1"])
+    })
+
+    it("reports a silent initial failure, ignoring a stale successful initial response", async () => {
+      const initial = deferPage()
+      await start(1)
+      const silent = deferPage()
+      await refresh()
+      await act(async () => initial.show(active))
+      expect(screen.queryByText("Nothing open right now")).toBeNull()
+      await act(async () => silent.fail())
+      expect(screen.getByText("Couldn't load your tasks")).toBeInTheDocument()
+      await act(async () => { click("Try again") })
+      expect(cards()).toEqual(["Row 1"])
+    })
+
+    it("does not count the same removal twice when the server already omitted it", async () => {
+      await start(3)
+      remove(1)
+      let finish!: () => void
+      vi.mocked(api.delete).mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ data: null }) }))
+      await act(async () => { offer().onDismiss!() })
+      active.shift()
+      await refresh()
+      count(2)
+      await act(async () => finish())
+      count(2)
+      expect(cards()).toEqual(["Row 2", "Row 3"])
+    })
+
+    it("does not restore a remotely completed card or increase the server total on Undo", async () => {
+      await start(2)
+      remove(1)
+      active.shift()
+      await refresh()
+      undo()
+      expect(cards()).toEqual(["Row 2"])
+      count(1)
+    })
+
+    it("a silent page success owns the pager even when the previous navigation later fails", async () => {
+      await start(8)
+      const stale = deferPage()
+      await go(2)
+      await refresh()
+      await act(async () => stale.fail())
+      expect(cards()).toEqual(["Row 7", "Row 8"])
+      expect(screen.getByRole("button", { name: "Page 2" })).toHaveAttribute("aria-current", "page")
+      expect(toastTitles()).not.toContain("Couldn't load that page")
+      expect(screen.queryByText("Couldn't load your tasks")).toBeNull()
+    })
+
+    it("commits an Undo on unmount without starting a new page read", async () => {
+      await start(1)
+      remove(1)
+      await act(async () => cleanup())
+      expect(api.delete).toHaveBeenCalledExactlyOnceWith("/todos/api/v1/todos/1")
+      expect(reads).toEqual([1])
+    })
+  })
+
+  describe("weekly overview", () => {
+    const done = (id = "done", at = new Date()) => task({ id, status: TodoStatus.Done, isCompleted: true, completedAt: at.toISOString() })
+    const mount = async () => act(async () => { render(<DashboardPage />) })
+    const weeklyTotal = (n: number) => {
+      const label = screen.getByText("completed")
+      expect(within(label.parentElement!).getByText(String(n), { selector: ".sr-only" })).toBeInTheDocument()
+    }
+
+    it.each([false, true])("updates the count and bars on confirmed completion, viewer: %s", async viewer => {
+      active = [task({ userId: viewer ? FRIEND : ME, isPublic: viewer })]
+      const save = () => {
+        completed = [done("t-1")]
+        active = []
+      }
+      vi.mocked(api.put).mockImplementation(async () => {
+        save()
+        return { data: completed[0] }
+      })
+      vi.mocked(setViewerPreference).mockImplementation(async () => {
+        save()
+        return { completedByViewer: true, ownerCompleted: false } as Awaited<ReturnType<typeof setViewerPreference>>
+      })
+      await mount()
+      expect(screen.getByText("Nothing completed in the last seven days.")).toBeInTheDocument()
+      await act(async () => { fireEvent.click(screen.getByText("Complete")) })
+      expect(screen.getByText(/^1 completed in the last seven days/)).toBeInTheDocument()
+      weeklyTotal(1)
+      expect(weekReads).toHaveLength(2)
+    })
+
+    it("uses seven local calendar dates including both edges, not the preceding 168 hours", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      try {
+        vi.setSystemTime(new Date(2026, 2, 11, 12))
+        const from = new Date(2026, 2, 5)
+        const to = new Date(2026, 2, 11, 23, 59, 59, 999)
+        completed = [done("today", to), done("first", from), done("prior", new Date(+from - 1))]
+        await mount()
+        expect(weekReads[0]).toMatchObject({ completedFrom: from.toISOString(), completedTo: to.toISOString(), includeSubtasks: true })
+        weeklyTotal(2)
+        expect(screen.getByText(/^2 completed in the last seven days/)).toBeInTheDocument()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("counts the 101st completion and includes it in the bars", async () => {
+      completed = Array.from({ length: 101 }, (_, i) => done(String(i)))
+      await mount()
+      weeklyTotal(101)
+      expect(screen.getByText(/^101 completed in the last seven days/)).toBeInTheDocument()
+      expect(weekReads.map(r => [r.pageNumber, r.pageSize])).toEqual([[1, 100], [2, 100]])
+    })
+
+    it("bounds reads for a large week and never represents a partial chart as complete", async () => {
+      completed = Array.from({ length: 501 }, (_, i) => done(String(i)))
+      await mount()
+      weeklyTotal(501)
+      expect(weekReads).toHaveLength(1)
+      expect(screen.queryByText(/completed in the last seven days/)).toBeNull()
+      expect(screen.getByText("Daily breakdown unavailable")).toBeInTheDocument()
+    })
+
+    it("shows a retry instead of a zero when the week cannot load", async () => {
+      const request = deferPage(weekAnswers)
+      await mount()
+      await act(async () => request.fail())
+      expect(screen.queryByText(/completed in the last seven days/)).toBeNull()
+      expect(screen.queryByText("completed")).toBeNull()
+      completed = [done()]
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry weekly stats" })) })
+      weeklyTotal(1)
+      expect(reads).toEqual([1])
+    })
+
+    it("keeps the known count if only the second chart read fails", async () => {
+      const first = deferPage(weekAnswers)
+      const second = deferPage(weekAnswers)
+      await mount()
+      await act(async () => first.show(Array.from({ length: 100 }, (_, i) => done(String(i))), 101))
+      await act(async () => second.fail())
+      weeklyTotal(101)
+      expect(screen.getByText("Daily breakdown unavailable")).toBeInTheDocument()
+      expect(screen.queryByText(/completed in the last seven days/)).toBeNull()
+    })
+
+    it("keeps a late second statistics page from overwriting a newer completion", async () => {
+      const first = deferPage(weekAnswers)
+      const second = deferPage(weekAnswers)
+      active = [task()]
+      await mount()
+      await act(async () => first.show(Array.from({ length: 100 }, (_, i) => done(String(i))), 101))
+      completed = [done("t-1")]
+      vi.mocked(api.put).mockResolvedValue({ data: completed[0] })
+      await act(async () => { fireEvent.click(screen.getByText("Complete")) })
+      await act(async () => second.show([done("item-101")], 101))
+      weeklyTotal(1)
+      expect(screen.getByText(/^1 completed in the last seven days/)).toBeInTheDocument()
+    })
+
+    it("does not put a completed task back into the ring denominator on a stale active refresh", async () => {
+      active = [task()]
+      await mount()
+      const read = deferPage()
+      await act(() => panel.props!.onDeleteCategory("cat-1"))
+      const stale = active
+      active = []
+      completed = [done("t-1")]
+      vi.mocked(api.put).mockResolvedValue({ data: completed[0] })
+      await act(async () => { fireEvent.click(screen.getByText("Complete")) })
+      await act(async () => read.show(stale))
+      weeklyTotal(1)
+      expect(screen.queryByRole("article")).toBeNull()
+      expect(screen.getByRole("heading", { name: /You have 0 open tasks/ })).toBeInTheDocument()
+      expect(screen.getByText("100", { selector: ".sr-only" })).toBeInTheDocument()
+    })
+
+    it.each([false, true])("a slow initial week cannot overwrite a refreshed week, failure: %s", async fail => {
+      const old = deferPage(weekAnswers)
+      await mount()
+      completed = [done()]
+      await act(() => panel.props!.onDeleteCategory("cat-1"))
+      await act(async () => { if (fail) old.fail(); else old.show([]) })
+      weeklyTotal(1)
+      expect(screen.getByText(/^1 completed in the last seven days/)).toBeInTheDocument()
+    })
+
+    it("labels the current page's figures and distinguishes the link to all tasks", async () => {
+      active = Array.from({ length: 7 }, (_, i) => task({ id: String(i), dueDate: i === 6 ? day(-1) : null }))
+      await mount()
+      expect(screen.getByText("On this page")).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /overdue/ })).toHaveTextContent("0")
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Page 2" })) })
+      expect(screen.getByRole("button", { name: /overdue/ })).toHaveTextContent("1")
+      expect(screen.getByText("Opens all tasks")).toBeInTheDocument()
+      expect(screen.getByRole("heading", { name: /You have 7 open tasks/ })).toBeInTheDocument()
+    })
   })
 
   it("sends a signed-out visitor to sign in", async () => {

@@ -129,6 +129,19 @@ describe("useTaskActions — complete", () => {
     expect(titles()).toEqual(["Task completed"])
   })
 
+  it("uses the viewer route when a hidden task masks the shared audience", async () => {
+    vi.mocked(setViewerPreference).mockResolvedValue({
+      todoId: "f-1", hiddenByViewer: true, viewerCategoryId: null, completedByViewer: true, ownerCompleted: false,
+    })
+    await actionsFor().complete(friends({
+      userId: "00000000-0000-0000-0000-000000000000", hidden: true,
+      isPublic: false, sharedWithUserIds: [], hasSharedAudience: true, status: "",
+    }), vi.fn())
+
+    expect(setViewerPreference).toHaveBeenCalledWith("f-1", { completedByViewer: true })
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
   it("reads the viewer's own mark to reopen, and an unknown mark as not done", async () => {
     vi.mocked(setViewerPreference).mockResolvedValue({ todoId: "f-1", hiddenByViewer: false, viewerCategoryId: null, completedByViewer: null, ownerCompleted: false })
     const actions = actionsFor()

@@ -192,7 +192,7 @@ export interface TaskActions {
   remove: (todo: Held, apply?: () => void | Promise<void>) => Promise<void>
 }
 
-const isShared = (todo: Todo) => todo.isPublic || (todo.sharedWithUserIds?.length ?? 0) > 0
+const isShared = (todo: Todo) => todo.hasSharedAudience ?? (todo.isPublic || (todo.sharedWithUserIds?.length ?? 0) > 0)
 
 const statusOf = (error: unknown) => (error as { response?: { status?: number } } | null)?.response?.status
 
