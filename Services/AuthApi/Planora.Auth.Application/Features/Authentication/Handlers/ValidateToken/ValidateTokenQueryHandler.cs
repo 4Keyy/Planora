@@ -24,9 +24,9 @@ namespace Planora.Auth.Application.Features.Authentication.Handlers.ValidateToke
         {
             try
             {
-                var userId = await _tokenService.ValidateAccessTokenAsync(query.Token);
+                var validated = await _tokenService.ValidateAccessTokenAsync(query.Token);
 
-                if (!userId.HasValue)
+                if (validated is null)
                 {
                     _logger.LogWarning("Invalid token validation attempt");
 
@@ -37,46 +37,44 @@ namespace Planora.Auth.Application.Features.Authentication.Handlers.ValidateToke
                     });
                 }
 
-                var user = await _userRepository.GetByIdAsync(userId.Value, cancellationToken);
+                var userId = validated.UserId;
+                var user = await _userRepository.GetByIdAsync(userId, cancellationToken);
 
                 if (user == null)
                 {
-                    _logger.LogWarning("Token valid but user not found: {UserId}", userId.Value);
+                    _logger.LogWarning("Token valid but user not found: {UserId}", userId);
 
                     return Result.Success(new TokenValidationDto
                     {
                         IsValid = false,
-                        UserId = userId.Value,
+                        UserId = userId,
                         Message = "User not found"
                     });
                 }
 
                 if (user.IsLocked())
                 {
-                    _logger.LogWarning("Token valid but user is locked: {UserId}", userId.Value);
+                    _logger.LogWarning("Token valid but user is locked: {UserId}", userId);
 
                     return Result.Success(new TokenValidationDto
                     {
                         IsValid = false,
-                        UserId = userId.Value,
+                        UserId = userId,
                         Email = user.Email.Value,
                         Message = "User account is locked"
                     });
                 }
-
-                var tokenLifetime = _tokenService.GetAccessTokenLifetime();
-                var expiresAt = DateTime.UtcNow.Add(tokenLifetime);
 
                 return Result.Success(new TokenValidationDto
                 {
                     IsValid = true,
                     UserId = user.Id,
                     Email = user.Email.Value,
-                    ExpiresAt = expiresAt,
+                    ExpiresAt = validated.ExpiresAt,
                     Message = "Token is valid"
                 });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error validating token");
                 return Result.Failure<TokenValidationDto>(

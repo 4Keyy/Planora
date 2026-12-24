@@ -509,13 +509,13 @@ public class AuthLifecycleHandlerTests
         var userId = Guid.NewGuid();
         var handler = fixture.CreateValidateTokenHandler();
 
-        fixture.TokenService.Setup(x => x.ValidateAccessTokenAsync("bad")).ReturnsAsync((Guid?)null);
+        fixture.TokenService.Setup(x => x.ValidateAccessTokenAsync("bad")).ReturnsAsync((ValidatedAccessToken?)null);
         var invalid = await handler.Handle(new ValidateTokenQuery { Token = "bad" }, CancellationToken.None);
         Assert.True(invalid.IsSuccess);
         Assert.False(invalid.Value!.IsValid);
         Assert.Equal("Token is invalid or expired", invalid.Value.Message);
 
-        fixture.TokenService.Setup(x => x.ValidateAccessTokenAsync("missing-user")).ReturnsAsync(userId);
+        fixture.TokenService.Setup(x => x.ValidateAccessTokenAsync("missing-user")).ReturnsAsync(new ValidatedAccessToken(userId, DateTime.UtcNow.AddMinutes(2)));
         fixture.Users.Setup(x => x.GetByIdAsync(userId, It.IsAny<CancellationToken>())).ReturnsAsync((User?)null);
         var missingUser = await handler.Handle(new ValidateTokenQuery { Token = "missing-user" }, CancellationToken.None);
         Assert.False(missingUser.Value!.IsValid);
@@ -523,7 +523,7 @@ public class AuthLifecycleHandlerTests
 
         var lockedUser = CreateUser();
         lockedUser.LockAccount(30);
-        fixture.TokenService.Setup(x => x.ValidateAccessTokenAsync("locked")).ReturnsAsync(lockedUser.Id);
+        fixture.TokenService.Setup(x => x.ValidateAccessTokenAsync("locked")).ReturnsAsync(new ValidatedAccessToken(lockedUser.Id, DateTime.UtcNow.AddMinutes(2)));
         fixture.Users.Setup(x => x.GetByIdAsync(lockedUser.Id, It.IsAny<CancellationToken>())).ReturnsAsync(lockedUser);
         var locked = await handler.Handle(new ValidateTokenQuery { Token = "locked" }, CancellationToken.None);
         Assert.False(locked.Value!.IsValid);
@@ -535,8 +535,8 @@ public class AuthLifecycleHandlerTests
     {
         var fixture = new AuthFixture();
         var user = CreateUser();
-        fixture.TokenService.Setup(x => x.ValidateAccessTokenAsync("valid")).ReturnsAsync(user.Id);
-        fixture.TokenService.Setup(x => x.GetAccessTokenLifetime()).Returns(TimeSpan.FromMinutes(15));
+        var expiresAt = DateTime.UtcNow.AddMinutes(2);
+        fixture.TokenService.Setup(x => x.ValidateAccessTokenAsync("valid")).ReturnsAsync(new ValidatedAccessToken(user.Id, expiresAt));
         fixture.Users.Setup(x => x.GetByIdAsync(user.Id, It.IsAny<CancellationToken>())).ReturnsAsync(user);
 
         var handler = fixture.CreateValidateTokenHandler();
@@ -546,7 +546,7 @@ public class AuthLifecycleHandlerTests
         Assert.True(valid.Value!.IsValid);
         Assert.Equal(user.Id, valid.Value.UserId);
         Assert.Equal(user.Email.Value, valid.Value.Email);
-        Assert.True(valid.Value.ExpiresAt > DateTime.UtcNow);
+        Assert.Equal(expiresAt, valid.Value.ExpiresAt);
 
         fixture.TokenService.Setup(x => x.ValidateAccessTokenAsync("throws")).ThrowsAsync(new InvalidOperationException("jwt failure"));
         var failed = await handler.Handle(new ValidateTokenQuery { Token = "throws" }, CancellationToken.None);

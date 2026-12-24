@@ -59,7 +59,7 @@ public sealed class TokenService : ITokenService
         return Convert.ToBase64String(randomBytes);
     }
 
-    public async Task<Guid?> ValidateAccessTokenAsync(string token)
+    public async Task<ValidatedAccessToken?> ValidateAccessTokenAsync(string token)
     {
         var result = await _tokenHandler.ValidateTokenAsync(token, CreateValidationParameters(validateLifetime: true));
         if (!result.IsValid)
@@ -68,7 +68,9 @@ public sealed class TokenService : ITokenService
         var userIdValue = result.ClaimsIdentity.FindFirst(JwtRegisteredClaimNames.Sub)?.Value
             ?? result.ClaimsIdentity.FindFirst(ClaimTypes.NameIdentifier)?.Value;
 
-        return Guid.TryParse(userIdValue, out var userId) ? userId : null;
+        return Guid.TryParse(userIdValue, out var userId)
+            ? new ValidatedAccessToken(userId, result.SecurityToken.ValidTo)
+            : null;
     }
 
     public async Task<ClaimsPrincipal?> GetPrincipalFromTokenAsync(string token)

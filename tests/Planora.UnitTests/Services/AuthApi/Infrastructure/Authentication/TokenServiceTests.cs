@@ -31,7 +31,10 @@ public class TokenServiceTests
         Assert.Equal("true", principal.FindFirstValue("email_verified"));
         Assert.Null(principal.FindFirstValue("emailVerified"));
         Assert.Contains(principal.Claims, claim => claim.Type == ClaimTypes.Role && claim.Value == "Admin");
-        Assert.Equal(user.Id, await service.ValidateAccessTokenAsync(token));
+        var validated = await service.ValidateAccessTokenAsync(token);
+        Assert.NotNull(validated);
+        Assert.Equal(user.Id, validated.UserId);
+        Assert.Equal(new JwtSecurityTokenHandler().ReadJwtToken(token).ValidTo, validated.ExpiresAt);
     }
 
     [Fact]

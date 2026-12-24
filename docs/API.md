@@ -366,7 +366,7 @@ Token can be provided through `Authorization: Bearer <token>` or legacy body:
 { "token": "<jwt>" }
 ```
 
-Returns the raw [`TokenValidationDto`](../Services/AuthApi/Planora.Auth.Application/Common/DTOs/TokenValidationDto.cs): `isValid`, `userId`, `email`, `expiresAt`, `message`, `roles`. Invalid signature/expiry normally returns `200` with `isValid=false`; missing input is `400` validation. The handler leaves `roles` null and computes a successful `expiresAt` as current time plus the configured access lifetime, rather than reading the presented JWT's `exp`. Treat this endpoint as a validity check, not a canonical expiry/role lookup. Stamp/blacklist rejection of a bearer token occurs in the Auth pipeline; the legacy body-token path is validated cryptographically by the handler and is not independently checked against those revocation stores.
+Returns the raw [`TokenValidationDto`](../Services/AuthApi/Planora.Auth.Application/Common/DTOs/TokenValidationDto.cs): `isValid`, `userId`, `email`, `expiresAt`, `message`, `roles`. Invalid signature/expiry normally returns `200` with `isValid=false`; missing input is `400` validation. For a valid token, `expiresAt` is the UTC instant from the validated JWT's `exp` claim. Repeated validation does not extend its lifetime. The handler leaves `roles` null. Stamp/blacklist rejection of a bearer token occurs in the Auth pipeline; the legacy body-token path is validated cryptographically by the handler and is not independently checked against those revocation stores.
 
 ### `POST /auth/api/v1/auth/request-password-reset`
 
