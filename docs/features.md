@@ -902,6 +902,10 @@ lower case, as it does.
 console's editor saves stay its own: the sandbox reloads its whole list after a save, sends the
 payload without a status and shows no notice.
 
+A duplicate request can still finish on the server after navigation. Only the page
+and signed-in session that requested it can open the copy, refresh the list or show
+the result. Leaving a branch to start another task keeps the new draft in place.
+
 | | Dashboard | Tasks | Archive | Branch page |
 |---|---|---|---|---|
 | After a copy is made | the page is read again in the background; "Task duplicated — A fresh copy was added to your active tasks." | the active list is read again, then the same notice | the same notice | the copy opens on its own page; "Task duplicated — Opening the new copy." |

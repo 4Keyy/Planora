@@ -4,6 +4,7 @@ import {
   useTaskActions, type CompletionOutcome, type StartedWork, type StoppedWork, type TaskActionsOptions,
 } from "@/hooks/use-task-actions"
 import { api, duplicateTodo, fetchTaskById, joinTodo, leaveTodo, setViewerPreference } from "@/lib/api"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
 import { AUTHOR_COMPLETED_TOAST } from "@/lib/errors"
 import type { PendingAction } from "@/components/ui/undo-bar"
 import { useToastStore } from "@/store/toast"
@@ -477,6 +478,22 @@ describe("useTaskActions — startWork and stopWork", () => {
 })
 
 describe("useTaskActions — duplicate", () => {
+  it.each(["viewer", "session"])("drops a pending copy across a %s change", async change => {
+    const pending = Promise.withResolvers<Todo>()
+    vi.mocked(duplicateTodo).mockReturnValueOnce(pending.promise)
+    const { result, rerender } = renderHook(({ viewerId }) => useTaskActions({ viewerId }), { initialProps: { viewerId: ME } })
+    const apply = vi.fn()
+    const request = result.current.duplicate("t-1", apply)
+    if (change === "viewer") {
+      rerender({ viewerId: FRIEND })
+      rerender({ viewerId: ME })
+    } else advanceSessionEpoch()
+    pending.resolve(task({ id: "copy" }))
+    await request
+    expect(apply).not.toHaveBeenCalled()
+    expect(toasts()).toEqual([])
+  })
+
   it("makes the copy, hands it to the page and then says where it went", async () => {
     const copy = task({ id: "t-copy" })
     vi.mocked(duplicateTodo).mockResolvedValue(copy)

@@ -297,6 +297,24 @@ describe("Branch page", () => {
     expect(setViewerPreference).not.toHaveBeenCalled()
   })
 
+  it.each(["success", "failure"])("leaves a new screen alone after a late duplicate %s", async outcome => {
+    const pending = Promise.withResolvers<Todo>()
+    vi.mocked(duplicateTodo).mockReturnValueOnce(pending.promise)
+    const user = userEvent.setup()
+    const { unmount } = render(<BranchPage />)
+    await opened()
+    await user.click(screen.getByRole("button", { name: "Duplicate" }))
+    expect(duplicateTodo).toHaveBeenCalledOnce()
+    unmount()
+
+    await act(async () => {
+      if (outcome === "success") pending.resolve(task({ id: "copy" }))
+      else pending.reject(new Error("Limit reached"))
+    })
+    expect(router.push).not.toHaveBeenCalled()
+    expect(toastTitles()).toEqual([])
+  })
+
   it("duplicates the task and opens the copy", async () => {
     const user = userEvent.setup()
     vi.mocked(duplicateTodo).mockResolvedValue(task({ id: "t-copy" }))

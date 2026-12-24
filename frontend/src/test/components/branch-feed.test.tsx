@@ -170,7 +170,8 @@ describe("BranchFeed", () => {
         expect(api.updateSubtask).not.toHaveBeenCalled()
       }
       await user.click(screen.getByRole("button", { name: "Reply to subtask" }))
-      expect(screen.getByRole("button", { name: "Cancel reply" })).toBeVisible()
+      // The reply strip mounts at zero opacity before its first animation frame.
+      await waitFor(() => expect(screen.getByRole("button", { name: "Cancel reply" })).toBeVisible())
       expect(api.deleteSubtask).not.toHaveBeenCalled()
       view.unmount()
       expect(media.removeEventListener).toHaveBeenCalledWith("change", expect.any(Function))

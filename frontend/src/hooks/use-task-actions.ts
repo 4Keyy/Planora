@@ -1,6 +1,7 @@
 "use client"
 
-import { useMemo, useRef } from "react"
+import { useLayoutEffect, useMemo, useRef } from "react"
+import { sessionSignal } from "@/lib/session-epoch"
 import {
   api, duplicateTodo, fetchTaskById, getApiErrorMessage, joinTodo, leaveTodo, parseApiResponse,
   setViewerPreference, type ApiResponse,
@@ -214,6 +215,15 @@ export function useTaskActions(options: TaskActionsOptions): TaskActions {
   const latest = useRef({ ...options, addToast })
   latest.current = { ...options, addToast }
 
+  // A copy can finish after the user left this page, or even left and returned to the
+  // same account. Retire its navigation and notices without cancelling the server write.
+  const pageLifetime = useRef<AbortSignal | null>(null)
+  useLayoutEffect(() => {
+    const lifetime = new AbortController()
+    pageLifetime.current = lifetime.signal
+    return () => lifetime.abort()
+  }, [options.viewerId])
+
   return useMemo(() => {
     const removing = new Set<string>()
     const log = (label: string, error: unknown) => {
@@ -340,12 +350,17 @@ export function useTaskActions(options: TaskActionsOptions): TaskActions {
       apply,
       description = "A fresh copy was added to your active tasks.",
     ) => {
-      if (!todoId) return
+      const page = pageLifetime.current
+      if (!todoId || !page || page.aborted) return
+      const session = sessionSignal()
+      const current = () => !session.aborted && !page.aborted
       try {
         const copy = await duplicateTodo(todoId)
+        if (!current()) return
         await apply?.(copy)
-        latest.current.addToast({ type: "success", title: "Task duplicated", description })
+        if (current()) latest.current.addToast({ type: "success", title: "Task duplicated", description })
       } catch (error) {
+        if (!current()) throw error
         log("Failed to duplicate todo:", error)
         fail("Couldn't duplicate task", error)
         throw error
