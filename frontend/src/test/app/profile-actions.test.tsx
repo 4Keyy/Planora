@@ -242,6 +242,7 @@ describe("Profile draft and photo", () => {
     await waitFor(() => expect(toastTitles()).toContain("Avatar removed"))
     expect(api.put).toHaveBeenCalledExactlyOnceWith(meUrl, {
       firstName: "Avery", lastName: "Reed", profilePictureUrl: null,
+      expectedProfile: { firstName: "Avery", lastName: "Reed", profilePictureUrl: original },
     })
     expect(screen.getByLabelText("First name")).toHaveValue(draft)
     expect(screen.getByLabelText("Last name")).toHaveValue("Taylor")
@@ -265,6 +266,7 @@ describe("Profile draft and photo", () => {
     fireEvent.click(button("Save changes"))
     await waitFor(() => expect(api.put).toHaveBeenCalledExactlyOnceWith(meUrl, {
       firstName: "Riley", lastName: me.lastName, profilePictureUrl: replacement,
+      expectedProfile: { firstName: "Alex", lastName: me.lastName, profilePictureUrl: replacement },
     }))
   })
 
@@ -291,6 +293,23 @@ describe("Profile draft and photo", () => {
     expect(button("Refresh")).toBeEnabled()
   })
 
+  it.each(["Remove", "Save changes"])("refreshes a conflict during %s without losing the draft or repeating the write", async action => {
+    await renderProfile()
+    edit("Riley")
+    vi.mocked(api.put).mockImplementationOnce(async () => {
+      profile = { ...profile, lastName: "Reed", profilePictureUrl: replacement }
+      throw { response: { status: 409, data: { code: "PROFILE_CHANGED" } } }
+    })
+    fireEvent.click(button(action))
+    await waitFor(() => expect(toastTitles()).toContain("Profile changed"))
+    expect(api.put).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText("First name")).toHaveValue("Riley")
+    await waitFor(() => expect(screen.getByLabelText("Last name")).toHaveValue("Reed"))
+    expect(useAuthStore.getState().user?.profilePictureUrl).toBe(replacement)
+    expect(toastTitles()).not.toContain("Avatar removed")
+    expect(toastTitles()).not.toContain("Profile updated")
+  })
+
   it("preserves a newer server photo and edits typed during a pending name save", async () => {
     await renderProfile()
     edit("Riley")
@@ -303,6 +322,7 @@ describe("Profile draft and photo", () => {
     await act(async () => pending.resolve({ data: { ...profile, firstName: "Riley" } }))
     expect(api.put).toHaveBeenCalledWith(meUrl, {
       firstName: "Riley", lastName: "Morgan", profilePictureUrl: replacement,
+      expectedProfile: { firstName: "Alex", lastName: "Morgan", profilePictureUrl: replacement },
     })
     expect(screen.getByLabelText("First name")).toHaveValue("In progress")
     expect(useAuthStore.getState().user?.profilePictureUrl).toBe(replacement)
@@ -641,6 +661,7 @@ describe("Profile account actions", () => {
     await user.click(remove)
     expect(api.put).toHaveBeenLastCalledWith("/auth/api/v1/users/me", {
       firstName: "Alex", lastName: "Morgan", profilePictureUrl: null,
+      expectedProfile: { firstName: "Alex", lastName: "Morgan", profilePictureUrl: "/avatars/alex.png" },
     })
     expect(await identity.findByText("AM")).toBeInTheDocument()
     expect(identity.queryByRole("img", { name: "Profile" })).toBeNull()

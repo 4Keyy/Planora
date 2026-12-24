@@ -1139,9 +1139,11 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
     if (!remove) setProfileErrors({})
     setProfileWrite(action)
     try {
-      // PUT replaces all three fields. Re-read the ones this action must preserve.
+      // Preserve untouched fields from the latest read. The server compares all three
+      // again under the write lock in case another tab changes them during this request.
       const latest = parseApiResponse<UserDto>((await api.get("/auth/api/v1/users/me")).data)
       if (session.aborted) return
+      if (latest.id !== user.id) throw new Error("Profile does not match the current account")
       if (remove && latest.profilePictureUrl !== user.profilePictureUrl) {
         acceptProfile(latest)
         addToast({ type: "error", title: "Photo changed", description: "Review your current photo before removing it." })
@@ -1151,6 +1153,9 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
         firstName: names && draft.firstName !== undefined ? names.data.firstName : latest.firstName,
         lastName: names && draft.lastName !== undefined ? names.data.lastName : latest.lastName,
         profilePictureUrl: remove ? null : latest.profilePictureUrl ?? null,
+        expectedProfile: {
+          firstName: latest.firstName, lastName: latest.lastName, profilePictureUrl: latest.profilePictureUrl ?? null,
+        },
       })
       if (session.aborted) return
       acceptProfile(parseApiResponse<UserDto>(res.data))
@@ -1161,8 +1166,15 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
         }))
       }
       addToast({ type: "success", title: remove ? "Avatar removed" : "Profile updated" })
-    } catch {
-      if (!session.aborted) addToast({ type: "error", title: remove ? "Couldn't remove avatar" : "Couldn't update profile" })
+    } catch (error: unknown) {
+      if (session.aborted) return
+      const response = (error as { response?: { status?: number } } | null)?.response
+      if (response?.status === 409) {
+        addToast({ type: "error", title: "Profile changed", description: "Review your profile before trying again. Your draft is still here." })
+        await loadProfile()
+        return
+      }
+      addToast({ type: "error", title: remove ? "Couldn't remove avatar" : "Couldn't update profile" })
     } finally {
       setProfileWrite(null)
     }

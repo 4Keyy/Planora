@@ -492,15 +492,30 @@ changes when the bytes change. Static-file serving is configured in
 
 `GET /me` and admin user detail responses include `isEmailVerified` and `emailVerifiedAt`. `isEmailVerified` is the direct boolean status; `emailVerifiedAt` is present when the verification timestamp is known.
 
-Profile update body:
+The profile form sends the editable values and their last observed state together.
 
 ```json
 {
   "firstName": "Jane",
   "lastName": "Doe",
-  "profilePictureUrl": "https://example.com/avatar.png"
+  "profilePictureUrl": "https://example.com/avatar.png",
+  "expectedProfile": {
+    "firstName": "Janet",
+    "lastName": "Doe",
+    "profilePictureUrl": "https://example.com/avatar.png"
+  }
 }
 ```
+
+With `expectedProfile`, the server compares the three fields with the locked account
+row before applying the replacement. Send the original photo URL or JSON null for
+a previously absent photo. A mismatch or unavailable row returns HTTP 409
+(`PROFILE_CHANGED`) without changing the profile. Read the current profile, retain local
+drafts and let the user review before retrying. The web client also stops a removal
+if the photo changed before that first read.
+
+Existing callers that omit `expectedProfile` or send null retain unconditional PUT
+semantics. Deploy the Auth service before relying on this comparison in the frontend.
 
 `PUT /auth/api/v1/users/me` accepts an absolute HTTP/HTTPS `profilePictureUrl` or
 the canonical relative storage path `/avatars/{userId:N}/{contentHash}/{size}.webp`: the user

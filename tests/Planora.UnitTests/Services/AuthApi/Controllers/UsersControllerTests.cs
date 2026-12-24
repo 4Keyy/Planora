@@ -31,6 +31,17 @@ namespace Planora.UnitTests.Services.AuthApi.Controllers;
 public class UsersControllerTests
 {
     [Fact]
+    public async Task ProfilePreconditionFailureReturnsConflict()
+    {
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(x => x.Send(It.IsAny<UpdateUserCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Failure<UserDto>("PROFILE_CHANGED", "changed"));
+
+        var response = await CreateController(mediator).UpdateProfile(new UpdateUserCommand(), CancellationToken.None);
+        Assert.IsType<ConflictObjectResult>(response);
+    }
+
+    [Fact]
     public async Task ResendReportsVerifiedAccountsAndConflictingUpdatesSeparately()
     {
         var mediator = new Mock<IMediator>();

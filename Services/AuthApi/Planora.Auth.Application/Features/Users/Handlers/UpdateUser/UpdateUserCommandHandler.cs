@@ -31,25 +31,29 @@ namespace Planora.Auth.Application.Features.Users.Handlers.UpdateUser
                     Error.Unauthorized("NOT_AUTHENTICATED", "User not authenticated"));
             }
 
-            var user = await _unitOfWork.Users.GetByIdAsync(
-                _currentUserService.UserId.Value,
-                cancellationToken);
+            var userId = _currentUserService.UserId.Value;
+            var replacement = new ProfileSnapshot(
+                command.FirstName.Trim(), command.LastName.Trim(), command.ProfilePictureUrl?.Trim());
 
-            if (user == null)
+            User? user;
+            if (command.ExpectedProfile is { } expected)
             {
-                return Result.Failure<UserDto>(
-                    Error.NotFound("USER_NOT_FOUND", "User not found"));
+                user = await _unitOfWork.TryUpdateProfileAsync(userId, expected, replacement, cancellationToken);
+                if (user is null)
+                    return Result.Failure<UserDto>(Error.Conflict(
+                        "PROFILE_CHANGED", "Profile changed. Review the current profile before saving again."));
             }
+            else
+            {
+                // Older clients send an unconditional PUT. Only persist changes to the tracked
+                // profile fields, never an entire snapshot of the account and its credentials.
+                user = await _unitOfWork.Users.GetByIdAsync(userId, cancellationToken);
+                if (user is null)
+                    return Result.Failure<UserDto>(Error.NotFound("USER_NOT_FOUND", "User not found"));
 
-            user.UpdateProfile(
-                command.FirstName.Trim(),
-                command.LastName.Trim(),
-                command.ProfilePictureUrl,
-                user.Id);
-
-            _unitOfWork.Users.Update(user);
-
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
+                user.UpdateProfile(replacement.FirstName, replacement.LastName, replacement.ProfilePictureUrl, userId);
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+            }
 
             _logger.LogInformation("User profile updated: {UserId}", user.Id);
 

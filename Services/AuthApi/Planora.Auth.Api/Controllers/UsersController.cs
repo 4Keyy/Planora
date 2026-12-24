@@ -140,6 +140,7 @@ namespace Planora.Auth.Api.Controllers
 
         [HttpPut("me")]
         [ProducesResponseType(typeof(UserDto), StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status409Conflict)]
         public async Task<IActionResult> UpdateProfile(
             [FromBody] UpdateUserCommand command,
             CancellationToken cancellationToken)
@@ -148,7 +149,9 @@ namespace Planora.Auth.Api.Controllers
 
             if (result.IsFailure)
             {
-                return BadRequest(result.Error);
+                return result.Error?.Code == "PROFILE_CHANGED"
+                    ? Conflict(result.Error)
+                    : BadRequest(result.Error);
             }
 
             return Ok(result.Value);

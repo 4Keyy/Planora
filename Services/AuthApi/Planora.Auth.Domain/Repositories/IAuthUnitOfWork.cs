@@ -73,6 +73,13 @@ namespace Planora.Auth.Domain.Repositories
             Action<User> update,
             CancellationToken cancellationToken);
 
+        /// <summary>Replace the editable fields only while the profile still matches the caller's snapshot.</summary>
+        Task<User?> TryUpdateProfileAsync(
+            Guid userId,
+            ProfileSnapshot expected,
+            ProfileSnapshot replacement,
+            CancellationToken cancellationToken);
+
         Task<User?> TryChangeEmailAsync(
             Guid userId,
             string verifiedPasswordHash,

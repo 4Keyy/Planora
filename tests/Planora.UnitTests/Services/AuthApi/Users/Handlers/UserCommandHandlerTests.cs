@@ -75,7 +75,7 @@ public sealed class UserCommandHandlerTests
         Assert.Equal("Ada", user.FirstName);
         Assert.Equal("Lovelace", user.LastName);
         Assert.Equal("https://example.com/avatar.png", user.ProfilePictureUrl);
-        fixture.Users.Verify(x => x.Update(user), Times.Once);
+        fixture.Users.Verify(x => x.Update(user), Times.Never);
         fixture.UnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 

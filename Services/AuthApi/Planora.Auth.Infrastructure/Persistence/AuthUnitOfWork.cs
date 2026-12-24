@@ -219,6 +219,37 @@ namespace Planora.Auth.Infrastructure.Persistence
             return user is not null;
         }
 
+        public Task<User?> TryUpdateProfileAsync(
+            Guid userId, ProfileSnapshot expected, ProfileSnapshot replacement, CancellationToken cancellationToken) =>
+            TryCommitSessionMutationAsync(
+                userId,
+                async (context, token) =>
+                {
+                    // Avatar uploads use a tracked row update. Lock that same row before comparing
+                    // so an upload cannot commit between this check and the profile write.
+                    var current = await context.Users.FromSqlInterpolated($"""
+                        SELECT * FROM public."Users"
+                        WHERE "Id" = {userId} AND NOT "IsDeleted"
+                        FOR NO KEY UPDATE
+                        """).SingleOrDefaultAsync(token);
+                    if (current is null || current.FirstName != expected.FirstName ||
+                        current.LastName != expected.LastName || current.ProfilePictureUrl != expected.ProfilePictureUrl)
+                        return null;
+
+                    return current;
+                },
+                (_, current, _) =>
+                {
+                    current.UpdateProfile(replacement.FirstName, replacement.LastName, replacement.ProfilePictureUrl, userId);
+                    return Task.CompletedTask;
+                },
+                (context, token) => context.Users.AsNoTracking().AnyAsync(user =>
+                    user.Id == userId && user.FirstName == replacement.FirstName &&
+                    user.LastName == replacement.LastName && user.ProfilePictureUrl == replacement.ProfilePictureUrl, token),
+                _ => Task.CompletedTask,
+                cancellationToken,
+                loadSessions: false);
+
         public Task<User?> TryUpdateEmailVerificationAsync(
             User snapshot, Action<User> update, CancellationToken cancellationToken)
         {
