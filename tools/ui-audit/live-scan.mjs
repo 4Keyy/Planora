@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const FRONTEND_PKG = path.resolve(HERE, '../../frontend/package.json')
 const { chromium } = createRequire(FRONTEND_PKG)('playwright')
-const { installMockApi } = await import(new URL('./mock-api.mjs', import.meta.url))
+const { installMockApi, MOCK_TASK_ID } = await import(new URL('./mock-api.mjs', import.meta.url))
 
 // ─── configuration ──────────────────────────────────────────────────────────
 
@@ -89,7 +89,7 @@ const PRIVATE_ROUTES = [
   { path: '/tasks/completed', name: 'tasks-completed', full: false },
   { path: '/categories', name: 'categories', full: false },
   { path: '/profile', name: 'profile', full: true },
-  { path: '/branch/todo-0', name: 'branch', full: true },
+  { path: `/branch/${MOCK_TASK_ID}`, name: 'branch', full: true },
 ]
 
 let ROUTES = SET === 'public' ? PUBLIC_ROUTES : SET === 'private' ? PRIVATE_ROUTES : [...PUBLIC_ROUTES, ...PRIVATE_ROUTES]

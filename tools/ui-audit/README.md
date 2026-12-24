@@ -14,11 +14,17 @@ Run from the repository root using the frontend's installed dependencies.
 | `mock-api.mjs` | Deterministic browser fixtures | Imported by browser tools |
 
 ```powershell
+node --test tools/ui-audit/mock-api.test.mjs
 node tools/ui-audit/contrast-scan.mjs
 node tools/ui-audit/a11y-static.mjs
 $env:NEXT_DIST_DIR = '.next-verify' # match the inspected build
 node tools/ui-audit/class-audit.mjs
 ```
+
+Use Node 24 for the fixture tests. They read the frontend's TypeScript schemas directly.
+The profile fixture separates friends and incoming and outgoing requests. The task list
+honours page numbers and sizes. The extreme dataset has 150 open and 50 completed items.
+The fixture simulates reads and does not persist account changes.
 
 Target an owned test server. Inspect each browser tool's options before running. Keep output
 in ignored `test-results/` or outside the checkout. Record revision, environment, command and

@@ -36,7 +36,7 @@ const option = (flag, fallback) => {
 }
 const base = new URL(option('--base', process.env.E2E_FRONTEND_URL || 'http://127.0.0.1:3200'))
 if (!['http:', 'https:'].includes(base.protocol)) throw new Error('The frontend base must use HTTP or HTTPS')
-const { installMockApi } = await import(
+const { installMockApi, MOCK_TASK_ID } = await import(
   new URL('./mock-api.mjs', import.meta.url).href
 )
 
@@ -126,7 +126,7 @@ const probe = () => {
 }
 
 let grandTotal = 0
-for (const route of ['/branch/todo-0', '/dashboard', '/tasks', '/categories', '/profile']) {
+for (const route of [`/branch/${MOCK_TASK_ID}`, '/dashboard', '/tasks', '/categories', '/profile']) {
   await page.goto(new URL(route, base).href, { waitUntil: 'domcontentloaded' })
   await page.waitForTimeout(2500)
 
