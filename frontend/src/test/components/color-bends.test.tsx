@@ -1,4 +1,4 @@
-import { render, waitFor } from "@testing-library/react"
+import { act, render, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 // The live shader runs on "/" only. Defaulting the pathname to "/" keeps the device
 // heuristics below honest: without it every layer test would be static for the route's
@@ -65,6 +65,7 @@ const GLMock = vi.hoisted(() => {
       uniform2f: vi.fn(),
       uniform3fv: vi.fn(),
       getExtension: vi.fn((name: string) => (name === "WEBGL_lose_context" ? { loseContext } : null)),
+      isContextLost: vi.fn(() => false),
     }
     contexts.push(gl as Record<string, ReturnType<typeof vi.fn>>)
     return gl
@@ -348,7 +349,7 @@ describe("ColorBends", () => {
     const { container } = render(<ColorBends />)
     const canvas = container.querySelector("canvas")!
     const event = new Event("webglcontextlost", { cancelable: true })
-    canvas.dispatchEvent(event)
+    act(() => { canvas.dispatchEvent(event) })
     expect(event.defaultPrevented).toBe(true)   // lets the browser restore it
     expect(cancel).toHaveBeenCalled()
   })
@@ -474,6 +475,225 @@ describe("ColorBends", () => {
   })
 })
 
+describe("WebGL recovery", () => {
+  function trackFrames() {
+    let id = 0
+    const pending = new Map<number, FrameRequestCallback>()
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      pending.set(++id, cb)
+      return id
+    })
+    vi.stubGlobal("cancelAnimationFrame", (key: number) => pending.delete(key))
+    return pending
+  }
+
+  function visibility(state: DocumentVisibilityState) {
+    Object.defineProperty(document, "visibilityState", { value: state, configurable: true })
+    document.dispatchEvent(new Event("visibilitychange"))
+  }
+
+  function motionControl() {
+    const query = Object.assign(new EventTarget(), { matches: false })
+    vi.stubGlobal("matchMedia", () => query)
+    return (matches: boolean) => {
+      query.matches = matches
+      query.dispatchEvent(Object.assign(new Event("change"), { matches }))
+    }
+  }
+
+  const gradient = (container: HTMLElement) =>
+    container.querySelector<HTMLElement>('div[aria-hidden="true"][style*="gradient"]')?.style.background
+
+  async function loadLayer() {
+    let idle!: () => void
+    vi.stubGlobal("requestIdleCallback", (fn: () => void) => { idle = fn; return 1 })
+    const view = render(<ColorBendsLayer />)
+    const initial = gradient(view.container)
+    expect(initial).toContain("radial-gradient")
+    await act(async () => { idle() })
+    // Wait for the lazy child, or the Suspense fallback alone would pass this test.
+    await waitFor(() => expect(HTMLCanvasElement.prototype.getContext).toHaveBeenCalled())
+    return { ...view, initial }
+  }
+
+  it.each(["unavailable", "throw", "compile", "fragment", "program", "link", "buffer"])("keeps the original gradient after idle on %s failure", async (failure) => {
+    const frames = trackFrames()
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(() => {
+      if (failure === "unavailable") return null
+      if (failure === "throw") throw new Error("Context unavailable")
+      const gl = GLMock.make()
+      if (failure === "compile") gl.getShaderParameter = vi.fn(() => false)
+      if (failure === "fragment") gl.createShader = vi.fn().mockReturnValueOnce({}).mockReturnValueOnce(null)
+      if (failure === "program") gl.createProgram = vi.fn(() => null)
+      if (failure === "link") gl.getProgramParameter = vi.fn(() => false)
+      if (failure === "buffer") gl.createBuffer = vi.fn(() => null)
+      return gl as unknown as WebGLRenderingContext
+    })
+    const { container, initial } = await loadLayer()
+    expect(gradient(container)).toBe(initial)
+    expect(container.querySelector("canvas")).toBeNull()
+    expect(frames.size).toBe(0)
+    if (failure === "fragment") expect(GLMock.contexts[0].deleteShader).toHaveBeenCalledTimes(1)
+    if (failure === "program") expect(GLMock.contexts[0].deleteShader).toHaveBeenCalledTimes(2)
+  })
+
+  it("shows CSS only while lost, then draws with a rebuilt program and palette on the same canvas", async () => {
+    const frames = trackFrames()
+    const { container, initial, unmount } = await loadLayer()
+    const canvas = container.querySelector("canvas")!
+    const gl = GLMock.contexts[0]
+    const palette = gl.uniform3fv.mock.calls.at(-1)![1]
+    expect(gradient(container)).toBeUndefined()
+    expect(frames.size).toBe(1)
+    act(() => { canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true })) })
+    expect(gradient(container)).toBe(initial)
+    expect(frames.size).toBe(0)
+    gl.drawArrays.mockClear()
+    act(() => { canvas.dispatchEvent(new Event("webglcontextrestored")) })
+    expect(container.querySelector("canvas")).toBe(canvas)
+    expect(gl.linkProgram).toHaveBeenCalledTimes(2)
+    expect(gl.createBuffer).toHaveBeenCalledTimes(2)
+    expect(gl.uniform3fv).toHaveBeenCalledTimes(2)
+    expect(gl.uniform3fv.mock.calls.at(-1)![1]).toEqual(palette)
+    expect(gl.drawArrays).toHaveBeenCalled()
+    expect(gradient(container)).toBeUndefined()
+    expect(frames.size).toBe(1)
+    const [id, nextFrame] = [...frames.entries()][0]
+    frames.delete(id)
+    gl.drawArrays.mockClear()
+    nextFrame(32)
+    expect(gl.drawArrays).toHaveBeenCalledTimes(1)
+    expect(frames.size).toBe(1)
+    unmount()
+    expect(frames.size).toBe(0)
+  })
+
+  it("blocks visibility, motion, resize and palette draws until restoration, then honours reduced motion", () => {
+    const frames = trackFrames()
+    const reduce = motionControl()
+    let resize!: () => void
+    vi.stubGlobal("ResizeObserver", class extends ObserverStub {
+      constructor(callback: () => void) { super(); resize = callback }
+    })
+    const { container, rerender, unmount } = render(<ColorBends colors={["#fff"]} transparent={false} />)
+    const canvas = container.querySelector("canvas")!
+    const gl = GLMock.contexts[0]
+    const staleFrame = [...frames.values()][0]
+    act(() => { canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true })) })
+    gl.drawArrays.mockClear()
+    gl.uniform3fv.mockClear()
+    gl.clearColor.mockClear()
+    gl.uniform1i.mockClear()
+    visibility("hidden")
+    visibility("visible")
+    expect(frames.size).toBe(0)
+    reduce(true)
+    reduce(false)
+    expect(frames.size).toBe(0)
+    reduce(true)
+    resize()
+    staleFrame(16)
+    rerender(<ColorBends colors={["#f00"]} transparent={false} />)
+    expect(gl.drawArrays).not.toHaveBeenCalled()
+    expect(gl.uniform3fv).not.toHaveBeenCalled()
+    act(() => { canvas.dispatchEvent(new Event("webglcontextrestored")) })
+    expect(gl.drawArrays).toHaveBeenCalled()
+    expect(gl.clearColor).toHaveBeenLastCalledWith(0, 0, 0, 1)
+    expect(gl.uniform1i).toHaveBeenCalledWith(expect.objectContaining({ name: "uTransparent" }), 0)
+    expect(gl.uniform3fv.mock.calls.at(-1)![1].slice(0, 3)).toEqual(new Float32Array([1, 0, 0]))
+    gl.drawArrays.mockClear()
+    rerender(<ColorBends colors={["#00f"]} transparent={false} />)
+    expect(gl.uniform3fv.mock.calls.at(-1)![1].slice(0, 3)).toEqual(new Float32Array([0, 0, 1]))
+    expect(gl.drawArrays).toHaveBeenCalledTimes(1)
+    expect(GLMock.contexts).toHaveLength(1)
+    expect(frames.size).toBe(0)
+    reduce(false)
+    expect(frames.size).toBe(1)
+    unmount()
+    expect(frames.size).toBe(0)
+  })
+
+  it("rebuilds while hidden without starting a second loop or reviving an unmounted canvas", () => {
+    const frames = trackFrames()
+    const colors = ["#abc"]
+    const { container, rerender, unmount } = render(<ColorBends colors={colors} />)
+    const canvas = container.querySelector("canvas")!
+    const gl = GLMock.contexts[0]
+    visibility("hidden")
+    act(() => {
+      canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }))
+      canvas.dispatchEvent(new Event("webglcontextrestored"))
+    })
+    expect(gl.linkProgram).toHaveBeenCalledTimes(2)
+    expect(frames.size).toBe(0)
+    visibility("visible")
+    visibility("visible")
+    expect(frames.size).toBe(1)
+
+    // A settings change creates a new context even if the palette reference is stable.
+    rerender(<ColorBends colors={colors} speed={0.4} />)
+    const next = GLMock.contexts[1]
+    expect(next.uniform3fv.mock.calls.at(-1)![1]).toEqual(gl.uniform3fv.mock.calls.at(-1)![1])
+    expect(frames.size).toBe(1)
+    const replacement = container.querySelector("canvas")!
+    act(() => { replacement.dispatchEvent(new Event("webglcontextlost", { cancelable: true })) })
+    unmount()
+    replacement.dispatchEvent(new Event("webglcontextrestored"))
+    expect(next.linkProgram).toHaveBeenCalledTimes(1)
+    expect(frames.size).toBe(0)
+  })
+
+  it.each(["link", "exception"])("keeps the fallback if recovery fails (%s) and ignores events after unmount", async (failure) => {
+    const frames = trackFrames()
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const { container, initial, unmount } = await loadLayer()
+    const canvas = container.querySelector("canvas")!
+    const gl = GLMock.contexts[0]
+    if (failure === "link") gl.getProgramParameter.mockReturnValue(false)
+    else gl.createBuffer.mockImplementationOnce(() => { throw new Error("Buffer unavailable") })
+    gl.drawArrays.mockClear()
+    act(() => {
+      canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }))
+      canvas.dispatchEvent(new Event("webglcontextrestored"))
+    })
+    expect(gl.linkProgram).toHaveBeenCalledTimes(2)
+    expect(gradient(container)).toBe(initial)
+    expect(container.querySelector("canvas")).toBeNull()
+    expect(GLMock.loseContext).toHaveBeenCalledTimes(1)
+    visibility("visible")
+    expect(gl.drawArrays).not.toHaveBeenCalled()
+    expect(frames.size).toBe(0)
+    unmount()
+    gl.getProgramParameter.mockReturnValue(true)
+    canvas.dispatchEvent(new Event("webglcontextrestored"))
+    expect(gl.linkProgram).toHaveBeenCalledTimes(2)
+    expect(GLMock.loseContext).toHaveBeenCalledTimes(1)
+    expect(frames.size).toBe(0)
+  })
+
+  it("waits for a usable context if another loss happens during recovery", async () => {
+    const frames = trackFrames()
+    const { container, initial } = await loadLayer()
+    const canvas = container.querySelector("canvas")!
+    const gl = GLMock.contexts[0]
+    gl.isContextLost.mockReturnValueOnce(true)
+    act(() => {
+      canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }))
+      canvas.dispatchEvent(new Event("webglcontextrestored"))
+    })
+    visibility("visible")
+    expect(frames.size).toBe(0)
+    expect(gradient(container)).toBe(initial)
+    act(() => {
+      canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }))
+      canvas.dispatchEvent(new Event("webglcontextrestored"))
+    })
+    expect(gradient(container)).toBeUndefined()
+    expect(frames.size).toBe(1)
+  })
+})
+
 // ─── ColorBendsLayer ──────────────────────────────────────────────────────────
 
 describe("ColorBendsLayer", () => {
@@ -507,9 +727,15 @@ describe("ColorBendsLayer", () => {
     expect(() => render(<ColorBendsLayer />)).not.toThrow()
   })
 
-  it("eventually renders inner content (lazy load resolves)", async () => {
+  it("replaces the gradient with the lazy canvas after idle on desktop", async () => {
+    let runIdle!: () => void
+    vi.stubGlobal("requestIdleCallback", (fn: () => void) => { runIdle = fn; return 1 })
     const { container } = render(<ColorBendsLayer />)
-    await waitFor(() => expect(container.querySelector("div")).not.toBeNull())
+    expect(container.querySelector("canvas")).toBeNull()
+    await act(async () => { runIdle() })
+    await waitFor(() => expect(container.querySelector("canvas")).not.toBeNull())
+    expect(GLMock.contexts).toHaveLength(1)
+    expect(container.querySelector('[style*="gradient"]')).toBeNull()
   })
 
   it("wrapper has fixed inset-0 -z-10 classes", async () => {
@@ -547,25 +773,26 @@ describe("ColorBendsLayer", () => {
     await waitFor(() => expect(container.querySelector("div")).not.toBeNull())
   })
 
-  // ── Lightweight (static gradient) fallback — no three.js / no WebGL loop ──
-  // On touch / small / Save-Data / weak hardware the layer renders a static CSS
-  // gradient instead of mounting the WebGL shader, so no WebGLRenderer is ever
-  // constructed. Each branch of prefersLightweightBackground is exercised here.
-
-  const expectStaticGradient = (container: HTMLElement) => {
+  const expectStaticGradient = async () => {
+    const idle = vi.fn((fn: () => void) => { fn(); return 1 })
+    vi.stubGlobal("requestIdleCallback", idle)
+    const { container } = render(<ColorBendsLayer />)
+    await act(async () => { window.dispatchEvent(new Event("load")) })
+    // A desktop starts on the same gradient. Even scheduling the upgrade here is a regression.
+    expect(idle).not.toHaveBeenCalled()
+    expect(container.querySelector("canvas")).toBeNull()
     expect(GLMock.contexts).toHaveLength(0)
     const bg = container.querySelector('div[aria-hidden="true"]')
     expect(bg).not.toBeNull()
     expect(bg?.getAttribute("style") ?? "").toContain("gradient")
   }
 
-  it("renders the static gradient (no WebGL) on a low-core device", () => {
+  it("renders the static gradient (no WebGL) on a low-core device", async () => {
     Object.defineProperty(navigator, "hardwareConcurrency", { configurable: true, get: () => 2 })
-    const { container } = render(<ColorBendsLayer />)
-    expectStaticGradient(container)
+    await expectStaticGradient()
   })
 
-  it("renders the static gradient on a coarse-pointer (touch) device", () => {
+  it("renders the static gradient on a coarse-pointer (touch) device", async () => {
     Object.defineProperty(window, "matchMedia", {
       writable: true, configurable: true,
       value: vi.fn((q: string) => ({
@@ -573,25 +800,21 @@ describe("ColorBendsLayer", () => {
         addEventListener: vi.fn(), removeEventListener: vi.fn(),
       })),
     })
-    const { container } = render(<ColorBendsLayer />)
-    expectStaticGradient(container)
+    await expectStaticGradient()
   })
 
-  it("renders the static gradient on a small viewport", () => {
+  it("renders the static gradient on a small viewport", async () => {
     vi.stubGlobal("innerWidth", 375)
-    const { container } = render(<ColorBendsLayer />)
-    expectStaticGradient(container)
+    await expectStaticGradient()
   })
 
-  it("renders the static gradient when Save-Data is enabled", () => {
+  it("renders the static gradient when Save-Data is enabled", async () => {
     Object.defineProperty(navigator, "connection", { configurable: true, value: { saveData: true } })
-    const { container } = render(<ColorBendsLayer />)
-    expectStaticGradient(container)
+    await expectStaticGradient()
   })
 
-  it("renders the static gradient on a low-memory device", () => {
+  it("renders the static gradient on a low-memory device", async () => {
     Object.defineProperty(navigator, "deviceMemory", { configurable: true, value: 2 })
-    const { container } = render(<ColorBendsLayer />)
-    expectStaticGradient(container)
+    await expectStaticGradient()
   })
 })

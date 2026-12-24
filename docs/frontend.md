@@ -653,15 +653,16 @@ route and the static JS/CSS total. See [the bundle report](testing.md#bundle-siz
 
 Decisions worth knowing:
 
-- **The WebGL background is raw WebGL, not three.js.** three.js cost 506.7 KB — 23% of
-  the bundle — to draw one fullscreen quad with one fragment shader. The shader is
-  unchanged; only the ~90 lines of plumbing differ.
+- **The background uses raw WebGL.** One fullscreen quad runs the fragment shader.
+  The static gradient stays visible until rendering can start and remains available
+  if context creation, shader compilation or program setup fails.
 - **It is lazy and scoped to `/`.** `ColorBendsLayer` starts with the static
   gradient and upgrades on that route after load/idle. Coarse pointers, viewports
   ≤768 px, Save-Data, reported `deviceMemory ≤ 2` or `hardwareConcurrency ≤ 2`
   retain the static gradient. Other routes remain static even on capable desktops.
-- **The render loop stops when the tab is hidden**, and a lost WebGL context parks it
-  rather than freezing on the last frame.
+- **The render loop stops when the tab is hidden.** Context loss restores the static
+  gradient and stops the loop. A restored context rebuilds resources with the
+  current palette and motion preferences before drawing again.
 
 The tasks page fetches active pages of 100 up to a 100-page safety bound and
 progressively mounts 24 more cards as its sentinel enters view. Mounted cards

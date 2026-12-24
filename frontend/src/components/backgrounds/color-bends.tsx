@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 
 /**
  * Animated ribbon background, drawn with raw WebGL.
@@ -154,6 +154,8 @@ export interface ColorBendsProps {
    */
   scrollTurn?:     number
   className?:      string
+  /** Visible until the first frame and while the context is lost. */
+  fallbackBackground?: string
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -201,10 +203,18 @@ function compile(gl: WebGLRenderingContext, type: number, source: string): WebGL
 
 function link(gl: WebGLRenderingContext, vert: string, frag: string): WebGLProgram | null {
   const vs = compile(gl, gl.VERTEX_SHADER, vert)
+  if (!vs) return null
   const fs = compile(gl, gl.FRAGMENT_SHADER, frag)
-  if (!vs || !fs) return null
+  if (!fs) {
+    gl.deleteShader(vs)
+    return null
+  }
   const prog = gl.createProgram()
-  if (!prog) return null
+  if (!prog) {
+    gl.deleteShader(vs)
+    gl.deleteShader(fs)
+    return null
+  }
   gl.attachShader(prog, vs)
   gl.attachShader(prog, fs)
   gl.linkProgram(prog)
@@ -229,10 +239,47 @@ const UNIFORM_NAMES = [
   "uParallax", "uNoise", "uIterations", "uIntensity", "uBandWidth",
 ] as const
 
+/** All handles, locations and vertex state are invalidated together on context loss. */
+function createResources(gl: WebGLRenderingContext) {
+  const prog = link(gl, VERT, FRAG)
+  if (!prog) return null
+  const u: Uniforms = {}
+  for (const name of UNIFORM_NAMES) u[name] = gl.getUniformLocation(prog, name)
+
+  // One screen-filling quad as a triangle strip: four vertices, no index buffer.
+  // `uv` runs 0..1 so the fragment shader's `vUv` matches what three.js produced
+  // for a PlaneGeometry.
+  const quad = new Float32Array([
+    -1, -1, 0, 0,
+     1, -1, 1, 0,
+    -1,  1, 0, 1,
+     1,  1, 1, 1,
+  ])
+  const buffer = gl.createBuffer()
+  if (!buffer) {
+    gl.deleteProgram(prog)
+    return null
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+  gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW)
+
+  const aPosition = gl.getAttribLocation(prog, "position")
+  const aUv       = gl.getAttribLocation(prog, "uv")
+  gl.useProgram(prog)
+  gl.enableVertexAttribArray(aPosition)
+  gl.vertexAttribPointer(aPosition, 2, gl.FLOAT, false, 16, 0)
+  gl.enableVertexAttribArray(aUv)
+  gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 8)
+
+  gl.disable(gl.DEPTH_TEST)
+  gl.disable(gl.BLEND)
+  return { prog, buffer, u }
+}
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function ColorBends({
-  colors        = [],
+  colors,
   rotation      = 90,
   autoRotate    = 0,
   speed         = 0.2,
@@ -248,6 +295,7 @@ export function ColorBends({
   bandWidth     = 6,
   scrollTurn    = 0,
   className     = "",
+  fallbackBackground,
 }: ColorBendsProps) {
   const containerRef  = useRef<HTMLDivElement>(null)
   const rotationRef   = useRef(rotation)
@@ -258,13 +306,18 @@ export function ColorBends({
   // Pointer in clip space: where it is, and where the render loop has eased to.
   const ptrTargetRef  = useRef<[number, number]>([0, 0])
   const ptrCurrentRef = useRef<[number, number]>([0, 0])
-  // Live GL handles, so the cheap uniform-sync effect can reach them without
-  // tearing down and rebuilding the context.
-  const glRef   = useRef<WebGLRenderingContext | null>(null)
-  const progRef = useRef<WebGLProgram | null>(null)
-  const uRef    = useRef<Uniforms>({})
-  const drawRef = useRef<(() => void) | null>(null)
-  const rafRef  = useRef<number | null>(null)
+  const colorsRef = useRef(colors)
+  const syncRef = useRef<(() => void) | null>(null)
+  const [ready, setReady] = useState(false)
+
+  // A restored program must see changes made while it had no valid uniforms.
+  useEffect(() => {
+    rotationRef.current = rotation
+    autoRotateRef.current = autoRotate
+    scrollTurnRef.current = scrollTurn
+    colorsRef.current = colors
+    syncRef.current?.()
+  }, [rotation, autoRotate, colors, scrollTurn])
 
   // ── Main effect: context, program, render loop ─────────────────────────────
   useEffect(() => {
@@ -280,77 +333,63 @@ export function ColorBends({
     const canvas = document.createElement("canvas")
     Object.assign(canvas.style, { width: "100%", height: "100%", display: "block" })
 
-    const gl = canvas.getContext("webgl", {
-      alpha: true,
-      antialias: false,
-      depth: false,
-      stencil: false,
-      // The shader emits premultiplied RGB (`col * a`), which is what the compositor
-      // is told to expect here. Mismatching the two is the classic cause of a halo
-      // around a transparent WebGL layer.
-      premultipliedAlpha: true,
-      powerPreference: "high-performance",
-      preserveDrawingBuffer: false,
-    }) as WebGLRenderingContext | null
-
-    // No WebGL (old driver, blocklisted GPU, jsdom under test): leave the container
-    // empty. The layer above is already showing the static CSS gradient.
+    setReady(false)
+    let gl: WebGLRenderingContext | null
+    try {
+      gl = canvas.getContext("webgl", {
+        alpha: true,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        // The shader emits premultiplied RGB (`col * a`), which is what the compositor
+        // is told to expect here. Mismatching the two is the classic cause of a halo
+        // around a transparent WebGL layer.
+        premultipliedAlpha: true,
+        powerPreference: "high-performance",
+        preserveDrawingBuffer: false,
+      })
+    } catch {
+      return
+    }
     if (!gl) return
 
-    const prog = link(gl, VERT, FRAG)
-    if (!prog) return
+    let resources: ReturnType<typeof createResources> = null
 
-    container.appendChild(canvas)
-    glRef.current = gl
-    progRef.current = prog
+    const uploadPalette = (u: Uniforms) => {
+      const vecs = (colorsRef.current ?? []).filter(Boolean).slice(0, MAX_COLORS).map(hexToVec3)
+      // uColors is a vec3 array: one flat Float32Array of MAX_COLORS * 3, unused
+      // slots zeroed. uColorCount is what actually bounds the shader's loop.
+      const flat = new Float32Array(MAX_COLORS * 3)
+      vecs.forEach((v, i) => { flat[i * 3] = v[0]; flat[i * 3 + 1] = v[1]; flat[i * 3 + 2] = v[2] })
+      gl.uniform3fv(u.uColors!, flat)
+      gl.uniform1i(u.uColorCount!, vecs.length)
+    }
 
-    const u: Uniforms = {}
-    for (const name of UNIFORM_NAMES) u[name] = gl.getUniformLocation(prog, name)
-    uRef.current = u
+    const configure = (u: Uniforms) => {
+      gl.clearColor(0, 0, 0, transparent ? 0 : 1)
 
-    // One screen-filling quad as a triangle strip: four vertices, no index buffer.
-    // `uv` runs 0..1 so the fragment shader's `vUv` matches what three.js produced
-    // for a PlaneGeometry.
-    const quad = new Float32Array([
-      -1, -1, 0, 0,
-       1, -1, 1, 0,
-      -1,  1, 0, 1,
-       1,  1, 1, 1,
-    ])
-    const buffer = gl.createBuffer()
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-    gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW)
-
-    const aPosition = gl.getAttribLocation(prog, "position")
-    const aUv       = gl.getAttribLocation(prog, "uv")
-    gl.useProgram(prog)
-    gl.enableVertexAttribArray(aPosition)
-    gl.vertexAttribPointer(aPosition, 2, gl.FLOAT, false, 16, 0)
-    gl.enableVertexAttribArray(aUv)
-    gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 8)
-
-    gl.disable(gl.DEPTH_TEST)
-    gl.disable(gl.BLEND)
-    gl.clearColor(0, 0, 0, transparent ? 0 : 1)
-
-    // Static uniforms — the ones that only change when this effect re-runs.
-    gl.uniform1f(u.uSpeed!, speed)
-    gl.uniform1f(u.uScale!, scale)
-    gl.uniform1f(u.uFrequency!, frequency)
-    gl.uniform1f(u.uWarpStrength!, warpStrength)
-    gl.uniform1f(u.uMouseInfluence!, mouseInfluence)
-    gl.uniform1f(u.uParallax!, parallax)
-    gl.uniform1f(u.uNoise!, noise)
-    gl.uniform1i(u.uIterations!, iterations)
-    gl.uniform1f(u.uIntensity!, intensity)
-    gl.uniform1f(u.uBandWidth!, bandWidth)
-    gl.uniform1i(u.uTransparent!, transparent ? 1 : 0)
+      // Static uniforms — the ones that only change when this effect re-runs.
+      gl.uniform1f(u.uSpeed!, speed)
+      gl.uniform1f(u.uScale!, scale)
+      gl.uniform1f(u.uFrequency!, frequency)
+      gl.uniform1f(u.uWarpStrength!, warpStrength)
+      gl.uniform1f(u.uMouseInfluence!, mouseInfluence)
+      gl.uniform1f(u.uParallax!, parallax)
+      gl.uniform1f(u.uNoise!, noise)
+      gl.uniform1i(u.uIterations!, iterations)
+      gl.uniform1f(u.uIntensity!, intensity)
+      gl.uniform1f(u.uBandWidth!, bandWidth)
+      gl.uniform1i(u.uTransparent!, transparent ? 1 : 0)
+      uploadPalette(u)
+    }
 
     const start = performance.now()
     let last = start
-    let running = false
+    let frame: number | null = null
 
     const draw = () => {
+      if (!resources) return
+      const { u } = resources
       const now = performance.now()
       const dt = Math.min((now - last) / 1000, 0.1)
       last = now
@@ -379,10 +418,18 @@ export function ColorBends({
       gl.clear(gl.COLOR_BUFFER_BIT)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
-    drawRef.current = draw
+
+    syncRef.current = () => {
+      if (!resources) return
+      gl.useProgram(resources.prog)
+      uploadPalette(resources.u)
+      draw()
+    }
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
     const resize = () => {
+      if (!resources) return
+      const { u } = resources
       const w = container.clientWidth  || 1
       const h = container.clientHeight || 1
       const pw = Math.max(1, Math.round(w * dpr))
@@ -393,115 +440,112 @@ export function ColorBends({
       }
       gl.viewport(0, 0, pw, ph)
       gl.uniform2f(u.uCanvas!, w, h)
-      // A resize while the loop is parked (reduced motion, hidden tab) still has to
-      // repaint, or the canvas keeps the old frame stretched to the new size.
-      if (!running) draw()
+      if (frame === null) draw()
     }
 
+    // Visibility and motion may change in either order during a loss. Only a
+    // complete program can resume, and there is at most one outstanding frame.
+    const schedule = () => {
+      if (resources && frame === null && !reduceMotion && document.visibilityState !== "hidden") {
+        frame = requestAnimationFrame(loop)
+      }
+    }
     const loop = () => {
+      if (frame === null) return
+      frame = null
       draw()
-      if (running) rafRef.current = requestAnimationFrame(loop)
+      schedule()
     }
-
-    const ro = new ResizeObserver(resize)
-    ro.observe(container)
-    resize()
-
-    if (reduceMotion) {
-      draw()              // one static frame, no loop
-    } else {
-      running = true
-      rafRef.current = requestAnimationFrame(loop)
-    }
-
     const stop = () => {
-      running = false
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
-      rafRef.current = null
+      if (frame !== null) cancelAnimationFrame(frame)
+      frame = null
     }
 
     const onVis = () => {
-      if (reduceMotion) return
-      if (document.visibilityState === "hidden") {
-        stop()
-      } else if (rafRef.current === null) {
-        running = true
+      if (document.visibilityState === "hidden") stop()
+      else {
         last = performance.now()
-        rafRef.current = requestAnimationFrame(loop)
+        schedule()
       }
     }
-    document.addEventListener("visibilitychange", onVis)
-
-    // The preference can change while the page is open — a system setting, not a
-    // page load. Reading it once at mount left the loop running for anyone who
-    // turned reduced motion on without reloading.
     const onMotionPreferenceChange = (e: MediaQueryListEvent) => {
       reduceMotion = e.matches
-      if (e.matches) {
+      if (reduceMotion) {
         stop()
         draw()
-      } else if (rafRef.current === null && document.visibilityState !== "hidden") {
-        running = true
+      } else {
         last = performance.now()
-        rafRef.current = requestAnimationFrame(loop)
+        schedule()
       }
     }
-    motionQuery.addEventListener("change", onMotionPreferenceChange)
 
-    /**
-     * A GPU can take the context away at any time (driver reset, a tab backgrounded
-     * long enough, machine sleep). Without this handler the canvas would keep its
-     * last frame while every subsequent GL call silently no-ops. Preventing the
-     * default lets the browser restore it; until then, stop drawing.
-     */
+    const park = () => {
+      stop()
+      // The canvas must remain mounted to receive webglcontextrestored.
+      resources = null
+      canvas.style.display = "none"
+      setReady(false)
+    }
     const onContextLost = (e: Event) => {
       e.preventDefault()
-      stop()
+      park()
     }
-    canvas.addEventListener("webglcontextlost", onContextLost)
 
-    return () => {
+    const ro = new ResizeObserver(resize)
+    let disposed = false
+    const dispose = () => {
+      if (disposed) return
+      disposed = true
       stop()
+      syncRef.current = null
       ro.disconnect()
       document.removeEventListener("visibilitychange", onVis)
       motionQuery.removeEventListener("change", onMotionPreferenceChange)
       canvas.removeEventListener("webglcontextlost", onContextLost)
-      gl.deleteBuffer(buffer)
-      gl.deleteProgram(prog)
-      // Release the GPU allocation immediately rather than waiting for GC — a
-      // browser only grants a handful of live WebGL contexts per page.
+      canvas.removeEventListener("webglcontextrestored", initialize)
+      if (resources) {
+        gl.deleteBuffer(resources.buffer)
+        gl.deleteProgram(resources.prog)
+        resources = null
+      }
       gl.getExtension("WEBGL_lose_context")?.loseContext()
-      glRef.current = null
-      progRef.current = null
-      drawRef.current = null
-      if (canvas.parentElement === container) container.removeChild(canvas)
+      canvas.remove()
     }
+
+    // Both the initial mount and restoration need a full set of resources.
+    // The local React boundary cannot catch errors inside a browser event.
+    const initialize = () => {
+      if (disposed || resources) return
+      try {
+        resources = createResources(gl)
+        if (!resources) {
+          if (gl.isContextLost()) park()
+          else dispose()
+          return
+        }
+        configure(resources.u)
+        last = performance.now()
+        resize()
+        // A second loss can precede delivery of the contextlost event.
+        if (gl.isContextLost()) return park()
+        canvas.style.display = "block"
+        setReady(true)
+        schedule()
+      } catch {
+        console.error("ColorBends could not initialise WebGL")
+        dispose()
+      }
+    }
+
+    canvas.addEventListener("webglcontextlost", onContextLost)
+    canvas.addEventListener("webglcontextrestored", initialize)
+    document.addEventListener("visibilitychange", onVis)
+    motionQuery.addEventListener("change", onMotionPreferenceChange)
+    ro.observe(container)
+    container.appendChild(canvas)
+    initialize()
+    return dispose
   }, [bandWidth, frequency, intensity, iterations, mouseInfluence, noise, parallax, scale, speed, transparent, warpStrength])
-
-  // ── Uniform sync (lightweight, no context rebuild) ─────────────────────────
-  useEffect(() => {
-    rotationRef.current   = rotation
-    autoRotateRef.current = autoRotate
-    scrollTurnRef.current = scrollTurn
-
-    const gl = glRef.current
-    const prog = progRef.current
-    const u = uRef.current
-    if (!gl || !prog) return
-    gl.useProgram(prog)
-
-    const vecs = (colors || []).filter(Boolean).slice(0, MAX_COLORS).map(hexToVec3)
-    // uColors is a vec3 array: one flat Float32Array of MAX_COLORS * 3, unused
-    // slots zeroed. uColorCount is what actually bounds the shader's loop.
-    const flat = new Float32Array(MAX_COLORS * 3)
-    vecs.forEach((v, i) => { flat[i * 3] = v[0]; flat[i * 3 + 1] = v[1]; flat[i * 3 + 2] = v[2] })
-    gl.uniform3fv(u.uColors!, flat)
-    gl.uniform1i(u.uColorCount!, vecs.length)
-
-    // Repaint immediately: when the loop is parked (reduced motion) a colour change
-    // would otherwise not appear until the next resize.
-    drawRef.current?.()
-  }, [rotation, autoRotate, colors, scrollTurn])
 
   // ── Global pointer tracking (works even with pointer-events-none) ──────────
   useEffect(() => {
@@ -522,6 +566,8 @@ export function ColorBends({
   return (
     <div
       ref={containerRef}
+      aria-hidden="true"
+      style={ready ? undefined : { background: fallbackBackground }}
       className={`w-full h-full overflow-hidden${className ? ` ${className}` : ""}`}
     />
   )

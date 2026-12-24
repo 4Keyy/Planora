@@ -30,11 +30,10 @@ function detectIterations(): number {
 }
 
 /**
- * PERF: the live background pulls in three.js (~500 kB of JS) and runs a
- * continuous full-screen WebGL render loop. On phones/tablets that is pure cost
- * — there is no mouse to drive the parallax, and the constant GPU work drains
+ * The live background runs a continuous full-screen WebGL render loop.
+ * On phones/tablets there is no mouse to drive parallax and GPU work drains
  * battery and causes scroll jank. Touch / small-viewport / Save-Data clients
- * therefore keep the static CSS gradient in the same palette: the lazy three.js
+ * therefore keep the static CSS gradient in the same palette: the lazy shader
  * chunk is never fetched and no animation frame ever runs. Desktops (fine
  * pointer, wide viewport) upgrade to the full live shader after mount.
  *
@@ -159,7 +158,7 @@ export function ColorBendsLayer() {
       {!live ? (
         StaticBackground
       ) : (
-        // RESILIENCE: the live background lazy-loads the three.js chunk. If that
+        // RESILIENCE: the live background lazy-loads the shader chunk. If that
         // chunk fails to load (stale .next cache after a dev-server restart, a
         // flaky network, or an HTTP proxy mangling the `/_next/*` request), the
         // thrown ChunkLoadError must NOT take down the whole app — this layer
@@ -169,6 +168,7 @@ export function ColorBendsLayer() {
         <ErrorBoundary fallback={StaticBackground}>
           <Suspense fallback={StaticBackground}>
             <ColorBends
+              fallbackBackground={STATIC_BACKGROUND}
               colors={SHADER_COLORS}
               rotation={-65}
               speed={0.36}
