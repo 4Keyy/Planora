@@ -96,16 +96,13 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
 
         public async Task<IReadOnlyList<Guid>> GetFriendIdsAsync(Guid userId, CancellationToken cancellationToken = default)
         {
-            var friendships = await Context.Friendships
-                .AsNoTracking()
+            return await Context.Friendships
                 .Where(f =>
                     (f.RequesterId == userId || f.AddresseeId == userId) &&
                     f.Status == FriendshipStatus.Accepted)
-                .ToListAsync(cancellationToken);
-
-            return friendships
                 .Select(f => f.RequesterId == userId ? f.AddresseeId : f.RequesterId)
-                .ToList();
+                .Distinct()
+                .ToListAsync(cancellationToken);
         }
     }
 }

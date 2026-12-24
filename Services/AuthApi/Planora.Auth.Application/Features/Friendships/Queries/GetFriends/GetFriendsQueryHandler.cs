@@ -36,24 +36,18 @@ namespace Planora.Auth.Application.Features.Friendships.Queries.GetFriends
                     Domain.Enums.FriendshipStatus.Accepted,
                     cancellationToken);
 
-                var friendIds = friendships
-                    .Select(f => f.RequesterId == userId ? f.AddresseeId : f.RequesterId)
-                    .ToList();
+                // Reciprocal historical rows describe one friend. The list needs a concrete
+                // date even when the historical snapshot has an unknown acceptance time.
+                var sinceById = friendships
+                    .GroupBy(f => f.RequesterId == userId ? f.AddresseeId : f.RequesterId)
+                    .ToDictionary(g => g.Key, g => g.Min(f => f.AcceptedAt ?? f.CreatedAt));
 
-                // Batch-load the friend users in a single AsNoTracking query instead of one
-                // tracking GetByIdAsync per friend (was N+1 — 501 queries for 500 friends).
-                var users = await _userRepository.GetByIdsAsync(friendIds, cancellationToken);
-                var usersById = users.ToDictionary(u => u.Id);
-
-                var friends = new List<FriendDto>();
-                foreach (var friendId in friendIds)
+                var users = await _userRepository.GetByIdsAsync(sinceById.Keys, cancellationToken);
+                var friends = new List<FriendDto>(users.Count);
+                foreach (var friend in users)
                 {
-                    if (!usersById.TryGetValue(friendId, out var friend))
+                    if (!sinceById.TryGetValue(friend.Id, out var since))
                         continue;
-
-                    var friendship = friendships.First(f =>
-                        (f.RequesterId == userId && f.AddresseeId == friendId) ||
-                        (f.RequesterId == friendId && f.AddresseeId == userId));
 
                     friends.Add(new FriendDto
                     {
@@ -62,7 +56,7 @@ namespace Planora.Auth.Application.Features.Friendships.Queries.GetFriends
                         FirstName = friend.FirstName,
                         LastName = friend.LastName,
                         ProfilePictureUrl = friend.ProfilePictureUrl,
-                        FriendsSince = friendship.AcceptedAt ?? friendship.CreatedAt
+                        FriendsSince = since
                     });
                 }
 
@@ -73,10 +67,11 @@ namespace Planora.Auth.Application.Features.Friendships.Queries.GetFriends
                 // read at different times could repeat or skip a friend.
                 var (pageNumber, pageSize) = PaginationParameters.Normalize(request.PageNumber, request.PageSize);
                 var totalCount = friends.Count;
+                var offset = (long)(pageNumber - 1) * pageSize;
                 var pagedFriends = friends
                     .OrderBy(f => f.FriendsSince)
                     .ThenBy(f => f.Id)
-                    .Skip((pageNumber - 1) * pageSize)
+                    .Skip((int)Math.Min(offset, totalCount))
                     .Take(pageSize)
                     .ToList();
 
@@ -88,7 +83,7 @@ namespace Planora.Auth.Application.Features.Friendships.Queries.GetFriends
 
                 return Result.Success(pagedResult);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Failed to get friends for user {UserId}", userId);
                 return Result.Failure<PagedResult<FriendDto>>("QUERY_FAILED", "An error occurred retrieving data");

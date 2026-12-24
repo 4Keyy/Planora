@@ -585,6 +585,8 @@ Send by email:
 { "email": "friend@example.com" }
 ```
 
+The friend list counts each friend once before pagination, including historical reciprocal accepted rows. It sorts by the earliest `acceptedAt ?? createdAt` per friend, then by friend ID. An out-of-range page is empty and retains the total. The ID helper also returns one ID per friend. The separate gRPC friendship snapshot preserves an unknown acceptance time when any accepted row lacks that timestamp.
+
 The by-email response is generic by design. All friendship routes require bearer authentication and their HTTP mutations require CSRF. `friend-ids` requires `userId` to equal the caller; `are-friends` requires `userId1` to equal the caller. Mismatch returns `403` with the bearer forbid response. Lookup exceptions are logged and fail closed to `{ "value": [] }` / `{ "value": false }`.
 
 Success: by-id request `201` with body `{ "incoming": true }`; by-email `200` with its generic message; accept/reject `200` with the `ApiResponse` success envelope; remove `204`; friends `PagedResult<FriendDto>`; request list `FriendRequestDto[]`.

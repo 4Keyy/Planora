@@ -77,7 +77,7 @@ namespace Planora.Auth.Application.Features.Friendships.Queries.GetFriendRequest
 
                 return Result.Success((IReadOnlyList<FriendRequestDto>)requests);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Failed to get friend requests for user {UserId}", userId);
                 return Result.Failure<IReadOnlyList<FriendRequestDto>>("QUERY_FAILED", "An error occurred retrieving data");

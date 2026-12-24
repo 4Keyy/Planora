@@ -320,18 +320,32 @@ public class FriendshipHandlerTests
     }
 
     [Fact]
+    public async Task FriendReadsPropagateRequestCancellation()
+    {
+        var userId = Guid.NewGuid();
+        var fixture = new FriendshipFixture(userId);
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+        fixture.Friendships.Setup(x => x.GetFriendshipsForUserAsync(userId, It.IsAny<FriendshipStatus?>(), source.Token))
+            .ThrowsAsync(new OperationCanceledException(source.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            fixture.CreateGetFriendsHandler().Handle(new GetFriendsQuery(), source.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            fixture.CreateGetFriendRequestsHandler().Handle(new GetFriendRequestsQuery(Incoming: true), source.Token));
+    }
+
+    [Fact]
     [Trait("TestType", "Regression")]
     public async Task GetFriendQueries_ShouldReturnIdsAndPairStatus()
     {
         var userId = Guid.NewGuid();
         var friendId = Guid.NewGuid();
         var strangerId = Guid.NewGuid();
-        var friendship = Friendship.Create(userId, friendId);
-        friendship.Accept(friendId);
-        var repository = new Mock<IFriendshipRepository>();
-        repository
-            .Setup(x => x.GetFriendshipsForUserAsync(userId, FriendshipStatus.Accepted, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new[] { friendship });
+        var repository = new Mock<IFriendshipRepository>(MockBehavior.Strict);
+        repository.Setup(x => x.GetFriendIdsAsync(userId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { friendId });
+        repository.Setup(x => x.AreFriendsAsync(userId, friendId, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        repository.Setup(x => x.AreFriendsAsync(userId, strangerId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
 
         var ids = await new GetFriendIdsQueryHandler(repository.Object).Handle(
             new GetFriendIdsQuery(userId),

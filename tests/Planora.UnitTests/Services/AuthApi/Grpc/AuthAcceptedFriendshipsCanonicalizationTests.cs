@@ -1,5 +1,10 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Moq;
+using Planora.Auth.Application.Common.Interfaces;
+using Planora.Auth.Application.Features.Friendships.Queries.AreFriends;
+using Planora.Auth.Application.Features.Friendships.Queries.GetFriendIds;
+using Planora.Auth.Application.Features.Friendships.Queries.GetFriends;
 using Planora.Auth.Application.Features.Friendships.Queries.GetFriendships;
 using Planora.Auth.Domain.Entities;
 using Planora.Auth.Domain.ValueObjects;
@@ -63,6 +68,7 @@ public sealed class AuthAcceptedFriendshipsCanonicalizationTests
         db.Users.AddRange(owner, friend);
         var forward = Friendship.Create(owner.Id, friend.Id);
         forward.Accept(friend.Id);
+        RetentionTestKit.Set(forward, nameof(Friendship.CreatedAt), Earlier.AddDays(-1));
         RetentionTestKit.Set(forward, nameof(Friendship.AcceptedAt), hasLegacyNull ? null : Earlier);
         var backward = Friendship.Create(friend.Id, owner.Id);
         backward.Accept(owner.Id);
@@ -84,6 +90,24 @@ public sealed class AuthAcceptedFriendshipsCanonicalizationTests
         Assert.Equal(friend, entry.FriendId);
         Assert.Equal(expectedAcceptance, entry.AcceptedAt);
         if (entry.AcceptedAt is DateTime acceptedAt) Assert.Equal(DateTimeKind.Utc, acceptedAt.Kind);
+        var repository = new FriendshipRepository(db);
+        var handler = new GetFriendsQueryHandler(repository, new UserRepository(db),
+            Mock.Of<ICurrentUserService>(x => x.UserId == owner), Mock.Of<ILogger<GetFriendsQueryHandler>>());
+        var first = (await handler.Handle(new GetFriendsQuery(1, 1), CancellationToken.None)).Value;
+        var second = (await handler.Handle(new GetFriendsQuery(2, 1), CancellationToken.None)).Value;
+        var item = Assert.Single(first.Items);
+        Assert.Equal(friend, item.Id);
+        Assert.Equal(expectedAcceptance ?? Earlier.AddDays(-1), item.FriendsSince);
+        Assert.Equal(1, first.TotalCount);
+        Assert.False(first.HasNextPage);
+        Assert.Empty(second.Items);
+
+        var ids = await new GetFriendIdsQueryHandler(repository).Handle(new GetFriendIdsQuery(owner), CancellationToken.None);
+        Assert.Equal(friend, Assert.Single(ids.Value));
+        Assert.Equal(friend, Assert.Single(await repository.GetFriendIdsAsync(owner)));
+        var check = new AreFriendsQueryHandler(repository);
+        Assert.True((await check.Handle(new AreFriendsQuery(owner, friend), CancellationToken.None)).Value);
+        Assert.False((await check.Handle(new AreFriendsQuery(owner, Guid.NewGuid()), CancellationToken.None)).Value);
         Assert.Empty(db.ChangeTracker.Entries());
         Assert.Equal(2, await db.Friendships.CountAsync());
     }

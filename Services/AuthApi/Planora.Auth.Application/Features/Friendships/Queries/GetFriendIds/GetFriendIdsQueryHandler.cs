@@ -15,16 +15,8 @@ namespace Planora.Auth.Application.Features.Friendships.Queries.GetFriendIds
 
         public async Task<Result<List<Guid>>> Handle(GetFriendIdsQuery request, CancellationToken cancellationToken)
         {
-            var friendships = await _friendshipRepository.GetFriendshipsForUserAsync(
-                request.UserId,
-                Domain.Enums.FriendshipStatus.Accepted,
-                cancellationToken);
-
-            var friendIds = friendships
-                .Select(f => f.RequesterId == request.UserId ? f.AddresseeId : f.RequesterId)
-                .ToList();
-
-            return Result.Success(friendIds);
+            var friendIds = await _friendshipRepository.GetFriendIdsAsync(request.UserId, cancellationToken);
+            return Result.Success(friendIds.ToList());
         }
     }
 }

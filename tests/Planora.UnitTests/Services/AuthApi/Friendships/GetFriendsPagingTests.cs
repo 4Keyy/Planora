@@ -53,6 +53,29 @@ public sealed class GetFriendsPagingTests
     }
 
     [Fact]
+    public async Task EqualTimestampsUseFriendIdAcrossOneItemPages()
+    {
+        var (handler, ids) = Setup(friendCount: 3, shuffle: true, sameTime: true);
+        var actual = new List<Guid>();
+        for (var page = 1; page <= 3; page++)
+        {
+            var result = (await handler.Handle(new GetFriendsQuery(page, 1), CancellationToken.None)).Value;
+            actual.Add(Assert.Single(result.Items).Id);
+        }
+
+        Assert.Equal(ids.OrderBy(id => id), actual);
+    }
+
+    [Fact]
+    public async Task HugePageDoesNotWrapBackToFirstFriend()
+    {
+        var (handler, _) = Setup(friendCount: 3);
+        var result = (await handler.Handle(new GetFriendsQuery(int.MaxValue, 100), CancellationToken.None)).Value;
+        Assert.Empty(result.Items);
+        Assert.Equal(3, result.TotalCount);
+    }
+
+    [Fact]
     [Trait("TestType", "Unit")]
     public async Task OutOfRangePaging_IsNormalised()
     {
@@ -66,10 +89,10 @@ public sealed class GetFriendsPagingTests
     }
 
     /// <summary>
-    /// A user with <paramref name="friendCount"/> accepted friends, accepted a minute apart, and
+    /// A user with <paramref name="friendCount"/> accepted friends, accepted a minute apart by default, and
     /// the friend ids in the order the list must show them.
     /// </summary>
-    private static (GetFriendsQueryHandler Handler, List<Guid> Expected) Setup(int friendCount, bool shuffle = false)
+    private static (GetFriendsQueryHandler Handler, List<Guid> Expected) Setup(int friendCount, bool shuffle = false, bool sameTime = false)
     {
         var userId = Guid.NewGuid();
         var friends = Enumerable.Range(0, friendCount)
@@ -79,7 +102,7 @@ public sealed class GetFriendsPagingTests
         {
             var friendship = Friendship.Create(userId, friend.Id);
             friendship.Accept(friend.Id);
-            typeof(Friendship).GetProperty(nameof(Friendship.AcceptedAt))!.SetValue(friendship, Start.AddMinutes(i));
+            typeof(Friendship).GetProperty(nameof(Friendship.AcceptedAt))!.SetValue(friendship, sameTime ? Start : Start.AddMinutes(i));
             return friendship;
         }).ToList();
         var expected = friends.Select(f => f.Id).ToList();
