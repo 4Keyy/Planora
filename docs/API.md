@@ -181,8 +181,8 @@ For example, a lease reporting 12 seconds returns `Retry-After: 12` and
 
 The gateway and browser-facing API policies expose `Retry-After` to allowed origins.
 The web client prefers the header (seconds or HTTP date). If it is unavailable on
-a 429, the category and token refresh clients also accept a positive integer
-`retryAfter` from the JSON body. Category reads stop automatic retries for delays
+a 429, the category, friend list and token refresh clients also accept a positive integer
+`retryAfter` from the JSON body. Category and friend list reads stop automatic retries for delays
 over a minute. Refresh waits between one second and five minutes, with a one-minute
 fallback when the delay is unknown. A CSRF failure carries only the header and status.
 
@@ -591,6 +591,13 @@ Controller: `Services/AuthApi/Planora.Auth.Api/Controllers/FriendshipsController
 Canonical prefix: `/auth/api/v1/friendships`
 
 Legacy prefix also routed by the gateway: `/friendships`
+
+The web client shares one paginated read across pickers and name lookups after
+sign-in. It retries the failed page on a temporary network or server error, or
+after the 429 delay, up to three retries across the entire list. An account
+switch or friendship change cancels pending reads and delays. Open sharing
+controls distinguish loading, failed and empty lists and allow an explicit retry.
+A failed read does not change the selected audience.
 
 | Method | Path | Purpose |
 |---|---|---|

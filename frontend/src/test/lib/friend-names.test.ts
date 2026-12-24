@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ensureFriendNames } from "@/lib/friend-names"
 import { invalidateFriends } from "@/hooks/use-friends"
 import * as friendCache from "@/hooks/use-friends"
@@ -26,9 +26,12 @@ const page = (items: FriendDto[], hasNextPage = false): PagedResult<FriendDto> =
 })
 
 describe("ensureFriendNames", () => {
+  beforeEach(() => {
+    useAuthStore.setState({ isAuthenticated: true, user: { userId: "viewer", email: "me@example.test", firstName: "User", lastName: "Test" } })
+  })
   afterEach(() => {
     invalidateFriends() // reset the shared friend cache so tests stay isolated
-    useAuthStore.setState({ user: undefined })
+    useAuthStore.setState({ isAuthenticated: false, user: undefined })
     vi.restoreAllMocks()
   })
 

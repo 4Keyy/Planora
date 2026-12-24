@@ -3,7 +3,7 @@
 import { RefObject } from "react"
 import { Popover, PopoverHeader } from "../popover"
 import { AudienceMap } from "@/components/todos/audience/audience-map"
-import type { FriendDto } from "@/types/auth"
+import type { FriendList } from "@/hooks/use-friends"
 
 /**
  * Who can see a task: the audience map (`components/todos/audience`) — the landing page's circle
@@ -19,7 +19,7 @@ interface AudienceProps {
   onModeChange: (m: "private" | "friends") => void
   sharedIds: string[]
   onSharedIdsChange: (ids: string[]) => void
-  friends: FriendDto[]
+  friendList: FriendList
   /** A non-owner viewer: shown as it is, nothing can be changed. */
   readOnly?: boolean
   /** Shared with every accepted friend rather than with the people chosen. */
@@ -51,19 +51,21 @@ export function VisibilityPopover({
   chips = true,
   ...audience
 }: VisibilityPopoverProps) {
+  const { friendStatus, friends } = audience.friendList
   const count = audience.allFriends ? null : audience.mode === "private" ? 0 : audience.sharedIds.length
+  const selection = friendStatus === "ready" ? `${count} of ${friends.length}` : `${count} selected`
   return (
     <Popover open={open} onClose={onClose} width={368} align={align} containerRef={containerRef} portal={portal}>
       <PopoverHeader
         label="Task access"
         sub={
           <span className="text-caption font-semibold text-ink-muted">
-            {count === null ? "all friends" : count === 0 ? "only you" : `${count} of ${audience.friends.length}`}
+            {count === null ? "all friends" : count === 0 ? "only you" : selection}
           </span>
         }
       />
       <div className="p-3">
-        <AudienceMap {...toMapProps(audience)} size="popover" chips={chips} />
+        <AudienceContent audience={audience} size="popover" chips={chips} />
       </div>
     </Popover>
   )
@@ -78,20 +80,34 @@ interface VisibilityPanelProps extends AudienceProps {
 export function VisibilityPanel({ headless: _headless, ...audience }: VisibilityPanelProps) {
   return (
     <div className="p-3">
-      <AudienceMap {...toMapProps(audience)} size="page" />
+      <AudienceContent audience={audience} size="page" />
     </div>
   )
 }
 
-function toMapProps({ mode, onModeChange, sharedIds, onSharedIdsChange, friends, readOnly, allFriends, allFriendsIds }: AudienceProps) {
-  return {
-    mode,
-    onModeChange,
-    sharedIds,
-    onSharedIdsChange,
-    friends,
-    readOnly: readOnly ?? false,
-    allFriends: allFriends ?? false,
-    allFriendsIds: allFriendsIds ?? null,
+function AudienceContent({ audience, size, chips }: {
+  audience: AudienceProps
+  size: "page" | "popover"
+  chips?: boolean
+}) {
+  const { friendList, ...map } = audience
+  const { friends, friendStatus, retryFriends } = friendList
+  // The owner's private circle is never resolved through the viewer's friend list.
+  if (friendStatus !== "ready" && !(map.readOnly && map.allFriends)) {
+    return (
+      <div className="flex min-h-80 flex-col items-center justify-center gap-2 text-body font-semibold text-ink-muted">
+        <p role="status">{friendStatus === "loading" ? "Loading friends…" : "Couldn’t load friends."}</p>
+        {friendStatus === "error" && (
+          <button
+            type="button"
+            onClick={retryFriends}
+            className="touch-target rounded-full px-3 text-ink hover:bg-ink/5 focus-visible:ring-2 focus-visible:ring-ink"
+          >
+            Retry friends
+          </button>
+        )}
+      </div>
+    )
   }
+  return <AudienceMap {...map} allFriends={map.allFriends ?? false} friends={friends} size={size} chips={chips} />
 }

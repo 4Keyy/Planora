@@ -15,7 +15,7 @@ vi.mock("@/components/todos/edit-todo-modal/branch-feed", () => ({
   },
 }))
 
-vi.mock("@/hooks/use-friends", () => ({ useFriends: () => [] }))
+vi.mock("@/hooks/use-friends", () => ({ useFriendList: () => ({ friendStatus: "ready", retryFriends: vi.fn(), friends: [] }) }))
 
 vi.mock("@/lib/api", () => ({
   api: {

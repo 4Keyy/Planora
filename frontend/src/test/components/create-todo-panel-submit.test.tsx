@@ -5,7 +5,7 @@ import type { Category } from "@/types/category"
 import type { CreateTodoPayload } from "@/types/todo"
 
 vi.mock("@/hooks/use-friends", () => ({
-  useFriends: () => [],
+  useFriendList: () => ({ friendStatus: "ready", retryFriends: vi.fn(), friends: [] }),
 }))
 
 vi.mock("@/lib/api", () => ({

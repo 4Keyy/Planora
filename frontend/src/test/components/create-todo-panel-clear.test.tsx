@@ -5,7 +5,7 @@ import { CreateTodoPanel } from "@/components/todos/create-todo-panel"
 import type { Category } from "@/types/category"
 
 vi.mock("@/hooks/use-friends", () => ({
-  useFriends: () => [
+  useFriendList: () => ({ friendStatus: "ready", retryFriends: vi.fn(), friends: [
     {
       id: "friend-1",
       email: "ada@example.com",
@@ -13,7 +13,7 @@ vi.mock("@/hooks/use-friends", () => ({
       lastName: "Lovelace",
       friendsSince: "2026-05-01T00:00:00.000Z",
     },
-  ],
+  ] }),
 }))
 
 vi.mock("@/lib/api", () => ({

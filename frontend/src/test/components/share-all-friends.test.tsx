@@ -10,6 +10,8 @@ import type { UseAutosaveOptions } from "@/hooks/use-autosave"
 
 const fixture = vi.hoisted(() => ({
   friends: [] as FriendDto[],
+  friendStatus: "ready",
+  retryFriends: vi.fn(),
   ownerPayload: null as UpdateTodoPayload | null,
   baseline: null as UpdateTodoPayload | null,
 }))
@@ -18,7 +20,7 @@ vi.mock("@/hooks/use-categories", () => ({
   ensureCategories: vi.fn(),
   useCategories: () => ({ status: "ready", reload: vi.fn() }),
 }))
-vi.mock("@/hooks/use-friends", () => ({ useFriends: () => fixture.friends }))
+vi.mock("@/hooks/use-friends", () => ({ useFriendList: () => fixture, useFriends: () => fixture.friends }))
 // The map orders friends by closeness. Unmocked, its request fails in jsdom, the client's
 // refresh fails after it and signs the store out — the editor then stops being the owner's,
 // its autosave switches off, and "autosaves that payload" waits for a save that never comes.
@@ -56,6 +58,8 @@ const todo = (overrides: Partial<Todo> = {}): Todo => ({
 
 beforeEach(() => {
   fixture.friends = friends
+  fixture.friendStatus = "ready"
+  fixture.retryFriends.mockClear()
   fixture.ownerPayload = null
   fixture.baseline = null
   useAuthStore.setState({ user: { userId: "owner-1", email: "owner@example.com", firstName: "Owner", lastName: "User" } })
@@ -119,6 +123,24 @@ describe("Share auto-selects All friends", () => {
     fireEvent.click(screen.getByRole("button", { name: "Only you" }))
     expect(screen.getByRole("button", { name: "Private task" })).toBeInTheDocument()
     expect(await submitTask(onSubmit)).toMatchObject({ isPublic: false, sharedWithUserIds: [] })
+  })
+
+  it("keeps a loading friend list distinct from an empty list", async () => {
+    fixture.friends = []
+    fixture.friendStatus = "loading"
+    createPanel()
+    expect(await screen.findByText("Loading friends…")).toBeInTheDocument()
+    expect(screen.queryByText(/No friends to share/)).toBeNull()
+  })
+
+  it.each(["page", "modal"] as const)("offers a retry without changing the saved audience in the %s", async variant => {
+    fixture.friends = []
+    fixture.friendStatus = "error"
+    const { onSave } = editor(todo({ sharedWithUserIds: ["friend-1"] }), variant)
+    fireEvent.click(await screen.findByRole("button", { name: "Retry friends" }))
+    expect(fixture.retryFriends).toHaveBeenCalledOnce()
+    expect(screen.queryByText(/No friends to share/)).toBeNull()
+    expect(onSave).not.toHaveBeenCalled()
   })
 
   it("says what to do with no friends yet and keeps the task private", async () => {

@@ -9,9 +9,9 @@ vi.mock("@/hooks/use-categories", () => ({ ensureCategories: vi.fn() }))
 vi.mock("@/hooks/use-friend-affinity", () => ({ useFriendAffinity: () => new Map() }))
 
 vi.mock("@/hooks/use-friends", () => ({
-  useFriends: () => [
+  useFriendList: () => ({ friendStatus: "ready", retryFriends: vi.fn(), friends: [
     { id: "friend-1", email: "ada@example.com", firstName: "Ada", lastName: "Lovelace", friendsSince: "2026-05-01T00:00:00.000Z" },
-  ],
+  ] }),
 }))
 
 const categories: Category[] = [{ id: "cat-1", name: "Work", color: "#2563eb", icon: "Briefcase" }]

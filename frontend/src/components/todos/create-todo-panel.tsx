@@ -26,7 +26,7 @@ import { CategoryPopover } from "@/components/todos/edit-todo-modal/popovers/cat
 import { DatePopover } from "@/components/todos/edit-todo-modal/popovers/date"
 import { VisibilityPopover } from "@/components/todos/edit-todo-modal/popovers/visibility"
 import { formatDueRange, getPriorityLabel, getPriorityNumber } from "@/components/todos/edit-todo-modal/utils"
-import { useFriends } from "@/hooks/use-friends"
+import { useFriendList } from "@/hooks/use-friends"
 import { ensureCategories, type CategoryListStatus } from "@/hooks/use-categories"
 import { isTextEntry } from "@/hooks/use-list-navigation"
 import { cn } from "@/lib/utils"
@@ -245,7 +245,8 @@ export function CreateTodoPanel({
   const [openPopover, setOpenPopover] = useState<OpenPopover>(null)
 
   const prefersReducedMotion = useReducedMotion()
-  const friends = useFriends(isOpen)
+  const friendList = useFriendList(isOpen)
+  const { friends } = friendList
   // The categories are read when the session starts; opening asks again if that read failed
   // or is old, so the picker never stays empty until a reload.
   useEffect(() => {
@@ -799,7 +800,7 @@ export function CreateTodoPanel({
                       open={openPopover === "share"}
                       onClose={() => setOpenPopover(null)}
                       containerRef={shareCardRef as RefObject<HTMLElement | null>}
-                      friends={friends}
+                      friendList={friendList}
                       mode={isPublic || selectedFriendIds.length > 0 ? "friends" : "private"}
                       onModeChange={changeShareMode}
                       sharedIds={selectedFriendIds}

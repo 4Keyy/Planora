@@ -10,7 +10,7 @@ import { useAutosave }      from "@/hooks/use-autosave"
 import { useFocusTrap }     from "@/hooks/use-focus-trap"
 import { useAuthStore }     from "@/store/auth"
 import { useCategories } from "@/hooks/use-categories"
-import { useFriends }       from "@/hooks/use-friends"
+import { useFriendList }       from "@/hooks/use-friends"
 import { DURATION_FAST, DURATION_UI, EASE_STANDARD, SPRING_LAYOUT, TWEEN_FAST } from "@/lib/animations"
 import { editorDialogRect, originTransform, takeOrigin } from "@/lib/shared-origin"
 import { EMPTY_GUID, Todo, type UpdateTodoPayload, isTodoOwner } from "@/types/todo"
@@ -113,7 +113,8 @@ export function TodoEditor({
   const isFriendVisible  = todo.isPublic || (todo.sharedWithUserIds?.length ?? 0) > 0
   const canManageViewerCategory = !isOwner && isFriendVisible
   const canEditCategory  = isOwner || canManageViewerCategory
-  const friends          = useFriends(true)
+  const friendList       = useFriendList(true)
+  const { friends }      = friendList
   // The page starts the shared read. Subscribe to its status without starting another one.
   const { status: categoryStatus, reload: retryCategories } = useCategories(false)
 
@@ -506,7 +507,7 @@ export function TodoEditor({
     visMode, onVisModeChange: changeVisMode,
     sharedIds, onSharedIdsChange: changeSharedIds,
     allFriends, allFriendsIds,
-    friends, openPopover, setOpenPopover,
+    friendList, openPopover, setOpenPopover,
   }
 
   // ── Page layout ── wide, two-column: a compact meta sidebar on the left, the branch on the

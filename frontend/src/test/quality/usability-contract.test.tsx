@@ -4,7 +4,7 @@ import { CreateTodoPanel } from "@/components/todos/create-todo-panel"
 import type { Category } from "@/types/category"
 
 vi.mock("@/hooks/use-friends", () => ({
-  useFriends: () => [],
+  useFriendList: () => ({ friendStatus: "ready", retryFriends: vi.fn(), friends: [] }),
 }))
 
 vi.mock("@/lib/api", () => ({

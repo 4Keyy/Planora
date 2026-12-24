@@ -1,5 +1,6 @@
-import { act, renderHook, waitFor } from "@testing-library/react"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react"
+import { AxiosError, AxiosHeaders } from "axios"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useFriends, invalidateFriends, getCachedFriends } from "@/hooks/use-friends"
 import { useAuthStore } from "@/store/auth"
 import { api } from "@/lib/api"
@@ -25,9 +26,15 @@ const page = (items: FriendDto[], hasNextPage = false, pageSize = 100): PagedRes
 })
 
 describe("useFriends", () => {
+  const limited = () => new AxiosError("limited", "ERR_BAD_REQUEST", undefined, undefined, {
+    status: 429, statusText: "", headers: {}, config: { headers: new AxiosHeaders() }, data: { retryAfter: 2 },
+  })
+  beforeEach(() => account("viewer"))
   afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
     invalidateFriends() // reset the shared module cache so tests stay isolated
-    useAuthStore.setState({ user: undefined })
+    useAuthStore.setState({ isAuthenticated: false, user: undefined })
     vi.restoreAllMocks()
   })
 
@@ -41,8 +48,68 @@ describe("useFriends", () => {
   })
 
   const account = (userId: string) => {
-    useAuthStore.setState({ user: { userId, email: `${userId}@example.test`, firstName: "User", lastName: "Test" } })
+    useAuthStore.setState({ isAuthenticated: true, user: { userId, email: `${userId}@example.test`, firstName: "User", lastName: "Test" } })
   }
+
+  it("does not start an anonymous read after logout", async () => {
+    useAuthStore.setState({ user: undefined })
+    const get = vi.spyOn(api, "get").mockResolvedValue({ data: page([]) })
+    renderHook(() => useFriends(true))
+    await expect(getCachedFriends()).resolves.toEqual([])
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it("waits for authentication when only a persisted viewer is present", async () => {
+    useAuthStore.setState({ isAuthenticated: false })
+    const get = vi.spyOn(api, "get").mockResolvedValue({ data: page([friend("ready")]) })
+    const { result } = renderHook(() => useFriends(true))
+    await expect(getCachedFriends()).resolves.toEqual([])
+    expect(get).not.toHaveBeenCalled()
+    act(() => useAuthStore.setState({ isAuthenticated: true }))
+    await waitFor(() => expect(result.current[0]?.id).toBe("ready"))
+    expect(get).toHaveBeenCalledOnce()
+  })
+
+  it("shares the 429 wait and resumes the blocked page without restarting the list", async () => {
+    vi.useFakeTimers()
+    const get = vi.spyOn(api, "get")
+      .mockResolvedValueOnce({ data: page([friend("one")], true, 1) })
+      .mockRejectedValueOnce(limited())
+      .mockResolvedValueOnce({ data: page([friend("two")]) })
+    const first = getCachedFriends().catch(() => [])
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(get).toHaveBeenCalledTimes(2)
+    const second = getCachedFriends()
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(first).resolves.toEqual([friend("one"), friend("two")])
+    await expect(second).resolves.toEqual([friend("one"), friend("two")])
+    expect(get.mock.calls.map(([, config]) => config?.params)).toEqual(
+      [1, 2, 2].map(pageNumber => ({ pageNumber, pageSize: 100 })),
+    )
+  })
+
+  it("cancels the delay and discards results on viewer change", async () => {
+    vi.useFakeTimers()
+    const get = vi.spyOn(api, "get").mockRejectedValueOnce(limited())
+    const read = getCachedFriends().catch(() => null)
+    await vi.advanceTimersByTimeAsync(1)
+    account("new")
+    expect(vi.getTimerCount()).toBe(0)
+    await expect(read).resolves.toEqual([])
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(get).toHaveBeenCalledTimes(1)
+  })
+
+  it("refreshes all open pickers after a friendship mutation", async () => {
+    const get = vi.spyOn(api, "get").mockResolvedValueOnce({ data: page([friend("old")]) })
+      .mockResolvedValueOnce({ data: page([friend("new")]) })
+    const { result } = renderHook(() => useFriends(true))
+    await waitFor(() => expect(result.current[0]?.id).toBe("old"))
+    act(() => invalidateFriends())
+    expect(result.current).toEqual([])
+    await waitFor(() => expect(result.current[0]?.id).toBe("new"))
+    expect(get).toHaveBeenCalledTimes(2)
+  })
 
   it("never renders a previous account's cached friends during an account switch", async () => {
     account("first")

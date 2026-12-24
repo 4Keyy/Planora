@@ -9,7 +9,7 @@ import { VisibilityPanel } from "./popovers/visibility"
 import { ICON_MAP }          from "@/lib/icon-map"
 import type { CategoryListStatus } from "@/hooks/use-categories"
 import { Category }          from "@/types/category"
-import { FriendDto }         from "@/types/auth"
+import type { FriendList } from "@/hooks/use-friends"
 import {
   getPriorityColor,
   getPriorityLabel,
@@ -45,7 +45,7 @@ interface PageMetaPanelProps {
   allFriends: boolean
   /** The circle an All friends task was frozen with, when known. */
   allFriendsIds?: readonly string[] | null
-  friends: FriendDto[]
+  friendList: FriendList
   openPopover: OpenPopover
   setOpenPopover: (v: OpenPopover) => void
 }
@@ -115,7 +115,7 @@ export function PageMetaPanel({
   categoryId, onCategoryChange, categories, categoryStatus, retryCategories, onCreateCategory, canEditCategory,
   authorCategoryName, authorCategoryColor, authorCategoryIcon,
   isOwner,
-  visMode, onVisModeChange, sharedIds, onSharedIdsChange, allFriends, allFriendsIds, friends,
+  visMode, onVisModeChange, sharedIds, onSharedIdsChange, allFriends, allFriendsIds, friendList,
   openPopover, setOpenPopover,
 }: PageMetaPanelProps) {
   const priorityRef   = useRef<HTMLDivElement>(null)
@@ -247,7 +247,7 @@ export function PageMetaPanel({
             onModeChange={onVisModeChange}
             sharedIds={sharedIds}
             onSharedIdsChange={onSharedIdsChange}
-            friends={friends}
+            friendList={friendList}
             readOnly={ownerLocked}
             allFriends={allFriends}
             allFriendsIds={allFriendsIds}

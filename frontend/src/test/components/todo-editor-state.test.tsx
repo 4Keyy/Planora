@@ -9,7 +9,7 @@ import { TodoPriority, TodoStatus, type Todo } from "@/types/todo"
 
 const list = vi.hoisted(() => ({ status: "loading" as "loading" | "error" | "ready", reload: vi.fn() }))
 vi.mock("@/hooks/use-categories", () => ({ useCategories: () => list }))
-vi.mock("@/hooks/use-friends", () => ({ useFriends: () => [] }))
+vi.mock("@/hooks/use-friends", () => ({ useFriendList: () => ({ friendStatus: "ready", retryFriends: vi.fn(), friends: [] }) }))
 vi.mock("@/lib/api", () => ({
   api: { put: vi.fn() }, joinTodo: vi.fn(), leaveTodo: vi.fn(),
   parseApiResponse: (value: unknown) => value,
