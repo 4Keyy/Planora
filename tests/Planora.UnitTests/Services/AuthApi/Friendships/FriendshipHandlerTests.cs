@@ -14,7 +14,7 @@ using Planora.Auth.Domain.Repositories;
 using Planora.Auth.Domain.ValueObjects;
 using Microsoft.Extensions.Logging;
 using Moq;
-using Planora.BuildingBlocks.Application.Messaging;
+using Planora.BuildingBlocks.Application.Outbox;
 
 namespace Planora.UnitTests.Services.AuthApi.Friendships;
 
@@ -211,13 +211,14 @@ public class FriendshipHandlerTests
 
         var removeFixture = new FriendshipFixture(requesterId);
         removeFixture.Friendships
-            .Setup(x => x.GetFriendshipAsync(requesterId, addresseeId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(pending);
+            .Setup(x => x.GetAcceptedForRemovalAsync(requesterId, addresseeId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { pending });
         var removed = await removeFixture.CreateRemoveHandler().Handle(
             new RemoveFriendCommand(addresseeId),
             CancellationToken.None);
         Assert.True(removed.IsSuccess);
         Assert.Equal(FriendshipStatus.Removed, pending.Status);
+        removeFixture.Outbox.Verify(x => x.StageAsync(It.IsAny<OutboxMessage>(), It.IsAny<CancellationToken>()), Times.Once);
         removeFixture.UnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -396,7 +397,7 @@ public class FriendshipHandlerTests
         Assert.Equal("REJECT_FAILED", reject.Error!.Code);
 
         fixture.Friendships
-            .Setup(x => x.GetFriendshipAsync(userId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetAcceptedForRemovalAsync(userId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("friendship lookup down"));
         var remove = await fixture.CreateRemoveHandler().Handle(new RemoveFriendCommand(Guid.NewGuid()), CancellationToken.None);
         Assert.Equal("REMOVE_FAILED", remove.Error!.Code);
@@ -419,11 +420,14 @@ public class FriendshipHandlerTests
         public Mock<IUserRepository> Users { get; } = new();
         public Mock<IApplicationDbContext> DbContext { get; } = new();
         public Mock<IAuthUnitOfWork> UnitOfWork { get; } = new();
+        public Mock<IOutboxRepository> Outbox { get; } = new();
         public Mock<ICurrentUserService> CurrentUser { get; } = new();
 
         public FriendshipFixture(Guid? userId)
         {
             CurrentUser.SetupGet(x => x.UserId).Returns(userId);
+            Friendships.Setup(x => x.GetAcceptedForRemovalAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Array.Empty<Friendship>());
             DbContext.Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
             UnitOfWork.Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
         }
@@ -461,7 +465,7 @@ public class FriendshipHandlerTests
                 Friendships.Object,
                 UnitOfWork.Object,
                 CurrentUser.Object,
-                Mock.Of<IEventBus>(),
+                Outbox.Object,
                 Mock.Of<ILogger<RemoveFriendCommandHandler>>());
 
         public GetFriendsQueryHandler CreateGetFriendsHandler()

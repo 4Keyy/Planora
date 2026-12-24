@@ -369,7 +369,7 @@ and reconciling historical effects remain deployment gates. See the
 
 Publishers via outbox:
 
-- Auth queues `UserDeletedIntegrationEvent` atomically with account soft-deletion through its outbox. Its friendship-removal handler still publishes `FriendshipRemovedIntegrationEvent` directly to the broker; that event makes Todo drop a share that friendship used to justify.
+- Auth queues `UserDeletedIntegrationEvent` atomically with account soft-deletion through its outbox. Removing a friend marks all accepted rows of that pair removed and stages one `FriendshipRemovedIntegrationEvent` in the same Auth commit. The outbox processor retries failed delivery. Todo consumes the event to revoke pair shares and worker slots.
 - Category publishes `CategoryDeletedIntegrationEvent` from the category domain-event handler, so Todo can detach the tasks that referenced it.
 - Todo publishes `TaskCreated` / `TaskActivity` / `TaskDeleted` / `SubtaskDeleted` on task lifecycle (create, duplicate, complete/start/leave, delete) — these drive the Collaboration timeline instead of the old in-transaction comment writes.
 - Todo publishes `NotificationEvent` through `NotificationFanout`, which excludes the actor who triggered the change so nobody is notified of their own action.

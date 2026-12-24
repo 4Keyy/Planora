@@ -56,6 +56,14 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
                 (f.RequesterId == first && f.AddresseeId == second) ||
                 (f.RequesterId == second && f.AddresseeId == first));
 
+        public async Task<IReadOnlyList<Friendship>> GetAcceptedForRemovalAsync(
+            Guid userId, Guid friendId, CancellationToken cancellationToken) =>
+            await ForPair(userId, friendId)
+                .AsTracking()
+                .Where(f => f.Status == FriendshipStatus.Accepted)
+                .OrderBy(f => f.Id)
+                .ToListAsync(cancellationToken);
+
         public Task<Friendship?> GetFriendshipAsync(Guid userId1, Guid userId2, CancellationToken cancellationToken = default) =>
             ForPair(userId1, userId2)
                 .OrderByDescending(f => f.Status == FriendshipStatus.Accepted)
@@ -70,8 +78,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             CancellationToken cancellationToken = default)
         {
             // Read-only: consumed by the GetFriends / GetFriendRequests query handlers, which only
-            // project to DTOs. AsNoTracking avoids needless change-tracking. (Mutations load the
-            // single row via GetFriendshipAsync / GetByIdAsync, which stay tracked.)
+            // project to DTOs. Mutations use separate tracked queries.
             var query = Context.Friendships
                 .AsNoTracking()
                 .Where(f => f.RequesterId == userId || f.AddresseeId == userId);

@@ -8,9 +8,11 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Planora.Auth.Application.Common.Interfaces;
+using Planora.Auth.Application.Features.Friendships.Commands.RemoveFriend;
 using Planora.Auth.Application.Features.Users.Commands.DeleteUser;
 using Planora.Auth.Application.Features.Users.Handlers.DeleteUser;
 using Planora.Auth.Domain.Entities;
+using Planora.Auth.Domain.Enums;
 using Planora.Auth.Domain.Repositories;
 using Planora.Auth.Domain.ValueObjects;
 using Planora.Auth.Infrastructure;
@@ -204,6 +206,147 @@ public sealed class AuthDeletionOutboxTests
         Assert.Empty(await saved.OutboxMessages.ToListAsync());
         fixture.SecurityStamp.Verify(x => x.SetStampAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
         fixture.Avatars.Verify(x => x.DeleteAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [PostgresFact]
+    public async Task RemovalCommitsBothDirectionsAndRetriesOneCleanupAfterBrokerFailure()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var friendId = await SeedReciprocalFriendsAsync(fixture);
+        fixture.EventBus.Setup(x => x.PublishAsync(It.IsAny<FriendshipRemovedIntegrationEvent>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IOException("Broker unavailable"));
+        await using (var scope = fixture.Services.CreateAsyncScope())
+        {
+            var handler = ActivatorUtilities.CreateInstance<RemoveFriendCommandHandler>(scope.ServiceProvider);
+            var result = await handler.Handle(new RemoveFriendCommand(friendId), CancellationToken.None);
+            Assert.True(result.IsSuccess);
+        }
+
+        fixture.EventBus.Verify(x => x.PublishAsync(It.IsAny<FriendshipRemovedIntegrationEvent>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        await using (var verify = fixture.Services.CreateAsyncScope())
+        {
+            var context = verify.ServiceProvider.GetRequiredService<AuthDbContext>();
+            Assert.Equal(2, await context.Friendships.CountAsync(f => f.Status == FriendshipStatus.Removed));
+            Assert.Equal(1, await context.Friendships.CountAsync(f => f.Status == FriendshipStatus.Rejected));
+            var repository = verify.ServiceProvider.GetRequiredService<IFriendshipRepository>();
+            Assert.False(await repository.AreFriendsAsync(fixture.UserId, friendId));
+            Assert.Empty(await repository.GetFriendIdsAsync(friendId));
+            var repeated = await ActivatorUtilities.CreateInstance<RemoveFriendCommandHandler>(verify.ServiceProvider)
+                .Handle(new RemoveFriendCommand(friendId), CancellationToken.None);
+            Assert.Equal("NOT_FRIENDS", repeated.Error?.Code);
+        }
+
+        await ProcessOnePassAsync(fixture.Services);
+        Guid eventId;
+        await using (var retry = fixture.Services.CreateAsyncScope())
+        {
+            var context = retry.ServiceProvider.GetRequiredService<AuthDbContext>();
+            var message = await context.OutboxMessages.SingleAsync();
+            Assert.Equal(OutboxMessageStatus.Pending, message.Status);
+            Assert.Equal(1, message.RetryCount);
+            Assert.NotNull(message.NextRetryUtc);
+            var payload = JsonSerializer.Deserialize<FriendshipRemovedIntegrationEvent>(message.Content)!;
+            Assert.Equal(fixture.UserId, payload.UserId);
+            Assert.Equal(friendId, payload.FriendId);
+            eventId = payload.Id;
+            context.Entry(message).Property(nameof(OutboxMessage.NextRetryUtc)).CurrentValue = DateTime.UtcNow.AddSeconds(-1);
+            await context.SaveChangesAsync();
+        }
+
+        fixture.EventBus.Setup(x => x.PublishAsync(It.IsAny<FriendshipRemovedIntegrationEvent>(),
+            It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        await ProcessOnePassAsync(fixture.Services);
+        await ProcessOnePassAsync(fixture.Services);
+        await using var final = fixture.Services.CreateAsyncScope();
+        var delivered = await final.ServiceProvider.GetRequiredService<AuthDbContext>().OutboxMessages.SingleAsync();
+        Assert.Equal(OutboxMessageStatus.Processed, delivered.Status);
+        fixture.EventBus.Verify(x => x.PublishAsync(It.Is<FriendshipRemovedIntegrationEvent>(e => e.Id == eventId),
+            It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [PostgresFact]
+    public async Task ConcurrentReciprocalRemovalsCommitOnlyOneCleanup()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var friendId = await SeedReciprocalFriendsAsync(fixture);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var bothStaged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var arrivals = 0;
+
+        async Task<bool> RemoveAsync(Guid caller, Guid other)
+        {
+            await using var scope = fixture.Services.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var outbox = services.GetRequiredService<IOutboxRepository>();
+            var gate = new Mock<IOutboxRepository>(MockBehavior.Strict);
+            gate.Setup(x => x.StageAsync(It.IsAny<OutboxMessage>(), timeout.Token))
+                .Returns(async (OutboxMessage message, CancellationToken token) =>
+                {
+                    await outbox.StageAsync(message, token);
+                    if (Interlocked.Increment(ref arrivals) == 2)
+                        bothStaged.TrySetResult();
+                    await bothStaged.Task.WaitAsync(token);
+                });
+
+            var handler = new RemoveFriendCommandHandler(
+                services.GetRequiredService<IFriendshipRepository>(), services.GetRequiredService<IAuthUnitOfWork>(),
+                Mock.Of<ICurrentUserService>(x => x.UserId == caller), gate.Object,
+                NullLogger<RemoveFriendCommandHandler>.Instance);
+            var result = await handler.Handle(new RemoveFriendCommand(other), timeout.Token);
+            return result.IsSuccess;
+        }
+
+        var results = await Task.WhenAll(RemoveAsync(fixture.UserId, friendId), RemoveAsync(friendId, fixture.UserId));
+        Assert.Equal(2, arrivals);
+        Assert.Single(results, committed => committed);
+        await using var verify = fixture.Services.CreateAsyncScope();
+        var saved = verify.ServiceProvider.GetRequiredService<AuthDbContext>();
+        Assert.Equal(2, await saved.Friendships.CountAsync(f => f.Status == FriendshipStatus.Removed));
+        Assert.Single(await saved.OutboxMessages.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task RejectedFriendshipOutboxInsertRollsBackBothDirections()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var friendId = await SeedReciprocalFriendsAsync(fixture);
+        await using (var scope = fixture.Services.CreateAsyncScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+            await context.Database.ExecuteSqlRawAsync("""
+                ALTER TABLE "OutboxMessages" ADD CONSTRAINT reject_removal
+                CHECK ("Type" NOT LIKE '%FriendshipRemovedIntegrationEvent%')
+                """);
+            var handler = ActivatorUtilities.CreateInstance<RemoveFriendCommandHandler>(scope.ServiceProvider);
+            var result = await handler.Handle(new RemoveFriendCommand(friendId), CancellationToken.None);
+            Assert.Equal("REMOVE_FAILED", result.Error?.Code);
+        }
+
+        await using var verify = fixture.Services.CreateAsyncScope();
+        var saved = verify.ServiceProvider.GetRequiredService<AuthDbContext>();
+        Assert.Equal(2, await saved.Friendships.CountAsync(f => f.Status == FriendshipStatus.Accepted));
+        Assert.Empty(await saved.OutboxMessages.ToListAsync());
+        fixture.EventBus.Verify(x => x.PublishAsync(It.IsAny<FriendshipRemovedIntegrationEvent>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    private static async Task<Guid> SeedReciprocalFriendsAsync(Fixture fixture)
+    {
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+        var friend = User.Create(Email.Create("friend@example.test"), "test-hash", "Friend", "Test");
+        friend.ClearDomainEvents();
+        db.Users.Add(friend);
+        var incoming = Friendship.Create(friend.Id, fixture.UserId);
+        incoming.Accept(fixture.UserId);
+        var outgoing = Friendship.Create(fixture.UserId, friend.Id);
+        outgoing.Accept(friend.Id);
+        var rejected = Friendship.Create(friend.Id, fixture.UserId);
+        rejected.Reject(fixture.UserId);
+        db.Friendships.AddRange(incoming, outgoing, rejected);
+        await db.SaveChangesAsync();
+        return friend.Id;
     }
 
     private static IConfiguration Configuration(string connectionString) => new ConfigurationBuilder()

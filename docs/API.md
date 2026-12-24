@@ -585,6 +585,8 @@ Send by email:
 { "email": "friend@example.com" }
 ```
 
+`DELETE /{friendId}` removes all accepted rows for the pair, preserving unrelated and previously rejected rows. A successful response means Auth committed the change and queued one cleanup event for Todo. Downstream processing is asynchronous.
+
 The friend list counts each friend once before pagination, including historical reciprocal accepted rows. It sorts by the earliest `acceptedAt ?? createdAt` per friend, then by friend ID. An out-of-range page is empty and retains the total. The ID helper also returns one ID per friend. The separate gRPC friendship snapshot preserves an unknown acceptance time when any accepted row lacks that timestamp.
 
 The by-email response is generic by design. All friendship routes require bearer authentication and their HTTP mutations require CSRF. `friend-ids` requires `userId` to equal the caller; `are-friends` requires `userId1` to equal the caller. Mismatch returns `403` with the bearer forbid response. Lookup exceptions are logged and fail closed to `{ "value": [] }` / `{ "value": false }`.

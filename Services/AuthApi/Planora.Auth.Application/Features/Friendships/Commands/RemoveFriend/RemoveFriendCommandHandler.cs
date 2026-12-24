@@ -1,8 +1,8 @@
 using Planora.BuildingBlocks.Application.Models;
 using Planora.Auth.Application.Common.Interfaces;
 using Planora.Auth.Domain.Repositories;
-using Planora.BuildingBlocks.Domain.Interfaces;
-using Planora.BuildingBlocks.Application.Messaging;
+using Planora.BuildingBlocks.Application.Outbox;
+using System.Text.Json;
 using Planora.BuildingBlocks.Application.Messaging.Events;
 
 namespace Planora.Auth.Application.Features.Friendships.Commands.RemoveFriend
@@ -12,20 +12,20 @@ namespace Planora.Auth.Application.Features.Friendships.Commands.RemoveFriend
         private readonly IFriendshipRepository _friendshipRepository;
         private readonly IAuthUnitOfWork _unitOfWork;
         private readonly ICurrentUserService _currentUserService;
-        private readonly IEventBus _eventBus;
+        private readonly IOutboxRepository _outbox;
         private readonly ILogger<RemoveFriendCommandHandler> _logger;
 
         public RemoveFriendCommandHandler(
             IFriendshipRepository friendshipRepository,
             IAuthUnitOfWork unitOfWork,
             ICurrentUserService currentUserService,
-            IEventBus eventBus,
+            IOutboxRepository outbox,
             ILogger<RemoveFriendCommandHandler> logger)
         {
             _friendshipRepository = friendshipRepository;
             _unitOfWork = unitOfWork;
             _currentUserService = currentUserService;
-            _eventBus = eventBus;
+            _outbox = outbox;
             _logger = logger;
         }
 
@@ -38,28 +38,30 @@ namespace Planora.Auth.Application.Features.Friendships.Commands.RemoveFriend
 
             try
             {
-                var friendship = await _friendshipRepository.GetFriendshipAsync(userId, request.FriendId, cancellationToken);
-                if (friendship == null)
-                    return Result.Failure("FRIENDSHIP_NOT_FOUND", "Friendship not found");
+                var accepted = await _friendshipRepository.GetAcceptedForRemovalAsync(
+                    userId, request.FriendId, cancellationToken);
+                if (accepted.Count == 0)
+                {
+                    var existing = await _friendshipRepository.GetFriendshipAsync(userId, request.FriendId, cancellationToken);
+                    return existing is null
+                        ? Result.Failure("FRIENDSHIP_NOT_FOUND", "Friendship not found")
+                        : Result.Failure("NOT_FRIENDS", "Users are not friends");
+                }
 
-                if (friendship.Status != Domain.Enums.FriendshipStatus.Accepted)
-                    return Result.Failure("NOT_FRIENDS", "Users are not friends");
+                foreach (var friendship in accepted)
+                    friendship.Remove(userId);
 
-                friendship.Remove(userId);
-                _friendshipRepository.Update(friendship);
+                // One pair, one cleanup event. Both directions and the outbox row commit together.
+                var removed = new FriendshipRemovedIntegrationEvent(userId, request.FriendId);
+                await _outbox.StageAsync(new OutboxMessage(
+                    typeof(FriendshipRemovedIntegrationEvent).AssemblyQualifiedName!,
+                    JsonSerializer.Serialize(removed), removed.OccurredOn), cancellationToken);
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
 
                 _logger.LogInformation("Friendship removed between {UserId} and {FriendId}", userId, request.FriendId);
-
-                // SECURITY: notify downstream services to revoke cross-user access
-                // (e.g. TodoApi must remove SharedWith rows for this pair).
-                await _eventBus.PublishAsync(
-                    new FriendshipRemovedIntegrationEvent(userId, request.FriendId),
-                    cancellationToken);
-
                 return Result.Success();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Failed to remove friendship between {UserId} and {FriendId}", userId, request.FriendId);
                 return Result.Failure("REMOVE_FAILED", "An error occurred processing your request");
