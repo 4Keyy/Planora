@@ -2,7 +2,7 @@
 /**
  * live-scan.mjs — browser-side measurement harness for the Planora UI audit.
  *
- * Screenshots the full route × viewport matrix to test-results/ui-audit/shots/ AND, on the
+ * Screenshots the full route × viewport matrix to test-results/ui-audit/run-<id>/shots/ and, on the
  * same visit, measures what a screenshot cannot show:
  *   • every interactive element's rendered box (WCAG 2.5.8 target size, 44×44 guidance)
  *   • the real source of horizontal overflow (element-level scrollWidth analysis)
@@ -15,7 +15,7 @@
  * Screenshots go to disk, never into an agent's context window.
  *
  *   node tools/ui-audit/live-scan.mjs --base http://127.0.0.1:3000 --set public
- *   node tools/ui-audit/live-scan.mjs --set all --email x@y.z --password ...
+ *   node tools/ui-audit/live-scan.mjs --set private --mock --modes
  *
  * Read-only against the application: it clicks nothing destructive and edits no file
  * outside the ignored test-results/ui-audit/ directory.
@@ -38,14 +38,16 @@ const { installMockApi, MOCK_TASK_ID } = await import(new URL('./mock-api.mjs', 
 const argv = process.argv.slice(2)
 const arg = (name, dflt) => {
   const i = argv.indexOf(`--${name}`)
-  return i === -1 ? dflt : argv[i + 1]
+  if (i === -1) return dflt
+  if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error(`Missing value for --${name}`)
+  return argv[i + 1]
 }
 const has = (name) => argv.includes(`--${name}`)
 
 const BASE = arg('base', 'http://127.0.0.1:3000')
 const SET = arg('set', 'public')
-const OUT_SHOTS = arg('shots', 'test-results/ui-audit/shots')
-const OUT_JSON = arg('json', 'tools/ui-audit/scan-live.json')
+const WIDTH = arg('width', null)
+const CHANNEL = arg('channel', undefined)
 const EMAIL = arg('email', null)
 const PASSWORD = arg('password', null)
 const ONLY = arg('only', null) // comma-separated route filter
@@ -54,6 +56,8 @@ const MOCK = has('mock')
 // backend. Without it --mock mints a token and /auth/login redirects to /dashboard.
 const ANON = has('anon')
 const DATASET = arg('dataset', 'rich')   // rich | empty | extreme
+if (!['all', 'public', 'private'].includes(SET)) throw new Error('Unknown route set')
+if (!['rich', 'empty', 'extreme'].includes(DATASET)) throw new Error('Unknown dataset')
 const LATENCY = Number(arg('latency', '0'))
 const FAIL_WITH = arg('fail', null) ? Number(arg('fail', null)) : null
 
@@ -98,6 +102,23 @@ if (ONLY) ROUTES = ROUTES.filter((r) => ONLY.split(',').includes(r.name))
 // Full nine viewports for the routes that carry the product; five for the rest.
 const CORE_FIVE = [0, 1, 4, 6, 7]
 
+const viewportsFor = route => {
+  const viewports = route.full ? VIEWPORTS : CORE_FIVE.map(i => VIEWPORTS[i])
+  return WIDTH ? viewports.filter(vp => vp.w === Number(WIDTH)) : viewports
+}
+if (!ROUTES.some(route => viewportsFor(route).length))
+  throw new Error('No matching routes and viewports. Check --set, --only and --width.')
+
+const root = path.resolve(HERE, '../../test-results/ui-audit')
+const shots = arg('shots', null)
+const report = arg('json', null)
+let run
+if (!shots || !report) {
+  fs.mkdirSync(root, { recursive: true })
+  run = fs.mkdtempSync(path.join(root, 'run-'))
+}
+const OUT_SHOTS = shots ?? path.join(run, 'shots')
+const OUT_JSON = report ?? path.join(run, 'scan-live.json')
 fs.mkdirSync(OUT_SHOTS, { recursive: true })
 
 // ─── the in-page probe ──────────────────────────────────────────────────────
@@ -441,7 +462,7 @@ const PROBE = () => {
 
 const results = { generatedAt: new Date().toISOString(), base: BASE, set: SET, routes: {} }
 
-const browser = await chromium.launch()
+const browser = await chromium.launch({ channel: CHANNEL })
 
 async function login(context) {
   if (!EMAIL || !PASSWORD) return false
@@ -458,187 +479,202 @@ async function login(context) {
   return ok
 }
 
-for (const mode of ['data', 'reduced-motion', 'dark-os']) {
-  if (mode !== 'data' && !has('modes')) continue
-  for (const route of ROUTES) {
-    const viewports = route.full ? VIEWPORTS : CORE_FIVE.map((i) => VIEWPORTS[i])
-    for (const vp of viewports) {
-      const context = await browser.newContext({
-        viewport: { width: vp.w, height: vp.h },
-        deviceScaleFactor: 1,
-        reducedMotion: mode === 'reduced-motion' ? 'reduce' : 'no-preference',
-        colorScheme: mode === 'dark-os' ? 'dark' : 'light',
-      })
-      if (MOCK) await installMockApi(context, { dataset: DATASET, latencyMs: LATENCY, failWith: FAIL_WITH, anon: ANON })
-      else if (SET !== 'public') await login(context)
-      const page = await context.newPage()
+async function measure(route, vp, mode) {
+  const dataset = MOCK ? DATASET : null
+  const suffix = (mode === 'data' ? '' : `-${mode}`) + (dataset && dataset !== 'rich' ? `-${dataset}` : '')
+  const key = `${route.name}@${vp.w}${suffix}`
+  const file = path.join(OUT_SHOTS, `${route.name}-${vp.w}${suffix}.png`)
+  const cell = {
+    route: route.path, viewport: `${vp.w}x${vp.h}`, viewportLabel: vp.label, mode, dataset,
+    httpStatus: null, finalUrl: null, settled: false, screenshot: null, measured: false,
+  }
+  results.routes[key] = cell
+  let context, page
+  let t0 = Date.now()
+  try {
+    context = await browser.newContext({
+      viewport: { width: vp.w, height: vp.h },
+      deviceScaleFactor: 1,
+      reducedMotion: mode === 'reduced-motion' ? 'reduce' : 'no-preference',
+      colorScheme: mode === 'dark-os' ? 'dark' : 'light',
+    })
+    if (MOCK) await installMockApi(context, { dataset: DATASET, latencyMs: LATENCY, failWith: FAIL_WITH, anon: ANON })
+    else if (SET !== 'public') await login(context)
+    page = await context.newPage()
 
-      // Core Web Vitals collectors must be installed before navigation.
-      await page.addInitScript(() => {
-        window.__vitals = { lcp: null, lcpElement: null, cls: 0, shifts: [] }
-        try {
-          new PerformanceObserver((l) => {
-            const e = l.getEntries().at(-1)
-            if (e) { window.__vitals.lcp = e.startTime; window.__vitals.lcpElement = e.element ? (e.element.tagName + (e.element.className ? '.' + String(e.element.className).split(' ')[0] : '')) : e.url || 'unknown' }
-          }).observe({ type: 'largest-contentful-paint', buffered: true })
-          new PerformanceObserver((l) => {
-            for (const e of l.getEntries()) if (!e.hadRecentInput) { window.__vitals.cls += e.value; window.__vitals.shifts.push(+e.value.toFixed(4)) }
-          }).observe({ type: 'layout-shift', buffered: true })
-        } catch {}
-      })
-
-      const consoleErrors = []
-      page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 200)) })
-
-      const t0 = Date.now()
-      let status = null
-      // False means the page never stopped moving within the settle budget — a
-      // measurement taken under those conditions is reported, but flagged.
-      let settled = false
+    // Core Web Vitals collectors must be installed before navigation.
+    await page.addInitScript(() => {
+      window.__vitals = { lcp: null, lcpElement: null, cls: 0, shifts: [] }
       try {
-        const resp = await page.goto(BASE + route.path, { waitUntil: 'domcontentloaded', timeout: 30000 })
-        status = resp?.status() ?? null
-        /**
-         * Settle before measuring. A flat sleep here was wrong twice over in a
-         * 264-cell matrix: under contention 1800ms sometimes landed before React
-         * hydrated (three cells reported a page with no headings, no targets and
-         * no contrast pairs at all), and sometimes mid-entrance-animation, where
-         * a form field scaling up from 0.5 measured 177x21 and was filed as a
-         * WCAG 2.5.8 failure. Both were the harness, not the product — and both
-         * are the expensive kind of wrong, because a phantom failure costs an
-         * investigation.
-         *
-         * So: wait for the page to stop changing. Two consecutive samples of the
-         * signature (element count, layout height, and the box of the first
-         * interactive element) must agree, and no Web Animation may still be
-         * running. Falls back to the old fixed wait if the page never settles —
-         * an animation that genuinely never stops is itself worth measuring.
-         */
-        await page.waitForFunction(() => {
-          const sig = () => {
-            const el = document.querySelector('a[href], button, input, select, textarea')
-            const r = el ? el.getBoundingClientRect() : { width: 0, height: 0, x: 0, y: 0 }
-            return [
-              document.querySelectorAll('*').length,
-              Math.round(document.documentElement.scrollHeight),
-              Math.round(r.width), Math.round(r.height), Math.round(r.x), Math.round(r.y),
-            ].join('|')
-          }
-          /**
-           * Only animations that will actually END count. A looping pulse — a
-           * presence dot, a skeleton shimmer — is running by design and waiting
-           * for it means waiting forever; requiring zero running animations made
-           * every branch cell sit out the full 12s timeout.
-           */
-          const running = typeof document.getAnimations === 'function'
-            ? document.getAnimations().filter((a) => {
-                if (a.playState !== 'running') return false
-                const it = a.effect && a.effect.getTiming ? a.effect.getTiming().iterations : 1
-                return Number.isFinite(it)
-              }).length
-            : 0
-          const w = window
-          const now = sig()
-          const stable = w.__plSig === now && running === 0
-          w.__plSig = now
-          w.__plStable = stable ? (w.__plStable || 0) + 1 : 0
-          // Three agreeing samples ~120ms apart, and nothing animating.
-          return w.__plStable >= 3
-        }, null, { timeout: 12000, polling: 120 }).then(() => { settled = true }).catch(() => null)
-        // Floor: even a settled page needs its fonts swapped in before a screenshot.
-        await page.waitForTimeout(400)
-      } catch (e) {
-        results.routes[`${route.name}@${vp.w}`] = { error: String(e).slice(0, 200) }
-        await context.close()
-        continue
-      }
-      const loadMs = Date.now() - t0
-      const finalUrl = page.url()
-      if (!settled) console.warn(`  ! ${route.name}@${vp.w} ${mode}: never settled in 12s — measurements flagged`)
+        new PerformanceObserver((l) => {
+          const e = l.getEntries().at(-1)
+          if (e) { window.__vitals.lcp = e.startTime; window.__vitals.lcpElement = e.element ? (e.element.tagName + (e.element.className ? '.' + String(e.element.className).split(' ')[0] : '')) : e.url || 'unknown' }
+        }).observe({ type: 'largest-contentful-paint', buffered: true })
+        new PerformanceObserver((l) => {
+          for (const e of l.getEntries()) if (!e.hadRecentInput) { window.__vitals.cls += e.value; window.__vitals.shifts.push(+e.value.toFixed(4)) }
+        }).observe({ type: 'layout-shift', buffered: true })
+      } catch {}
+    })
 
-      const dsTag = MOCK && DATASET !== 'rich' ? `-${DATASET}` : ''
-      const suffix = (mode === 'data' ? '' : `-${mode}`) + dsTag
-      const file = path.join(OUT_SHOTS, `${route.name}-${vp.w}${suffix}.png`)
-      /*
-       * Web vitals are read BEFORE the full-page screenshot. Playwright takes that shot by
-       * resizing the viewport to the page's full height, so everything below the fold paints
-       * "in the viewport" for a moment — and a text block larger than the real LCP element then
-       * becomes a new LCP candidate, stamped with the screenshot's time. /profile at 360px read
-       * 1.6s that way (its heading had painted at ~280ms), with the element already detached
-       * when the entry arrived. Nothing a visitor sees; everything the report said.
+    const consoleErrors = []
+    page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 200)) })
+
+    t0 = Date.now()
+    const resp = await page.goto(BASE + route.path, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    const status = resp?.status() ?? null
+    cell.httpStatus = status
+    /**
+     * Settle before measuring. A flat sleep here was wrong twice over in a
+     * large matrix: under contention 1800ms sometimes landed before React
+     * hydrated (three cells reported a page with no headings, no targets and
+     * no contrast pairs at all), and sometimes mid-entrance-animation, where
+     * a form field scaling up from 0.5 measured 177x21 and was filed as a
+     * WCAG 2.5.8 failure. Both were the harness, not the product — and both
+     * are the expensive kind of wrong, because a phantom failure costs an
+     * investigation.
+     *
+     * So: wait for the page to stop changing. Two consecutive samples of the
+     * signature (element count, layout height, and the box of the first
+     * interactive element) must agree, and no Web Animation may still be
+     * running. Reports a timeout when the page never settles —
+     * an animation that genuinely never stops is itself worth measuring.
+     */
+    await page.waitForFunction(() => {
+      const sig = () => {
+        const el = document.querySelector('a[href], button, input, select, textarea')
+        const r = el ? el.getBoundingClientRect() : { width: 0, height: 0, x: 0, y: 0 }
+        return [
+          document.querySelectorAll('*').length,
+          Math.round(document.documentElement.scrollHeight),
+          Math.round(r.width), Math.round(r.height), Math.round(r.x), Math.round(r.y),
+        ].join('|')
+      }
+      /**
+       * Only animations that will actually END count. A looping pulse — a
+       * presence dot, a skeleton shimmer — is running by design and waiting
+       * for it means waiting forever; requiring zero running animations made
+       * every branch cell sit out the full 12s timeout.
        */
-      const vitals = await page.evaluate(() => window.__vitals).catch(() => null)
-      await page.screenshot({ path: file, fullPage: true }).catch(() => null)
+      const running = typeof document.getAnimations === 'function'
+        ? document.getAnimations().filter((a) => {
+            if (a.playState !== 'running') return false
+            const it = a.effect && a.effect.getTiming ? a.effect.getTiming().iterations : 1
+            return Number.isFinite(it)
+          }).length
+        : 0
+      const w = window
+      const now = sig()
+      const stable = w.__plSig === now && running === 0
+      w.__plSig = now
+      w.__plStable = stable ? (w.__plStable || 0) + 1 : 0
+      // Three agreeing samples ~120ms apart, and nothing animating.
+      return w.__plStable >= 3
+    }, null, { timeout: 12000, polling: 120 }).then(() => { cell.settled = true }).catch(() => null)
+    // Give the settled page time to paint before capturing it.
+    await page.waitForTimeout(400)
+    const loadMs = Date.now() - t0
+    const finalUrl = page.url()
+    const redirected = finalUrl !== new URL(route.path, BASE).href
+    Object.assign(cell, { finalUrl, redirected, loadMs })
+    if (!cell.settled) console.warn(`  ! ${key}: never settled in 12s`)
 
-      let probe = null
-      try { probe = await page.evaluate(PROBE) } catch (e) { probe = { probeError: String(e).slice(0, 300) } }
-
-      // tab order — only worth measuring once per route, at the desktop width
-      let tabOrder = null
-      if (vp.w === 1440 && mode === 'data') {
-        tabOrder = []
-        for (let i = 0; i < 40; i++) {
-          await page.keyboard.press('Tab')
-          const info = await page.evaluate(() => {
-            const el = document.activeElement
-            if (!el || el === document.body) return null
-            const r = el.getBoundingClientRect()
-            const s = getComputedStyle(el)
-            /**
-             * An outline that EXISTS is not an outline that can be SEEN.
-             * `outline-none` in Tailwind does not remove the outline — it sets
-             * `2px solid transparent`, which this probe used to record as
-             * "2px rgba(0,0,0,0)" and count as present. Every input on the auth
-             * screens read as having a focus indicator while being visually
-             * identical focused and unfocused.
-             *
-             * So: measure whether anything actually changed. A visible outline
-             * needs a non-zero width AND a non-transparent colour; a ring needs a
-             * box-shadow with a non-transparent layer.
-             */
-            const alpha = (c) => {
-              const m = /rgba?\(([^)]+)\)/.exec(c || '')
-              if (!m) return c && c !== 'transparent' ? 1 : 0
-              const parts = m[1].split(',').map((v) => parseFloat(v))
-              return parts.length > 3 ? parts[3] : 1
-            }
-            const outlineVisible = s.outlineStyle !== 'none'
-              && parseFloat(s.outlineWidth) > 0
-              && alpha(s.outlineColor) > 0.1
-            const shadowVisible = s.boxShadow !== 'none'
-              && /rgba?\([^)]*\)/.test(s.boxShadow)
-              && s.boxShadow.split(/,(?![^(]*\))/).some((layer) => alpha(layer) > 0.1)
-            return {
-              tag: el.tagName.toLowerCase(),
-              name: (el.getAttribute('aria-label') || el.innerText || el.getAttribute('placeholder') || '').trim().slice(0, 40),
-              y: Math.round(r.y), x: Math.round(r.x),
-              outline: s.outlineStyle === 'none' ? 'none' : `${s.outlineWidth} ${s.outlineColor}`,
-              boxShadow: s.boxShadow === 'none' ? 'none' : s.boxShadow.slice(0, 120),
-              focusIndicatorVisible: outlineVisible || shadowVisible,
-              visible: r.width > 0 && r.height > 0,
-            }
-          })
-          if (!info) break
-          tabOrder.push(info)
-        }
-      }
-
-      results.routes[`${route.name}@${vp.w}${suffix}`] = {
-        route: route.path, viewport: `${vp.w}x${vp.h}`, viewportLabel: vp.label, mode,
-        httpStatus: status, finalUrl, redirected: !finalUrl.endsWith(route.path), loadMs, settled,
-        screenshot: path.relative('test-results/ui-audit', file).replace(/\\/g, '/'),
-        vitals, consoleErrors: consoleErrors.slice(0, 8), tabOrder, ...probe,
-      }
-
-      console.log(`${route.name.padEnd(22)} ${String(vp.w).padStart(4)}  ${mode.padEnd(14)} ${status}  ${loadMs}ms  targets<44:${probe?.targets?.under44?.length ?? '?'}  overflow:${probe?.overflow?.pageScrollsHorizontally ? 'YES' : 'no'}  contrastFail:${probe?.contrast?.failing?.length ?? '?'}`)
-
-      await context.close()
+    /*
+     * Web vitals are read BEFORE the full-page screenshot. Playwright takes that shot by
+     * resizing the viewport to the page's full height, so everything below the fold paints
+     * "in the viewport" for a moment — and a text block larger than the real LCP element then
+     * becomes a new LCP candidate, stamped with the screenshot's time. /profile at 360px read
+     * 1.6s that way (its heading had painted at ~280ms), with the element already detached
+     * when the entry arrived. Nothing a visitor sees; everything the report said.
+     */
+    const vitals = await page.evaluate(() => window.__vitals).catch(() => null)
+    try {
+      await page.screenshot({ path: file, fullPage: true })
+      cell.screenshot = path.relative(path.dirname(OUT_JSON), file).replace(/\\/g, '/')
+    } catch (error) {
+      cell.screenshotError = String(error).slice(0, 300)
     }
+
+    let probe = null
+    try { probe = await page.evaluate(PROBE) } catch (e) { probe = { probeError: String(e).slice(0, 300) } }
+
+    // tab order — only worth measuring once per route, at the desktop width
+    let tabOrder = null
+    if (vp.w === 1440 && mode === 'data') {
+      tabOrder = []
+      for (let i = 0; i < 40; i++) {
+        await page.keyboard.press('Tab')
+        const info = await page.evaluate(() => {
+          const el = document.activeElement
+          if (!el || el === document.body) return null
+          const r = el.getBoundingClientRect()
+          const s = getComputedStyle(el)
+          /**
+           * An outline that EXISTS is not an outline that can be SEEN.
+           * `outline-none` in Tailwind does not remove the outline — it sets
+           * `2px solid transparent`, which this probe used to record as
+           * "2px rgba(0,0,0,0)" and count as present. Every input on the auth
+           * screens read as having a focus indicator while being visually
+           * identical focused and unfocused.
+           *
+           * So: measure whether anything actually changed. A visible outline
+           * needs a non-zero width AND a non-transparent colour; a ring needs a
+           * box-shadow with a non-transparent layer.
+           */
+          const alpha = (c) => {
+            const m = /rgba?\(([^)]+)\)/.exec(c || '')
+            if (!m) return c && c !== 'transparent' ? 1 : 0
+            const parts = m[1].split(',').map((v) => parseFloat(v))
+            return parts.length > 3 ? parts[3] : 1
+          }
+          const outlineVisible = s.outlineStyle !== 'none'
+            && parseFloat(s.outlineWidth) > 0
+            && alpha(s.outlineColor) > 0.1
+          const shadowVisible = s.boxShadow !== 'none'
+            && /rgba?\([^)]*\)/.test(s.boxShadow)
+            && s.boxShadow.split(/,(?![^(]*\))/).some((layer) => alpha(layer) > 0.1)
+          return {
+            tag: el.tagName.toLowerCase(),
+            name: (el.getAttribute('aria-label') || el.innerText || el.getAttribute('placeholder') || '').trim().slice(0, 40),
+            y: Math.round(r.y), x: Math.round(r.x),
+            outline: s.outlineStyle === 'none' ? 'none' : `${s.outlineWidth} ${s.outlineColor}`,
+            boxShadow: s.boxShadow === 'none' ? 'none' : s.boxShadow.slice(0, 120),
+            focusIndicatorVisible: outlineVisible || shadowVisible,
+            visible: r.width > 0 && r.height > 0,
+          }
+        })
+        if (!info) break
+        tabOrder.push(info)
+      }
+    }
+
+    Object.assign(cell, { vitals, consoleErrors: consoleErrors.slice(0, 8), tabOrder, ...probe })
+    cell.measured = Boolean(probe && !probe.probeError && cell.settled && status === 200 && !redirected)
+    if (!cell.measured || cell.screenshotError) process.exitCode = 1
+
+    console.log(`${route.name.padEnd(22)} ${String(vp.w).padStart(4)}  ${mode.padEnd(14)} ${status}  ${loadMs}ms  targets<44:${probe?.targets?.under44?.length ?? '?'}  overflow:${probe?.overflow?.pageScrollsHorizontally ? 'YES' : 'no'}  contrastFail:${probe?.contrast?.failing?.length ?? '?'}`)
+
+  } catch (error) {
+    cell.error = String(error).slice(0, 300)
+    cell.finalUrl = page?.url() ?? null
+    cell.loadMs = Date.now() - t0
+    process.exitCode = 1
+    console.error(key, cell.error)
+  } finally {
+    await context?.close()
   }
 }
 
-await browser.close()
-fs.mkdirSync(path.dirname(OUT_JSON), { recursive: true })
-fs.writeFileSync(OUT_JSON, JSON.stringify(results, null, 2))
+try {
+  for (const mode of ['data', 'reduced-motion', 'dark-os']) {
+    if (mode !== 'data' && !has('modes')) continue
+    for (const route of ROUTES) {
+      for (const vp of viewportsFor(route)) await measure(route, vp, mode)
+    }
+  }
+} finally {
+  await browser.close()
+  fs.mkdirSync(path.dirname(OUT_JSON), { recursive: true })
+  fs.writeFileSync(OUT_JSON, JSON.stringify(results, null, 2))
+}
 console.log(`\nwritten: ${OUT_JSON}`)
 console.log(`shots:   ${OUT_SHOTS}`)

@@ -14,7 +14,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `mock-api.mjs` | Deterministic browser fixtures | Imported by browser tools |
 
 ```powershell
-node --test tools/ui-audit/mock-api.test.mjs
+node --test tools/ui-audit/mock-api.test.mjs tools/ui-audit/live-scan.test.mjs
 node tools/ui-audit/contrast-scan.mjs
 node tools/ui-audit/a11y-static.mjs
 $env:NEXT_DIST_DIR = '.next-verify' # match the inspected build
@@ -44,6 +44,16 @@ incomplete. Its CLI tests serve local HTML and require a Playwright browser.
 ```powershell
 $env:PLANORA_TEST_BROWSER_CHANNEL = 'msedge' # omit for Playwright Chromium
 node --test tools/ui-audit/focus-scan.test.mjs
+```
+
+The live scan creates a separate `test-results/ui-audit/run-<id>/` directory by default.
+Screenshot paths are relative to the JSON report. Use `--shots` or `--json` for explicit
+locations. Failed cells keep their mode and dataset. Check `measured`, `error` and
+`screenshotError` before using the numbers. An incomplete measurement, missing screenshot
+or empty route selection gives a nonzero exit code.
+
+```powershell
+node tools/ui-audit/live-scan.mjs --base http://127.0.0.1:23000 --channel msedge --set private --mock --only profile,branch --width 390 --modes
 ```
 
 Focus contrast is a project check. [WCAG 2.4.11](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html)
