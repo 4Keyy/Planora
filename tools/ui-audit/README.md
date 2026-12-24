@@ -37,6 +37,15 @@ For an isolated preview with the system Edge browser:
 node tools/ui-audit/focus-scan.mjs --base http://127.0.0.1:23000 --channel msedge
 ```
 
+The focus scan exits with code 1 for a missing indicator or incomplete traversal. A redirect,
+missing fixture content, zero stops, a repeated control or the 500-stop limit makes a route
+incomplete. Its CLI tests serve local HTML and require a Playwright browser.
+
+```powershell
+$env:PLANORA_TEST_BROWSER_CHANNEL = 'msedge' # omit for Playwright Chromium
+node --test tools/ui-audit/focus-scan.test.mjs
+```
+
 Focus contrast is a project check. [WCAG 2.4.11](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html)
 concerns obscured controls; [2.4.13](https://www.w3.org/WAI/WCAG22/Understanding/focus-appearance.html)
 separately assesses indicator area and change of contrast. The script does not establish

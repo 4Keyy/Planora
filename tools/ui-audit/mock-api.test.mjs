@@ -7,6 +7,7 @@ async function fixture(dataset) {
   const handlers = new Map()
   await installMockApi({
     addCookies: async () => {},
+    routeWebSocket: async (match) => assert.equal(match, '**/realtime/hubs/**'),
     route: async (match, handler) => handlers.set(match, handler),
   }, { dataset })
   return async (path, status = 200) => {
@@ -26,6 +27,8 @@ for (const dataset of ['empty', 'rich', 'extreme']) {
     const account = UserSchema.parse(await get('/auth/api/v1/users/me'))
     assert.equal(account.id, MOCK_USER.userId)
     const sessions = await get('/auth/api/v1/users/me/sessions')
+    const affinity = await get('/todos/api/v1/todos/friend-affinity')
+    assert.deepEqual(affinity.map(row => row.friendId), (await get('/friendships')).items.map(friend => friend.id))
     const security = await get('/auth/api/v1/users/me/security')
     assert.equal(security.activeSessionsCount, sessions.length)
     assert.equal(sessions.filter(s => s.isCurrent).length, dataset === 'empty' ? 0 : 1)

@@ -87,6 +87,9 @@ function profileData(empty) {
       emailVerifiedAt: iso(-399), lastLoginAt: history[0]?.loginAt ?? null, twoFactorEnabled: false,
     },
     sessions, history,
+    affinity: friends.map(({ id }, index) => ({
+      friendId: id, score: 3 - index, sharedByMe: 2 - index, sharedWithMe: 1,
+    })),
     security: {
       userId: USER.userId, twoFactorEnabled: false, lastPasswordChange: iso(-90), lastEmailChange: null,
       activeSessionsCount: sessions.length, failedLoginAttempts: 0, lockedUntil: null,
@@ -222,6 +225,9 @@ export async function installMockApi(context, opts = {}) {
   await context.addCookies([
     { name: 'XSRF-TOKEN', value: 'mock-csrf-token', domain: '127.0.0.1', path: '/' },
   ])
+
+  // Keep the synthetic access token out of a running gateway's WebSocket URL.
+  await context.routeWebSocket('**/realtime/hubs/**', socket => socket.close())
 
   const todos = todosFor(dataset)
   const categories = categoriesFor(dataset).map(category => ({
@@ -379,6 +385,7 @@ export async function installMockApi(context, opts = {}) {
         ownerCompleted: false,
       })
     }
+    if (p.endsWith('/todos/friend-affinity')) return json(route, profile.affinity)
     if (p.includes('/todos')) {
       const idMatch = p.match(/\/todos\/([^/]+)$/)
       if (idMatch && method === 'GET' && idMatch[1] !== 'todos') {

@@ -40,15 +40,12 @@ const { installMockApi, MOCK_TASK_ID } = await import(
   new URL('./mock-api.mjs', import.meta.url).href
 )
 
-const browser = await chromium.launch({ channel: option('--channel', undefined) })
-const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
-await installMockApi(context, { dataset: 'rich' })
-const page = await context.newPage()
-
 // Runs in the page. Defined as a real function so no escaping is involved.
-const probe = () => {
+const probe = (visited) => {
   const el = document.activeElement
   if (!el || el === document.body) return null
+  if (visited.has(el)) return { repeated: true }
+  visited.add(el)
   const s = getComputedStyle(el)
 
   const alpha = (colour) => {
@@ -125,27 +122,78 @@ const probe = () => {
   }
 }
 
-let grandTotal = 0
-for (const route of [`/branch/${MOCK_TASK_ID}`, '/dashboard', '/tasks', '/categories', '/profile']) {
-  await page.goto(new URL(route, base).href, { waitUntil: 'domcontentloaded' })
-  await page.waitForTimeout(2500)
+const routes = [
+  [`/branch/${MOCK_TASK_ID}`, 'Book the flights for the spring trip'],
+  ['/dashboard', /open tasks?\./],
+  ['/tasks', 'Book the flights for the spring trip'],
+  ['/categories', 'Household'],
+  ['/profile', 'Audit Reviewer'],
+]
 
-  const invisible = []
-  let stops = 0
-  for (let i = 0; i < 45; i++) {
-    await page.keyboard.press('Tab')
-    // Let the indicator's own transition finish: a field's border fades to ink over 220ms,
-    // and a probe in the next frame would read it half-way and call it grey.
-    await page.waitForTimeout(350)
-    const r = await page.evaluate(probe)
-    if (!r) break
-    stops++
-    if (!r.ok) invisible.push(`${r.tag} "${r.name}"`)
-  }
-  grandTotal += invisible.length
-  console.log(`${route.padEnd(18)} ${String(stops).padStart(3)} focus stops, ${invisible.length} with no visible indicator`)
-  for (const x of [...new Set(invisible)].slice(0, 6)) console.log('    ' + x)
+function assertRoute(page, target) {
+  const actual = new URL(page.url())
+  if (actual.origin !== target.origin || actual.pathname !== target.pathname)
+    throw new Error('unexpected route ' + actual.pathname)
 }
 
-console.log(`\ntotal invisible focus indicators: ${grandTotal}`)
-await browser.close()
+async function inspect(page, path, readyText) {
+  const target = new URL(path, base)
+  const response = await page.goto(target.href, { waitUntil: 'domcontentloaded' })
+  assertRoute(page, target)
+  if (!response?.ok()) throw new Error('navigation status ' + response?.status())
+  await page.locator('#main').getByText(readyText).first().waitFor({ timeout: 10000 })
+  await page.evaluate(async () => { await document.fonts.ready })
+  assertRoute(page, target)
+
+  const visited = await page.evaluateHandle(() => new WeakSet())
+  const invisible = []
+  let stops = 0
+  try {
+    // At the end Chromium normally hands Tab to the browser. A trapped loop or a
+    // continually growing list is an incomplete scan, not a clean result.
+    while (stops < 500) {
+      await page.keyboard.press('Tab')
+      // Field borders take up to 220 ms to reach their final colour.
+      await page.waitForTimeout(350)
+      assertRoute(page, target)
+      const stop = await page.evaluate(probe, visited)
+      if (!stop) {
+        if (!stops) throw new Error('no focus stops')
+        return { stops, invisible }
+      }
+      if (stop.repeated) throw new Error(`focus cycle after ${stops} stops`)
+      stops++
+      if (!stop.ok) invisible.push(`${stop.tag} "${stop.name}"`)
+    }
+    throw new Error('focus traversal reached the 500-stop safety limit')
+  } finally {
+    await visited.dispose()
+  }
+}
+
+const browser = await chromium.launch({ channel: option('--channel', undefined) })
+try {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  await installMockApi(context, { dataset: 'rich' })
+  let grandTotal = 0
+  let incomplete = 0
+  for (const [path, readyText] of routes) {
+    const page = await context.newPage()
+    try {
+      const { stops, invisible } = await inspect(page, path, readyText)
+      grandTotal += invisible.length
+      console.log(`${path.padEnd(18)} ${String(stops).padStart(3)} focus stops, ${invisible.length} with no visible indicator`)
+      for (const label of [...new Set(invisible)].slice(0, 6)) console.log('    ' + label)
+    } catch (error) {
+      incomplete++
+      console.error(path, 'incomplete:', error.message)
+    } finally {
+      await page.close()
+    }
+  }
+
+  console.log(`\ntotal invisible focus indicators: ${grandTotal}, incomplete routes: ${incomplete}`)
+  if (grandTotal || incomplete) process.exitCode = 1
+} finally {
+  await browser.close()
+}
