@@ -43,6 +43,7 @@ export function requestPreparation() {
 
 export function listenForPalette(open: (request: PaletteRequest, toggle: boolean) => void, prepare?: () => void) {
   const onKey = (event: KeyboardEvent) => {
+    if (event.isComposing) return
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || !isPaletteKey(event)) return
     event.preventDefault()
     if (!event.repeat) open({}, true)

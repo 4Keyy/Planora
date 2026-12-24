@@ -191,6 +191,14 @@ describe("PaletteHost", () => {
     await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(before))
   })
 
+  it("keeps a pending open when Escape cancels text composition", async () => {
+    render(<PaletteHost />)
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+    fireEvent.keyDown(window, { key: "Escape", isComposing: true })
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(dialog()).toBeInTheDocument()
+  })
+
   it.each(["Escape", "toggle", "sign out"])("cancels a pending shortcut on %s", async cancel => {
     render(<PaletteHost />)
     const toggle = () => fireEvent.keyDown(window, { key: "k", ctrlKey: true })
@@ -225,6 +233,14 @@ describe("CommandPalette — opening and closing", () => {
     await waitFor(() => expect(field()).toHaveFocus())
     await user.keyboard("{Control>}k{/Control}")
     await waitFor(() => expect(dialog()).toBeNull())
+  })
+
+  it("leaves Ctrl+K to the input method while composing a query", async () => {
+    await openPalette()
+    fireEvent.change(field(), { target: { value: "travel" } })
+    expect(fireEvent.keyDown(field(), { key: "k", ctrlKey: true, isComposing: true })).toBe(true)
+    expect(field()).toHaveValue("travel")
+    expect(field()).toHaveFocus()
   })
 
   it("answers the chord on a Cyrillic layout too", async () => {

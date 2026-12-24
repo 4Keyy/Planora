@@ -11,6 +11,8 @@ const { chromium, expect } = require('@playwright/test')
 const { values } = parseArgs({ options: {
   base: { type: 'string', default: 'http://127.0.0.1:3200' },
   channel: { type: 'string' },
+  'fresh-browser': { type: 'boolean', default: false },
+  'settle-ms': { type: 'string', default: '0' },
   width: { type: 'string', default: '1440' },
 } })
 const base = new URL(values.base)
@@ -18,7 +20,10 @@ assert.equal(base.protocol, 'http:')
 assert.equal(base.hostname, '127.0.0.1')
 const width = Number(values.width)
 assert.ok(Number.isSafeInteger(width) && width >= 320 && width <= 3840)
-const browser = await chromium.launch({ channel: values.channel })
+const freshBrowser = values['fresh-browser']
+const settleMs = Number(values['settle-ms'])
+assert.ok(Number.isSafeInteger(settleMs) && settleMs >= 0 && settleMs <= 10000)
+const launch = () => chromium.launch({ channel: values.channel })
 
 function instrument() {
   let sample
@@ -72,7 +77,7 @@ function instrument() {
   }, true)
 }
 
-async function measure(scenario, method) {
+async function measure(browser, scenario, method) {
   const context = await browser.newContext({
     viewport: { width, height: width < 768 ? 844 : 900 }, serviceWorkers: 'block',
   })
@@ -102,6 +107,7 @@ async function measure(scenario, method) {
     await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
     const button = page.getByRole('button', { name: 'Search', exact: true })
     await expect(button).toBeEnabled({ timeout: 10000 })
+    if (settleMs) await page.waitForTimeout(settleMs)
     const panel = page.locator('[data-command-palette]')
     for (let iteration = 0; iteration < 4; iteration++) {
       if (method === 'pointer') await button.click()
@@ -126,7 +132,7 @@ async function measure(scenario, method) {
       assert.equal(requests.open, iteration + 1, 'Closing triggered an open-task prefetch')
       assert.equal(requests.done, iteration + 1, 'Closing triggered a completed-task prefetch')
       const gaps = sample.frames.map((ms, i, frames) => ms - (frames[i - 1] ?? 0))
-      console.log(JSON.stringify({ chrome: browser.version(), width, scenario, method, iteration,
+      console.log(JSON.stringify({ chrome: browser.version(), width, scenario, method, iteration, freshBrowser, settleMs,
         ...sample, maxGap: Math.max(...gaps), lastChange: sample.rows.at(-1), requests }))
     }
     assert.equal(requests.categories, 1)
@@ -137,10 +143,19 @@ async function measure(scenario, method) {
   }
 }
 
+// A new context clears page state, but it can reuse the previous case's GPU work.
+const shared = freshBrowser ? null : await launch()
 try {
   for (const scenario of ['empty', 'full', 'categories', 'friends', 'unavailable']) {
-    for (const method of ['pointer', 'keyboard']) await measure(scenario, method)
+    for (const method of ['pointer', 'keyboard']) {
+      const browser = shared ?? await launch()
+      try {
+        await measure(browser, scenario, method)
+      } finally {
+        if (!shared) await browser.close()
+      }
+    }
   }
 } finally {
-  await browser.close()
+  await shared?.close()
 }

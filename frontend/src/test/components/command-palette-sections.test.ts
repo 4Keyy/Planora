@@ -3,8 +3,7 @@ import { fold, parseQuery, type PaletteTask } from "@/components/command-palette
 import {
   ACTIONS,
   SCREENS,
-  buildSections,
-  countMatches,
+  buildResults,
   countViews,
   flatten,
   inScope,
@@ -63,9 +62,14 @@ const PEOPLE: PalettePerson[] = [
 ]
 
 function input(over: Partial<BuildInput> & { q?: string } = {}): BuildInput {
-  const { q = "", ...rest } = over
-  return { query: parseQuery(q), tab: "all", scope: null, tasks: TASKS, categories: CATEGORIES, people: PEOPLE, recent: [], now: NOW, ...rest }
+  const { q = "", tasks = TASKS, now = NOW, ...rest } = over
+  return {
+    query: parseQuery(q), tab: "all", scope: null, tasks, categories: CATEGORIES, people: PEOPLE,
+    recent: [], now, views: countViews(tasks, now), ...rest,
+  }
 }
+
+const buildSections = (request: BuildInput) => buildResults(request).sections
 
 const ids = (sections: ReturnType<typeof buildSections>) => sections.map((s) => s.id)
 const keys = (sections: ReturnType<typeof buildSections>) => flatten(sections).map((i) => i.key)
@@ -217,11 +221,34 @@ describe("buildSections — searching", () => {
     expect(one[0].items).toHaveLength(9)
   })
 
+  it("uses a single keyword pass for results and totals across all tabs", () => {
+    let reads = 0
+    const tasks = Array.from({ length: 100 }, (_, i) => ({
+      ...task({ id: String(i), title: "Travel" }),
+      get keywords() {
+        reads += 1
+        return i % 2 ? "book" : "flight"
+      },
+    }))
+    const request = input({ q: "book", tasks })
+    const { sections, counts } = buildResults(request)
+    expect(sections.find((s) => s.id === "tasks")).toMatchObject({ total: 50 })
+    expect(counts).toEqual({ tasks: 50, categories: 0, people: 1, shortcuts: 0 })
+    expect(reads).toBe(tasks.length)
+  })
+
+  it("counts other tabs when only one is visible and suppresses counts in a scope", () => {
+    const { sections, counts } = buildResults(input({ q: "@book" }))
+    expect(ids(sections)).toEqual(["people"])
+    expect(counts).toMatchObject({ tasks: 2, people: 1 })
+    expect(buildResults(input({ q: "book", scope: { kind: "person", id: "ada", label: "Ada", avatar: null } })).counts).toBeNull()
+  })
+
   it("counts matches per tab, and nothing with nothing typed", () => {
-    expect(countMatches(input())).toBeNull()
+    expect(buildResults(input()).counts).toBeNull()
     // Ben matches by his email address.
-    expect(countMatches(input({ q: "book" }))).toEqual({ tasks: 2, categories: 0, people: 1, shortcuts: 0 })
-    expect(countMatches(input({ q: "o" }))).toMatchObject({ categories: 1, people: 2 })
+    expect(buildResults(input({ q: "book" })).counts).toEqual({ tasks: 2, categories: 0, people: 1, shortcuts: 0 })
+    expect(buildResults(input({ q: "o" })).counts).toMatchObject({ categories: 1, people: 2 })
   })
 })
 

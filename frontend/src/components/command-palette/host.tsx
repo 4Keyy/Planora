@@ -58,7 +58,7 @@ function SessionHost() {
       load()
     })
     const cancel = (event: KeyboardEvent) => {
-      if (event.key === "Escape") pending.current = null
+      if (event.key === "Escape" && !event.isComposing) pending.current = null
     }
     window.addEventListener("keydown", cancel, true)
     load()

@@ -44,8 +44,7 @@ import { readRecent, rememberRecent, type RecentEntry } from "./recent"
 import { RowContent } from "./rows"
 import { parseQuery, toPaletteTask, type SmartView } from "./search"
 import {
-  buildSections,
-  countMatches,
+  buildResults,
   countViews,
   flatten,
   inScope,
@@ -499,16 +498,12 @@ function SessionPalette() {
 
   const parsed = useMemo(() => parseQuery(query), [query])
   const shownTab: Tab = parsed.narrow ?? tab
-  const sections = useMemo(
-    () => buildSections({ query: parsed, tab, scope, tasks, categories, people, recent, now }),
-    [parsed, tab, scope, tasks, categories, people, recent, now],
+  const views = useMemo(() => countViews(tasks, now), [tasks, now])
+  const { sections, counts } = useMemo(
+    () => buildResults({ query: parsed, tab, scope, tasks, categories, people, views, recent, now }),
+    [parsed, tab, scope, tasks, categories, people, views, recent, now],
   )
   const items = useMemo(() => flatten(sections), [sections])
-  const counts = useMemo(
-    () => (scope ? null : countMatches({ query: parsed, tasks, categories, people, now })),
-    [scope, parsed, tasks, categories, people, now],
-  )
-  const views = useMemo(() => countViews(tasks, now), [tasks, now])
   const scopeCounts = useMemo(() => {
     let openCount = 0
     let doneCount = 0
@@ -786,6 +781,9 @@ function SessionPalette() {
     stop()
     const origin = originRef.current
     originRef.current = null
+    // A keyboard drop scales the content with the panel. Give it a stable raster
+    // layer before the first frame. The button morph already counter-scales its content.
+    panel.style.willChange = origin || reduce ? "" : "transform, opacity"
     const { rect, radius } = measureAtRest(panel)
     morph.set(
       reduce

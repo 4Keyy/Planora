@@ -196,6 +196,7 @@ export interface BuildInput {
   tasks: PaletteTask[]
   categories: PaletteCategory[]
   people: PalettePerson[]
+  views: ReturnType<typeof countViews>
   recent: RecentEntry[]
   now: Date
 }
@@ -246,7 +247,7 @@ function buildScoped(input: BuildInput, scope: Scope): PaletteSection[] {
 }
 
 function buildHome(input: BuildInput): PaletteSection[] {
-  const { tab, tasks, categories, people, recent, now } = input
+  const { tab, tasks, categories, people, recent, views } = input
   const open = tasks.filter((t) => !t.completed).sort(byUrgency)
 
   if (tab === "tasks") {
@@ -264,7 +265,7 @@ function buildHome(input: BuildInput): PaletteSection[] {
   }
   if (tab === "shortcuts") {
     return [
-      { id: "views", title: "Views", items: countViews(tasks, now).map((v) => viewItem(v)) },
+      { id: "views", title: "Views", items: views.map((v) => viewItem(v)) },
       { id: "actions", title: "Actions", items: ACTIONS.map((a) => fromStatic("action", a)) },
       { id: "screens", title: "Go to", items: SCREENS.map((s) => fromStatic("screen", s)) },
     ]
@@ -363,9 +364,9 @@ function scorePeople(people: PalettePerson[], tokens: string[]): Scored[] {
   return scored.sort(byScore)
 }
 
-function scoreShortcuts(tasks: PaletteTask[], tokens: string[], now: Date): Scored[] {
+function scoreShortcuts(views: BuildInput["views"], tokens: string[]): Scored[] {
   const scored: Scored[] = []
-  for (const view of countViews(tasks, now)) {
+  for (const view of views) {
     const m = matchCommand(view.label, view.hint, tokens)
     if (m) scored.push({ item: viewItem(view, m.indices), score: m.score })
   }
@@ -382,21 +383,6 @@ function scoreShortcuts(tasks: PaletteTask[], tokens: string[], now: Date): Scor
 
 export type MatchCounts = Record<Exclude<Tab, "all">, number>
 
-/**
- * How many results each tab holds for the query — the numbers on the tabs, so the
- * reader sees where the matches are before switching. Null with nothing typed.
- */
-export function countMatches(input: Pick<BuildInput, "query" | "tasks" | "categories" | "people" | "now">): MatchCounts | null {
-  const { query, tasks, categories, people, now } = input
-  if (query.tokens.length === 0) return null
-  return {
-    tasks: scoreTasks(tasks, query.tokens).length,
-    categories: scoreCategories(categories, query.tokens).length,
-    people: scorePeople(people, query.tokens).length,
-    shortcuts: scoreShortcuts(tasks, query.tokens, now).length,
-  }
-}
-
 /** Which tab a search section's "Show all" opens. */
 export const SECTION_TAB: Record<string, Exclude<Tab, "all">> = {
   tasks: "tasks",
@@ -405,33 +391,35 @@ export const SECTION_TAB: Record<string, Exclude<Tab, "all">> = {
   shortcuts: "shortcuts",
 }
 
-export function buildSections(input: BuildInput): PaletteSection[] {
-  const { query, scope, tasks, categories, people, now } = input
-  if (scope) return buildScoped(input, scope)
-  if (query.tokens.length === 0 && !query.narrow) return buildHome(input)
+/** Rank each group once, before limiting the rows shown for the selected tab. */
+export function buildResults(input: BuildInput): { sections: PaletteSection[]; counts: MatchCounts | null } {
+  const { query, scope, tasks, categories, people, views } = input
+  if (scope) return { sections: buildScoped(input, scope), counts: null }
 
   const tab: Tab = query.narrow ?? input.tab
-  if (query.tokens.length === 0) return buildHome({ ...input, tab })
+  if (query.tokens.length === 0) return { sections: buildHome({ ...input, tab }), counts: null }
 
+  const counts: MatchCounts = { tasks: 0, categories: 0, people: 0, shortcuts: 0 }
   const one = tab !== "all"
   const ranked: Array<{ section: PaletteSection; best: number; order: number }> = []
   const add = (id: keyof typeof LIMITS_ALL, title: string, order: number, scored: Scored[]) => {
-    if (scored.length === 0) return
+    counts[id] = scored.length
+    if (!scored.length || (one && tab !== id)) return
     const items = scored.slice(0, one ? LIMIT_ONE : LIMITS_ALL[id]).map((x) => x.item)
     ranked.push({ section: { id, title, items, total: scored.length }, best: scored[0].score, order })
   }
 
-  if (tab === "all" || tab === "tasks") add("tasks", "Tasks", 0, scoreTasks(tasks, query.tokens))
-  if (tab === "all" || tab === "categories") add("categories", "Categories", 1, scoreCategories(categories, query.tokens))
-  if (tab === "all" || tab === "people") add("people", "People", 2, scorePeople(people, query.tokens))
-  if (tab === "all" || tab === "shortcuts") add("shortcuts", "Shortcuts", 3, scoreShortcuts(tasks, query.tokens, now))
+  add("tasks", "Tasks", 0, scoreTasks(tasks, query.tokens))
+  add("categories", "Categories", 1, scoreCategories(categories, query.tokens))
+  add("people", "People", 2, scorePeople(people, query.tokens))
+  add("shortcuts", "Shortcuts", 3, scoreShortcuts(views, query.tokens))
 
   // The group holding the single best match comes first, so Enter on a fresh
   // query always lands on the obvious result, whatever kind it is.
   ranked.sort((a, b) => a.best - b.best || a.order - b.order)
   const sections = ranked.map((r) => r.section)
   if (!query.narrow && (tab === "all" || tab === "tasks")) sections.push(createSection(query.text))
-  return sections
+  return { sections, counts }
 }
 
 /** Every selectable row, in display order. */

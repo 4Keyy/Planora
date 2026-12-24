@@ -62,7 +62,14 @@ node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel ch
 
 Each run emits 40 JSON lines. Each scenario and input method starts in a fresh
 browser context. Iteration 0 is cold for that context. Iterations 1–3 reuse it.
-The process and warmed server are shared. The fixture provides no tasks, a full
+By default the browser process and server are shared. Add `--fresh-browser`
+to launch a separate Chromium process per scenario and input method. This
+avoids reusing GPU work across the ten first openings. To separate search
+from the initial task page render, add `--settle-ms 750` (0 by default,
+up to 10000). This wait applies only before iteration 0, after Search becomes
+enabled. Compare runs with the same `freshBrowser` and `settleMs` fields.
+
+The fixture provides no tasks, a full
 search page, a 600 ms delay on the first category or friend read, or failures on
 both task reads. Hover preparation may precede the click. The test waits for
 sign-in, opens by click or Ctrl+K, types `flights`, clears and closes.
