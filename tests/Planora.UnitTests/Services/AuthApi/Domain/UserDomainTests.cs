@@ -31,6 +31,26 @@ public class UserDomainTests
             User.Create(Email.Create("user@example.com"), passwordHash, firstName, lastName));
     }
 
+    [Theory]
+    [InlineData(UserStatus.Locked)]
+    [InlineData(UserStatus.Inactive)]
+    public void VerificationDoesNotLiftAnAccountRestriction(UserStatus status)
+    {
+        var user = CreateUser();
+        user.SetEmailVerificationToken("token-hash", DateTime.UtcNow.AddHours(1));
+        if (status == UserStatus.Locked)
+            user.Lock(Guid.NewGuid());
+        else
+            user.Deactivate(Guid.NewGuid());
+
+        user.VerifyEmail();
+
+        Assert.True(user.IsEmailVerified);
+        Assert.Null(user.EmailVerificationToken);
+        Assert.Equal(status, user.Status);
+        Assert.False(user.IsActive);
+    }
+
     [Fact]
     public void VerifyEmail_ShouldActivateUserAndConsumeVerificationToken()
     {

@@ -41,6 +41,7 @@ import {
 } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import { api, getApiErrorMessage, parseApiResponse } from "@/lib/api"
+import { getResponseStatus } from "@/lib/errors"
 import { refreshAccessToken } from "@/lib/auth-public"
 import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
 import { getApiBaseUrl } from "@/lib/config"
@@ -1181,17 +1182,30 @@ export default function ProfilePage() {
   }
 
   const handleVerifyEmail = async (): Promise<void> => {
+    if (verifyingEmail) return
+    const session = sessionSignal()
     setVerifyingEmail(true)
     try {
-      await api.post("/auth/api/v1/users/me/verify-email", {})
-      addToast({
-        type: "success",
-        title: "Verification email sent",
-        description: "Open the verification link from your email to finish.",
-      })
-      loadProfile()
-    } catch {
-      addToast({ type: "error", title: "Couldn't send verification email" })
+      const { data } = await api.post<{ alreadyVerified?: boolean }>("/auth/api/v1/users/me/verify-email", {})
+      if (session.aborted) return
+      if (data?.alreadyVerified) {
+        addToast({ type: "success", title: "Email already verified" })
+      } else {
+        addToast({
+          type: "success",
+          title: "Verification email sent",
+          description: "Open the verification link from your email to finish.",
+        })
+      }
+      void loadProfile()
+    } catch (error) {
+      if (session.aborted) return
+      if (getResponseStatus(error) === 409) {
+        addToast({ type: "info", title: "Email verification changed", description: "Check your profile or the latest link in your inbox." })
+        void loadProfile()
+      } else {
+        addToast({ type: "error", title: "Couldn't send verification email" })
+      }
     } finally {
       setVerifyingEmail(false)
     }

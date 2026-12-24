@@ -5,7 +5,7 @@ using Planora.Auth.Application.Features.Users.Commands.ResendEmailVerification;
 
 namespace Planora.Auth.Application.Features.Users.Handlers.ResendEmailVerification;
 
-public sealed class ResendEmailVerificationCommandHandler : IRequestHandler<ResendEmailVerificationCommand, Result>
+public sealed class ResendEmailVerificationCommandHandler : IRequestHandler<ResendEmailVerificationCommand, Result<ResendEmailVerificationReceipt>>
 {
     private static readonly TimeSpan EmailVerificationTokenLifetime = TimeSpan.FromHours(24);
 
@@ -29,13 +29,13 @@ public sealed class ResendEmailVerificationCommandHandler : IRequestHandler<Rese
         _logger = logger;
     }
 
-    public async Task<Result> Handle(
+    public async Task<Result<ResendEmailVerificationReceipt>> Handle(
         ResendEmailVerificationCommand command,
         CancellationToken cancellationToken)
     {
         if (!_currentUserService.UserId.HasValue)
         {
-            return Result.Failure(
+            return Result.Failure<ResendEmailVerificationReceipt>(
                 Error.Unauthorized("NOT_AUTHENTICATED", "User not authenticated"));
         }
 
@@ -45,41 +45,32 @@ public sealed class ResendEmailVerificationCommandHandler : IRequestHandler<Rese
 
         if (user == null)
         {
-            return Result.Failure(
+            return Result.Failure<ResendEmailVerificationReceipt>(
                 Error.NotFound("USER_NOT_FOUND", "User not found"));
         }
 
-        if (user.EmailVerifiedAt.HasValue)
+        if (user.EmailVerifiedAt.HasValue || user.IsEmailVerified)
         {
             _logger.LogInformation(
                 "Email verification resend skipped because email is already verified: {UserId}",
                 user.Id);
-            return Result.Success();
+            return Result.Success(new ResendEmailVerificationReceipt(AlreadyVerified: true));
         }
 
         var verificationToken = OpaqueToken.Generate();
-        user.SetEmailVerificationToken(
-            OpaqueToken.Hash(verificationToken),
-            DateTime.UtcNow.Add(EmailVerificationTokenLifetime));
-
-        _unitOfWork.Users.Update(user);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-        var verificationLink = FrontendLinkBuilder.EmailVerification(
-            _frontendOptions.Value,
-            verificationToken);
-
-        await _emailService.SendEmailVerificationAsync(
-            user.Email.Value,
-            user.FirstName,
-            verificationLink,
+        var tokenHash = OpaqueToken.Hash(verificationToken);
+        var updated = await _unitOfWork.TryUpdateEmailVerificationAsync(user,
+            current => current.SetEmailVerificationToken(tokenHash, DateTime.UtcNow.Add(EmailVerificationTokenLifetime)),
             cancellationToken);
+        if (updated is null)
+            return Result.Failure<ResendEmailVerificationReceipt>(
+                Error.Conflict("VERIFICATION_CHANGED", "Email verification changed. Check the latest status."));
 
-        _logger.LogInformation(
-            "Email verification link resent for user: {UserId}, Email: {Email}",
-            user.Id,
-            user.Email.Value);
+        var verificationLink = FrontendLinkBuilder.EmailVerification(_frontendOptions.Value, verificationToken);
+        await _emailService.SendEmailVerificationAsync(
+            updated.Email.Value, updated.FirstName, verificationLink, cancellationToken);
 
-        return Result.Success();
+        _logger.LogInformation("Email verification link resent for user: {UserId}", updated.Id);
+        return Result.Success(new ResendEmailVerificationReceipt(AlreadyVerified: false));
     }
 }

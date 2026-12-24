@@ -15,7 +15,6 @@ import { useAuthStore } from "@/store/auth"
 
 /**
  * The five auth screens, by behaviour: what each one sends, and where each refusal lands.
- * `src/app/**` is outside the coverage gate, so these guard the pages themselves.
  */
 
 const nav = vi.hoisted(() => ({
@@ -476,6 +475,66 @@ describe("verifying an email", () => {
     expect(await screen.findByRole("heading", { name: "Email verified" })).toBeInTheDocument()
     expect(get).toHaveBeenCalledTimes(1)
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/auth/login")
+  })
+
+  it("waits for session restore before offering a resend, then allows a retry after 429", async () => {
+    nav.params = new URLSearchParams()
+    useAuthStore.setState({ hasRestoredSession: false })
+    post.mockRejectedValueOnce({ response: { status: 429 } }).mockResolvedValueOnce({ data: {} })
+    render(<VerifyEmailPage />)
+    expect(screen.queryByRole("link", { name: /sign in/i })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Send a new link" })).toBeNull()
+    act(() => useAuthStore.setState({ hasRestoredSession: true, isAuthenticated: true }))
+    const resend = await screen.findByRole("button", { name: "Send a new link" })
+    fireEvent.click(resend)
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Too many requests/)
+    expect(post).toHaveBeenCalledOnce()
+    fireEvent.click(resend)
+    expect(await screen.findByRole("heading", { name: "New link sent" })).toBeInTheDocument()
+    expect(post).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(["success", "failure"])("ignores a late resend %s after sign-out", async (outcome) => {
+    nav.params = new URLSearchParams()
+    useAuthStore.setState({ isAuthenticated: true })
+    const pending = Promise.withResolvers<{ data: { alreadyVerified: boolean } }>()
+    post.mockReturnValueOnce(pending.promise)
+    render(<VerifyEmailPage />)
+    fireEvent.click(await screen.findByRole("button", { name: "Send a new link" }))
+    expect(post).toHaveBeenCalledOnce()
+    act(() => useAuthStore.getState().clearAuth(true))
+    await act(async () => {
+      if (outcome === "success") pending.resolve({ data: { alreadyVerified: true } })
+      else pending.reject({ response: { status: 409 } })
+    })
+    expect(await screen.findByRole("link", { name: /sign in/i })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "Open the link from your email" })).toBeInTheDocument()
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("does not claim delivery when another tab replaced the link", async () => {
+    useAuthStore.setState({ isAuthenticated: true })
+    nav.params = new URLSearchParams()
+    post.mockRejectedValueOnce({ response: { status: 409 } })
+    render(<VerifyEmailPage />)
+    fireEvent.click(await screen.findByRole("button", { name: "Send a new link" }))
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent(/latest link in your inbox/i)
+    await waitFor(() => expect(alert).toBeVisible())
+    expect(screen.queryByText("New link sent")).toBeNull()
+  })
+
+  it("recognizes an address already confirmed elsewhere without announcing a resend", async () => {
+    const user = userEvent.setup()
+    nav.params = new URLSearchParams("token=spent")
+    useAuthStore.setState({ isAuthenticated: true })
+    get.mockRejectedValueOnce({ response: { status: 400 } })
+    post.mockResolvedValueOnce({ data: { alreadyVerified: true } })
+    render(<VerifyEmailPage />)
+    await user.click(await screen.findByRole("button", { name: "Send a new link" }))
+    expect(await screen.findByRole("heading", { name: "Email verified" })).toBeVisible()
+    expect(screen.queryByText("New link sent")).toBeNull()
+    expect(post).toHaveBeenCalledOnce()
   })
 
   it("offers a new link to a signed-in visitor whose link failed", async () => {

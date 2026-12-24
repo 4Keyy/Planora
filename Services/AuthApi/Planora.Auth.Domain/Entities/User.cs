@@ -106,7 +106,8 @@ public sealed class User : BaseEntity, IAggregateRoot
         EmailVerifiedAt = DateTime.UtcNow;
         EmailVerificationToken = null;
         EmailVerificationTokenExpiry = null;
-        Status = UserStatus.Active;
+        if (Status == UserStatus.PendingVerification)
+            Status = UserStatus.Active;
 
         AddDomainEvent(new EmailVerifiedEvent(Id, Email.Value));
     }

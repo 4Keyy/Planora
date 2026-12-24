@@ -30,6 +30,21 @@ namespace Planora.UnitTests.Services.AuthApi.Controllers;
 
 public class UsersControllerTests
 {
+    [Fact]
+    public async Task ResendReportsVerifiedAccountsAndConflictingUpdatesSeparately()
+    {
+        var mediator = new Mock<IMediator>();
+        mediator.SetupSequence(x => x.Send(It.IsAny<ResendEmailVerificationCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success(new ResendEmailVerificationReceipt(true)))
+            .ReturnsAsync(Result.Failure<ResendEmailVerificationReceipt>("VERIFICATION_CHANGED", "changed"));
+        var controller = CreateController(mediator);
+        var ok = Assert.IsType<OkObjectResult>(await controller.VerifyEmail(null, CancellationToken.None));
+        var payload = System.Text.Json.JsonSerializer.SerializeToElement(ok.Value);
+        Assert.True(payload.GetProperty("alreadyVerified").GetBoolean());
+        Assert.Equal("Email already verified", payload.GetProperty("message").GetString());
+        Assert.IsType<ConflictObjectResult>(await controller.VerifyEmail(null, CancellationToken.None));
+    }
+
     [Theory]
     [InlineData("INVALID_TOKEN", 400)]
     [InlineData("VERIFY_EMAIL_ERROR", 500)]
@@ -179,7 +194,7 @@ public class UsersControllerTests
             .ReturnsAsync(Result.Success());
         mediator.Setup(x => x.Send(It.IsAny<ResendEmailVerificationCommand>(), It.IsAny<CancellationToken>()))
             .Callback(() => resendEmailVerification = true)
-            .ReturnsAsync(Result.Success());
+            .ReturnsAsync(Result.Success(new ResendEmailVerificationReceipt(false)));
         mediator.Setup(x => x.Send(It.IsAny<Enable2FACommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Success(new Enable2FAResponse { Secret = "secret", QrCodeUrl = "otpauth://test" }));
         var codes = Enumerable.Range(1, 10).Select(i => $"TESTC-{i:D5}").ToArray();
@@ -226,7 +241,7 @@ public class UsersControllerTests
         mediator.Setup(x => x.Send(It.IsAny<ChangePasswordCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure<AccountChangeReceipt>("BAD", "bad"));
         mediator.Setup(x => x.Send(It.IsAny<ChangeEmailCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure<AccountChangeReceipt>("BAD", "bad"));
         mediator.Setup(x => x.Send(It.IsAny<VerifyEmailCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure("BAD", "bad"));
-        mediator.Setup(x => x.Send(It.IsAny<ResendEmailVerificationCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure("BAD", "bad"));
+        mediator.Setup(x => x.Send(It.IsAny<ResendEmailVerificationCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure<ResendEmailVerificationReceipt>("BAD", "bad"));
         mediator.Setup(x => x.Send(It.IsAny<Enable2FACommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure<Enable2FAResponse>("BAD", "bad"));
         mediator.Setup(x => x.Send(It.IsAny<Confirm2FACommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure<IReadOnlyList<string>>("BAD", "bad"));
         mediator.Setup(x => x.Send(It.IsAny<Disable2FACommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Failure("BAD", "bad"));

@@ -225,6 +225,7 @@ namespace Planora.Auth.Api.Controllers
         }
 
         [HttpPost("me/verify-email")]
+        [ProducesResponseType(StatusCodes.Status409Conflict)]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         [ProducesResponseType(StatusCodes.Status500InternalServerError)]
@@ -233,10 +234,23 @@ namespace Planora.Auth.Api.Controllers
             [FromBody] VerifyEmailCommand? command,
             CancellationToken cancellationToken)
         {
-            var result = string.IsNullOrWhiteSpace(command?.Token)
-                ? await _mediator.Send(new ResendEmailVerificationCommand(), cancellationToken)
-                : await _mediator.Send(command, cancellationToken);
+            if (string.IsNullOrWhiteSpace(command?.Token))
+            {
+                var resend = await _mediator.Send(new ResendEmailVerificationCommand(), cancellationToken);
+                if (resend.IsFailure)
+                    return resend.Error?.Code == "VERIFICATION_CHANGED"
+                        ? Conflict(resend.Error)
+                        : BadRequest(resend.Error);
 
+                var alreadyVerified = resend.Value.AlreadyVerified;
+                return Ok(new
+                {
+                    alreadyVerified,
+                    message = alreadyVerified ? "Email already verified" : "Email verification link sent"
+                });
+            }
+
+            var result = await _mediator.Send(command, cancellationToken);
             if (result.IsFailure)
             {
                 return result.Error?.Code == "VERIFY_EMAIL_ERROR"
@@ -244,11 +258,7 @@ namespace Planora.Auth.Api.Controllers
                     : BadRequest(result.Error);
             }
 
-            var message = string.IsNullOrWhiteSpace(command?.Token)
-                ? "Email verification link sent"
-                : "Email verified successfully";
-
-            return Ok(new { message });
+            return Ok(new { message = "Email verified successfully" });
         }
 
         [HttpGet("me/security")]

@@ -219,6 +219,43 @@ namespace Planora.Auth.Infrastructure.Persistence
             return user is not null;
         }
 
+        public Task<User?> TryUpdateEmailVerificationAsync(
+            User snapshot, Action<User> update, CancellationToken cancellationToken)
+        {
+            string? committedToken = null;
+            bool verified = false;
+            return TryCommitSessionMutationAsync(
+                snapshot.Id,
+                async (context, token) =>
+                {
+                    var current = await context.Users.FromSqlInterpolated($"""
+                        SELECT * FROM public."Users"
+                        WHERE "Id" = {snapshot.Id} AND NOT "IsDeleted"
+                        FOR NO KEY UPDATE
+                        """).SingleOrDefaultAsync(token);
+                    if (current is null || !current.Email.Equals(snapshot.Email) ||
+                        current.EmailVerificationToken != snapshot.EmailVerificationToken ||
+                        current.IsEmailVerified != snapshot.IsEmailVerified ||
+                        current.EmailVerifiedAt != snapshot.EmailVerifiedAt)
+                        return null;
+
+                    return current;
+                },
+                (_, current, _) =>
+                {
+                    update(current);
+                    committedToken = current.EmailVerificationToken;
+                    verified = current.IsEmailVerified;
+                    return Task.CompletedTask;
+                },
+                (context, token) => context.Users.AsNoTracking().AnyAsync(user =>
+                    user.Id == snapshot.Id && user.Email.Value == snapshot.Email.Value &&
+                    user.EmailVerificationToken == committedToken && user.IsEmailVerified == verified, token),
+                _ => Task.CompletedTask,
+                cancellationToken,
+                loadSessions: false);
+        }
+
         public Task<User?> TryChangeEmailAsync(
             Guid userId,
             string verifiedPasswordHash,

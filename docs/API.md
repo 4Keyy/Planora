@@ -436,6 +436,8 @@ Canonical prefix: `/auth/api/v1/users`
 
 A successful password reset, password change or email change returns 200 with `message` and `notificationFailed`. A true flag means the account change committed but the follow-up mail attempt failed or timed out. Do not retry the account mutation. For a changed address, use the verification resend action instead. A false flag does not guarantee inbox delivery. A password change revokes all refresh sessions including the initiating device, so the profile clears local authentication and opens sign-in.
 
+When no token is supplied, `POST /me/verify-email` returns 200 with `alreadyVerified: true` if the address is confirmed and no email was requested from the mail provider. A successful send attempt returns `alreadyVerified: false`. An overlapping update to the address, verification state or token returns 409 with `VERIFICATION_CHANGED` if it wins before the resend can commit. Refresh the profile or use the latest link. Verification only activates accounts in `PendingVerification`. It preserves `Locked` and `Inactive` states.
+
 Email verification by query or body token returns 400 for an invalid, expired or spent link. A verification service failure returns 500 with `VERIFY_EMAIL_ERROR`. Responses are marked `no-store`. The verification page lets the visitor manually retry the same link on service, network or rate-limit errors. A failed response does not guarantee that a write did not commit.
 
 For `GET /me`, a missing caller identity returns 401. Both `GET /me` and the admin detail endpoint return 404 for `USER_NOT_FOUND` and 500 on a read failure. The internal `GetUserInfo` RPC uses `NotFound` and `Internal` respectively. Its `is_active` field is true only for the `Active` account status.

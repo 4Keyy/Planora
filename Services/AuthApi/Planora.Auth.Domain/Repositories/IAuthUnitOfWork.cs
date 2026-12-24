@@ -67,6 +67,12 @@ namespace Planora.Auth.Domain.Repositories
             string expectedTokenHash,
             CancellationToken cancellationToken = default);
 
+        /// <summary>Apply a verification change only if the address, token and verification state still match.</summary>
+        Task<User?> TryUpdateEmailVerificationAsync(
+            User snapshot,
+            Action<User> update,
+            CancellationToken cancellationToken);
+
         Task<User?> TryChangeEmailAsync(
             Guid userId,
             string verifiedPasswordHash,

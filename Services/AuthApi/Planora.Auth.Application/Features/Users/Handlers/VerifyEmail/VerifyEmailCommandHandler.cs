@@ -34,28 +34,22 @@ namespace Planora.Auth.Application.Features.Users.Handlers.VerifyEmail
                         Error.Unauthorized("INVALID_TOKEN", "Email verification token is invalid or expired"));
                 }
 
-                if (!user.HasValidEmailVerificationToken(tokenHash, DateTime.UtcNow))
+                var valid = false;
+                var updated = await _unitOfWork.TryUpdateEmailVerificationAsync(user, current =>
                 {
-                    user.ClearEmailVerificationToken(user.Id);
-                    _unitOfWork.Users.Update(user);
-                    await _unitOfWork.SaveChangesAsync(cancellationToken);
+                    valid = current.HasValidEmailVerificationToken(tokenHash, DateTime.UtcNow);
+                    if (!valid || current.EmailVerifiedAt.HasValue || current.IsEmailVerified)
+                        current.ClearEmailVerificationToken(current.Id);
+                    else
+                        current.VerifyEmail();
+                }, cancellationToken);
 
-                    _logger.LogWarning("Expired email verification token for user: {UserId}", user.Id);
+                if (updated is null || !valid)
+                {
+                    _logger.LogWarning("Expired or superseded email verification token for user: {UserId}", user.Id);
                     return Result.Failure(
                         Error.Unauthorized("INVALID_TOKEN", "Email verification token is invalid or expired"));
                 }
-
-                if (user.EmailVerifiedAt.HasValue)
-                {
-                    user.ClearEmailVerificationToken(user.Id);
-                }
-                else
-                {
-                    user.VerifyEmail();
-                }
-
-                _unitOfWork.Users.Update(user);
-                await _unitOfWork.SaveChangesAsync(cancellationToken);
 
                 _logger.LogInformation(
                     "Email verified successfully: {UserId}", user.Id);

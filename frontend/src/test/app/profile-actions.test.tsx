@@ -773,6 +773,26 @@ describe("Profile account actions", () => {
     expect(api.post).toHaveBeenCalledOnce()
   })
 
+  it("reloads the address after a competing verification update", async () => {
+    await renderProfile()
+    profile = { ...me, isEmailVerified: true }
+    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 409 } })
+    fireEvent.click(await screen.findByRole("button", { name: "Send link again" }))
+    await waitFor(() => expect(toastTitles()).toContain("Email verification changed"))
+    expect(screen.queryByRole("button", { name: "Send link again" })).toBeNull()
+    expect(api.post).toHaveBeenCalledOnce()
+  })
+
+  it("reflects verification in another tab without claiming that a new email was sent", async () => {
+    await renderProfile()
+    profile = { ...me, isEmailVerified: true }
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { alreadyVerified: true } })
+    fireEvent.click(await screen.findByRole("button", { name: "Send link again" }))
+    await waitFor(() => expect(toastTitles()).toContain("Email already verified"))
+    expect(toastTitles()).not.toContain("Verification email sent")
+    expect(screen.queryByRole("button", { name: "Send link again" })).toBeNull()
+  })
+
   it("sends a verification email for an unverified address", async () => {
     const user = userEvent.setup()
     await renderProfile()

@@ -34,8 +34,7 @@ public class VerifyEmailCommandHandlerTests
         var loggerMock = new Mock<ILogger<VerifyEmailCommandHandler>>();
 
         unitOfWorkMock.SetupGet(x => x.Users).Returns(userRepoMock.Object);
-        unitOfWorkMock.Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(1);
+        AllowVerificationUpdate(unitOfWorkMock);
 
         userRepoMock.Setup(x => x.GetByEmailVerificationTokenAsync(
                 tokenHash,
@@ -56,8 +55,7 @@ public class VerifyEmailCommandHandlerTests
         Assert.Null(user.EmailVerificationToken);
         Assert.Null(user.EmailVerificationTokenExpiry);
 
-        userRepoMock.Verify(x => x.Update(user), Times.Once);
-        unitOfWorkMock.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+        unitOfWorkMock.Verify(x => x.TryUpdateEmailVerificationAsync(user, It.IsAny<Action<User>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -83,7 +81,7 @@ public class VerifyEmailCommandHandlerTests
 
         Assert.True(result.IsFailure);
         Assert.Equal("INVALID_TOKEN", result.Error!.Code);
-        unitOfWorkMock.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+        unitOfWorkMock.Verify(x => x.TryUpdateEmailVerificationAsync(It.IsAny<User>(), It.IsAny<Action<User>>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -99,7 +97,7 @@ public class VerifyEmailCommandHandlerTests
         fixture.Users
             .Setup(x => x.GetByEmailVerificationTokenAsync(tokenHash, It.IsAny<CancellationToken>()))
             .ReturnsAsync(user);
-        fixture.UnitOfWork.Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        AllowVerificationUpdate(fixture.UnitOfWork);
 
         var result = await fixture.Handler.Handle(
             new VerifyEmailCommand { Token = verificationToken },
@@ -109,8 +107,7 @@ public class VerifyEmailCommandHandlerTests
         Assert.Equal("INVALID_TOKEN", result.Error!.Code);
         Assert.Null(user.EmailVerificationToken);
         Assert.Null(user.EmailVerificationTokenExpiry);
-        fixture.Users.Verify(x => x.Update(user), Times.Once);
-        fixture.UnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+        fixture.UnitOfWork.Verify(x => x.TryUpdateEmailVerificationAsync(user, It.IsAny<Action<User>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -128,7 +125,7 @@ public class VerifyEmailCommandHandlerTests
         fixture.Users
             .Setup(x => x.GetByEmailVerificationTokenAsync(tokenHash, It.IsAny<CancellationToken>()))
             .ReturnsAsync(user);
-        fixture.UnitOfWork.Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        AllowVerificationUpdate(fixture.UnitOfWork);
 
         var result = await fixture.Handler.Handle(
             new VerifyEmailCommand { Token = verificationToken },
@@ -137,7 +134,7 @@ public class VerifyEmailCommandHandlerTests
         Assert.True(result.IsSuccess);
         Assert.Equal(verifiedAt, user.EmailVerifiedAt);
         Assert.Null(user.EmailVerificationToken);
-        fixture.Users.Verify(x => x.Update(user), Times.Once);
+        fixture.UnitOfWork.Verify(x => x.TryUpdateEmailVerificationAsync(user, It.IsAny<Action<User>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -201,7 +198,7 @@ public class VerifyEmailCommandHandlerTests
         var fixture = CreateResendFixture(user.Id);
         string? sentLink = null;
         fixture.Users.Setup(x => x.GetByIdAsync(user.Id, It.IsAny<CancellationToken>())).ReturnsAsync(user);
-        fixture.UnitOfWork.Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        AllowVerificationUpdate(fixture.UnitOfWork);
         fixture.EmailService
             .Setup(x => x.SendEmailVerificationAsync(
                 user.Email.Value,
@@ -216,11 +213,11 @@ public class VerifyEmailCommandHandlerTests
             CancellationToken.None);
 
         Assert.True(result.IsSuccess);
+        Assert.False(result.Value.AlreadyVerified);
         Assert.NotNull(user.EmailVerificationToken);
         Assert.NotNull(user.EmailVerificationTokenExpiry);
         Assert.Contains("/auth/verify-email?token=", sentLink, StringComparison.Ordinal);
-        fixture.Users.Verify(x => x.Update(user), Times.Once);
-        fixture.UnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+        fixture.UnitOfWork.Verify(x => x.TryUpdateEmailVerificationAsync(user, It.IsAny<Action<User>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -238,8 +235,8 @@ public class VerifyEmailCommandHandlerTests
             CancellationToken.None);
 
         Assert.True(result.IsSuccess);
-        fixture.Users.Verify(x => x.Update(It.IsAny<User>()), Times.Never);
-        fixture.UnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+        Assert.True(result.Value.AlreadyVerified);
+        fixture.UnitOfWork.Verify(x => x.TryUpdateEmailVerificationAsync(It.IsAny<User>(), It.IsAny<Action<User>>(), It.IsAny<CancellationToken>()), Times.Never);
         fixture.EmailService.Verify(
             x => x.SendEmailVerificationAsync(
                 It.IsAny<string>(),
@@ -270,8 +267,16 @@ public class VerifyEmailCommandHandlerTests
             .ThrowsAsync(new OperationCanceledException(source.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fixture.Handler.Handle(
             new VerifyEmailCommand { Token = "cancel" }, source.Token));
-        fixture.UnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+        fixture.UnitOfWork.Verify(x => x.TryUpdateEmailVerificationAsync(It.IsAny<User>(), It.IsAny<Action<User>>(), It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    private static void AllowVerificationUpdate(Mock<IAuthUnitOfWork> unit) =>
+        unit.Setup(x => x.TryUpdateEmailVerificationAsync(It.IsAny<User>(), It.IsAny<Action<User>>(), It.IsAny<CancellationToken>()))
+            .Returns((User snapshot, Action<User> update, CancellationToken _) =>
+            {
+                update(snapshot);
+                return Task.FromResult<User?>(snapshot);
+            });
 
     private static Fixture CreateFixture()
     {

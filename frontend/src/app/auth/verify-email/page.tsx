@@ -7,7 +7,7 @@ import { Loader2, MailCheck, MailQuestion, Unlink } from "lucide-react"
 import { api } from "@/lib/api"
 import { refreshAccessToken } from "@/lib/auth-public"
 import { sessionSignal } from "@/lib/session-epoch"
-import { getAuthRequestMessage, getLinkRequestMessage, getVerifyErrorKind } from "@/lib/errors"
+import { getAuthRequestMessage, getLinkRequestMessage, getResponseStatus, getVerifyErrorKind } from "@/lib/errors"
 import { useAuthStore } from "@/store/auth"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { AuthBanner, AuthCard, AuthMark } from "@/components/auth/auth-chrome"
@@ -100,13 +100,17 @@ function Verification({ token }: { token: string }) {
   }, [token, verify])
 
   const resend = async () => {
+    if (sending) return
+    const session = sessionSignal()
     setSending(true)
     setError(null)
     try {
-      await api.post("/auth/api/v1/users/me/verify-email", {})
-      setState("resent")
+      const { data } = await api.post<{ alreadyVerified?: boolean }>("/auth/api/v1/users/me/verify-email", {})
+      if (!session.aborted) setState(data?.alreadyVerified ? "verified" : "resent")
     } catch (err: unknown) {
-      setError(getLinkRequestMessage(err))
+      if (!session.aborted) setError(getResponseStatus(err) === 409
+        ? "Email verification changed. Check your profile or the latest link in your inbox."
+        : getLinkRequestMessage(err))
     } finally {
       setSending(false)
     }
