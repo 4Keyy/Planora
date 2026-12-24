@@ -85,6 +85,7 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
   const headingId = useId()
   const nameRef = useRef<HTMLInputElement>(null)
   const [name, setName] = useState("")
+  const [nameEdited, setNameEdited] = useState(false)
   const [description, setDescription] = useState("")
   const [color, setColor] = useState<string | null>(DEFAULT_COLOR)
   const [icon, setIcon] = useState<string | null>(null)
@@ -132,6 +133,7 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
         icon: creating ? null : category?.icon ?? null,
       }
       setName(next.name)
+      setNameEdited(false)
       setDescription(next.description)
       setColor(next.color)
       setIcon(next.icon)
@@ -207,7 +209,8 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
   const accent = color ?? "var(--pl-accent)"
   const tint = (percent: number) => `color-mix(in srgb, ${accent} ${percent}%, var(--pl-paper))`
   const Icon = (icon && ICON_MAP[icon]) || Folder
-  const hint = !creating && !formData.name ? "Enter a name to save your changes." : ""
+  // Don't announce an empty field while the opening layout effect seeds the draft.
+  const hint = !creating && nameEdited && !formData.name ? "Enter a name to save your changes." : ""
 
   return (
     <Overlay
@@ -280,6 +283,7 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
               autoComplete="off"
               placeholder={creating ? "Name your category" : "Category name"}
               onChange={(event) => {
+                setNameEdited(true)
                 setName(event.target.value)
                 if (error) setError("")
               }}
@@ -309,7 +313,7 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
         </div>
 
         <div className="mt-4 min-h-6 pl-[4.5rem] sm:pl-[5.25rem]">
-          <AnimatePresence initial={false} mode="wait">
+          <AnimatePresence key={opening} initial={false} mode="wait">
             {error || hint ? (
               <motion.p
                 key={error || hint}

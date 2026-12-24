@@ -159,6 +159,8 @@ describe("the existing-category sheet", () => {
     expect(screen.getByRole("dialog", { name: "Category Home" })).toBeInTheDocument()
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Home")
     expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("The flat")
+    // Check the opening frame, before an exiting validation message could fade out.
+    expect(screen.queryByRole("alert")).toBeNull()
 
     const list = await screen.findByRole("list", { name: "Tasks in Home" })
     // The palette's scope order: dated before undated.
