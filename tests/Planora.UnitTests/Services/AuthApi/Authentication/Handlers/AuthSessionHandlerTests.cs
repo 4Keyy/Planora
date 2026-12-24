@@ -18,6 +18,18 @@ namespace Planora.UnitTests.Services.AuthApi.Authentication.Handlers;
 public class AuthSessionHandlerTests
 {
     [Fact]
+    public async Task LogoutPropagatesCancellationDuringTokenLookup()
+    {
+        using var source = new CancellationTokenSource();
+        var fixture = new SessionFixture(Guid.NewGuid());
+        fixture.RefreshTokens.Setup(x => x.GetByTokenAsync("cancel", source.Token))
+            .Callback(() => source.Cancel())
+            .ThrowsAsync(new OperationCanceledException(source.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fixture.CreateLogoutHandler()
+            .Handle(new LogoutCommand { RefreshToken = "cancel" }, source.Token));
+    }
+
+    [Fact]
     public async Task GetLoginHistory_PropagatesRequestCancellation()
     {
         var userId = Guid.NewGuid();

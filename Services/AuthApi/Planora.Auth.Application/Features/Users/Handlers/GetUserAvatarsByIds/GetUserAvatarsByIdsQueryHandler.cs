@@ -36,7 +36,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.GetUserAvatarsByIds
 
                 return Result.Success<IReadOnlyDictionary<Guid, string>>(result);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error retrieving avatars for {Count} users", request.UserIds.Count);
                 return Result.Failure<IReadOnlyDictionary<Guid, string>>(

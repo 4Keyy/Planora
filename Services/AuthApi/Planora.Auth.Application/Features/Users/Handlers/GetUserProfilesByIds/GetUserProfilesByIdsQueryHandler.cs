@@ -38,7 +38,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.GetUserProfilesByIds
 
                 return Result.Success<IReadOnlyDictionary<Guid, UserProfileSummaryDto>>(result);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error retrieving profiles for {Count} users", request.UserIds.Count);
                 return Result.Failure<IReadOnlyDictionary<Guid, UserProfileSummaryDto>>(

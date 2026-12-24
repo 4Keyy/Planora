@@ -6,6 +6,7 @@ using Planora.Auth.Application.Features.Friendships.Queries.GetFriendIds;
 using Planora.Auth.Application.Features.Users.Queries.GetUser;
 using Planora.Auth.Application.Features.Users.Queries.GetUserAvatarsByIds;
 using Planora.Auth.Application.Features.Users.Queries.GetUserProfilesByIds;
+using Planora.Auth.Domain.Enums;
 using Planora.GrpcContracts;
 using MediatR;
 using Google.Protobuf.WellKnownTypes;
@@ -27,7 +28,7 @@ namespace Planora.Auth.Api.Grpc
         public override async Task<ValidateTokenResponse> ValidateToken(ValidateTokenRequest request, ServerCallContext context)
         {
             var query = new ValidateTokenQuery { Token = request.Token };
-            var result = await _mediator.Send(query);
+            var result = await _mediator.Send(query, context.CancellationToken);
 
             if (result.IsFailure || result.Value is null || !result.Value.IsValid)
             {
@@ -58,11 +59,13 @@ namespace Planora.Auth.Api.Grpc
                 throw new RpcException(new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.InvalidArgument, "Invalid user ID format"));
 
             var query = new GetUserQuery(userInfoId);
-            var result = await _mediator.Send(query);
+            var result = await _mediator.Send(query, context.CancellationToken);
 
             if (result.IsFailure)
             {
-                throw new RpcException(new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.NotFound, "User not found"));
+                throw new RpcException(result.Error?.Code == "USER_NOT_FOUND"
+                    ? new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.NotFound, "User not found")
+                    : new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.Internal, "Failed to get user"));
             }
 
             var response = new GetUserInfoResponse
@@ -71,7 +74,7 @@ namespace Planora.Auth.Api.Grpc
                 Email = result.Value.Email,
                 FirstName = result.Value.FirstName,
                 LastName = result.Value.LastName,
-                IsActive = true,
+                IsActive = result.Value.Status == nameof(UserStatus.Active),
                 ProfilePictureUrl = result.Value.ProfilePictureUrl ?? string.Empty,
             };
 
@@ -90,7 +93,7 @@ namespace Planora.Auth.Api.Grpc
                 return new GetUserAvatarsBatchResponse();
 
             var query = new GetUserAvatarsByIdsQuery(userIds);
-            var result = await _mediator.Send(query);
+            var result = await _mediator.Send(query, context.CancellationToken);
 
             var response = new GetUserAvatarsBatchResponse();
             if (result.IsSuccess)
@@ -116,7 +119,7 @@ namespace Planora.Auth.Api.Grpc
             if (userIds.Count == 0)
                 return response;
 
-            var result = await _mediator.Send(new GetUserProfilesByIdsQuery(userIds));
+            var result = await _mediator.Send(new GetUserProfilesByIdsQuery(userIds), context.CancellationToken);
             if (result.IsSuccess)
             {
                 foreach (var kvp in result.Value)
@@ -135,7 +138,7 @@ namespace Planora.Auth.Api.Grpc
         public override async Task<RevokeTokenResponse> RevokeToken(RevokeTokenRequest request, ServerCallContext context)
         {
             var command = new LogoutCommand { RefreshToken = request.Token };
-            var result = await _mediator.Send(command);
+            var result = await _mediator.Send(command, context.CancellationToken);
 
             return new RevokeTokenResponse
             {
@@ -150,7 +153,7 @@ namespace Planora.Auth.Api.Grpc
                 throw new RpcException(new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.InvalidArgument, "Invalid user ID format"));
 
             var query = new GetFriendIdsQuery(friendIdsUserId);
-            var result = await _mediator.Send(query);
+            var result = await _mediator.Send(query, context.CancellationToken);
 
             if (result.IsFailure)
             {
@@ -197,7 +200,7 @@ namespace Planora.Auth.Api.Grpc
                 throw new RpcException(new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.InvalidArgument, "Invalid user ID format"));
 
             var query = new AreFriendsQuery(areFriendsId1, areFriendsId2);
-            var result = await _mediator.Send(query);
+            var result = await _mediator.Send(query, context.CancellationToken);
 
             if (result.IsFailure)
             {

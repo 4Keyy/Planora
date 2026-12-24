@@ -47,7 +47,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.GetUser
 
                 return Result.Success(userDto);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error retrieving user: {UserId}", query.UserId);
                 return Result.Failure<UserDetailDto>(

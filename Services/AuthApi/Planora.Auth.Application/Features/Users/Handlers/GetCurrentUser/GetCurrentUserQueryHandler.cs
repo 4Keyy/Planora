@@ -46,7 +46,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.GetCurrentUser
                 var userDto = _mapper.Map<UserDto>(user);
                 return Result.Success(userDto);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error retrieving current user");
                 return Result.Failure<UserDto>(

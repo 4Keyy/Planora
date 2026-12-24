@@ -31,6 +31,29 @@ namespace Planora.UnitTests.Services.AuthApi.Controllers;
 public class UsersControllerTests
 {
     [Theory]
+    [InlineData("USER_NOT_FOUND", 404)]
+    [InlineData("GET_CURRENT_USER_ERROR", 500)]
+    [InlineData("NOT_AUTHENTICATED", 401)]
+    public async Task CurrentProfileDistinguishesReadFailures(string code, int status)
+    {
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(x => x.Send(It.IsAny<GetCurrentUserQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Failure<UserDto>(code, "failed"));
+        var result = await CreateController(mediator).GetCurrentUser(CancellationToken.None);
+        Assert.Equal(status, Assert.IsAssignableFrom<ObjectResult>(result).StatusCode);
+    }
+
+    [Fact]
+    public async Task AdminProfileDoesNotTurnAnOutageIntoMissingData()
+    {
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(x => x.Send(It.IsAny<GetUserQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Failure<UserDetailDto>("GET_USER_ERROR", "failed"));
+        var result = await CreateController(mediator).GetUser(Guid.NewGuid(), CancellationToken.None);
+        Assert.Equal(500, Assert.IsAssignableFrom<ObjectResult>(result).StatusCode);
+    }
+
+    [Theory]
     [InlineData(nameof(UsersController.Enable2FA))]
     [InlineData(nameof(UsersController.Confirm2FA))]
     public void EnrollmentResponsesDisallowStorage(string name)

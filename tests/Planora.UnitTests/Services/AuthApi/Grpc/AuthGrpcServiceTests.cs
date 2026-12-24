@@ -11,12 +11,52 @@ using Planora.GrpcContracts;
 using MediatR;
 using Microsoft.Extensions.Logging;
 using Moq;
+using Moq.Protected;
 using Xunit;
 
 namespace Planora.UnitTests.Services.AuthApi.Grpc;
 
 public class AuthGrpcServiceTests
 {
+    [Theory]
+    [InlineData("Active", true)]
+    [InlineData("Inactive", false)]
+    [InlineData("Locked", false)]
+    [InlineData("PendingVerification", false)]
+    [InlineData("", false)]
+    public async Task GetUserInfoMapsAccountStatus(string status, bool expected)
+    {
+        var id = Guid.NewGuid();
+        _mediatorMock.Setup(x => x.Send(It.IsAny<GetUserQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success(new UserDetailDto { Id = id, Status = status }));
+        var result = await _service.GetUserInfo(new GetUserInfoRequest { UserId = id.ToString() }, Mock.Of<ServerCallContext>());
+        Assert.Equal(expected, result.IsActive);
+    }
+
+    [Fact]
+    public async Task GetUserInfoReportsAnOutageAsInternalWithoutDetails()
+    {
+        _mediatorMock.Setup(x => x.Send(It.IsAny<GetUserQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Failure<UserDetailDto>("GET_USER_ERROR", "internal test message"));
+        var error = await Assert.ThrowsAsync<RpcException>(() => _service.GetUserInfo(
+            new GetUserInfoRequest { UserId = Guid.NewGuid().ToString() }, Mock.Of<ServerCallContext>()));
+        Assert.Equal(StatusCode.Internal, error.StatusCode);
+        Assert.DoesNotContain("internal test message", error.Status.Detail);
+    }
+
+    [Fact]
+    public async Task GetUserInfoPropagatesCallCancellation()
+    {
+        using var source = new CancellationTokenSource();
+        var context = new Mock<ServerCallContext>();
+        context.Protected().Setup<CancellationToken>("CancellationTokenCore").Returns(source.Token);
+        source.Cancel();
+        _mediatorMock.Setup(x => x.Send(It.IsAny<GetUserQuery>(), source.Token))
+            .Returns(Task.FromCanceled<Result<UserDetailDto>>(source.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.GetUserInfo(
+            new GetUserInfoRequest { UserId = Guid.NewGuid().ToString() }, context.Object));
+    }
+
     private readonly Mock<IMediator> _mediatorMock;
     private readonly Mock<ILogger<AuthGrpcService>> _loggerMock;
     private readonly AuthGrpcService _service;
@@ -120,7 +160,8 @@ public class AuthGrpcServiceTests
                 Id = userId,
                 Email = "user@example.com",
                 FirstName = "Ada",
-                LastName = "Lovelace"
+                LastName = "Lovelace",
+                Status = "Active"
             }));
 
         var response = await _service.GetUserInfo(

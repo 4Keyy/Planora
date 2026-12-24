@@ -63,7 +63,7 @@ namespace Planora.Auth.Application.Features.Authentication.Handlers.Logout
 
                 return Result.Success();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error during logout");
                 return Result.Failure(

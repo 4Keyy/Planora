@@ -40,13 +40,21 @@ namespace Planora.Auth.Api.Controllers
 
         [HttpGet("me")]
         [ProducesResponseType(typeof(UserDto), StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
+        [ProducesResponseType(StatusCodes.Status500InternalServerError)]
         public async Task<IActionResult> GetCurrentUser(CancellationToken cancellationToken)
         {
             var result = await _mediator.Send(new GetCurrentUserQuery(), cancellationToken);
 
             if (result.IsFailure)
             {
-                return StatusCode(500, result.Error);
+                return result.Error?.Code switch
+                {
+                    "USER_NOT_FOUND" => NotFound(result.Error),
+                    "NOT_AUTHENTICATED" => Unauthorized(result.Error),
+                    _ => StatusCode(StatusCodes.Status500InternalServerError, result.Error)
+                };
             }
 
             return Ok(result.Value);
@@ -92,6 +100,7 @@ namespace Planora.Auth.Api.Controllers
         [Authorize(Roles = "Admin")]
         [ProducesResponseType(typeof(UserDetailDto), StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]
+        [ProducesResponseType(StatusCodes.Status500InternalServerError)]
         public async Task<IActionResult> GetUser(
             Guid userId,
             CancellationToken cancellationToken)
@@ -100,7 +109,9 @@ namespace Planora.Auth.Api.Controllers
 
             if (result.IsFailure)
             {
-                return NotFound(result.Error);
+                return result.Error?.Code == "USER_NOT_FOUND"
+                    ? NotFound(result.Error)
+                    : StatusCode(StatusCodes.Status500InternalServerError, result.Error);
             }
 
             return Ok(result.Value);

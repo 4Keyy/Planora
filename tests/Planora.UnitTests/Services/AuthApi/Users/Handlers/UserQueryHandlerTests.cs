@@ -3,10 +3,14 @@ using Planora.Auth.Application.Common.DTOs;
 using Planora.Auth.Application.Common.Interfaces;
 using Planora.Auth.Application.Features.Users.Handlers.GetCurrentUser;
 using Planora.Auth.Application.Features.Users.Handlers.GetUser;
+using Planora.Auth.Application.Features.Users.Handlers.GetUserAvatarsByIds;
+using Planora.Auth.Application.Features.Users.Handlers.GetUserProfilesByIds;
 using Planora.Auth.Application.Features.Users.Handlers.GetUserSessions;
 using Planora.Auth.Application.Features.Users.Handlers.GetUserStatistics;
 using Planora.Auth.Application.Features.Users.Queries.GetCurrentUser;
 using Planora.Auth.Application.Features.Users.Queries.GetUser;
+using Planora.Auth.Application.Features.Users.Queries.GetUserAvatarsByIds;
+using Planora.Auth.Application.Features.Users.Queries.GetUserProfilesByIds;
 using Planora.Auth.Application.Features.Users.Queries.GetUserSessions;
 using Planora.Auth.Application.Features.Users.Queries.GetUserStatistics;
 using Planora.Auth.Domain.Entities;
@@ -22,6 +26,36 @@ namespace Planora.UnitTests.Services.AuthApi.Users.Handlers;
 
 public sealed class UserQueryHandlerTests
 {
+    [Fact]
+    public async Task BatchProfileQueriesPropagateRequestCancellation()
+    {
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+        var ids = new[] { Guid.NewGuid() };
+        var users = new Mock<IUserRepository>();
+        users.Setup(x => x.GetByIdsAsync(ids, source.Token)).ThrowsAsync(new OperationCanceledException(source.Token));
+        var avatars = new GetUserAvatarsByIdsQueryHandler(users.Object, Mock.Of<ILogger<GetUserAvatarsByIdsQueryHandler>>());
+        var profiles = new GetUserProfilesByIdsQueryHandler(users.Object, Mock.Of<ILogger<GetUserProfilesByIdsQueryHandler>>());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => avatars.Handle(new GetUserAvatarsByIdsQuery(ids), source.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => profiles.Handle(new GetUserProfilesByIdsQuery(ids), source.Token));
+    }
+
+    [Fact]
+    public async Task ProfileQueriesPropagateRequestCancellation()
+    {
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+        var id = Guid.NewGuid();
+        var users = new Mock<IUserRepository>();
+        users.Setup(x => x.GetByIdAsync(id, source.Token)).ThrowsAsync(new OperationCanceledException(source.Token));
+        var current = new GetCurrentUserQueryHandler(users.Object, Mock.Of<ICurrentUserService>(x => x.UserId == id),
+            Mock.Of<IMapper>(), Mock.Of<ILogger<GetCurrentUserQueryHandler>>());
+        var detail = new GetUserQueryHandler(users.Object, Mock.Of<ILoginHistoryRepository>(),
+            Mock.Of<IMapper>(), Mock.Of<ILogger<GetUserQueryHandler>>());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => current.Handle(new GetCurrentUserQuery(), source.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => detail.Handle(new GetUserQuery(id), source.Token));
+    }
+
     [Fact]
     [Trait("TestType", "Functional")]
     [Trait("TestType", "Regression")]

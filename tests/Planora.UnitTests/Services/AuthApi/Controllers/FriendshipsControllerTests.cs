@@ -22,6 +22,20 @@ namespace Planora.UnitTests.Services.AuthApi.Controllers;
 public class FriendshipsControllerTests
 {
     [Fact]
+    public async Task CallerCancellationIsNotAnEmptyFriendshipSnapshot()
+    {
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+        var id = Guid.NewGuid();
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(x => x.Send(It.IsAny<GetFriendIdsQuery>(), source.Token))
+            .Returns(Task.FromCanceled<Result<List<Guid>>>(source.Token));
+        var controller = CreateControllerWithUser(mediator, id);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => controller.GetFriendIds(id, source.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => controller.AreFriends(id, Guid.NewGuid(), source.Token));
+    }
+
+    [Fact]
     [Trait("TestType", "Functional")]
     [Trait("TestType", "Regression")]
     public async Task FriendshipCommands_MapSuccessAndFailureResponses()

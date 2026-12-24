@@ -168,7 +168,7 @@ namespace Planora.Auth.Api.Controllers
 
                 return Ok(new { value = result.Value });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 // Fail CLOSED (empty list) so a lookup outage can never widen a caller's visibility —
                 // but never SILENTLY: log it so the failure is observable instead of masquerading as
@@ -205,7 +205,7 @@ namespace Planora.Auth.Api.Controllers
                 var areFriends = friendIds.Value.Contains(userId2);
                 return Ok(new { value = areFriends });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 // Fail CLOSED (not friends) on any lookup outage so it can never grant visibility, and
                 // log it so the failure surfaces instead of silently reading as "not friends".

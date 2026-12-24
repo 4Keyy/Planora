@@ -434,6 +434,8 @@ Canonical prefix: `/auth/api/v1/users`
 | `GET` | service root `/api/v1/Users` | admin | paged users; see gateway root-route caveat above |
 | `GET` | `/{userId}` | admin | user detail |
 
+For `GET /me`, a missing caller identity returns 401. Both `GET /me` and the admin detail endpoint return 404 for `USER_NOT_FOUND` and 500 on a read failure. The internal `GetUserInfo` RPC uses `NotFound` and `Internal` respectively. Its `is_active` field is true only for the `Active` account status.
+
 The admin user list accepts `createdFrom` and `createdTo` in UTC. An ISO calendar end date (`yyyy-MM-dd`) includes the entire day. An explicit time, including midnight, is an exact inclusive upper bound. An offset is converted to UTC. The start must precede an explicit end time. The `status` filter accepts a single case-insensitive status name or its defined numeric value. Omit it or leave it blank for all statuses. Unknown values fail validation.
 
 Admin registration counts use calendar periods in UTC. The week starts Monday and the month starts on day one. The user list and login history use ascending ID to break ties when paging.
