@@ -99,11 +99,6 @@ export default function CompletedTasksPage() {
   const todosRequest = useRef<AbortController | null>(null)
   const requestEpoch = useRef(0)
 
-  // PERF: live mirror for the memoized TodoCard's (possibly stale) handler
-  // closures to read from. See the equivalent note on the dashboard.
-  const todosRef = useRef(todos)
-  todosRef.current = todos
-
   // ── Category filter (mirrors /tasks: "F" hotkey + chip + per-user persistence) ──
   useEffect(() => {
     const seen = readHintSeen()
@@ -125,7 +120,21 @@ export default function CompletedTasksPage() {
   const [loaded, setLoaded] = useState<typeof query>(null)
   const loadedRef = useRef(loaded)
   loadedRef.current = loaded
-  const hasLoadedTodos = !!query && loaded?.userId === query.userId && loaded?.categoryKey === categoryKey
+  const hasLoadedTodos = !!query && !!loaded && loaded.userId === query.userId && loaded.categoryKey === categoryKey
+  const changingResults = hasLoadedTodos && (
+    loaded.page !== currentPage || loaded.start !== searchStart || loaded.end !== searchEnd
+  )
+
+  // The write lock ends even on failure. Only successful writes need a subsequent
+  // archive read before their old cards can accept commands again.
+  const completion = useTaskActionLock()
+  const [awaitingRefresh, setAwaitingRefresh] = useState<ReadonlySet<string>>(new Set())
+  // A memoized card can keep a callback across a filter change or finish its animation late.
+  const actionable = useRef<Todo[]>([])
+  actionable.current = hasLoadedTodos && !changingResults && !error
+    ? todos.filter(todo => !awaitingRefresh.has(todo.id))
+    : []
+  const findActionable = (id: string) => actionable.current.find(todo => todo.id === id)
 
   // A catalog update can also remove a selected category while on a later page.
   const [previousKey, setPreviousKey] = useState(categoryKey)
@@ -215,6 +224,8 @@ export default function CompletedTasksPage() {
       setTodos(enriched)
       setTotalCount(res.data.totalCount ?? 0)
       setLoaded(request)
+      // Each successful write starts a newer request, superseding all earlier reads.
+      setAwaitingRefresh(new Set())
     } catch (err) {
       if (!isCurrent()) return
       console.error("Failed to fetch completed todos:", describeError(err))
@@ -269,20 +280,30 @@ export default function CompletedTasksPage() {
     }
   }, [loading, error, query, loaded, totalCount, currentPage, todos.length])
 
+  const reconcile = (id: string) => {
+    setAwaitingRefresh(previous => new Set(previous).add(id))
+    return fetchCompletedTodos()
+  }
+
   // A viewer reopens THEIR OWN completion (clears CompletedByViewer); the owner reopens the task
   // globally. Either is refused once the AUTHOR has completed the whole task — then it is closed
   // for everyone and the only path forward is to duplicate it (`useTaskActions`, `reopen` rules).
   const handleComplete = (todoId: string) =>
-    actions.complete(todosRef.current.find((t) => t.id === todoId), () => fetchCompletedTodos())
+    actions.complete(findActionable(todoId), () => reconcile(todoId))
 
   // The copy is active, so it is not on this page: the notice says where it went.
   const handleDuplicate = (todoId: string) => actions.duplicate(todoId)
 
-  // The archive asks first, so the deletion is sent at once; the archive is read again before the
-  // notice.
-  const confirmDelete = async () => {
-    await actions.remove(deletingTodo, () => fetchCompletedTodos())
-    setDeletingTodo(null)
+  const requestDelete = (id: string) => {
+    const todo = findActionable(id)
+    if (todo && !completion.pending.has(id) && isTodoOwner(todo, user?.userId)) setDeletingTodo(todo)
+  }
+
+  // ConfirmDialog closes this prompt synchronously. A later prompt belongs to another action.
+  const confirmDelete = () => {
+    const todo = deletingTodo && findActionable(deletingTodo.id)
+    if (!todo) return
+    void completion.run([todo.id], () => actions.remove(todo, () => reconcile(todo.id)))
   }
 
   // Keep the row available for subsequent autosaves while the editor is open.
@@ -319,7 +340,7 @@ export default function CompletedTasksPage() {
 
   // Hiding and opening a task, as every list does it (`useTaskVisibility`).
   const visibility = useTaskVisibility({
-    find: (id) => todosRef.current.find(t => t.id === id),
+    find: findActionable,
     update: (id, change) => setTodos(prev => prev.map(t => t.id === id ? change(t) : t)),
     viewerId: user?.userId,
     authorName: authorNameOf,
@@ -337,25 +358,23 @@ export default function CompletedTasksPage() {
    * priority, so the number keys pass them by; and there is no bulk action to select for.
    */
   const navIds = useMemo(() => hasLoadedTodos && !error ? todos.map(t => t.id) : [], [todos, hasLoadedTodos, error])
-  const openFromKeys = (id: string, titleEdit: boolean) => {
-    const todo = todosRef.current.find(t => t.id === id)
-    if (!todo) return
-    rememberOrigin(nav.getRowNode(id))
-    setOpenInTitleEdit(titleEdit)
+  const openTask = (id: string, trigger: "click" | "Enter" | "E") => {
+    const todo = findActionable(id)
+    if (!todo || completion.pending.has(id)) return
+    if (trigger !== "click") rememberOrigin(nav.getRowNode(id))
+    setOpenInTitleEdit(trigger === "E")
     setEditingTodo(todo)
   }
-  const completion = useTaskActionLock()
   const nav = useListNavigation({
     ids: navIds,
-    enabled: !editingTodo && !deletingTodo && !isCategoryModalOpen,
+    enabled: !changingResults && !editingTodo && !deletingTodo && !isCategoryModalOpen,
     selection: false,
-    onActivate: (id) => openFromKeys(id, false),
-    onEdit: (id) => openFromKeys(id, true),
-    onToggleComplete: (id) => { void completion.run([id], () => handleComplete(id)) },
-    onDelete: (id) => {
-      const todo = todosRef.current.find(t => t.id === id)
-      if (todo && isTodoOwner(todo, user?.userId)) setDeletingTodo(todo)
+    onActivate: (id) => openTask(id, "Enter"),
+    onEdit: (id) => openTask(id, "E"),
+    onToggleComplete: (id) => {
+      if (findActionable(id)) void completion.run([id], () => handleComplete(id))
     },
+    onDelete: requestDelete,
   })
 
   return (
@@ -379,8 +398,14 @@ export default function CompletedTasksPage() {
           actions={hasLoadedTodos && !error && (
             <div className="flex h-9 items-center gap-2 rounded-full border border-line bg-paper px-3.5">
               <History className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-              <span className="text-body-sm font-bold tabular-nums text-ink">{totalCount}</span>
-              <span className="text-body-sm font-semibold text-ink-muted">completed</span>
+              {changingResults ? (
+                <span role="status" className="text-body-sm text-ink-muted">Updating completed tasks…</span>
+              ) : (
+                <>
+                  <span className="text-body-sm font-bold tabular-nums text-ink">{totalCount}</span>
+                  <span className="text-body-sm font-semibold text-ink-muted">completed</span>
+                </>
+              )}
             </div>
           )}
         />
@@ -480,23 +505,41 @@ export default function CompletedTasksPage() {
               entranceAt={COMPLETED_AT.cards}
               renderItem={(todo) => (
                 <div>
-                  <TodoCard
-                    todo={todo}
-                    variant="completed"
-                    rowProps={nav.getRowProps(todo.id)}
-                    {...completion.cardProps(todo.id)}
-                    onComplete={() => handleComplete(todo.id)}
-                    onDelete={() => setDeletingTodo(todo)}
-                    onEdit={() => { setOpenInTitleEdit(false); setEditingTodo(todo) }}
-                    onToggleHidden={() => handleToggleHidden(todo.id)}
-                  />
-                  {/* Gentle auto-deletion countdown. A friend's task completed only by this reader
-                      counts from their own completion and leaves only their lists. */}
-                  <TaskDeletionBadge
-                    completedAt={todo.completedAt}
-                    personal={todo.isCompletedByViewer === true && !todo.ownerCompleted}
-                    className="mt-2 ml-1"
-                  />
+                  <div
+                    inert={changingResults || awaitingRefresh.has(todo.id) || completion.pending.has(todo.id)}
+                    className={changingResults || awaitingRefresh.has(todo.id) ? "opacity-60" : undefined}
+                  >
+                    <TodoCard
+                      todo={todo}
+                      variant="completed"
+                      rowProps={nav.getRowProps(todo.id)}
+                      {...completion.cardProps(todo.id)}
+                      onComplete={() => handleComplete(todo.id)}
+                      onDelete={() => requestDelete(todo.id)}
+                      onEdit={() => openTask(todo.id, "click")}
+                      onToggleHidden={() => handleToggleHidden(todo.id)}
+                    />
+                    {!awaitingRefresh.has(todo.id) && (
+                      <TaskDeletionBadge
+                        completedAt={todo.completedAt}
+                        personal={todo.isCompletedByViewer === true && !todo.ownerCompleted}
+                        className="mt-2 ml-1"
+                      />
+                    )}
+                  </div>
+                  {awaitingRefresh.has(todo.id) && !changingResults && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-body-sm text-ink-muted">
+                      <span role="status">
+                        <span className="sr-only">{todo.title}. </span>
+                        Waiting for archive refresh
+                      </span>
+                      {!loading && (
+                        <Button variant="ghost" size="sm" onClick={() => void fetchCompletedTodos()}>
+                          Retry refresh
+                        </Button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             />
@@ -529,7 +572,9 @@ export default function CompletedTasksPage() {
           onSave={(payload) => handleUpdate(editingTodo.id, payload)}
           onSaveViewerPreference={(payload) => handleSaveViewerPreference(editingTodo.id, payload.viewerCategoryId)}
           onCreateCategory={fetchCategories}
-          onCompleteTask={isTodoOwner(editingTodo, user?.userId) ? () => handleComplete(editingTodo.id) : undefined}
+          onCompleteTask={isTodoOwner(editingTodo, user?.userId)
+            ? () => completion.run([editingTodo.id], () => handleComplete(editingTodo.id))
+            : undefined}
           onDuplicate={() => handleDuplicate(editingTodo.id)}
           onDescriptionChange={(desc) => {
             setTodos((prev) => prev.map(t => t.id === editingTodo.id ? { ...t, description: desc } : t))

@@ -3,7 +3,7 @@ import axios, { AxiosHeaders, type AxiosRequestConfig, type AxiosResponse } from
 import { useRef, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import CompletedTasksPage from "@/app/(app)/tasks/completed/page"
-import { api } from "@/lib/api"
+import { api, setViewerPreference } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
 import { ensureFriendNames } from "@/lib/friend-names"
@@ -14,7 +14,6 @@ const router = vi.hoisted(() => ({ replace: vi.fn() }))
 vi.mock("next/navigation", () => ({ useRouter: () => router }))
 vi.mock("next/dynamic", () => ({ default: () => () => null }))
 vi.mock("@/lib/friend-names", () => ({ ensureFriendNames: vi.fn().mockResolvedValue(undefined) }))
-vi.mock("@/components/ui/confirm-dialog", () => ({ ConfirmDialog: () => null }))
 vi.mock("@/components/todos/category-filter-modal", () => ({
   CategoryFilterModal: ({ isOpen, onChange }: { isOpen: boolean; onChange: (ids: string[]) => void }) => isOpen && (
     <div>
@@ -31,11 +30,14 @@ vi.mock("@/components/ui/masonry-columns", () => ({
   }) => <div>{items.map(item => <div key={getKey(item)}>{renderItem(item)}</div>)}</div>,
 }))
 vi.mock("@/components/todos/todo-card", () => ({
-  TodoCard: function MockTodoCard({ todo, onComplete }: { todo: Todo; onComplete: () => void }) {
+  TodoCard: function MockTodoCard({ todo, onComplete, onDelete, runAction }: {
+    todo: Todo; onComplete: () => Promise<void>; onDelete: () => void; runAction: (action: () => Promise<void>) => void
+  }) {
     // The real memoized card can retain an older callback while its task is unchanged.
     const firstComplete = useRef(onComplete)
     return <article data-testid={`task-${todo.id}`}>
-      {todo.title}<button onClick={firstComplete.current}>Reopen {todo.id}</button>
+      {todo.title}<button onClick={() => runAction(firstComplete.current)}>Reopen {todo.id}</button>
+      <button onClick={onDelete}>Delete {todo.id}</button>
     </article>
   },
 }))
@@ -92,6 +94,17 @@ async function loadInitial(requests: PendingRequest[]) {
 const catalog = [{ id: "cat", name: "Work" }, { id: "home", name: "Home" }]
 const work = { ...task, id: "work", categoryId: "cat" }
 const home = { ...task, id: "home", categoryId: "home" }
+const other = { ...task, id: "two", title: "Other task" }
+
+function clickButton(name: string) {
+  fireEvent.click(screen.getByRole("button", { name }))
+}
+
+async function confirmFirstDeletion() {
+  clickButton("Delete one")
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Task" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+}
 
 // Match the HTTP contract, including Axios array encoding and filtering before pagination.
 function archiveApi(items: Todo[]) {
@@ -410,6 +423,150 @@ describe("Completed page stable loading", () => {
     expect(useToastStore.getState().toasts).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: "error", title: "Couldn't refresh completed tasks" }),
     ]))
+  })
+
+  it.each(["reopen", "delete"])("locks only the changed task after %s until a read succeeds", async action => {
+    const requests = requestsWith(Promise.resolve(response([])))
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    vi.mocked(api.put).mockResolvedValue(response({}))
+    vi.mocked(api.delete).mockResolvedValue(response(null))
+    render(<CompletedTasksPage />)
+    await act(async () => { requests[0].resolve(todosResponse([task, other])) })
+    if (action === "delete") await confirmFirstDeletion()
+    else clickButton("Reopen one")
+    await waitFor(() => expect(requests).toHaveLength(2))
+    await act(async () => { requests[1].reject(new Error("Refresh failed")) })
+
+    fireEvent.keyDown(window, { key: "j" })
+    fireEvent.keyDown(window, { key: " " })
+    clickButton("Reopen one")
+    expect(api.put).toHaveBeenCalledTimes(action === "reopen" ? 1 : 0)
+    fireEvent.keyDown(window, { key: "Delete" })
+    clickButton("Delete one")
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    expect(screen.getByTestId("task-one").closest("[inert]")).not.toBeNull()
+    expect(screen.getByText("Waiting for archive refresh")).toBeInTheDocument()
+    clickButton("Delete two")
+    expect(await screen.findByRole("dialog")).toHaveTextContent(other.title)
+    clickButton("Cancel")
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+
+    clickButton("Retry refresh")
+    await act(async () => { requests[2].reject(new Error("Still offline")) })
+    clickButton("Delete one")
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    clickButton("Retry refresh")
+    expect(requests.map(r => r.config?.params)).toEqual(Array(4).fill(requests[0].config?.params))
+    await act(async () => { requests[3].resolve(todosResponse([other])) })
+    expect(screen.queryByTestId("task-one")).not.toBeInTheDocument()
+    expect(screen.queryByText("Waiting for archive refresh")).not.toBeInTheDocument()
+    expect(screen.getByTestId("task-two")).toBeInTheDocument()
+    expect(api.delete).toHaveBeenCalledTimes(action === "delete" ? 1 : 0)
+    expect(api.put).toHaveBeenCalledTimes(action === "reopen" ? 1 : 0)
+  })
+
+  it("ignores a superseded read after overlapping owner and viewer reopens", async () => {
+    const requests = requestsWith(Promise.resolve(response([])))
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    vi.mocked(api.put).mockResolvedValue(response({}))
+    const shared = { ...other, userId: "friend", isCompletedByViewer: true, ownerCompleted: false }
+    vi.mocked(setViewerPreference).mockResolvedValue({
+      todoId: shared.id, completedByViewer: false, hiddenByViewer: false, viewerCategoryId: null, ownerCompleted: false,
+    })
+    render(<CompletedTasksPage />)
+    await act(async () => { requests[0].resolve(todosResponse([task, shared])) })
+    clickButton("Reopen one")
+    await waitFor(() => expect(requests).toHaveLength(2))
+    clickButton("Reopen two")
+    await waitFor(() => expect(requests).toHaveLength(3))
+    expect(setViewerPreference).toHaveBeenCalledWith(shared.id, { completedByViewer: false })
+    expect(requests[1].config?.signal?.aborted).toBe(true)
+    await act(async () => { requests[2].reject(new Error("Refresh failed")) })
+    await act(async () => { requests[1].resolve(todosResponse([shared])) })
+    expect(screen.getByTestId("task-one").closest("[inert]")).not.toBeNull()
+    expect(screen.getByTestId("task-two").closest("[inert]")).not.toBeNull()
+    await act(async () => {
+      clickButton("Reopen one")
+      clickButton("Reopen two")
+    })
+    expect(api.put).toHaveBeenCalledTimes(1)
+    expect(setViewerPreference).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getAllByRole("button", { name: "Retry refresh" })[0])
+    await act(async () => { requests[3].resolve(todosResponse([])) })
+    expect(screen.getByText("No completed tasks yet")).toBeInTheDocument()
+  })
+
+  it.each(["succeeds", "fails"])("keeps the second confirmation open when the first DELETE %s", async outcome => {
+    const requests = requestsWith(Promise.resolve(response([])))
+    const deletion = deferred<AxiosResponse>()
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    vi.mocked(api.delete).mockReturnValueOnce(deletion.promise).mockResolvedValue(response(null))
+    render(<CompletedTasksPage />)
+    await act(async () => { requests[0].resolve(todosResponse([task, other])) })
+    await confirmFirstDeletion()
+    clickButton("Delete two")
+    expect(await screen.findByRole("dialog")).toHaveTextContent(other.title)
+    if (outcome === "fails") {
+      await act(async () => { deletion.reject(new Error("Delete failed")) })
+      expect(requests).toHaveLength(1)
+    } else {
+      await act(async () => { deletion.resolve(response(null)) })
+      await act(async () => { requests[1].resolve(todosResponse([other])) })
+    }
+    expect(screen.getByRole("dialog")).toHaveTextContent(other.title)
+    clickButton("Delete Task")
+    expect(vi.mocked(api.delete).mock.calls.map(([url]) => url)).toEqual([
+      "/todos/api/v1/todos/one", "/todos/api/v1/todos/two",
+    ])
+    await waitFor(() => expect(requests).toHaveLength(outcome === "fails" ? 2 : 3))
+    await act(async () => { requests[requests.length - 1].resolve(todosResponse(outcome === "fails" ? [task] : [])) })
+  })
+
+  it("blocks repeated actions during DELETE and releases the task on refusal", async () => {
+    const requests = requestsWith(Promise.resolve(response([])))
+    const deletion = deferred<AxiosResponse>()
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    vi.mocked(api.delete).mockReturnValueOnce(deletion.promise)
+    render(<CompletedTasksPage />)
+    await loadInitial(requests)
+    await confirmFirstDeletion()
+    clickButton("Delete one")
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    fireEvent.keyDown(window, { key: "j" })
+    fireEvent.keyDown(window, { key: " " })
+    expect(api.put).not.toHaveBeenCalled()
+    await act(async () => { deletion.reject(new Error("Delete failed")) })
+    clickButton("Delete one")
+    expect(await screen.findByRole("dialog")).toHaveTextContent(task.title)
+    expect(api.delete).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(["Date A", "Next page"])("keeps focus but suspends old card actions during %s", async control => {
+    const requests = requestsWith(Promise.resolve(response([])))
+    vi.mocked(api.put).mockResolvedValue(response({}))
+    render(<CompletedTasksPage />)
+    await act(async () => { requests[0].resolve(response({ items: [task], totalCount: 60 })) })
+    const card = screen.getByTestId("task-one")
+    const button = screen.getByRole("button", { name: control })
+    button.focus()
+    fireEvent.click(button)
+    expect(button).toHaveFocus()
+    expect(screen.getByTestId("task-one")).toBe(card)
+    fireEvent.keyDown(window, { key: "j" })
+    fireEvent.keyDown(window, { key: " " })
+    clickButton("Reopen one")
+    expect(api.put).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: "Delete" })
+    clickButton("Delete one")
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    expect(card.closest("[inert]")).not.toBeNull()
+    expect(screen.getByText("Updating completed tasks…")).toBeInTheDocument()
+    await act(async () => { requests[1].resolve(response({ items: [other], totalCount: 60 })) })
+    expect(button).toHaveFocus()
+    expect(screen.queryByText("Updating completed tasks…")).not.toBeInTheDocument()
+    expect(screen.getByTestId("task-two").closest("[inert]")).toBeNull()
+    clickButton("Delete two")
+    expect(await screen.findByRole("dialog")).toHaveTextContent(other.title)
   })
 
   it("retries an initial failure with the initial skeleton before showing results", async () => {
