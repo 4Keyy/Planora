@@ -1,8 +1,10 @@
-import { act, renderHook, waitFor } from "@testing-library/react"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useFriendAffinity, invalidateFriendAffinity } from "@/hooks/use-friend-affinity"
 import { useAuthStore } from "@/store/auth"
-import { api } from "@/lib/api"
+
+const get = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/api", () => ({ api: { get } }))
 
 const account = (userId: string) => useAuthStore.setState({
   user: { userId, email: `${userId}@example.test`, firstName: "User", lastName: "Test" },
@@ -10,15 +12,27 @@ const account = (userId: string) => useAuthStore.setState({
 const row = (friendId: string) => ({ friendId, score: 2, sharedByMe: 1, sharedWithMe: 1 })
 
 describe("useFriendAffinity session isolation", () => {
-  afterEach(() => {
+  // The hook swallows failed reads, so assert on unexpected calls outside it.
+  const unexpected = vi.fn(async () => { throw new Error("Unexpected affinity request") })
+  beforeEach(() => {
+    unexpected.mockClear()
+    get.mockReset().mockImplementation(unexpected)
+  })
+
+  afterEach(async () => {
+    const reads = get.mock.calls.length
+    cleanup()
     invalidateFriendAffinity()
-    useAuthStore.setState({ user: undefined })
-    vi.restoreAllMocks()
+    // Flush effects and the microtask that starts a read before checking teardown.
+    await act(async () => { useAuthStore.setState({ user: undefined }) })
+    expect(get).toHaveBeenCalledTimes(reads)
+    expect(unexpected).not.toHaveBeenCalled()
+    for (const args of get.mock.calls) expect(args).toEqual(["/todos/api/v1/todos/friend-affinity"])
   })
 
   it("hides cached affinity immediately when the viewer changes", async () => {
     account("first")
-    const get = vi.spyOn(api, "get").mockResolvedValueOnce({ data: [row("private-first")] })
+    get.mockResolvedValueOnce({ data: [row("private-first")] })
       .mockImplementationOnce(() => new Promise(() => {}))
     const { result } = renderHook(() => useFriendAffinity(true))
     await waitFor(() => expect(result.current.has("private-first")).toBe(true))
@@ -31,8 +45,7 @@ describe("useFriendAffinity session isolation", () => {
     account("first")
     let finishFirst!: (value: { data: ReturnType<typeof row>[] }) => void
     let finishSecond!: (value: { data: ReturnType<typeof row>[] }) => void
-    const get = vi.spyOn(api, "get")
-      .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve }))
+    get.mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve }))
       .mockImplementationOnce(() => new Promise((resolve) => { finishSecond = resolve }))
     const { result } = renderHook(() => useFriendAffinity(true))
     await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
@@ -49,10 +62,11 @@ describe("useFriendAffinity session isolation", () => {
 
   it("does not expose a warm cache while disabled or after logout", async () => {
     account("first")
-    vi.spyOn(api, "get").mockResolvedValue({ data: [row("private")] })
+    get.mockResolvedValueOnce({ data: [row("private")] }).mockRejectedValueOnce(new Error("Signed out"))
     const { result } = renderHook(() => useFriendAffinity(true))
     await waitFor(() => expect(result.current.size).toBe(1))
     expect(renderHook(() => useFriendAffinity(false)).result.current.size).toBe(0)
+    expect(get).toHaveBeenCalledOnce()
     act(() => useAuthStore.setState({ user: undefined }))
     expect(result.current.size).toBe(0)
   })

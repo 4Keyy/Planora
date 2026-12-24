@@ -218,7 +218,7 @@ export function AdvancedSearchBar({
 
             {/* Search Stats */}
             <div className="flex items-center justify-between pt-2 text-caption text-ink-muted">
-              <span>{matchedTodos.length} tasks found</span>
+              <span>{matchedTodos.length} {matchedTodos.length === 1 ? "task" : "tasks"} found</span>
               {value && (
                 <Button
                   onClick={handleClearSearch}

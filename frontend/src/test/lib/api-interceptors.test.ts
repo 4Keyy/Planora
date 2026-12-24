@@ -1,3 +1,4 @@
+import type { InternalAxiosRequestConfig } from "axios"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { refreshAccessToken } from "@/lib/auth-public"
 import { clearCsrfToken, CSRF_HEADER_NAME, getCsrfToken } from "@/lib/csrf"
@@ -67,11 +68,16 @@ const resetAuthState = () => {
 describe("api interceptors", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(getCsrfToken).mockReset()
+    vi.mocked(refreshAccessToken).mockReset()
     resetAuthState()
     window.history.pushState({}, "", "/dashboard")
   })
 
   afterEach(() => {
+    // Resetting fields alone leaves the refresh timer and the epoch's 429 window alive.
+    useAuthStore.getState().clearAuth(true)
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -292,6 +298,55 @@ describe("api interceptors", () => {
     await expect(request).rejects.toMatchObject({ code: "ERR_CANCELED" })
   })
 
+  it.each(["expiry", "new session"])("preserves the session on a 429 and resumes after %s", async resume => {
+    const start = Date.UTC(2026, 9, 20, 10)
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(start)
+    useAuthStore.getState().setAuth({ accessToken: token() })
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const refreshed = token({ firstName: "Refreshed" })
+    vi.mocked(refreshAccessToken).mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 429, headers: { "retry-after": "60" } },
+    }).mockResolvedValueOnce({ accessToken: refreshed })
+    const adapter = vi.fn().mockResolvedValue({
+      status: 200, statusText: "OK", data: { ok: true }, headers: {}, config: {},
+    })
+    const makeError = () => ({
+      response: { status: 401 },
+      config: { url: "/todos/api/v1/todos", method: "get", headers: {}, adapter },
+    })
+
+    const first = makeError()
+    await expect(responseRejected()(first)).rejects.toBe(first)
+    expect(refreshAccessToken).toHaveBeenCalledOnce()
+    expect(useAuthStore.getState().isAuthenticated).toBe(true)
+    expect(clearCsrfToken).not.toHaveBeenCalled()
+    expect(warnSpy).toHaveBeenCalledWith(
+      "[API] Token refresh rate-limited (429) — backing off, session preserved",
+    )
+
+    for (const now of [start, start + 59_999]) {
+      vi.setSystemTime(now)
+      const blocked = makeError()
+      await expect(responseRejected()(blocked)).rejects.toBe(blocked)
+      expect(refreshAccessToken).toHaveBeenCalledOnce()
+      expect(adapter).not.toHaveBeenCalled()
+      expect(useAuthStore.getState().isAuthenticated).toBe(true)
+    }
+
+    // Signing in again as the same user starts a new epoch even inside the window.
+    if (resume === "expiry") vi.setSystemTime(start + 60_000)
+    else useAuthStore.getState().setAuth({ accessToken: token() })
+
+    await expect(responseRejected()(makeError())).resolves.toMatchObject({ status: 200, data: { ok: true } })
+    expect(refreshAccessToken).toHaveBeenCalledTimes(2)
+    expect(adapter).toHaveBeenCalledOnce()
+    expect(adapter.mock.calls[0][0].headers.Authorization).toBe(`Bearer ${refreshed}`)
+    expect(useAuthStore.getState().accessToken).toBe(refreshed)
+    expect(clearCsrfToken).not.toHaveBeenCalled()
+  })
+
   it("refreshes once on protected 401 responses and retries the original request", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
     const refreshed = token({ sub: "new-user", email: "new@example.com" })
@@ -367,32 +422,48 @@ describe("api interceptors", () => {
     expect(config._csrfRetry).toBeUndefined()
   })
 
-  it("clears CSRF token on a state-changing CSRF 403 and marks the request for one retry", async () => {
+  it.each([200, 403])("retries a CSRF 403 once and propagates the retry's %i response", async status => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.mocked(getCsrfToken).mockResolvedValueOnce("fresh-csrf")
+    const csrf = { error: "CSRF_VALIDATION_FAILED", message: "CSRF token validation failed" }
+    const second = { response: { status: 403, data: csrf } }
+    const adapter = vi.fn().mockRejectedValue(new Error("Unexpected extra retry"))
+      .mockImplementationOnce(async (request: InternalAxiosRequestConfig) => {
+        if (status === 403) throw Object.assign(second, { config: request })
+        return { status, statusText: "OK", data: { ok: true }, headers: {}, config: request }
+      })
+    const config = {
+      url: "/todos/api/v1/todos",
+      method: "post",
+      headers: { [CSRF_HEADER_NAME]: "old-csrf" },
+      data: { title: "Test task" },
+      adapter,
+    }
+
+    const result = responseRejected()({ response: { status: 403, data: csrf }, config })
+    if (status === 200) {
+      await expect(result).resolves.toMatchObject({ status: 200, data: { ok: true } })
+      expect(clearCsrfToken).toHaveBeenCalledOnce()
+    } else {
+      await expect(result).rejects.toBe(second)
+      expect(clearCsrfToken).toHaveBeenCalledTimes(2)
+      expect(warnSpy).toHaveBeenCalledWith("[API] 403 — not retried (non-mutating, retry already attempted, or no config)")
+    }
+
+    expect(warnSpy).toHaveBeenCalledWith("[API] 403 — retrying with fresh CSRF token")
+    expect(config).toMatchObject({ _csrfRetry: true })
+    expect(getCsrfToken).toHaveBeenCalledOnce()
+    expect(clearCsrfToken).toHaveBeenCalledBefore(vi.mocked(getCsrfToken))
+    expect(adapter).toHaveBeenCalledOnce()
+    const [retry] = adapter.mock.calls[0]
+    expect(retry).toMatchObject({ url: config.url, method: "post", _csrfRetry: true })
+    expect(retry.headers[CSRF_HEADER_NAME]).toBe("fresh-csrf")
+    expect(JSON.parse(retry.data)).toEqual(config.data)
+  })
+
+  it("reports network and request setup errors", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
-
-    // First 403 on a POST: interceptor must call clearCsrfToken, mark
-    // _csrfRetry on the config, and re-issue the request via api(originalRequest).
-    // We do not assert on the inner api() resolution here (that requires a full
-    // axios adapter stub); the interceptor contract under test is "side-effects
-    // happen and a non-rejected promise is returned".
-    const config: any = { method: "post", headers: {} }
-    const csrf = { error: "CSRF_VALIDATION_FAILED", message: "CSRF token validation failed" }
-    const forbiddenFirst = { response: { status: 403, data: csrf }, config } as any
-
-    const result = responseRejected()(forbiddenFirst)
-    expect(clearCsrfToken).toHaveBeenCalled()
-    expect(warnSpy).toHaveBeenCalledWith("[API] 403 — retrying with fresh CSRF token")
-    expect(config._csrfRetry).toBe(true)
-    // The retried request is fire-and-forget for the purposes of this test —
-    // detach it so it does not surface as an unhandled rejection in jsdom.
-    void result.catch(() => {})
-
-    // Second 403 on the same request (now flagged _csrfRetry=true): interceptor
-    // must NOT retry again — the rejection propagates to the caller.
-    const forbiddenSecond = { response: { status: 403, data: csrf }, config: { method: "post", headers: {}, _csrfRetry: true } } as any
-    await expect(responseRejected()(forbiddenSecond)).rejects.toBe(forbiddenSecond)
-    expect(warnSpy).toHaveBeenCalledWith("[API] 403 — not retried (non-mutating, retry already attempted, or no config)")
 
     // Outside production a no-response network error is logged via console.warn
     // (not console.error) so backend hot-reload restarts don't raise the Next.js
@@ -474,40 +545,5 @@ describe("api interceptors", () => {
     expect(refreshAccessToken).not.toHaveBeenCalled()
     expect(useAuthStore.getState().isAuthenticated).toBe(true)
     expect(clearCsrfToken).not.toHaveBeenCalled()
-  })
-
-  // NOTE: this test intentionally runs last — the 429 path opens a module-level back-off window
-  // (refreshBlockedUntil) that suppresses subsequent refreshes for up to 60s. Keeping it at the end
-  // prevents that leaked state from starving the refresh-expecting tests above.
-  //
-  // A 429 on /auth/refresh is a transient per-IP rate limit, not an invalid session: the user must
-  // stay logged in (the httpOnly refresh cookie is still good), and the client must back off rather
-  // than re-hammer /auth/refresh (which is what tripped the limit in the first place).
-  it("preserves the session on a 429 and backs off further refreshes", async () => {
-    useAuthStore.setState({ accessToken: "expired-token", isAuthenticated: true, roles: ["User"] })
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
-    vi.mocked(refreshAccessToken).mockRejectedValueOnce({
-      isAxiosError: true,
-      response: { status: 429, headers: { "retry-after": "60" } },
-    })
-
-    const makeError = () => ({
-      response: { status: 401 },
-      config: { url: "/todos/api/v1/todos", method: "get", headers: {} },
-    })
-
-    // First 401 → refresh → 429: session preserved, back-off window opened.
-    await expect(responseRejected()(makeError())).rejects.toBeDefined()
-    expect(refreshAccessToken).toHaveBeenCalledTimes(1)
-    expect(useAuthStore.getState().isAuthenticated).toBe(true)
-    expect(clearCsrfToken).not.toHaveBeenCalled()
-    expect(warnSpy).toHaveBeenCalledWith(
-      "[API] Token refresh rate-limited (429) — backing off, session preserved",
-    )
-
-    // Second 401 within the window must short-circuit without calling refresh again.
-    await expect(responseRejected()(makeError())).rejects.toBeDefined()
-    expect(refreshAccessToken).toHaveBeenCalledTimes(1)
-    expect(useAuthStore.getState().isAuthenticated).toBe(true)
   })
 })

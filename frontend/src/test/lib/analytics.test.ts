@@ -24,6 +24,7 @@ describe("analytics client", () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
     sessionStorage.clear()
   })
@@ -95,15 +96,25 @@ describe("analytics client", () => {
     })
 
     it("does not send one person's event under another person's session", async () => {
-      queueProductEvent(PRODUCT_EVENTS.tokenRefreshFailed, { surface: "restore_session" }, "user-1")
+      vi.useFakeTimers({ toFake: ["Date"] })
+      vi.setSystemTime(new Date("2026-10-20T10:00:00.000Z"))
+      queueProductEvent(PRODUCT_EVENTS.tokenRefreshFailed, { surface: "api_interceptor" }, "user-1")
+      const occurredAt = "2026-10-20T10:01:00.000Z"
+      vi.setSystemTime(new Date(occurredAt))
       queueProductEvent(PRODUCT_EVENTS.tokenRefreshFailed, { surface: "restore_session" })
+      vi.useRealTimers()
 
       flushQueuedProductEvents("other-token", "user-2")
 
       // The event of an unknown session goes with the next one; user-1's is dropped, not kept.
       await vi.waitFor(() => expect(global.fetch).toHaveBeenCalledOnce())
+      expect(sent()).toEqual([{
+        authorization: "Bearer other-token",
+        body: { eventName: "TOKEN_REFRESH_FAILED", properties: { surface: "restore_session" }, occurredAt },
+      }])
       flushQueuedProductEvents("token-1", "user-1")
       await Promise.resolve()
+      expect(mocks.getCsrfToken).toHaveBeenCalledOnce()
       expect(global.fetch).toHaveBeenCalledOnce()
     })
 

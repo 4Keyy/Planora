@@ -93,7 +93,7 @@ describe("AdvancedSearchBar", () => {
       vi.advanceTimersByTime(200)
     })
 
-    expect(screen.getByText("1 tasks found")).toBeInTheDocument()
+    expect(screen.getByText("1 task found")).toBeInTheDocument()
   })
 
   it("clears search through the advanced clear action", () => {
@@ -118,13 +118,20 @@ describe("AdvancedSearchBar", () => {
     expect(document.querySelector("label")).toBeNull()
   })
 
-  it("loads recent searches defensively from localStorage", () => {
-    localStorage.setItem("todoRecentSearches", JSON.stringify(["work", "home"]))
-
-    render(<AdvancedSearchBar {...defaultProps} />)
-
+  it("counts description matches until the next search settles", () => {
+    vi.useFakeTimers()
+    const { rerender } = render(<AdvancedSearchBar {...defaultProps} />)
     fireEvent.click(screen.getByRole("button", { name: /Advanced/ }))
-
     expect(screen.getByText("3 tasks found")).toBeInTheDocument()
+
+    rerender(<AdvancedSearchBar {...defaultProps} value="frontend" />)
+    act(() => { vi.advanceTimersByTime(200) })
+    expect(screen.getByText("1 task found")).toBeInTheDocument()
+
+    rerender(<AdvancedSearchBar {...defaultProps} value="nomatch" />)
+    act(() => { vi.advanceTimersByTime(199) })
+    expect(screen.getByText("1 task found")).toBeInTheDocument()
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(screen.getByText("0 tasks found")).toBeInTheDocument()
   })
 })

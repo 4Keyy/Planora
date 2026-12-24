@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
@@ -29,15 +30,23 @@ describe("small todo components", () => {
       category("cat-2", { name: "Home", icon: "MissingIcon" }),
     ]
 
-    render(
-      <CategoryFilterModal
-        isOpen
-        onClose={onClose}
-        categories={categories}
-        selected={["cat-1"]}
-        onChange={onChange}
-      />,
-    )
+    function Filter() {
+      const [selected, setSelected] = useState(["cat-1"])
+      return (
+        <CategoryFilterModal
+          isOpen
+          onClose={onClose}
+          categories={categories}
+          selected={selected}
+          onChange={ids => {
+            onChange(ids)
+            setSelected(ids)
+          }}
+        />
+      )
+    }
+
+    render(<Filter />)
 
     expect(await screen.findByRole("dialog")).toBeInTheDocument()
     expect(screen.getByText("Work")).toBeInTheDocument()
@@ -45,13 +54,21 @@ describe("small todo components", () => {
     expect(screen.getByText("1 Selected")).toBeInTheDocument()
 
     await user.click(screen.getByText("Work"))
-    expect(onChange).toHaveBeenCalledWith([])
+    expect(onChange).toHaveBeenNthCalledWith(1, [])
+    expect(screen.queryByRole("button", { name: "Reset All" })).toBeNull()
 
+    await user.click(screen.getByText("Work"))
+    expect(onChange).toHaveBeenNthCalledWith(2, ["cat-1"])
     await user.click(screen.getByText("Home"))
-    expect(onChange).toHaveBeenCalledWith(["cat-1", "cat-2"])
+    expect(onChange).toHaveBeenNthCalledWith(3, ["cat-1", "cat-2"])
+    expect(onChange).toHaveBeenCalledTimes(3)
+    expect(screen.getByText("2 Selected")).toBeInTheDocument()
 
-    await user.click(screen.getByText("Reset All"))
-    expect(onChange).toHaveBeenCalledWith([])
+    await user.click(screen.getByRole("button", { name: "Reset All" }))
+    expect(onChange).toHaveBeenCalledTimes(4)
+    expect(onChange).toHaveBeenLastCalledWith([])
+    expect(screen.queryByText(/\d+ Selected/)).toBeNull()
+    expect(screen.queryByRole("button", { name: "Reset All" })).toBeNull()
 
     await user.keyboard("{Escape}")
     expect(onClose).toHaveBeenCalledOnce()
