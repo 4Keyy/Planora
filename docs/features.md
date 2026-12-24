@@ -660,7 +660,7 @@ the browser.
 | `G` `G` | the cursor | Jump to the first row. The two presses must fall inside 500 ms (`CHORD_WINDOW_MS`); any other key cancels a half-typed chord |
 | `Shift+G` | the cursor | Jump to the last row |
 | `Enter` | the row under the cursor | Open its branch editor. On a hidden card it opens the card instead, as a press on the card does — see below |
-| `Space` | the row under the cursor | Complete or reopen it — the same `handleComplete` path the card's check button takes |
+| `Space` | the row under the cursor | Complete or reopen the focused row once per press. Completing asks about unfinished subtasks unless warnings were suppressed. A masked task can have unfinished steps even when its count is zero. |
 | `E` | the row under the cursor | Open the editor with the title already in edit mode (`openInTitleEdit`). On a hidden card it opens the card instead |
 | `1`–`5` | the card under the pointer, or the row under the cursor | Set priority — see "Priority from the number keys" below. Owner only, open cards only |
 | `X` | the row under the cursor | Add it to, or remove it from, the selection. The selection is always re-ordered to match the list (`/tasks` only) |
@@ -836,7 +836,7 @@ entry is not in a list anyone is scanning and the undo bar has nowhere to sit th
 | Label | `“{title}” deleted` for one, `{n} tasks deleted` for a batch |
 | Commit | `Promise.allSettled` over the ids, so one refusal does not abandon the rest |
 | Partial failure | exactly the tasks that still exist are put back, at their recorded indices (ascending, so each index is still valid once the earlier ones are restored), and the toast names the split: `{failed} of {total} could not be deleted` |
-| Bulk complete | runs the completions **sequentially**, not with `Promise.all` — the completion path refetches and rewrites the list, and ten of those racing produce ten different answers about what the list contains |
+| Bulk complete | Checks the selection for unfinished steps or hidden tasks and shows one warning when enabled. Cancel keeps the selection. Confirmation reserves all selected rows against repeat actions, completes them sequentially and rechecks the affected rows after list updates. A changed viewer, task owner, visibility, completion state or open step count stops pending work. |
 | Keyboard | no shortcut triggers a bulk action. Every selection-bar action is a press, and the destructive one is drawn in the product's one saturated colour and placed last |
 
 ### Task actions on every page

@@ -1,9 +1,10 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { HTMLAttributes, ReactNode } from "react"
+import type { ComponentProps, ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import TodosPage from "@/app/(app)/tasks/page"
 import { api, duplicateTodo, fetchTaskById, joinTodo, leaveTodo, setViewerPreference } from "@/lib/api"
+import { getBoolPreference, setBoolPreference, SUPPRESS_INCOMPLETE_SUBTASK_WARNING } from "@/lib/ui-preferences"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
 import { TodoPriority, TodoStatus, type CreateTodoPayload, type Todo, type UpdateTodoPayload } from "@/types/todo"
@@ -29,26 +30,25 @@ vi.mock("@/components/ui/masonry-columns", () => ({
   ),
 }))
 
-type CardProps = {
-  todo: Todo
-  rowProps?: HTMLAttributes<HTMLElement>
-  onComplete: () => void
-  onDelete: () => void
-  onEdit: () => void
-  onJoin?: () => Promise<void>
-  onPriority?: (level: number) => void
-}
-vi.mock("@/components/todos/todo-card", () => ({
-  TodoCard: ({ todo, rowProps, onComplete, onDelete, onEdit, onJoin, onPriority }: CardProps) => (
-    <article aria-label={todo.title} {...rowProps}>
-      <button type="button" onClick={onComplete}>Complete</button>
-      <button type="button" onClick={onDelete}>Delete</button>
-      <button type="button" onClick={onEdit}>Edit</button>
-      {onJoin && <button type="button" onClick={() => void onJoin()}>Join</button>}
-      {onPriority && <button type="button" onClick={() => onPriority(5)}>Priority 5</button>}
-    </article>
-  ),
-}))
+let realCards = false
+vi.mock("@/components/todos/todo-card", async (importOriginal) => {
+  const { TodoCard } = await importOriginal<typeof import("@/components/todos/todo-card")>()
+  return {
+    TodoCard: (props: ComponentProps<typeof TodoCard>) => {
+      if (realCards) return <TodoCard {...props} />
+      const { todo, rowProps, onComplete, onDelete, onEdit, onJoin, onPriority } = props
+      return (
+        <article aria-label={todo.title} {...rowProps}>
+          <button type="button" onClick={onComplete}>Complete</button>
+          <button type="button" onClick={onDelete}>Delete</button>
+          <button type="button" onClick={onEdit}>Edit</button>
+          {onJoin && <button type="button" onClick={() => void onJoin()}>Join</button>}
+          {onPriority && <button type="button" onClick={() => onPriority(5)}>Priority 5</button>}
+        </article>
+      )
+    },
+  }
+})
 
 const panel = vi.hoisted(() => ({ onSubmit: undefined as undefined | ((payload: CreateTodoPayload) => Promise<void>) }))
 vi.mock("next/dynamic", () => ({
@@ -125,6 +125,8 @@ const friendsTask = (overrides: Partial<Todo> = {}) => task({ id: "f-1", userId:
 let active: Todo[] = []
 
 beforeEach(() => {
+  setBoolPreference(SUPPRESS_INCOMPLETE_SUBTASK_WARNING, false)
+  realCards = false
   active = []
   router.push.mockReset()
   panel.onSubmit = undefined
@@ -161,6 +163,7 @@ beforeEach(() => {
 afterEach(() => {
   // Unmount before the IntersectionObserver stub goes (docs/testing.md, React 19 effects).
   cleanup()
+  setBoolPreference(SUPPRESS_INCOMPLETE_SUBTASK_WARNING, false)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -175,6 +178,92 @@ const openEditor = async (title: string) => {
 }
 
 describe("Tasks page actions", () => {
+  it.each(["button", "Space", "join"])("shares the real card lock with the cursor, starting with %s", async (first) => {
+    realCards = true
+    active = [task({ status: first === "join" ? TodoStatus.Pending : TodoStatus.InProgress })]
+    let finish!: () => void
+    const blocked = new Promise<void>((resolve) => { finish = resolve })
+    vi.mocked(api.put).mockImplementation(async () => {
+      await blocked
+      return { data: null }
+    })
+    render(<TodosPage />)
+    const button = await screen.findByRole("button", { name: first === "join" ? /Take it/ : "Mark as complete" })
+    fireEvent.keyDown(document.body, { key: "j" })
+    if (first === "Space") fireEvent.keyDown(document.body, { key: " " })
+    else fireEvent.click(button)
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    fireEvent.keyDown(document.body, { key: " " })
+    if (first !== "Space") expect(api.put).not.toHaveBeenCalled()
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+    fireEvent.keyDown(document.body, { key: " " })
+    await act(async () => finish())
+    expect(api.put).toHaveBeenCalledExactlyOnceWith("/todos/api/v1/todos/t-1", {
+      status: first === "join" ? "inProgress" : "done",
+    })
+  })
+
+  it("cancels the whole selection before any write and retains it for retry", async () => {
+    active = [task(), task({ id: "t-2", title: "Second", openSubtaskCount: 2 })]
+    vi.mocked(api.put).mockResolvedValue({ data: null })
+    render(<TodosPage />)
+    const user = userEvent.setup()
+    await card("Second")
+    await user.keyboard("{Control>}a{/Control}")
+    const bar = screen.getByRole("button", { name: "Clear the selection" }).closest<HTMLElement>('[role="status"]')!
+    await user.click(within(bar).getByRole("button", { name: /Complete/ }))
+    expect(screen.getByText(/2 unfinished subtasks/)).toHaveTextContent(/2 tasks/)
+    expect(api.put).not.toHaveBeenCalled()
+    fireEvent.keyDown(document.body, { key: " " })
+    await user.click(screen.getByRole("checkbox"))
+    await user.click(screen.getByRole("button", { name: "Keep working" }))
+    expect(getBoolPreference(SUPPRESS_INCOMPLETE_SUBTASK_WARNING)).toBe(false)
+    expect(api.put).not.toHaveBeenCalled()
+    expect(bar).toHaveTextContent("2")
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    await user.click(within(bar).getByRole("button", { name: /Complete/ }))
+    await user.click(screen.getByRole("checkbox"))
+    await user.click(screen.getByRole("button", { name: "Complete anyway" }))
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2))
+    expect(getBoolPreference(SUPPRESS_INCOMPLETE_SUBTASK_WARNING)).toBe(true)
+  })
+
+  it("reserves the whole group before its first write and completes in sequence", async () => {
+    active = [task(), task({ id: "t-2", title: "Second", openSubtaskCount: 1 })]
+    setBoolPreference(SUPPRESS_INCOMPLETE_SUBTASK_WARNING, true)
+    let finish!: () => void
+    const blocked = new Promise<void>((resolve) => { finish = resolve })
+    vi.mocked(api.put).mockResolvedValue({ data: null }).mockImplementationOnce(async () => {
+      await blocked
+      return { data: null }
+    })
+    render(<TodosPage />)
+    const user = userEvent.setup()
+    await card("Second")
+    await user.keyboard("{Control>}a{/Control}")
+    const bar = screen.getByRole("button", { name: "Clear the selection" }).closest<HTMLElement>('[role="status"]')!
+    await user.click(within(bar).getByRole("button", { name: /Complete/ }))
+    await user.keyboard("G ")
+    expect(api.put).toHaveBeenCalledTimes(1)
+    await act(async () => finish())
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2))
+    expect(new Set(vi.mocked(api.put).mock.calls.map(([url]) => url)).size).toBe(2)
+  })
+
+  it("does not treat a masked row as proof that no subtasks remain", async () => {
+    active = [friendsTask({ hidden: true, status: "", openSubtaskCount: 0 })]
+    vi.mocked(setViewerPreference).mockResolvedValue({ completedByViewer: true } as Awaited<ReturnType<typeof setViewerPreference>>)
+    render(<TodosPage />)
+    await card("Their task")
+    const user = userEvent.setup()
+    await user.keyboard("j ")
+    expect(screen.getByRole("dialog")).toHaveTextContent(/hidden/i)
+    await user.keyboard("{Escape}")
+    expect(setViewerPreference).not.toHaveBeenCalled()
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
   it("completes an own task: the card leaves and the completed preview is read again", async () => {
     active = [task()]
     vi.mocked(api.put).mockResolvedValue({ data: null })

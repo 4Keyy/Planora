@@ -33,6 +33,7 @@ import { StatusPanel } from "@/components/ui/status-panel"
 import { Pagination } from "@/components/ui/pagination"
 import { PageHeader } from "@/components/layout/page-header"
 import { Enter, SkeletonSwap } from "@/components/animated/entrance"
+import { useTaskActionLock } from "../use-list-completion"
 import { useListNavigation } from "@/hooks/use-list-navigation"
 import { useAuthorNames } from "@/hooks/use-author-names"
 import { useTaskActions } from "@/hooks/use-task-actions"
@@ -343,13 +344,14 @@ export default function CompletedTasksPage() {
     setOpenInTitleEdit(titleEdit)
     setEditingTodo(todo)
   }
+  const completion = useTaskActionLock()
   const nav = useListNavigation({
     ids: navIds,
     enabled: !editingTodo && !deletingTodo && !isCategoryModalOpen,
     selection: false,
     onActivate: (id) => openFromKeys(id, false),
     onEdit: (id) => openFromKeys(id, true),
-    onToggleComplete: (id) => { void handleComplete(id) },
+    onToggleComplete: (id) => { void completion.run([id], () => handleComplete(id)) },
     onDelete: (id) => {
       const todo = todosRef.current.find(t => t.id === id)
       if (todo && isTodoOwner(todo, user?.userId)) setDeletingTodo(todo)
@@ -482,6 +484,7 @@ export default function CompletedTasksPage() {
                     todo={todo}
                     variant="completed"
                     rowProps={nav.getRowProps(todo.id)}
+                    {...completion.cardProps(todo.id)}
                     onComplete={() => handleComplete(todo.id)}
                     onDelete={() => setDeletingTodo(todo)}
                     onEdit={() => { setOpenInTitleEdit(false); setEditingTodo(todo) }}

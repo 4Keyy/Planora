@@ -45,6 +45,7 @@ import { StatRow } from "@/components/ui/stat-row"
 import { DURATION_DELIBERATE, EASE_OUT_EXPO } from "@/lib/animations"
 import { useNewTaskShortcut } from "@/hooks/use-new-task-shortcut"
 import { UndoBar, useUndoableAction } from "@/components/ui/undo-bar"
+import { useListCompletion } from "../tasks/use-list-completion"
 import { useListNavigation } from "@/hooks/use-list-navigation"
 import { usePriorityWriter } from "@/hooks/use-priority-writer"
 import { useAuthorNames } from "@/hooks/use-author-names"
@@ -640,13 +641,14 @@ export default function DashboardPage() {
 
 
   const navIds = useMemo(() => activeTodos.map(t => t.id), [activeTodos])
+  const completion = useListCompletion(activeTodos, user?.userId, handleComplete, visibility.isPending)
   const nav = useListNavigation({
     ids: navIds,
-    enabled: !editingTodo && !isCreateOpen,
+    enabled: !editingTodo && !isCreateOpen && !completion.confirming,
     selection: false,
     onActivate: (id) => openTask(id, false, nav.getRowNode(id)),
     onEdit: (id) => openTask(id, true, nav.getRowNode(id)),
-    onToggleComplete: (id) => { void handleComplete(id) },
+    onToggleComplete: (id) => completion.request([id]),
     onDelete: (id) => {
       const todo = todosRef.current.find(t => t.id === id)
       // Only the owner can delete; anyone else's Delete would be undone by the server.
@@ -696,6 +698,7 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-10">
+      {completion.dialog}
       {/*
         The week, stated once. It used to be a gradient card with two blurred orbs behind
         it, a "WORKSPACE OVERVIEW" pill, a hover shadow on the whole card and a second
@@ -911,6 +914,7 @@ export default function DashboardPage() {
                       todo={todo}
                       variant="default"
                       rowProps={nav.getRowProps(todo.id)}
+                      {...completion.cardProps(todo.id)}
                       onComplete={() => handleComplete(todo.id)}
                       onDelete={() => requestDelete(todo)}
                       onEdit={() => { setOpenInTitleEdit(false); setEditingTodo(todo) }}

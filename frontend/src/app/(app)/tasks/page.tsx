@@ -51,6 +51,7 @@ import { FIELD_LABEL_CLASS } from "@/components/ui/field-label"
 import { PageHeader } from "@/components/layout/page-header"
 import { NumberRoll } from "@/components/ui/number-roll"
 import { UndoBar, useUndoableAction } from "@/components/ui/undo-bar"
+import { useListCompletion } from "./use-list-completion"
 import { useListNavigation } from "@/hooks/use-list-navigation"
 import { usePriorityWriter } from "@/hooks/use-priority-writer"
 import { useAuthorNames } from "@/hooks/use-author-names"
@@ -664,12 +665,13 @@ export default function TasksPage() {
     setEditingTodo(todo)
   }
 
+  const completion = useListCompletion(filterReady && !loading ? renderedTodos : [], user?.userId, handleComplete, visibility.isPending)
   const nav = useListNavigation({
     ids: navIds,
-    enabled: listKeysEnabled,
+    enabled: listKeysEnabled && !completion.confirming,
     onActivate: (id) => openFromKeys(id, false),
     onEdit: (id) => openFromKeys(id, true),
-    onToggleComplete: (id) => { void handleComplete(id) },
+    onToggleComplete: (id) => completion.request([id]),
     onDelete: (id) => {
       const todo = todosRef.current.find((t) => t.id === id)
       // Only the owner can delete; anyone else's Delete would be put back by the server
@@ -699,6 +701,7 @@ export default function TasksPage() {
 
   return (
     <div className="space-y-6">
+      {completion.dialog}
       <PageHeader
         entranceAt={TASKS_AT.header}
         eyebrow="Workspace"
@@ -805,6 +808,7 @@ export default function TasksPage() {
                       todo={todo}
                       variant="default"
                       rowProps={nav.getRowProps(todo.id)}
+                      {...completion.cardProps(todo.id)}
                       onComplete={() => handleComplete(todo.id)}
                       onDelete={() => requestDelete(todo)}
                       onEdit={() => { setOpenInTitleEdit(false); setEditingTodo(todo) }}
@@ -893,6 +897,7 @@ export default function TasksPage() {
                                 <TodoCard
                                   todo={todo}
                                   variant="completed"
+                                  {...completion.cardProps(todo.id)}
                                   onComplete={() => handleComplete(todo.id)}
                                   onDelete={() => requestDelete(todo)}
                                   onEdit={() => { setOpenInTitleEdit(false); setEditingTodo(todo) }}
@@ -973,17 +978,8 @@ export default function TasksPage() {
             id: "complete",
             label: "Complete",
             icon: CheckCircle2,
-            onRun: () => {
-              const ids = nav.selectedIds
-              nav.clearSelection()
-              // Sequentially, not Promise.all: the completion path refetches and
-              // rewrites the list, and ten of those racing produces ten different
-              // answers about what the list contains.
-              void ids.reduce<Promise<unknown>>(
-                (chain, id) => chain.then(() => handleComplete(id)),
-                Promise.resolve(),
-              )
-            },
+            busy: nav.selectedIds.some(id => completion.pending.has(id)),
+            onRun: () => completion.request(nav.selectedIds, nav.clearSelection),
           },
           {
             id: "delete",

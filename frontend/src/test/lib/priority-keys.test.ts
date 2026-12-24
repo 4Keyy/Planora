@@ -365,6 +365,17 @@ describe("a card that moved after its key", () => {
     expect(tb.apply).not.toHaveBeenCalled()
   })
 
+  it("drops the held card immediately when the pointer leaves the window", () => {
+    const { ta, tb } = changedThenSlid()
+    document.documentElement.dispatchEvent(new MouseEvent("pointerleave", { relatedTarget: null }))
+    tick(100)
+
+    expect(pointerAimsAtCard()).toBe(false)
+    expect(press("4").defaultPrevented).toBe(false)
+    expect(ta.apply.mock.calls).toEqual([[5]])
+    expect(tb.apply).not.toHaveBeenCalled()
+  })
+
   it("lets go as soon as the pointer moves", () => {
     const { ta, tb, b } = changedThenSlid()
     place(30, 10, b.node)

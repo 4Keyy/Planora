@@ -175,6 +175,7 @@ function attach(): () => void {
   // across must not take a key pressed while the mouse rests on the taskbar.
   const onLeave = (event: PointerEvent) => {
     if (event.relatedTarget !== null) return
+    held = null
     aim.x = Number.NaN
     aim.y = Number.NaN
   }

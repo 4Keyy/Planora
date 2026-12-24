@@ -117,6 +117,9 @@ interface TodoCardProps {
    * goes through the page and never through the card's own toggle.
    */
   visibilityPending?: boolean
+  /** Shared with Space and the selection bar, including the time before the API call. */
+  actionPending?: boolean
+  runAction?: (action: () => Promise<void>) => void
   variant?: "default" | "completed"
   /**
    * Roving tabindex, the ref and the selection flags from `useListNavigation`.
@@ -148,6 +151,8 @@ function TodoCardComponent({
   onPriority,
   onRevealIntent,
   visibilityPending = false,
+  actionPending = false,
+  runAction,
   variant = "default",
   rowProps,
   viewerId: viewerIdProp,
@@ -178,7 +183,7 @@ function TodoCardComponent({
   const isCompleting = completionPhase === "completing"
   const isReopening = completionPhase === "reopening"
   const isJoining = completionPhase === "joining"
-  const isCompletionPending = completionPhase !== null
+  const isCompletionPending = actionPending || completionPhase !== null
   const CategoryIcon = todo.categoryIcon ? (ICON_MAP[todo.categoryIcon] ?? null) : null
 
   const priorityKey = String(todo.priority)
@@ -259,6 +264,7 @@ function TodoCardComponent({
   const awaitsRevealIntent = isCollapsed && !!onRevealIntent
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
       mountedRef.current = false
       if (intentTimerRef.current) clearTimeout(intentTimerRef.current)
@@ -334,7 +340,12 @@ function TodoCardComponent({
     (todo.openSubtaskCount ?? 0) > 0 &&
     !getBoolPreference(SUPPRESS_INCOMPLETE_SUBTASK_WARNING)
 
-  const handleCompletionToggle = async () => {
+  const startAction = (action: () => Promise<void>) => {
+    if (runAction) runAction(action)
+    else void action()
+  }
+
+  const handleCompletionToggle = () => {
     if (isCompletionPending || isVisibilityPending) return
 
     // Gate completion behind the unfinished-subtask warning before the animation commits.
@@ -343,7 +354,7 @@ function TodoCardComponent({
       return
     }
 
-    await runCompletionToggle()
+    startAction(runCompletionToggle)
   }
 
   const runCompletionToggle = async () => {
@@ -404,9 +415,9 @@ function TodoCardComponent({
   const handleButtonClick = () => {
     if (isCompletionPending || isVisibilityPending) return
     if (!isCompleted && !isWorkingOnThis && canJoin) {
-      void handleJoin()
+      startAction(handleJoin)
     } else {
-      void handleCompletionToggle()
+      handleCompletionToggle()
     }
   }
 
@@ -617,7 +628,7 @@ function TodoCardComponent({
         <CompletionCelebration show={showCompletionCelebration} variant="card" />
 
         <AnimatePresence>
-          {isCompletionPending && (
+          {completionPhase !== null && (
             <motion.div
               key={completionPhase}
               initial={{ opacity: 0 }}
@@ -1153,7 +1164,7 @@ function TodoCardComponent({
         onClose={() => setSubtaskWarnOpen(false)}
         onConfirm={(dontAskAgain) => {
           if (dontAskAgain) setBoolPreference(SUPPRESS_INCOMPLETE_SUBTASK_WARNING, true)
-          void runCompletionToggle()
+          startAction(runCompletionToggle)
         }}
         variant="warning"
         title={INCOMPLETE_SUBTASK_DIALOG.title}
@@ -1206,6 +1217,7 @@ export const TodoCard = memo(
     prev.todo === next.todo &&
     prev.variant === next.variant &&
     prev.visibilityPending === next.visibilityPending &&
+    prev.actionPending === next.actionPending &&
     prev.viewerId === next.viewerId &&
     prev.rowProps?.tabIndex === next.rowProps?.tabIndex &&
     prev.rowProps?.["data-active"] === next.rowProps?.["data-active"] &&

@@ -274,6 +274,40 @@ describe("acting on the active row", () => {
     expect(cb.onPriority).not.toHaveBeenCalled()
   })
 
+  it("does not act behind a card confirmation while focus is moving into the portal", () => {
+    const onToggleComplete = vi.fn()
+    const { nav } = renderList({ ids: IDS, onToggleComplete })
+    press("j")
+    const dialog = document.createElement("div")
+    dialog.setAttribute("aria-modal", "true")
+    document.body.appendChild(dialog)
+    try {
+      press("j")
+      press(" ")
+      expect(nav().activeId).toBe("a")
+      expect(onToggleComplete).not.toHaveBeenCalled()
+      dialog.dataset.state = "closed"
+      press(" ")
+      expect(onToggleComplete).toHaveBeenCalledExactlyOnceWith("a")
+    } finally {
+      dialog.remove()
+    }
+  })
+
+  it("consumes held Space without completing the same row twice or the next row", () => {
+    const onToggleComplete = vi.fn()
+    const { update, nav } = renderList({ ids: IDS, onToggleComplete })
+    press("j")
+    press(" ")
+    expect(press(" ", { repeat: true }).defaultPrevented).toBe(true)
+    update({ ids: ["b", "c"], onToggleComplete })
+    expect(nav().activeId).toBe("b")
+    expect(press(" ", { repeat: true }).defaultPrevented).toBe(true)
+    expect(onToggleComplete.mock.calls).toEqual([["a"]])
+    press(" ")
+    expect(onToggleComplete.mock.calls).toEqual([["a"], ["b"]])
+  })
+
   it("completes the active row on Space and swallows the page-down that Space means", () => {
     // Without preventDefault the page jumps a screenful on every completion.
     const cb = callbacks()

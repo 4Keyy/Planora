@@ -366,7 +366,9 @@ export function useListNavigation({
 
       // Something closer to the event already claimed this key.
       if (event.defaultPrevented) return
-      if (isTextEntry(event.target)) return
+      if (isTextEntry(event.target) || event.isComposing) return
+      // Card confirmations live in a portal and can open before focus moves inside.
+      if (document.querySelector('[aria-modal="true"]:not([aria-hidden="true"]):not([inert]):not([data-state="closed"])')) return
 
       /**
        * Select-all is the one binding that takes a modifier, and it takes it
@@ -532,6 +534,8 @@ export function useListNavigation({
         // Without this the page jumps a screenful on every completion, because
         // Space is the browser's page-down.
         event.preventDefault()
+        // The first press may remove this row and seat the cursor on its neighbour.
+        if (event.repeat || index < 0) return
         state.onToggleComplete?.(targetId)
         echoKey("Space")
         return

@@ -1,10 +1,11 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { HTMLAttributes } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { KeyboardConsole } from "@/app/_landing/keyboard-console"
 import { api } from "@/lib/api"
 import { DEMO_USER } from "@/lib/demo/state"
+import { PRIORITY_SETTLE_MS } from "@/hooks/use-priority-writer"
 import { useToastStore } from "@/store/toast"
 import { TodoPriority, TodoStatus, type Todo, type UpdateTodoPayload } from "@/types/todo"
 
@@ -139,8 +140,18 @@ describe("Landing keyboard console", () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/d-1", { priority: 5 }))
 
     await user.keyboard("jj")
-    await user.keyboard("3")
-    expect(api.put).not.toHaveBeenCalledWith("/todos/api/v1/todos/d-3", expect.anything())
+    const theirs = screen.getByRole("article", { name: "Victoria's list" })
+    expect(theirs).toHaveAttribute("aria-current", "true")
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      fireEvent.keyDown(document.body, { key: "4" })
+      expect(theirs).toHaveAttribute("data-priority", TodoPriority.Medium)
+      await act(() => vi.advanceTimersByTimeAsync(PRIORITY_SETTLE_MS + 1))
+      expect(api.put).toHaveBeenCalledTimes(1)
+      expect(theirs).toHaveAttribute("data-priority", TodoPriority.Medium)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("deletes with Delete behind the undo window, which Undo closes without a request", async () => {

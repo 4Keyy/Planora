@@ -1,11 +1,12 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { ReactNode } from "react"
+import type { HTMLAttributes, ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import DashboardPage from "@/app/(app)/dashboard/page"
 import { api, duplicateTodo, fetchTaskById, joinTodo, leaveTodo, setViewerPreference } from "@/lib/api"
 import { localDay } from "@/lib/calendar-date"
 import { useAuthStore } from "@/store/auth"
+import { PRIORITY_SETTLE_MS } from "@/hooks/use-priority-writer"
 import { useToastStore } from "@/store/toast"
 import { TodoPriority, TodoStatus, type CreateTodoPayload, type Todo, type UpdateTodoPayload } from "@/types/todo"
 
@@ -34,6 +35,7 @@ vi.mock("@/components/ui/masonry-columns", () => ({
 
 type CardProps = {
   todo: Todo
+  rowProps?: HTMLAttributes<HTMLElement>
   onComplete: () => void
   onDelete: () => void
   onEdit: () => void
@@ -41,8 +43,8 @@ type CardProps = {
   onPriority?: (level: number) => void
 }
 vi.mock("@/components/todos/todo-card", () => ({
-  TodoCard: ({ todo, onComplete, onDelete, onEdit, onJoin, onPriority }: CardProps) => (
-    <article aria-label={todo.title}>
+  TodoCard: ({ todo, rowProps, onComplete, onDelete, onEdit, onJoin, onPriority }: CardProps) => (
+    <article aria-label={todo.title} data-priority={todo.priority} {...rowProps}>
       <button type="button" onClick={onComplete}>Complete</button>
       <button type="button" onClick={onDelete}>Delete</button>
       <button type="button" onClick={onEdit}>Edit</button>
@@ -369,14 +371,45 @@ describe("Dashboard", () => {
     await waitFor(() => expect(toastTitles()).toContain("Couldn't take task"))
   })
 
+  it("asks on Space before completing a friend's task for the viewer only", async () => {
+    active = [task({ id: "f-1", userId: FRIEND, title: "Their task", isPublic: true, openSubtaskCount: 2 })]
+    vi.mocked(setViewerPreference).mockResolvedValue({ completedByViewer: true } as Awaited<ReturnType<typeof setViewerPreference>>)
+    render(<DashboardPage />)
+    await screen.findByRole("article", { name: "Their task" })
+    const user = userEvent.setup()
+    await user.keyboard("j ")
+    expect(screen.getByText(/2 unfinished subtasks/)).toBeInTheDocument()
+    expect(setViewerPreference).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: "Complete anyway" }))
+    expect(setViewerPreference).toHaveBeenCalledExactlyOnceWith("f-1", { completedByViewer: true })
+    expect(api.put).not.toHaveBeenCalled()
+    expect(joinTodo).not.toHaveBeenCalled()
+  })
+
   it("sets the priority of the viewer's own task only", async () => {
     const user = userEvent.setup()
     active = [task(), task({ id: "f-1", userId: FRIEND, title: "Their task", isPublic: true })]
     vi.mocked(api.put).mockResolvedValue({ data: task({ priority: TodoPriority.Urgent }) })
     render(<DashboardPage />)
 
-    await user.click(within(await screen.findByRole("article", { name: "Their task" })).getByRole("button", { name: "Priority 5" }))
-    expect(api.put).not.toHaveBeenCalled()
+    const theirs = await screen.findByRole("article", { name: "Their task" })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      fireEvent.click(within(theirs).getByRole("button", { name: "Priority 5" }))
+      expect(theirs).toHaveAttribute("data-priority", TodoPriority.Medium)
+      await act(() => vi.advanceTimersByTimeAsync(PRIORITY_SETTLE_MS + 1))
+      expect(api.put).not.toHaveBeenCalled()
+      fireEvent.keyDown(document.body, { key: "Tab" })
+      fireEvent.focus(theirs)
+      expect(theirs).toHaveAttribute("aria-current", "true")
+      fireEvent.keyDown(document.body, { key: "4" })
+      expect(theirs).toHaveAttribute("data-priority", TodoPriority.Medium)
+      await act(() => vi.advanceTimersByTimeAsync(PRIORITY_SETTLE_MS + 1))
+      expect(api.put).not.toHaveBeenCalled()
+      expect(theirs).toHaveAttribute("data-priority", TodoPriority.Medium)
+    } finally {
+      vi.useRealTimers()
+    }
     await user.click(within(screen.getByRole("article", { name: "Write the report" })).getByRole("button", { name: "Priority 5" }))
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { priority: 5 }))
   })
