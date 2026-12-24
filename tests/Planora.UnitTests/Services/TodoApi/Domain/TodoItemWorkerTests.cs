@@ -216,6 +216,44 @@ public class TodoItemWorkerTests
         Assert.Contains(removedEvents, e => e.WorkerUserId == worker3);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SetRequiredWorkers_LegacyTimestampTie_DoesNotDependOnMaterializationOrder(bool reverse)
+    {
+        var owner = Guid.NewGuid();
+        var todo = TodoItem.Create(owner, "Task", isPublic: true);
+        var lower = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var higher = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        var latest = Guid.NewGuid();
+        todo.AddWorker(reverse ? higher : lower);
+        todo.AddWorker(reverse ? lower : higher);
+        todo.AddWorker(latest);
+        var instant = new DateTime(2026, 12, 24, 10, 0, 0, DateTimeKind.Utc);
+        foreach (var worker in todo.Workers)
+            worker.JoinedAt = worker.UserId == latest ? instant.AddMicroseconds(1) : instant;
+        todo.ClearDomainEvents();
+
+        todo.SetRequiredWorkers(2, owner);
+
+        Assert.Equal(lower, Assert.Single(todo.Workers).UserId);
+        Assert.Equal(new[] { latest, higher },
+            todo.DomainEvents.OfType<TodoWorkerRemovedDomainEvent>().Select(e => e.WorkerUserId));
+    }
+
+    [Fact]
+    public void AddWorker_WhenClockGoesBackwards_AdvancesAtStoredPrecision()
+    {
+        var todo = TodoItem.Create(Guid.NewGuid(), "Task", isPublic: true);
+        todo.AddWorker(Guid.NewGuid());
+        var first = Assert.Single(todo.Workers);
+        first.JoinedAt = DateTime.UtcNow.AddMinutes(5);
+        var next = Guid.NewGuid();
+        todo.AddWorker(next);
+
+        Assert.Equal(first.JoinedAt.AddMicroseconds(1), todo.Workers.Single(w => w.UserId == next).JoinedAt);
+    }
+
     [Fact]
     public void SetRequiredWorkers_WithSharedWith_ShouldEnforceUpperBound_PrivateTask()
     {

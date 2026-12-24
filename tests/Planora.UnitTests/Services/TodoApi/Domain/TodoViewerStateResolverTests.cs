@@ -20,6 +20,12 @@ public sealed class TodoViewerStateResolverTests
             "Shared todo",
             categoryId: ownerCategoryId,
             sharedWithUserIds: new[] { viewerId });
+        var ownerPreference = new UserTodoViewPreference
+        {
+            ViewerId = ownerId,
+            TodoItemId = sharedTodo.Id,
+            HiddenByViewer = false
+        };
         var preference = new UserTodoViewPreference
         {
             ViewerId = viewerId,
@@ -35,10 +41,12 @@ public sealed class TodoViewerStateResolverTests
         Assert.True(Invoke<bool>("HasSharedAudience", sharedTodo));
         Assert.True(Invoke<bool>("IsSharedWithViewer", sharedTodo, viewerId));
         Assert.False(Invoke<bool>("IsSharedWithViewer", sharedTodo, ownerId));
-        Assert.True(Invoke<bool>("GetEffectiveHidden", sharedTodo, ownerId, preference));
+        Assert.False(Invoke<bool>("GetEffectiveHidden", sharedTodo, ownerId, ownerPreference));
         Assert.True(Invoke<bool>("GetEffectiveHidden", sharedTodo, viewerId, preference));
+        ownerPreference.HiddenByViewer = true;
+        Assert.True(Invoke<bool>("GetEffectiveHidden", sharedTodo, ownerId, ownerPreference));
         Assert.False(Invoke<bool>("GetEffectiveHidden", sharedTodo, viewerId, null));
-        Assert.Equal(ownerCategoryId, Invoke<Guid?>("GetEffectiveCategoryId", sharedTodo, ownerId, preference));
+        Assert.Equal(ownerCategoryId, Invoke<Guid?>("GetEffectiveCategoryId", sharedTodo, ownerId, ownerPreference));
         Assert.Equal(viewerCategoryId, Invoke<Guid?>("GetEffectiveCategoryId", sharedTodo, viewerId, preference));
         Assert.Null(Invoke<Guid?>("GetEffectiveCategoryId", sharedTodo, viewerId, null));
     }

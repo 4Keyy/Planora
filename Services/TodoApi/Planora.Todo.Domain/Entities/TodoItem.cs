@@ -445,11 +445,19 @@ namespace Planora.Todo.Domain.Entities
 
                 // Evict most-recently-joined workers when capacity shrinks
                 var capacity = value.Value - 1; // owner occupies 1 slot
-                while (_workers.Count > capacity)
+                if (_workers.Count > capacity)
                 {
-                    var evicted = _workers.OrderByDescending(w => w.JoinedAt).First();
-                    _workers.Remove(evicted);
-                    AddDomainEvent(new TodoWorkerRemovedDomainEvent(Id, evicted.UserId));
+                    // Older rows can have equal timestamps. Break those ties consistently
+                    // across reloads instead of relying on the database's materialization order.
+                    var surplus = _workers.OrderByDescending(w => w.JoinedAt)
+                        .ThenByDescending(w => w.UserId)
+                        .Take(_workers.Count - capacity)
+                        .ToArray();
+                    foreach (var evicted in surplus)
+                    {
+                        _workers.Remove(evicted);
+                        AddDomainEvent(new TodoWorkerRemovedDomainEvent(Id, evicted.UserId));
+                    }
                 }
             }
 
@@ -471,11 +479,21 @@ namespace Planora.Todo.Domain.Entities
             if (IsCapacityFull)
                 throw new BusinessRuleViolationException("This task is already at full capacity");
 
+            // Preserve join order at PostgreSQL's microsecond precision, even
+            // when the clock repeats or a different instance is behind.
+            var joinedAt = DateTime.UtcNow;
+            if (_workers.Count > 0)
+            {
+                var last = _workers.Max(w => w.JoinedAt);
+                if (joinedAt.Ticks / TimeSpan.TicksPerMicrosecond <= last.Ticks / TimeSpan.TicksPerMicrosecond)
+                    joinedAt = last.AddMicroseconds(1);
+            }
+
             _workers.Add(new TodoItemWorker
             {
                 TodoItemId = Id,
                 UserId = workerUserId,
-                JoinedAt = DateTime.UtcNow,
+                JoinedAt = joinedAt,
             });
 
             // Touch the parent row so the capacity check is guarded by its xmin concurrency token:

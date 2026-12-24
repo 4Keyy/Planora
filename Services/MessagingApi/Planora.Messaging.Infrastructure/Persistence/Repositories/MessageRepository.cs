@@ -36,6 +36,7 @@ namespace Planora.Messaging.Infrastructure.Persistence.Repositories
                 .Where(m => (m.SenderId == userId1 && m.RecipientId == userId2) ||
                            (m.SenderId == userId2 && m.RecipientId == userId1))
                 .OrderBy(m => m.CreatedAt)
+                .ThenBy(m => m.Id)
                 .ToListAsync(cancellationToken);
         }
 
@@ -56,6 +57,7 @@ namespace Planora.Messaging.Infrastructure.Persistence.Repositories
 
             var items = await query
                 .OrderByDescending(m => m.CreatedAt)
+                .ThenByDescending(m => m.Id)
                 .Skip((safePageNumber - 1) * safePageSize)
                 .Take(safePageSize)
                 .ToListAsync(cancellationToken);

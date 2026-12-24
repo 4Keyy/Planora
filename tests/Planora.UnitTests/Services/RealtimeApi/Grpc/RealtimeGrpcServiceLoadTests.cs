@@ -1,4 +1,3 @@
-using Grpc.Core;
 using Planora.Realtime.Api.Grpc;
 using Planora.Realtime.Application.Interfaces;
 using Planora.GrpcContracts;
@@ -14,30 +13,48 @@ public class RealtimeGrpcServiceLoadTests
     [Fact]
     public async Task SendNotification_ShouldHandleHighConcurrency()
     {
-        var notificationServiceMock = new Mock<INotificationService>();
-        notificationServiceMock
-            .Setup(x => x.SendNotificationAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+        var recipients = Enumerable.Range(0, 200).Select(_ => Guid.NewGuid().ToString()).ToArray();
+        var pending = recipients.ToDictionary(id => id,
+            _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var notifications = new Mock<INotificationService>(MockBehavior.Strict);
+        notifications
+            .Setup(x => x.SendNotificationAsync(It.IsAny<string>(), "LoadTest", "Info", It.IsAny<CancellationToken>()))
+            .Returns((string id, string _, string _, CancellationToken token) => pending[id].Task.WaitAsync(token));
+        var service = new RealtimeGrpcService(notifications.Object, Mock.Of<ILogger<RealtimeGrpcService>>());
 
-        var loggerMock = new Mock<ILogger<RealtimeGrpcService>>();
-        var service = new RealtimeGrpcService(notificationServiceMock.Object, loggerMock.Object);
+        var calls = recipients.Select(id => service.SendNotification(
+            new SendNotificationRequest { UserId = id, Message = "LoadTest", Type = "Info" },
+            new FakeServerCallContext())).ToArray();
 
-        var context = new FakeServerCallContext();
+        // All 200 calls must have reached the service before any reply is allowed.
+        Assert.All(calls, call => Assert.False(call.IsCompleted));
+        Assert.Equal(recipients.Order(), notifications.Invocations.Select(x => (string)x.Arguments[0]).Order());
 
-        var tasks = new List<Task>();
-        for (int i = 0; i < 200; i++)
-        {
-            var req = new SendNotificationRequest
-            {
-                UserId = Guid.NewGuid().ToString(),
-                Message = "LoadTest",
-                Type = "Info"
-            };
-            tasks.Add(service.SendNotification(req, context));
-        }
+        foreach (var id in recipients.Reverse())
+            pending[id].SetResult();
 
-        await Task.WhenAll(tasks);
+        var replies = await Task.WhenAll(calls).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.All(replies, reply => Assert.True(reply.Success));
+    }
 
-        notificationServiceMock.Verify(x => x.SendNotificationAsync(It.IsAny<string>(), "LoadTest", "Info", It.IsAny<CancellationToken>()), Times.Exactly(200));
+    [Fact]
+    public async Task SendNotification_CancellingOneCallLeavesTheOtherPending()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var notifications = new Mock<INotificationService>();
+        notifications
+            .Setup(x => x.SendNotificationAsync(It.IsAny<string>(), "LoadTest", "Info", It.IsAny<CancellationToken>()))
+            .Returns((string _, string _, string _, CancellationToken token) => release.Task.WaitAsync(token));
+        var service = new RealtimeGrpcService(notifications.Object, Mock.Of<ILogger<RealtimeGrpcService>>());
+        using var cancellation = new CancellationTokenSource();
+        var request = new SendNotificationRequest { UserId = Guid.NewGuid().ToString(), Message = "LoadTest", Type = "Info" };
+        var first = service.SendNotification(request, new FakeServerCallContext(cancellation.Token));
+        var second = service.SendNotification(request.Clone(), new FakeServerCallContext());
+
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.False(second.IsCompleted);
+        release.SetResult();
+        Assert.True((await second.WaitAsync(TimeSpan.FromSeconds(5))).Success);
     }
 }

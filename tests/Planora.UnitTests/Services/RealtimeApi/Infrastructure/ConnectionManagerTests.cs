@@ -41,32 +41,23 @@ public class ConnectionManagerTests
         var manager = new ConnectionManager(Mock.Of<ILogger<ConnectionManager>>());
         const int users = 25;
         const int connectionsPerUser = 20;
-        var adds = Enumerable.Range(0, users)
-            .SelectMany(userIndex => Enumerable.Range(0, connectionsPerUser)
-                .Select(connectionIndex => manager.AddConnectionAsync(
-                    $"user-{userIndex}",
-                    $"conn-{userIndex}-{connectionIndex}")))
-            .ToArray();
+        var connections = (from user in Enumerable.Range(0, users)
+                           from index in Enumerable.Range(0, connectionsPerUser)
+                           select (User: $"user-{user}", Id: $"conn-{user}-{index}")).ToArray();
 
-        await Task.WhenAll(adds);
+        await RunTogether(connections.Select(c =>
+            (Func<Task>)(() => manager.AddConnectionAsync(c.User, c.Id))).ToArray());
 
         Assert.Equal(users * connectionsPerUser, manager.GetTotalConnections());
-        for (var userIndex = 0; userIndex < users; userIndex++)
-        {
-            Assert.Equal(connectionsPerUser, manager.GetUserConnections($"user-{userIndex}").Count);
-        }
+        foreach (var group in connections.GroupBy(c => c.User))
+            Assert.Equal(group.Select(c => c.Id).Order(), manager.GetUserConnections(group.Key).Order());
 
-        var removes = Enumerable.Range(0, users)
-            .SelectMany(userIndex => Enumerable.Range(0, connectionsPerUser)
-                .Select(connectionIndex => manager.RemoveConnectionAsync(
-                    $"user-{userIndex}",
-                    $"conn-{userIndex}-{connectionIndex}")))
-            .ToArray();
-
-        await Task.WhenAll(removes);
+        await RunTogether(connections.Select(c =>
+            (Func<Task>)(() => manager.RemoveConnectionAsync(c.User, c.Id))).ToArray());
 
         Assert.Equal(0, manager.GetTotalConnections());
-        Assert.Empty(manager.GetUserConnections("user-0"));
+        foreach (var user in connections.Select(c => c.User).Distinct())
+            Assert.Empty(manager.GetUserConnections(user));
     }
 
     [Fact]
@@ -74,25 +65,41 @@ public class ConnectionManagerTests
     [Trait("TestType", "Regression")]
     public async Task ConnectionManager_ConcurrentLastRemoveAndNewAdd_DoesNotOrphanTheNewConnection()
     {
-        // Repeatedly drives the exact TOCTOU window: removing a user's last connection (which empties
-        // and removes the bucket) at the same instant a new connection is added for that user. The
-        // new connection must always survive — the previous check-then-remove could delete the bucket
-        // the racing add had just populated, orphaning a live connection.
         var manager = new ConnectionManager(Mock.Of<ILogger<ConnectionManager>>());
         const string user = "race-user";
 
         for (var i = 0; i < 500; i++)
         {
+            var next = $"new-{i}";
             await manager.AddConnectionAsync(user, "seed");
 
-            await Task.WhenAll(
-                manager.RemoveConnectionAsync(user, "seed"),
-                manager.AddConnectionAsync(user, $"new-{i}"));
+            await RunTogether(
+                () => manager.RemoveConnectionAsync(user, "seed"),
+                () => manager.AddConnectionAsync(user, next));
 
-            var connections = manager.GetUserConnections(user);
-            Assert.Contains($"new-{i}", connections);
+            Assert.Equal(new[] { next }, manager.GetUserConnections(user));
+            Assert.Equal(1, manager.GetTotalConnections());
 
-            await manager.RemoveConnectionAsync(user, $"new-{i}"); // reset for the next iteration
+            await manager.RemoveConnectionAsync(user, next);
+            Assert.Equal(0, manager.GetTotalConnections());
         }
+    }
+
+    // The manager mutates synchronously. Queue the calls themselves and release them
+    // only once every worker is ready, without blocking pool threads at the gate.
+    private static async Task RunTogether(params Func<Task>[] operations)
+    {
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var remaining = operations.Length;
+        var workers = operations.Select(operation => Task.Run(async () =>
+        {
+            if (Interlocked.Decrement(ref remaining) == 0)
+                start.SetResult();
+
+            await start.Task;
+            await operation();
+        })).ToArray();
+
+        await Task.WhenAll(workers).WaitAsync(TimeSpan.FromSeconds(10));
     }
 }

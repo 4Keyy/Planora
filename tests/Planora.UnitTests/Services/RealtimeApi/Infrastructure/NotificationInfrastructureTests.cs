@@ -220,9 +220,14 @@ public class NotificationInfrastructureTests
         var taskId = Guid.NewGuid();
         var othersProxy = new Mock<IClientProxy>();
         var clients = new Mock<IHubCallerClients>();
-        clients.Setup(x => x.OthersInGroup(It.IsAny<string>())).Returns(othersProxy.Object);
+        var group = $"task:{taskId}:user:{userId}";
+        clients.Setup(x => x.GroupExcept(group, It.Is<IReadOnlyList<string>>(ids =>
+            ids.Count == 1 && ids[0] == "conn-1"))).Returns(othersProxy.Object);
+        var authorizer = new Mock<ITaskBranchAuthorizer>();
+        authorizer.Setup(x => x.CanAccessBranchAsync(taskId, userId, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        authorizer.Setup(x => x.GetAudienceAsync(taskId, userId, It.IsAny<CancellationToken>())).ReturnsAsync(new[] { userId });
 
-        var hub = new NotificationHub(Mock.Of<ILogger<NotificationHub>>(), Mock.Of<IConnectionManager>(), Mock.Of<ITaskBranchAuthorizer>(), RealtimeSessionMonitorTests.CreateMonitor())
+        var hub = new NotificationHub(Mock.Of<ILogger<NotificationHub>>(), Mock.Of<IConnectionManager>(), authorizer.Object, RealtimeSessionMonitorTests.CreateMonitor())
         {
             Context = HubContext(userId.ToString(), "conn-1"),
             Groups = Mock.Of<IGroupManager>(),
@@ -231,9 +236,16 @@ public class NotificationInfrastructureTests
 
         await hub.StartTyping(taskId.ToString()); // never joined → must not relay typing noise
 
-        othersProxy.Verify(
-            x => x.SendCoreAsync(It.IsAny<string>(), It.IsAny<object?[]>(), It.IsAny<CancellationToken>()),
-            Times.Never);
+        authorizer.VerifyNoOtherCalls();
+        clients.VerifyNoOtherCalls();
+        othersProxy.VerifyNoOtherCalls();
+
+        // The same session and audience must deliver once the connection joins.
+        await hub.JoinTask(taskId.ToString());
+        await hub.StartTyping(taskId.ToString());
+
+        authorizer.Verify(x => x.GetAudienceAsync(taskId, userId, It.IsAny<CancellationToken>()), Times.Once);
+        othersProxy.Verify(x => x.SendCoreAsync("UserTyping", It.IsAny<object?[]>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

@@ -66,6 +66,7 @@ public sealed class RealtimeAudienceTests
         var audience = await RealtimeAudience.ResolveAsync(
             owner, isPublic: true, new[] { shared, shared /* dupe */ }, friendship.Object, CancellationToken.None);
 
+        Assert.Distinct(audience);
         Assert.Equal(new HashSet<Guid> { owner, friendA, shared }, audience.ToHashSet());
     }
 
