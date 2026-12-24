@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event"
 import type { HTMLAttributes, ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import DashboardPage from "@/app/(app)/dashboard/page"
-import { api, duplicateTodo, fetchTaskById, joinTodo, leaveTodo, setViewerPreference } from "@/lib/api"
+import { api, duplicateTodo, fetchTaskById, joinTodo, leaveTodo, setTaskHidden, setViewerPreference } from "@/lib/api"
+import { REVEAL_WAIT_MS } from "@/hooks/use-task-visibility"
 import { localDay } from "@/lib/calendar-date"
 import { useAuthStore } from "@/store/auth"
 import { PRIORITY_SETTLE_MS } from "@/hooks/use-priority-writer"
@@ -148,7 +149,7 @@ beforeEach(() => {
   vi.mocked(api.put).mockReset()
   vi.mocked(api.delete).mockReset().mockResolvedValue({ data: null })
   vi.mocked(setViewerPreference).mockReset()
-  for (const fn of [fetchTaskById, joinTodo, leaveTodo, duplicateTodo]) vi.mocked(fn).mockReset()
+  for (const fn of [fetchTaskById, setTaskHidden, joinTodo, leaveTodo, duplicateTodo]) vi.mocked(fn).mockReset()
   editor.props = undefined
   useAuthStore.setState({
     user: { userId: ME, email: "me@example.com", firstName: "Grace", lastName: "Hopper" },
@@ -384,6 +385,32 @@ describe("Dashboard", () => {
     expect(setViewerPreference).toHaveBeenCalledExactlyOnceWith("f-1", { completedByViewer: true })
     expect(api.put).not.toHaveBeenCalled()
     expect(joinTodo).not.toHaveBeenCalled()
+  })
+
+  it("keeps the cursor's optimistic priority when details arrive before the save", async () => {
+    active = [task({ hidden: true })]
+    let finish!: (value: Todo) => void
+    vi.mocked(fetchTaskById).mockReturnValue(new Promise(resolve => { finish = resolve }))
+    vi.mocked(setTaskHidden).mockResolvedValue({ hidden: false, categoryName: null, categoryId: null })
+    vi.mocked(api.put).mockResolvedValue({ data: task({ priority: TodoPriority.Urgent }) })
+    await act(async () => { render(<DashboardPage />) })
+    const row = screen.getByRole("article", { name: "Write the report" })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      fireEvent.keyDown(document.body, { key: "j" })
+      fireEvent.keyDown(document.body, { key: "Enter" })
+      await act(() => vi.advanceTimersByTimeAsync(REVEAL_WAIT_MS + 1))
+      fireEvent.keyDown(document.body, { key: "5" })
+      expect(row).toHaveAttribute("data-priority", TodoPriority.Urgent)
+      await act(async () => finish(task({ title: "Full card", hidden: true })))
+      expect(row).toHaveAccessibleName("Full card")
+      expect(row).toHaveAttribute("data-priority", TodoPriority.Urgent)
+      expect(api.put).not.toHaveBeenCalled()
+      await act(() => vi.advanceTimersByTimeAsync(PRIORITY_SETTLE_MS + 1))
+      expect(api.put).toHaveBeenCalledExactlyOnceWith("/todos/api/v1/todos/t-1", { priority: 5 })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("sets the priority of the viewer's own task only", async () => {

@@ -550,6 +550,8 @@ export function useListNavigation({
         // Backspace outside a field still means "back" in some browsers and in
         // every user's muscle memory from the ones where it did.
         event.preventDefault()
+        // The cursor may already be on the next row. A second deletion commits the first Undo.
+        if (event.repeat || index < 0) return
         state.onDelete?.(targetId)
         echoKey("Delete")
         return

@@ -507,12 +507,17 @@ describe("the id list changing under the cursor", () => {
   it("keeps the cursor on its own row when the list merely reorders", async () => {
     // The cursor is an id, not an index: a realtime reorder must not hand the
     // user a different task than the one they were reading.
-    const { nav, update } = renderList({ ids: IDS })
+    const onDelete = vi.fn()
+    const { nav, update, rows } = renderList({ ids: IDS, onDelete })
     await userEvent.keyboard("jj")
     expect(nav().activeId).toBe("b")
 
-    update({ ids: ["c", "b", "a"] })
+    update({ ids: ["c", "a", "b"], onDelete })
     expect(nav().activeId).toBe("b")
+    expect(rows()[1]).not.toHaveAttribute("aria-current")
+    expect(rows()[2]).toHaveAttribute("aria-current", "true")
+    press("Delete")
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith("b")
   })
 
   it("has no cursor once the list is empty", async () => {

@@ -670,7 +670,7 @@ the browser.
 | `1`–`5` | the card under the pointer, or the row under the cursor | Set priority — see "Priority from the number keys" below. Owner only, open cards only |
 | `X` | the row under the cursor | Add it to, or remove it from, the selection. The selection is always re-ordered to match the list (`/tasks` only) |
 | `Cmd/Ctrl+A` | every reachable row | Select all of them, and seat the cursor on the first row if it has none — row actions bail on a null cursor, so `⌘A` followed by `Space` or `Delete` used to do nothing. An empty list gives the browser its default back (`/tasks` only) |
-| `Delete` / `Backspace` | the row under the cursor **only** | Delete it, through the undo window described below (the archive asks first, as its cards do). Owner only: anyone else's `Delete` is dropped rather than undone by the server five seconds later |
+| `Delete` / `Backspace` | the row under the cursor **only** | One deletion per key press. Holding the key leaves the next row and the first undo window intact. Deletion goes through the undo window described below (the archive asks first, as its cards do). Owner only: anyone else's `Delete` is dropped rather than undone by the server five seconds later |
 | `Escape` | one layer per press | Clears the selection first; a second press drops the cursor. Deliberately not `preventDefault`-ed, so an outer layer keeps its own meaning for the key |
 
 Two rules are not obvious from the key list:
@@ -1040,6 +1040,10 @@ that shared list.
   no layout jump.
 - Active todo page loads active tasks in pages of 200.
 - Completed preview uses page size 20.
+- Tasks and its completed preview report initial read failures independently. A failed
+  refresh keeps the last successful rows and counts for the same viewer and offers
+  Retry. An obsolete read cannot restore a deleted task, and revealing a hidden task
+  preserves a more recent priority change.
 - **Completed archive — search by completion date** (`frontend/src/app/(app)/tasks/completed/page.tsx`,
   `components/todos/date-filter-popover.tsx`): the completion-date filter is embedded **inside the
   QuickFilter plate** via its `dateControl` slot (`DateFilterPopover`) rather than sitting as a

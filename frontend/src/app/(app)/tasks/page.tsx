@@ -82,6 +82,23 @@ const INITIAL_VISIBLE_TASKS = 24
 const VISIBLE_TASKS_CHUNK = 24
 const EMPTY_USER_ID = "00000000-0000-0000-0000-000000000000"
 
+// Keep newer per-task decisions (including absence) without discarding unrelated rows from
+// a slow page. Each read owns its set, which stops changing when that read settles.
+function reconcileRows(current: Todo[], incoming: Todo[], changed: Set<string>) {
+  if (!changed.size) return incoming
+  const newer = new Map(current.filter(t => changed.has(t.id)).map(t => [t.id, t]))
+  const rows: Todo[] = []
+  for (const item of incoming) {
+    if (!changed.has(item.id)) rows.push(item)
+    else {
+      const replacement = newer.get(item.id)
+      if (replacement) rows.push(replacement)
+      newer.delete(item.id)
+    }
+  }
+  return [...newer.values(), ...rows]
+}
+
 /**
  * When each part of the page arrives, in ms after it starts — top to bottom: the header
  * line by line, the New task plate, the filter, then the cards in reading order (from their
@@ -99,27 +116,25 @@ const TASKS_AT = {
  * Header count pill ("5 active" / "2 done"). The number crossfades vertically
  * on change so live updates read as a counter roll, never a hard swap.
  */
-function StatusPill({ count, label, emphasis }: { count: number; label: string; emphasis?: boolean }) {
+function StatusPill({ count, label, emphasis }: { count: number | null; label: string; emphasis?: boolean }) {
   return (
     <div className="flex h-9 items-center gap-2 rounded-full border border-line bg-paper px-3.5">
       <span aria-hidden="true" className={cn("h-2 w-2 rounded-full", emphasis ? "bg-ink" : "bg-line-strong")} />
-      {/* Was a single column that swapped the whole number; now every digit rolls on
-          its own, so 9 → 10 grows a column instead of replacing a glyph.
-
-          `minDigits={2}` is a layout guarantee, not padding. These pills start at
-          `0` while the list loads and settle on a real count, and on a 390px screen
-          that one extra digit was enough to push this header past its wrap point:
-          the title row went to two lines and everything below it jumped 54px —
-          0.119 CLS, the worst cell in the matrix. Layout is decided by the
-          viewport; it is never allowed to be decided by the data. Centred in that
-          room, so a single digit sits evenly between the dot and its word instead of
-          leaving a hole on one side. */}
-      <NumberRoll
-        value={count}
-        minDigits={2}
-        align="center"
-        className={cn("text-body-sm font-bold", emphasis ? "text-ink" : "text-ink-muted")}
-      />
+      {/* Reserve two tabular digits even before the first successful read. One extra digit
+          was enough to wrap this header at 390px and move the list down by 54px. */}
+      {count === null ? (
+        <span className="inline-grid justify-items-center text-body-sm font-bold tabular-nums before:invisible before:[grid-area:1/1] before:content-['00']">
+          <span aria-hidden="true" className="[grid-area:1/1]">—</span>
+          <span className="sr-only">{label === "done" ? "completed" : label} count unavailable</span>
+        </span>
+      ) : (
+        <NumberRoll
+          value={count}
+          minDigits={2}
+          align="center"
+          className={cn("text-body-sm font-bold", emphasis ? "text-ink" : "text-ink-muted")}
+        />
+      )}
       <span className={cn("text-body-sm font-semibold", emphasis ? "text-ink" : "text-ink-muted")}>{label}</span>
     </div>
   )
@@ -145,6 +160,12 @@ const redactHiddenSharedTodo = (todo: Todo): Todo => ({
 })
 
 export default function TasksPage() {
+  // Only the same viewer can reuse the last good lists when a refresh fails.
+  const viewerId = useAuthStore(s => s.user?.userId)
+  return <ViewerTasks key={viewerId} />
+}
+
+function ViewerTasks() {
   const router = useRouter()
   const addToast = useToastStore((s) => s.addToast)
   const isAuthenticated = useAuthStore(s => s.isAuthenticated)
@@ -157,11 +178,14 @@ export default function TasksPage() {
   const [completedTotalCount, setCompletedTotalCount] = useState(0)
   // Shared with every screen and read as soon as the session is restored (`use-categories.ts`).
   const { categories, status: categoryStatus, reload: fetchCategories } = useCategories(isAuthenticated && hasHydrated)
-  const [loading, setLoading] = useState(true)
+  const [activeLoading, setActiveLoading] = useState(true)
   /** Each list has been read once: the header's counts may arrive, already right. */
   const [activeLoaded, setActiveLoaded] = useState(false)
   const [completedLoaded, setCompletedLoaded] = useState(false)
   const [completedLoading, setCompletedLoading] = useState(false)
+  const [activeError, setActiveError] = useState(false)
+  const [completedError, setCompletedError] = useState(false)
+  const loading = activeLoading && !activeLoaded
 
   // Friends' names on the page's tasks, read once per friend (`useAuthorNames`).
   const { enrich: enrichTodosWithAuthorNames, nameOf: authorNameOf } = useAuthorNames(user?.userId)
@@ -229,10 +253,21 @@ export default function TasksPage() {
   // The editor's chunk, fetched before the first open (`useWarmEditor`).
   useWarmEditor()
 
+  const activeRead = useRef<Set<string> | null>(null)
+  const completedRead = useRef<Set<string> | null>(null)
+  const detailReads = useRef(new Map<string, symbol>())
+  const deleting = useRef(new Set<string>())
+  const markChanged = useCallback((id: string) => {
+    activeRead.current?.add(id)
+    completedRead.current?.add(id)
+    detailReads.current.delete(id)
+  }, [])
+
   const fetchActiveTodos = useCallback(async ({ signal, silent = false }: { signal?: AbortSignal; silent?: boolean } = {}) => {
-    // Mutation-triggered refreshes pass silent:true so the list reconciles in the
-    // background without flashing the skeleton grid over cards already on screen.
-    if (!silent) setLoading(true)
+    const changed = new Set(deleting.current)
+    activeRead.current = changed
+    const current = () => activeRead.current === changed && !signal?.aborted
+    setActiveLoading(true)
     try {
       // Keyed by id: a task created or re-sorted while the pages are being read can shift
       // across a page boundary and arrive twice. The first copy keeps its place.
@@ -240,7 +275,7 @@ export default function TasksPage() {
       let page = 1
 
       while (page <= ACTIVE_PAGE_LIMIT) {
-        if (signal?.aborted) return
+        if (!current()) return
         const res = await api.get<PagedTodosResponse>("/todos/api/v1/todos", {
           params: { pageNumber: page, pageSize: ACTIVE_PAGE_SIZE, isCompleted: false },
           signal,
@@ -260,44 +295,53 @@ export default function TasksPage() {
       }
       const all = [...byId.values()]
 
-      if (signal?.aborted) return
+      if (!current()) return
       const enriched = await enrichTodosWithAuthorNames(all)
-      if (signal?.aborted) return
-      setTodos(enriched)
+      if (!current()) return
+      setTodos(prev => reconcileRows(prev, enriched, changed))
+      setActiveLoaded(true)
+      setActiveError(false)
     } catch (error) {
-      if (axios.isCancel(error) || signal?.aborted) return
+      if (axios.isCancel(error) || !current()) return
+      setActiveError(true)
       console.error("Failed to fetch active todos:", describeError(error))
       // A silent background reconcile must not surface a toast — the cards already
       // on screen stay valid; only an interactive (non-silent) load reports failure.
       if (!silent) addToast({ type: "error", title: "Couldn't load tasks" })
     } finally {
-      if (!silent && !signal?.aborted) setLoading(false)
-      if (!signal?.aborted) setActiveLoaded(true)
+      if (current()) {
+        activeRead.current = null
+        setActiveLoading(false)
+      }
     }
   }, [addToast, enrichTodosWithAuthorNames])
 
   const fetchCompletedPreview = useCallback(async (signal?: AbortSignal) => {
+    const changed = new Set<string>()
+    completedRead.current = changed
+    const current = () => completedRead.current === changed && !signal?.aborted
     setCompletedLoading(true)
     try {
       const res = await api.get<PagedTodosResponse>("/todos/api/v1/todos", {
         params: { pageNumber: 1, pageSize: COMPLETED_PREVIEW_SIZE, isCompleted: true },
         signal,
       })
-      if (signal?.aborted) return
+      if (!current()) return
       const items = res.data.items ?? []
       const enriched = await enrichTodosWithAuthorNames(items)
-      if (signal?.aborted) return
-      setCompletedPreview(enriched)
+      if (!current()) return
+      setCompletedPreview(prev => reconcileRows(prev, enriched, changed))
       setCompletedTotalCount(res.data.totalCount ?? enriched.length)
+      setCompletedLoaded(true)
+      setCompletedError(false)
     } catch (error) {
-      if (axios.isCancel(error) || signal?.aborted) return
+      if (axios.isCancel(error) || !current()) return
       console.error("Failed to fetch completed preview:", describeError(error))
-      setCompletedPreview([])
-      setCompletedTotalCount(0)
+      setCompletedError(true)
     } finally {
-      if (!signal?.aborted) {
+      if (current()) {
+        completedRead.current = null
         setCompletedLoading(false)
-        setCompletedLoaded(true)
       }
     }
   }, [enrichTodosWithAuthorNames])
@@ -315,11 +359,17 @@ export default function TasksPage() {
     // rapid route switch does not leave stale fetches racing to setState on an
     // unmounted component.
     const controller = new AbortController()
+    const details = detailReads.current
     void Promise.all([
       fetchActiveTodos({ signal: controller.signal }),
       fetchCompletedPreview(controller.signal),
     ])
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      activeRead.current = null
+      completedRead.current = null
+      details.clear()
+    }
   }, [isAuthenticated, hasHydrated, router, fetchActiveTodos, fetchCompletedPreview, clearAuth])
 
   // ── Live cross-user sync ──────────────────────────────────────────────────
@@ -327,6 +377,9 @@ export default function TasksPage() {
   // task against the authoritative endpoint so the feed updates instantly — no full refetch, no
   // flicker. Our own echoes are ignored: the local optimistic update already applied them.
   const reconcileTaskById = useCallback(async (taskId: string) => {
+    if (deleting.current.has(taskId)) return
+    const read = Symbol()
+    detailReads.current.set(taskId, read)
     let fresh: Todo | null = null
     try {
       fresh = await fetchTaskById(taskId)
@@ -334,8 +387,10 @@ export default function TasksPage() {
       fresh = null
     }
 
+    if (detailReads.current.get(taskId) !== read) return
     // Lost access (un-shared / un-published / deleted) → drop the card everywhere.
     if (!fresh) {
+      markChanged(taskId)
       setTodos((prev) => prev.filter((t) => t.id !== taskId))
       setCompletedPreview((prev) => prev.filter((t) => t.id !== taskId))
       return
@@ -343,6 +398,8 @@ export default function TasksPage() {
 
     const authorName = fresh.authorName ?? authorNameOf(fresh.userId)
     const [enriched] = authorName ? [{ ...fresh, authorName }] : await enrichTodosWithAuthorNames([fresh])
+    if (detailReads.current.get(taskId) !== read) return
+    markChanged(taskId)
     const upsert = (prev: Todo[]) =>
       prev.some((t) => t.id === taskId)
         ? prev.map((t) => (t.id === taskId ? enriched : t))
@@ -360,7 +417,7 @@ export default function TasksPage() {
       setCompletedPreview((prev) => prev.filter((t) => t.id !== taskId))
       setTodos(upsert)
     }
-  }, [enrichTodosWithAuthorNames, authorNameOf, fetchCompletedPreview])
+  }, [enrichTodosWithAuthorNames, authorNameOf, fetchCompletedPreview, markChanged])
 
   /**
    * Somebody else's change, offered rather than applied.
@@ -379,6 +436,7 @@ export default function TasksPage() {
       const ids = new Set(taskIds)
       // A resync covers every queued task: the whole list is read again.
       if (ids.has(RESYNC_ALL)) {
+        detailReads.current.clear()
         void fetchActiveTodos({ silent: true })
         void fetchCompletedPreview()
         return
@@ -402,6 +460,7 @@ export default function TasksPage() {
       // that no longer exists earns them a 404 for doing the obvious thing;
       // removal also only ever shortens the list, so nothing slides under the
       // pointer the way an insert does.
+      markChanged(signal.taskId)
       setTodos((prev) => prev.filter((t) => t.id !== signal.taskId))
       setCompletedPreview((prev) => prev.filter((t) => t.id !== signal.taskId))
       // Keep the completed count badge honest after a remote delete.
@@ -409,7 +468,7 @@ export default function TasksPage() {
       return
     }
     incoming.push(signal.taskId)
-  }, [incoming, fetchCompletedPreview, user?.userId]))
+  }, [incoming, fetchCompletedPreview, user?.userId, markChanged]))
 
   /*
    * What the press sends and says is `useTaskActions`'s. Here: a completed card leaves the active
@@ -418,6 +477,7 @@ export default function TasksPage() {
   const handleComplete = async (id: string) => {
     const existingTodo = todosRef.current.find((t) => t.id === id) ?? completedPreviewRef.current.find((t) => t.id === id)
     await actions.complete(existingTodo, async (done) => {
+      markChanged(id)
       if (done.via === "viewer") setTodos((prev) => prev.map((t) => (t.id !== id ? t : done.patch(t))))
       if (done.reopened) {
         await Promise.all([fetchActiveTodos({ silent: true }), fetchCompletedPreview()])
@@ -447,14 +507,26 @@ export default function TasksPage() {
     // A completed card stays in the Completed row until the server has deleted it; the row is
     // then read again.
     actions.removeWithUndo(todo, undoable.run, {
-      take: () => { if (!wasCompleted) setTodos((prev) => prev.filter((t) => t.id !== todo.id)) },
-      restore: () => { if (!wasCompleted) setTodos((prev) => putBack(prev, todo, index)) },
-      after: async () => { if (wasCompleted) await fetchCompletedPreview() },
+      take: () => {
+        if (wasCompleted) return
+        deleting.current.add(todo.id)
+        markChanged(todo.id)
+        setTodos((prev) => prev.filter((t) => t.id !== todo.id))
+      },
+      restore: () => {
+        deleting.current.delete(todo.id)
+        if (!wasCompleted) setTodos((prev) => putBack(prev, todo, index))
+      },
+      after: async () => {
+        deleting.current.delete(todo.id)
+        if (wasCompleted) await fetchCompletedPreview()
+      },
     })
   }
 
   /** A saved task replaces its card in whichever list holds it. */
   const replaceInItsList = (existingTodo: Todo, nextTodo: Todo) => {
+    markChanged(existingTodo.id)
     const replace = (prev: Todo[]) => prev.map((t) => (t.id === existingTodo.id ? nextTodo : t))
     if (isCompletedTodoStatus(existingTodo.status)) setCompletedPreview(replace)
     else setTodos(replace)
@@ -521,12 +593,20 @@ export default function TasksPage() {
     if (removed.length === 0) return
 
     const gone = new Set(removed.map((r) => r.todo.id))
+    for (const id of gone) {
+      deleting.current.add(id)
+      markChanged(id)
+    }
     setTodos((prev) => prev.filter((t) => !gone.has(t.id)))
 
     // Ascending, so each insertion index is still valid once the earlier ones have been put back.
     const putBackAll = (entries: { index: number; todo: Todo }[]) => (prev: Todo[]) =>
       entries.reduce((list, { index, todo }) => putBack(list, todo, index), prev)
-    const restore = () => setTodos(putBackAll(removed))
+    const release = () => { for (const id of gone) deleting.current.delete(id) }
+    const restore = () => {
+      release()
+      setTodos(putBackAll(removed))
+    }
 
     undoable.run({
       label: removed.length === 1
@@ -536,7 +616,12 @@ export default function TasksPage() {
         const results = await Promise.allSettled(
           removed.map((r) => api.delete(`/todos/api/v1/todos/${r.todo.id}`)),
         )
-        const failed = removed.filter((_, i) => results[i].status === "rejected")
+        release()
+        // Successful removals before a refused row have permanently shifted its slot left.
+        const failed: typeof removed = []
+        removed.forEach(({ index, todo }, i) => {
+          if (results[i].status === "rejected") failed.push({ index: index - (i - failed.length), todo })
+        })
         if (failed.length === 0) return
         // Partial failure puts back exactly the ones that are still there. Telling
         // the user "some failed" while showing them gone is the worst of both.
@@ -551,7 +636,7 @@ export default function TasksPage() {
       },
       rollback: restore,
     })
-  }, [undoable, addToast])
+  }, [undoable, addToast, markChanged])
 
   /*
    * Hiding a card and opening it again (`useTaskVisibility`), as every list does it. Opening
@@ -562,6 +647,7 @@ export default function TasksPage() {
   const visibility = useTaskVisibility({
     find: (id) => todosRef.current.find(t => t.id === id) ?? completedPreviewRef.current.find(t => t.id === id),
     update: (id, change) => {
+      markChanged(id)
       const apply = (prev: Todo[]) => prev.map(t => t.id === id ? change(t) : t)
       setTodos(apply)
       setCompletedPreview(apply)
@@ -622,6 +708,7 @@ export default function TasksPage() {
   const writePriority = usePriorityWriter({
     read: (id) => todosRef.current.find((t) => t.id === id) ?? completedPreviewRef.current.find((t) => t.id === id),
     patch: (id, fields) => {
+      markChanged(id)
       const merge = (prev: Todo[]) => prev.map((t) => (t.id === id ? { ...t, ...fields } : t))
       setTodos(merge)
       setCompletedPreview(merge)
@@ -708,11 +795,11 @@ export default function TasksPage() {
         title="Tasks"
         // The counts wait for both lists rather than arrive reading 0 and roll up. Keyed by
         // that, so a pill arrives with its number instead of rolling to it as it appears.
-        actionsReady={countsKnown}
+        actionsReady={countsKnown || activeError || completedError}
         actions={
           <>
-            <StatusPill key={countsKnown ? "active" : "active-loading"} count={activeCount} label="active" emphasis />
-            <StatusPill key={countsKnown ? "done" : "done-loading"} count={doneCount} label="done" />
+            <StatusPill key={activeLoaded ? "active" : "active-loading"} count={activeLoaded ? activeCount : null} label="active" emphasis />
+            <StatusPill key={completedLoaded ? "done" : "done-loading"} count={completedLoaded ? doneCount : null} label="done" />
           </>
         }
       />
@@ -745,7 +832,7 @@ export default function TasksPage() {
       </Enter>
 
       <SkeletonSwap
-        loading={loading || (!filterReady && !filterError)}
+        loading={loading || (!filterReady && !filterError) || (!activeCount && !activeError && !completedLoaded && completedLoading)}
         skeleton={
           <MasonryColumns
             items={[...Array(6)].map((_, i) => ({ id: `skeleton-${i}` }))}
@@ -764,7 +851,7 @@ export default function TasksPage() {
             action={{ label: "Retry categories", onClick: fetchCategories }}
             secondaryAction={{ label: "Clear category filter", onClick: () => handleFilterChange([]) }}
           />
-        ) : totalCount === 0 ? (
+        ) : countsKnown && !activeError && !completedError && totalCount === 0 ? (
           <Enter tier="panel" at={TASKS_AT.cards}>
             <StatusPanel
               icon={CheckCircle2}
@@ -775,8 +862,19 @@ export default function TasksPage() {
           </Enter>
         ) : (
           <div className="space-y-10">
+            {activeError && (
+              <StatusPanel
+                tone="alert"
+                title={activeLoaded ? "Couldn't refresh active tasks" : "Couldn't load active tasks"}
+                action={{
+                  label: "Retry active tasks",
+                  loading: activeLoading,
+                  onClick: () => void fetchActiveTodos({ silent: activeLoaded }),
+                }}
+              />
+            )}
             <div>
-              {visibleTodos.length === 0 ? (
+              {visibleTodos.length === 0 ? !activeError && (
                 <Enter tier="panel" at={TASKS_AT.cards}>
                   {filterCategoryIds.length > 0 ? (
                     <StatusPanel
@@ -837,6 +935,13 @@ export default function TasksPage() {
               )}
             </div>
 
+            {completedError && (
+              <StatusPanel
+                tone="alert"
+                title={completedLoaded ? "Couldn't refresh completed tasks" : "Couldn't load completed tasks"}
+                action={{ label: "Retry completed tasks", onClick: () => void fetchCompletedPreview(), loading: completedLoading }}
+              />
+            )}
             {completedTotalCount > 0 && (
               <Enter tier="row" at={TASKS_AT.completed} className="space-y-4">
                 <button

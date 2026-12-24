@@ -3,7 +3,10 @@ import userEvent from "@testing-library/user-event"
 import type { ComponentProps, ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import TodosPage from "@/app/(app)/tasks/page"
-import { api, duplicateTodo, fetchTaskById, joinTodo, leaveTodo, setViewerPreference } from "@/lib/api"
+import { UNDO_WINDOW_MS } from "@/components/ui/undo-bar"
+import { api, duplicateTodo, fetchTaskById, joinTodo, leaveTodo, setTaskHidden, setViewerPreference } from "@/lib/api"
+import { PRIORITY_SETTLE_MS } from "@/hooks/use-priority-writer"
+import { REVEAL_WAIT_MS } from "@/hooks/use-task-visibility"
 import { getBoolPreference, setBoolPreference, SUPPRESS_INCOMPLETE_SUBTASK_WARNING } from "@/lib/ui-preferences"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
@@ -18,9 +21,10 @@ vi.mock("next/navigation", () => ({ useRouter: () => router, usePathname: () => 
 vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
 }))
+const feed = vi.hoisted(() => ({ resync: undefined as (() => void) | undefined }))
 vi.mock("@/lib/realtime/hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/realtime/hooks")>()),
-  useRealtimeResync: vi.fn(),
+  useRealtimeResync: (resync: () => void) => { feed.resync = resync },
 }))
 vi.mock("@/lib/friend-names", () => ({ ensureFriendNames: vi.fn().mockResolvedValue(undefined) }))
 vi.mock("@/hooks/use-warm-editor", () => ({ useWarmEditor: vi.fn() }))
@@ -38,7 +42,8 @@ vi.mock("@/components/todos/todo-card", async (importOriginal) => {
       if (realCards) return <TodoCard {...props} />
       const { todo, rowProps, onComplete, onDelete, onEdit, onJoin, onPriority } = props
       return (
-        <article aria-label={todo.title} {...rowProps}>
+        <article aria-label={todo.title} data-priority={todo.priority} data-urgent={todo.isVisuallyUrgent}
+          data-updated={todo.updatedAt} data-description={todo.description} {...rowProps}>
           <button type="button" onClick={onComplete}>Complete</button>
           <button type="button" onClick={onDelete}>Delete</button>
           <button type="button" onClick={onEdit}>Edit</button>
@@ -123,11 +128,13 @@ const task = (overrides: Partial<Todo> = {}): Todo => ({
 const friendsTask = (overrides: Partial<Todo> = {}) => task({ id: "f-1", userId: FRIEND, title: "Their task", isPublic: true, ...overrides })
 
 let active: Todo[] = []
+let completed: Todo[] = []
 
 beforeEach(() => {
   setBoolPreference(SUPPRESS_INCOMPLETE_SUBTASK_WARNING, false)
   realCards = false
   active = []
+  completed = []
   router.push.mockReset()
   panel.onSubmit = undefined
   editor.props = undefined
@@ -142,13 +149,13 @@ beforeEach(() => {
   vi.mocked(api.get).mockReset().mockImplementation(async (url, config) => {
     if (url === "/categories/api/v1/categories") return { data: [] }
     const params = (config?.params ?? {}) as { isCompleted?: boolean; pageNumber?: number }
-    if (params.isCompleted) return { data: { items: [], totalCount: 0 } }
+    if (params.isCompleted) return { data: { items: completed, totalCount: completed.length } }
     return { data: { items: params.pageNumber === 1 ? active : [], totalCount: active.length, pageSize: 100, hasNextPage: false } }
   })
   vi.mocked(api.post).mockReset()
   vi.mocked(api.put).mockReset()
   vi.mocked(api.delete).mockReset().mockResolvedValue({ data: null })
-  for (const fn of [fetchTaskById, setViewerPreference, joinTodo, leaveTodo, duplicateTodo]) vi.mocked(fn).mockReset()
+  for (const fn of [fetchTaskById, setTaskHidden, setViewerPreference, joinTodo, leaveTodo, duplicateTodo]) vi.mocked(fn).mockReset()
   useAuthStore.setState({
     user: { userId: ME, email: "me@example.com", firstName: "Grace", lastName: "Hopper" },
     accessToken: "access-token",
@@ -163,6 +170,7 @@ beforeEach(() => {
 afterEach(() => {
   // Unmount before the IntersectionObserver stub goes (docs/testing.md, React 19 effects).
   cleanup()
+  vi.useRealTimers()
   setBoolPreference(SUPPRESS_INCOMPLETE_SUBTASK_WARNING, false)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -170,6 +178,12 @@ afterEach(() => {
 
 const toastTitles = () => useToastStore.getState().toasts.map((t) => t.title)
 const card = (title: string) => screen.findByRole("article", { name: title })
+// Flush the initial mocked reads and the navigation effect before switching clocks.
+// A row can already be in the DOM while the key listener still has the empty list.
+const renderForKeys = async () => {
+  await act(async () => { render(<TodosPage />) })
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+}
 const press = async (title: string, button: string) =>
   userEvent.setup().click(within(await card(title)).getByRole("button", { name: button }))
 const openEditor = async (title: string) => {
@@ -269,11 +283,19 @@ describe("Tasks page actions", () => {
     vi.mocked(api.put).mockResolvedValue({ data: null })
     render(<TodosPage />)
 
+    await card("Write the report")
+    const reads = () => vi.mocked(api.get).mock.calls.filter(([url, config]) =>
+      url === "/todos/api/v1/todos" && (config?.params as { isCompleted?: boolean } | undefined)?.isCompleted === true).length
+    const before = reads()
+    completed = [task({ status: TodoStatus.Done, isCompleted: true, title: "Filed on the server" })]
     await press("Write the report", "Complete")
 
     await waitFor(() => expect(screen.queryByRole("article", { name: "Write the report" })).not.toBeInTheDocument())
     expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { status: "done" })
     expect(toastTitles()).toContain("Task completed")
+    expect(reads()).toBe(before + 1)
+    fireEvent.click(await screen.findByRole("button", { name: /Completed/ }))
+    expect(await card("Filed on the server")).toBeInTheDocument()
   })
 
   it("keeps the card and says so when completing fails", async () => {
@@ -309,7 +331,59 @@ describe("Tasks page actions", () => {
     expect(setViewerPreference).not.toHaveBeenCalled()
   })
 
-  it("deletes behind an undo window, and puts the card back when the server refuses", async () => {
+  it.each(["Delete", "Backspace"])("keeps the first Undo when %s repeats over the next row", async (key) => {
+    active = [task(), task({ id: "t-2", title: "Second" })]
+    await renderForKeys()
+    expect(fireEvent.keyDown(document.body, { key: "j" })).toBe(false)
+    const rows = () => screen.queryAllByRole("article")
+    const [first, second] = active.map(t => t.title)
+    expect(rows()[0]).toHaveAttribute("aria-current", "true")
+    expect(fireEvent.keyDown(document.body, { key })).toBe(false)
+    expect(rows()[0]).toHaveAttribute("aria-label", second)
+    expect(rows()[0]).toHaveAttribute("aria-current", "true")
+    const offer = useToastStore.getState().toasts.find(t => t.title === "Task deleted")!
+    expect(fireEvent.keyDown(document.body, { key, repeat: true })).toBe(false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS - 1) })
+    expect(api.delete).not.toHaveBeenCalled()
+    expect(rows()).toHaveLength(1)
+    act(() => offer.action!.onClick())
+    expect(rows().map(row => row.getAttribute("aria-label"))).toEqual([first, second])
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS) })
+    expect(api.delete).not.toHaveBeenCalled()
+    fireEvent.keyDown(document.body, { key })
+    expect(rows().map(row => row.getAttribute("aria-label"))).toEqual([first])
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS) })
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith("/todos/api/v1/todos/t-2")
+  })
+
+  it("keeps an optimistic deletion through a resync inside Undo, then restores exactly once", async () => {
+    active = [task()]
+    render(<TodosPage />)
+    await press("Write the report", "Delete")
+    active = [task(), task({ id: "t-2", title: "New row" })]
+    await act(async () => feed.resync!())
+    expect(screen.getByRole("article", { name: "New row" })).toBeInTheDocument()
+    expect(screen.queryByRole("article", { name: "Write the report" })).toBeNull()
+    act(() => useToastStore.getState().toasts.find(t => t.title === "Task deleted")!.action!.onClick())
+    expect(screen.getAllByRole("article", { name: "Write the report" })).toHaveLength(1)
+    expect(api.delete).not.toHaveBeenCalled()
+  })
+
+  it("restores a refused deletion in place after the timer expires on the mounted page", async () => {
+    active = [task(), task({ id: "t-2", title: "Second" }), task({ id: "t-3", title: "Third" })]
+    vi.mocked(api.delete).mockRejectedValue(new Error("Forbidden"))
+    render(<TodosPage />)
+    const row = await card("Second")
+    vi.useFakeTimers()
+    fireEvent.click(within(row).getByRole("button", { name: "Delete" }))
+    expect(row).not.toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS))
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith("/todos/api/v1/todos/t-2")
+    expect(toastTitles()).toContain("Couldn't delete task")
+    expect(screen.getAllByRole("article").map(r => r.getAttribute("aria-label"))).toEqual(active.map(t => t.title))
+  })
+
+  it("undoes a deletion, then commits the next one on unmount and reports refusal", async () => {
     active = [task(), task({ id: "t-2", title: "Call the venue" })]
     vi.mocked(api.delete).mockRejectedValue(new Error("Forbidden"))
     const { unmount } = render(<TodosPage />)
@@ -443,16 +517,72 @@ describe("Tasks page actions", () => {
     await waitFor(() => expect(toastTitles()).toContain("Couldn't duplicate task"))
   })
 
+  it("keeps a confirmed key priority when the private card's details arrive late", async () => {
+    active = [task({ hidden: true, priority: TodoPriority.High })]
+    let finish!: (value: Todo) => void
+    vi.mocked(fetchTaskById).mockReturnValue(new Promise(resolve => { finish = resolve }))
+    vi.mocked(setTaskHidden).mockResolvedValue({ hidden: false, categoryName: null, categoryId: null })
+    const updatedAt = "2026-10-21T11:00:00Z"
+    vi.mocked(api.put).mockResolvedValue({ data: task({ priority: TodoPriority.Urgent, isVisuallyUrgent: true, updatedAt }) })
+    await renderForKeys()
+    const row = screen.getByRole("article", { name: "Write the report" })
+    fireEvent.keyDown(document.body, { key: "j" })
+    fireEvent.keyDown(document.body, { key: "Enter" })
+    await act(() => vi.advanceTimersByTimeAsync(REVEAL_WAIT_MS + 1))
+    fireEvent.keyDown(document.body, { key: "5" })
+    await act(() => vi.advanceTimersByTimeAsync(PRIORITY_SETTLE_MS + 1))
+    expect(row).toHaveAttribute("data-updated", updatedAt)
+    expect(row).toHaveAttribute("data-priority", TodoPriority.Urgent)
+    await act(async () => finish({ ...active[0], description: "Details", isVisuallyUrgent: false }))
+    expect(row).toHaveAttribute("data-description", "Details")
+    expect(row).toHaveAttribute("data-priority", TodoPriority.Urgent)
+    expect(row).toHaveAttribute("data-urgent", "true")
+    expect(row).toHaveAttribute("data-updated", updatedAt)
+    expect(api.put).toHaveBeenCalledExactlyOnceWith("/todos/api/v1/todos/t-1", { priority: 5 })
+  })
+
   it("changes the priority of the viewer's own task only", async () => {
     active = [task(), friendsTask()]
     vi.mocked(api.put).mockResolvedValue({ data: task({ priority: TodoPriority.Urgent }) })
-    render(<TodosPage />)
-
-    await press("Their task", "Priority 5")
+    await renderForKeys()
+    const theirs = screen.getByRole("article", { name: "Their task" })
+    const mine = screen.getByRole("article", { name: "Write the report" })
+    fireEvent.click(within(theirs).getByRole("button", { name: "Priority 5" }))
+    expect(theirs).toHaveAttribute("data-priority", TodoPriority.Medium)
+    await act(() => vi.advanceTimersByTimeAsync(PRIORITY_SETTLE_MS + 1))
     expect(api.put).not.toHaveBeenCalled()
 
-    await press("Write the report", "Priority 5")
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { priority: 5 }))
+    fireEvent.keyDown(document.body, { key: "Tab" })
+    act(() => theirs.focus())
+    expect(theirs).toHaveAttribute("aria-current", "true")
+    fireEvent.keyDown(theirs, { key: "4" })
+    expect(theirs).toHaveAttribute("data-priority", TodoPriority.Medium)
+    await act(() => vi.advanceTimersByTimeAsync(PRIORITY_SETTLE_MS + 1))
+    expect(api.put).not.toHaveBeenCalled()
+    fireEvent.click(within(mine).getByRole("button", { name: "Priority 5" }))
+    await act(() => vi.advanceTimersByTimeAsync(PRIORITY_SETTLE_MS + 1))
+    expect(theirs).toHaveAttribute("data-priority", TodoPriority.Medium)
+    expect(mine).toHaveAttribute("data-priority", TodoPriority.Urgent)
+    expect(api.put).toHaveBeenCalledExactlyOnceWith("/todos/api/v1/todos/t-1", { priority: 5 })
+  })
+
+  it("restores only refused rows in order around unselected cards after the batch timer", async () => {
+    active = ["a", "b", "c", "d", "e"].map(id => task({ id, title: id }))
+    vi.mocked(api.delete).mockImplementation(async url => {
+      if (url.endsWith("/a")) return { data: null }
+      throw new Error("Forbidden")
+    })
+    await renderForKeys()
+    for (const key of "jxjxjjx") expect(fireEvent.keyDown(document.body, { key })).toBe(false)
+    const bar = screen.getByRole("button", { name: "Clear the selection" }).closest<HTMLElement>('[role="status"]')!
+    fireEvent.click(within(bar).getByRole("button", { name: /Delete/ }))
+    const titles = () => screen.getAllByRole("article").map(row => row.getAttribute("aria-label"))
+    expect(titles()).toEqual(["c", "e"])
+    expect(api.delete).not.toHaveBeenCalled()
+    await act(() => vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS))
+    expect(vi.mocked(api.delete).mock.calls.map(([url]) => url)).toEqual(["a", "b", "d"].map(id => `/todos/api/v1/todos/${id}`))
+    expect(toastTitles()).toContain("Couldn't delete some tasks")
+    expect(titles()).toEqual(["b", "c", "d", "e"])
   })
 
   it("deletes a whole selection under one undo window, and reports the ones the server kept", async () => {

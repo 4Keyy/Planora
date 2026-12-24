@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import TodosPage from "@/app/(app)/tasks/page"
@@ -8,6 +8,7 @@ import { useAuthStore } from "@/store/auth"
 import { readFilter, writeFilter } from "@/utils/category-filter"
 import { resetCategoriesCache } from "@/hooks/use-categories"
 import type { Todo } from "@/types/todo"
+import type { TaskFeedChangedPayload } from "@/lib/realtime/client"
 
 const routerMocks = vi.hoisted(() => ({
   replace: vi.fn(),
@@ -24,9 +25,13 @@ vi.mock("next/link", () => ({
 }))
 
 // The live feed's resync signal, captured so a test can fire it (useRealtimeResync below).
-const liveFeed = vi.hoisted(() => ({ resync: undefined as (() => void) | undefined }))
+const liveFeed = vi.hoisted(() => ({
+  resync: undefined as (() => void) | undefined,
+  change: undefined as ((signal: TaskFeedChangedPayload) => void) | undefined,
+}))
 vi.mock("@/lib/realtime/hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/realtime/hooks")>()),
+  useFeedSync: (onChange: (signal: TaskFeedChangedPayload) => void) => { liveFeed.change = onChange },
   useRealtimeResync: (onResync: () => void) => {
     liveFeed.resync = onResync
   },
@@ -409,11 +414,147 @@ describe("TodosPage active list paging", () => {
 })
 
 describe("TodosPage live feed resync", () => {
+  const change = (action: string) => liveFeed.change!({
+    taskId: hiddenTodo.id, actorId: "owner-1", action, timestamp: "2026-10-25T13:00:00Z",
+  })
+  const other = { ...fullTodo, id: "other", title: "Other task" }
+  const finished = { ...other, id: "done", title: "Filed", status: "Done", isCompleted: true }
+  const serve = (active: () => Promise<Todo[]>, done: () => Promise<Todo[]> = async () => []) => {
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === "/categories/api/v1/categories") return { data: [] }
+      const { isCompleted } = config?.params as { isCompleted: boolean }
+      const items = await (isCompleted ? done() : active())
+      return { data: { items, totalCount: items.length } }
+    })
+  }
+
   beforeEach(() => {
     vi.clearAllMocks()
     resetAuth()
     mockInitialRequests()
     liveFeed.resync = undefined
+    liveFeed.change = undefined
+    vi.mocked(fetchTaskById).mockReset()
+  })
+
+  it("keeps a remote deletion while accepting unrelated rows from the older active read", async () => {
+    render(<TodosPage />)
+    await screen.findByText("Hidden task")
+    let finish!: (items: Todo[]) => void
+    serve(() => new Promise(resolve => { finish = resolve }))
+    await act(async () => liveFeed.resync!())
+    await act(async () => change("task.deleted"))
+    expect(screen.queryByTestId("todo-todo-hidden")).toBeNull()
+    await act(async () => finish([hiddenTodo, other]))
+    expect(screen.getByText("Other task")).toBeInTheDocument()
+    expect(screen.queryByTestId("todo-todo-hidden")).toBeNull()
+  })
+
+  it("does not revive a deleted task after a detail read waits for the author", async () => {
+    render(<TodosPage />)
+    await screen.findByText("Hidden task")
+    let finish!: () => void
+    vi.mocked(fetchTaskById).mockResolvedValue(fullTodo)
+    vi.mocked(ensureFriendNames).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await act(async () => change("task.updated"))
+    await act(async () => change("task.deleted"))
+    await act(async () => finish())
+    expect(screen.queryByTestId("todo-todo-hidden")).toBeNull()
+  })
+
+  it("keeps a newer detail while an earlier resync finishes", async () => {
+    render(<TodosPage />)
+    await screen.findByText("Hidden task")
+    let finish!: (items: Todo[]) => void
+    serve(() => new Promise(resolve => { finish = resolve }))
+    await act(async () => liveFeed.resync!())
+    vi.mocked(fetchTaskById).mockResolvedValue(fullTodo)
+    await act(async () => change("task.updated"))
+    expect(screen.getByText(fullTodo.title)).toBeInTheDocument()
+    await act(async () => finish([hiddenTodo, other]))
+    expect(screen.getByText("Other task")).toBeInTheDocument()
+    expect(screen.getByText(fullTodo.title)).toBeInTheDocument()
+  })
+
+  it("ignores older active and completed responses after a newer resync finishes", async () => {
+    render(<TodosPage />)
+    await screen.findByText("Hidden task")
+    let active!: (items: Todo[]) => void
+    let done!: (items: Todo[]) => void
+    serve(() => new Promise(resolve => { active = resolve }), () => new Promise(resolve => { done = resolve }))
+    await act(async () => liveFeed.resync!())
+    serve(async () => [other], async () => [finished])
+    await act(async () => liveFeed.resync!())
+    await act(async () => { active([hiddenTodo]); done([]) })
+    expect(screen.queryByText("Hidden task")).toBeNull()
+    expect(screen.getByText("Other task")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: /Completed/ }))
+    expect(screen.getByText("Filed")).toBeInTheDocument()
+  })
+
+  it.each(["active", "completed"])("distinguishes unknown %s from zero and retries just that list", async (list) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    try {
+      const fail = async () => { throw new Error("offline") }
+      const empty = async () => []
+      serve(list === "active" ? fail : empty, list === "completed" ? fail : empty)
+      await act(async () => { render(<TodosPage />) })
+      expect(screen.queryByText("No tasks yet")).toBeNull()
+      expect(screen.getByText(`${list} count unavailable`)).toBeInTheDocument()
+      const retry = screen.getByRole("button", { name: `Retry ${list} tasks` })
+      serve(empty, empty)
+      vi.mocked(api.get).mockClear()
+      await act(async () => { fireEvent.click(retry) })
+      expect(api.get).toHaveBeenCalledExactlyOnceWith("/todos/api/v1/todos",
+        expect.objectContaining({ params: expect.objectContaining({ isCompleted: list === "completed" }) }))
+      expect(screen.getByText("No tasks yet")).toBeInTheDocument()
+      expect(screen.queryByText(/count unavailable/)).toBeNull()
+      expect(retry).not.toBeInTheDocument()
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  it("never uses a previous viewer's successful lists as fallback for a failed load", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    try {
+      serve(async () => [other], async () => [finished])
+      render(<TodosPage />)
+      fireEvent.click(await screen.findByRole("button", { name: /Completed/ }))
+      expect(screen.getByText("Filed")).toBeInTheDocument()
+      const fail = async () => { throw new Error("offline") }
+      serve(fail, fail)
+      const user = useAuthStore.getState().user!
+      await act(async () => { useAuthStore.setState({ user: { ...user, userId: "viewer-2" } }) })
+      expect(screen.queryAllByRole("article")).toHaveLength(0)
+      expect(screen.queryByRole("button", { name: /Completed/ })).toBeNull()
+      expect(screen.getAllByRole("button", { name: /Retry .* tasks/ })).toHaveLength(2)
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  it("keeps both rows and the done count through a failed refresh, then recovers", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    try {
+      serve(async () => [other], async () => [finished])
+      render(<TodosPage />)
+      fireEvent.click(await screen.findByRole("button", { name: /Completed/ }))
+      expect(screen.getByText("Filed")).toBeInTheDocument()
+      const fail = async () => { throw new Error("offline") }
+      serve(fail, fail)
+      await act(async () => liveFeed.resync!())
+      expect(screen.getByText("Other task")).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /Completed/ })).toHaveTextContent("1")
+      expect(screen.getByText("Filed")).toBeInTheDocument()
+      expect(screen.getAllByRole("button", { name: /Retry .* tasks/ })).toHaveLength(2)
+      serve(async () => [], async () => [])
+      await act(async () => liveFeed.resync!())
+      expect(screen.getByText("No tasks yet")).toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: /Retry .* tasks/ })).toBeNull()
+    } finally {
+      error.mockRestore()
+    }
   })
 
   it("reads the whole list again when the live feed may have missed changes", async () => {
@@ -423,7 +564,7 @@ describe("TodosPage live feed resync", () => {
       url === "/todos/api/v1/todos" && (config as any)?.params?.isCompleted === false).length
     const before = reads()
 
-    liveFeed.resync?.()
+    await act(async () => liveFeed.resync!())
 
     await waitFor(() => expect(reads()).toBe(before + 1))
     expect(vi.mocked(api.get).mock.calls.filter(([url, config]) =>

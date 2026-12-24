@@ -56,6 +56,19 @@ const isMasked = (todo: Todo, viewerId: string | null | undefined) =>
 
 type Settled = { ok: true; value: Todo } | { ok: false } | null
 
+// A private card can already be editable while the read is travelling. Take its missing
+// details, but leave fields changed since the read (including the writer's confirmation) alone.
+function mergeDetails(before: Todo, current: Todo, details: Todo): Todo {
+  const next = { ...details }
+  const retainChange = <K extends keyof Todo>(key: K) => {
+    if (current[key] !== before[key]) next[key] = current[key]
+  }
+  for (const key of Object.keys(details) as (keyof Todo)[]) retainChange(key)
+  // The frame can stay true across a priority change, e.g. for an overdue task.
+  if (current.priority !== before.priority) next.isVisuallyUrgent = current.isVisuallyUrgent
+  return next
+}
+
 /** The fetch's outcome if it settles within `ms`; `null` if it is still on its way. */
 function within(promise: Promise<Todo>, ms: number): Promise<Settled> {
   return Promise.race([
@@ -93,7 +106,7 @@ export function useTaskVisibility({
   onError,
   redactViewerHidden,
 }: TaskVisibilityOptions): TaskVisibility {
-  const ahead = useRef(new Map<string, { at: number; promise: Promise<Todo> }>())
+  const ahead = useRef(new Map<string, { at: number; todo: Todo; promise: Promise<Todo> }>())
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set())
   const inFlight = useRef(new Set<string>())
   const options = useRef({ find, update, viewerId, authorName, onError, redactViewerHidden })
@@ -104,9 +117,9 @@ export function useTaskVisibility({
     const todo = find(id)
     if (!todo?.hidden || isMasked(todo, viewerId)) return
     const held = ahead.current.get(id)
-    if (held && Date.now() - held.at < PREFETCH_TTL_MS) return
+    if (held?.todo === todo && Date.now() - held.at < PREFETCH_TTL_MS) return
     const promise = fetchTaskById(id)
-    const entry = { at: Date.now(), promise }
+    const entry = { at: Date.now(), todo, promise }
     ahead.current.set(id, entry)
     promise.catch(() => {
       if (ahead.current.get(id) === entry) ahead.current.delete(id)
@@ -114,10 +127,10 @@ export function useTaskVisibility({
   }, [])
 
   /** The fetch made ahead for this task, if it is fresh — handed over once. */
-  const takeAhead = (id: string): Promise<Todo> | null => {
-    const held = ahead.current.get(id)
-    ahead.current.delete(id)
-    return held && Date.now() - held.at < PREFETCH_TTL_MS ? held.promise : null
+  const takeAhead = (todo: Todo): Promise<Todo> | null => {
+    const held = ahead.current.get(todo.id)
+    ahead.current.delete(todo.id)
+    return held?.todo === todo && Date.now() - held.at < PREFETCH_TTL_MS ? held.promise : null
   }
 
   /** The copy in the list, opened: everything that arrived, in the place the hidden copy had. */
@@ -153,12 +166,12 @@ export function useTaskVisibility({
   const revealPrivate = async (todo: Todo) => {
     const { update, onError } = options.current
     const id = todo.id
-    const full = takeAhead(id) ?? fetchTaskById(id)
+    const full = takeAhead(todo) ?? fetchTaskById(id)
     const write = setTaskHidden(id, false)
     // A failed or slow write must not leave an unhandled rejection behind while the read is awaited.
     write.catch(() => {})
     const first = await within(full, REVEAL_WAIT_MS)
-    update(id, (t) => opened(t, first?.ok ? first.value : null))
+    update(id, (t) => opened(t, first?.ok ? mergeDetails(todo, t, first.value) : null))
     try {
       const response = await write
       update(id, (t) => ({
@@ -176,7 +189,7 @@ export function useTaskVisibility({
     // Opened with what it had: the rest is one more glide when it comes.
     try {
       const late = first === null ? await full : await fetchTaskById(id)
-      update(id, (t) => (t.hidden ? t : opened(t, late)))
+      update(id, (t) => (t.hidden ? t : opened(t, mergeDetails(todo, t, late))))
     } catch {
       // The card stays open with what it has; the next load brings the rest.
     }
