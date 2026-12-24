@@ -125,6 +125,20 @@ describe("Admin page recovery", () => {
     return input
   }
 
+  it("keeps the most recently selected user when an earlier detail request finishes last", async () => {
+    await renderProfile()
+    const buttons = await admin().findAllByRole("button", { name: "View" })
+    const pending = Promise.withResolvers<{ data: object }>()
+    vi.mocked(api.get).mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ data: { ...me, id: "1", fullName: "Second account" } })
+    fireEvent.click(buttons[0])
+    fireEvent.click(buttons[1])
+    await admin().findByText("Second account")
+    await act(async () => pending.resolve({ data: { ...me, id: "0", fullName: "First account" } }))
+    expect(admin().getByText("Second account")).toBeInTheDocument()
+    expect(admin().queryByText("First account")).toBeNull()
+  })
+
   it.each(["stats", "users"])("retries the same Next after a failed %s read", async (failure) => {
     await renderProfile()
     await admin().findByText("Page 1 of 3")
@@ -821,6 +835,58 @@ describe("Profile account actions", () => {
     expect(await screen.findByRole("button", { name: "Enable two-factor" })).toBeEnabled()
   })
 
+  it.each([
+    ["Sessions", "/auth/api/v1/users/me/sessions", "Couldn't load sessions", "No active sessions", "This device"],
+    ["History", historyUrl, "Couldn't load history", "No login history", "No login history"],
+  ])("keeps a failed first %s read distinct from an empty result until Refresh", async (name, path, failed, empty, loaded) => {
+    const read = vi.mocked(api.get).getMockImplementation()!
+    let attempts = 0
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === path && ++attempts === 1) throw new Error("offline")
+      return read(url, config)
+    })
+    await renderProfile()
+    const section = within(screen.getByRole("region", { name }))
+    expect(await section.findByText(failed)).toBeInTheDocument()
+    expect(section.queryByText(empty)).toBeNull()
+    fireEvent.click(section.getByRole("button", { name: "Refresh" }))
+    expect(await section.findByText(loaded)).toBeInTheDocument()
+    expect(section.queryByText(failed)).toBeNull()
+    expect(attempts).toBe(2)
+  })
+
+  it("keeps a draft on ordinary refresh but clears it on a fresh login for the same account", async () => {
+    await renderProfile()
+    const field = "Your password, to sign out everywhere"
+    fireEvent.change(screen.getByLabelText(field), { target: { value: "private-draft" } })
+    act(() => useAuthStore.getState().applyRefresh({ accessToken: "refreshed" }))
+    expect(screen.getByLabelText(field)).toHaveValue("private-draft")
+    act(() => useAuthStore.getState().setAuth({ userId: me.id, accessToken: "another-login" }))
+    expect(screen.getByLabelText(field)).toHaveValue("")
+  })
+
+  it("clears the previous device list and drafts on account switch and ignores a late refresh", async () => {
+    await renderProfile()
+    const section = within(screen.getByRole("region", { name: "Sessions" }))
+    await section.findByText("Mobile Browser")
+    const pending = Promise.withResolvers<{ data: SessionDto[] }>()
+    const read = vi.mocked(api.get).getMockImplementation()!
+    vi.mocked(api.get).mockReturnValueOnce(pending.promise).mockImplementation(async (url, config) => {
+      if (url === "/auth/api/v1/users/me/sessions") return { data: [] }
+      return read(url, config)
+    })
+    const password = "Your password, to sign out everywhere"
+    fireEvent.change(screen.getByLabelText(password), { target: { value: "private-draft" } })
+    fireEvent.click(section.getByRole("button", { name: "Refresh" }))
+    profile = { ...me, id: "next", firstName: "Jo" }
+    act(() => useAuthStore.getState().setAuth({ userId: "next", accessToken: "new" }))
+    expect(screen.getByLabelText(password)).toHaveValue("")
+    await act(async () => pending.resolve({ data: sessions }))
+    await waitFor(() => expect(screen.getByLabelText("First name")).toHaveValue("Jo"))
+    expect(await screen.findByText("No active sessions")).toBeInTheDocument()
+    expect(screen.queryByText("Mobile Browser")).toBeNull()
+  })
+
   it("revokes only the other session on the same IP and omits an empty browser field", async () => {
     const user = userEvent.setup()
     await renderProfile()
@@ -841,7 +907,9 @@ describe("Profile account actions", () => {
     await renderProfile()
     fireEvent.click(await screen.findByRole("button", { name: "Revoke" }))
     expect(api.delete).toHaveBeenCalledOnce()
-    act(() => useAuthStore.getState().setAuth({ userId: "next", accessToken: "new" }))
+    profile = { ...me, id: "next", firstName: "Jo" }
+    await act(async () => useAuthStore.getState().setAuth({ userId: "next", accessToken: "new" }))
+    expect(screen.getByLabelText("First name")).toHaveValue("Jo")
     vi.mocked(api.get).mockClear()
     await act(async () => pending.resolve({ data: {} }))
     expect(api.get).not.toHaveBeenCalled()
@@ -969,7 +1037,9 @@ describe("Profile friendship actions", () => {
     expect(input).toHaveValue("ada@example.com")
     fireEvent.click(send)
     expect(api.post).toHaveBeenCalledTimes(2)
-    act(() => useAuthStore.getState().setAuth({ userId: "next", accessToken: "new" }))
+    profile = { ...me, id: "next", firstName: "Jo" }
+    await act(async () => useAuthStore.getState().setAuth({ userId: "next", accessToken: "new" }))
+    expect(screen.getByLabelText("First name")).toHaveValue("Jo")
     const reads = vi.mocked(api.get).mock.calls.length
     await act(async () => pending.resolve({ data: {} }))
     expect(toastTitles()).not.toContain("Invite sent")
@@ -1140,6 +1210,21 @@ describe("Profile friendship actions", () => {
     expect(api.post).toHaveBeenCalledExactlyOnceWith("/friendships/requests/fr-1/reject")
     expect(toastTitles()).toContain("Request rejected")
     expect(toastTitles()).not.toContain("Couldn't reject request")
+  })
+
+  it("ignores a late friend removal after account switch", async () => {
+    const pending = Promise.withResolvers<{ data: object }>()
+    vi.mocked(api.delete).mockReturnValueOnce(pending.promise)
+    await renderProfile()
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Grace Hopper" }))
+    expect(api.delete).toHaveBeenCalledOnce()
+    profile = { ...me, id: "next", firstName: "Jo" }
+    act(() => useAuthStore.getState().setAuth({ userId: "next", accessToken: "new" }))
+    await waitFor(() => expect(screen.getByLabelText("First name")).toHaveValue("Jo"))
+    vi.mocked(api.get).mockClear()
+    await act(async () => pending.resolve({ data: {} }))
+    expect(toastTitles()).not.toContain("Friend removed")
+    expect(api.get).not.toHaveBeenCalled()
   })
 
   it("removes a friend", async () => {

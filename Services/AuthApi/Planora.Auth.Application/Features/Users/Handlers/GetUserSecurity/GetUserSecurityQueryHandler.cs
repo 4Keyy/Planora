@@ -66,7 +66,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.GetUserSecurity
                     UserId = user.Id,
                     TwoFactorEnabled = user.TwoFactorEnabled,
                     ActiveSessionsCount = activeTokens.Count,
-                    LastPasswordChange = user.UpdatedAt,
+                    LastPasswordChange = user.LastPasswordChangedAt,
                     FailedLoginAttempts = user.FailedLoginAttempts,
                     LockedUntil = user.LockedUntil,
                     ActiveTokens = tokenDtos,
@@ -75,7 +75,7 @@ namespace Planora.Auth.Application.Features.Users.Handlers.GetUserSecurity
 
                 return Result.Success(securityDto);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error retrieving user security info");
                 return Result.Failure<UserSecurityDto>(

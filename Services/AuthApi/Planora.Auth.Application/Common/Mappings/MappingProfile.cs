@@ -19,7 +19,10 @@ namespace Planora.Auth.Application.Common.Mappings
 
             CreateMap<RefreshToken, RefreshTokenDto>();
 
-            CreateMap<RefreshToken, RefreshTokenDetailDto>();
+            // The profile needs session metadata, never token hashes or replacement identifiers.
+            CreateMap<RefreshToken, RefreshTokenDetailDto>()
+                .ForMember(d => d.Token, opt => opt.Ignore())
+                .ForMember(d => d.ReplacedByToken, opt => opt.Ignore());
 
             CreateMap<LoginHistory, LoginHistoryDto>();
 

@@ -485,6 +485,10 @@ public class UserSecurityHandlerTests
         var userId = Guid.NewGuid();
         var fixture = new AuthUserFixture(userId);
         var user = CreateUser();
+        user.ChangePassword("new-hash", user.Id);
+        var changed = user.LastPasswordChangedAt;
+        user.UpdateProfile("Updated", "Name", null, user.Id);
+        user.UpdateLastLogin();
         var token = new RefreshTokenEntity(user.Id, "token", "127.0.0.1", DateTime.UtcNow.AddDays(1));
         var login = new LoginHistory(user.Id, "127.0.0.1", "Chrome", true);
         fixture.UserRepository.Setup(x => x.GetByIdAsync(userId, It.IsAny<CancellationToken>())).ReturnsAsync(user);
@@ -493,7 +497,7 @@ public class UserSecurityHandlerTests
         fixture.LoginHistory.Setup(x => x.GetByUserIdAsync(user.Id, 10, It.IsAny<CancellationToken>()))
             .ReturnsAsync((IReadOnlyList<LoginHistory>)new[] { login });
         fixture.Mapper.Setup(x => x.Map<List<RefreshTokenDetailDto>>(It.IsAny<IReadOnlyList<RefreshTokenEntity>>()))
-            .Returns(new List<RefreshTokenDetailDto> { new() { Id = token.Id, Token = token.Token } });
+            .Returns(new List<RefreshTokenDetailDto> { new() { Id = token.Id } });
         fixture.Mapper.Setup(x => x.Map<List<LoginHistoryDto>>(It.IsAny<IReadOnlyList<LoginHistory>>()))
             .Returns(new List<LoginHistoryDto> { new() { Id = login.Id, IpAddress = login.IpAddress } });
 
@@ -501,6 +505,8 @@ public class UserSecurityHandlerTests
 
         Assert.True(result.IsSuccess);
         Assert.Equal(user.Id, result.Value!.UserId);
+        Assert.Equal(changed, result.Value.LastPasswordChange);
+        Assert.Null(result.Value.LastEmailChange);
         Assert.Equal(1, result.Value.ActiveSessionsCount);
         Assert.Single(result.Value.ActiveTokens);
         Assert.Single(result.Value.RecentLogins);
@@ -524,6 +530,13 @@ public class UserSecurityHandlerTests
             .ThrowsAsync(new InvalidOperationException("db down"));
         var failed = await fixture.CreateGetUserSecurityHandler().Handle(new GetUserSecurityQuery(), CancellationToken.None);
         Assert.Equal("GET_SECURITY_ERROR", failed.Error!.Code);
+
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+        fixture.UserRepository.Setup(x => x.GetByIdAsync(userId, source.Token))
+            .ThrowsAsync(new OperationCanceledException(source.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            fixture.CreateGetUserSecurityHandler().Handle(new GetUserSecurityQuery(), source.Token));
     }
 
     /// <summary>

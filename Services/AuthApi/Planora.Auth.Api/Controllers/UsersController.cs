@@ -38,8 +38,17 @@ namespace Planora.Auth.Api.Controllers
             _logger = logger;
         }
 
+        private IActionResult AccountReadFailure(Planora.BuildingBlocks.Application.Models.Error? error) =>
+            error?.Code switch
+            {
+                "USER_NOT_FOUND" => NotFound(error),
+                "NOT_AUTHENTICATED" => Unauthorized(error),
+                _ => StatusCode(StatusCodes.Status500InternalServerError, error)
+            };
+
         [HttpGet("me")]
         [ProducesResponseType(typeof(UserDto), StatusCodes.Status200OK)]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         [ProducesResponseType(StatusCodes.Status401Unauthorized)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(StatusCodes.Status500InternalServerError)]
@@ -49,12 +58,7 @@ namespace Planora.Auth.Api.Controllers
 
             if (result.IsFailure)
             {
-                return result.Error?.Code switch
-                {
-                    "USER_NOT_FOUND" => NotFound(result.Error),
-                    "NOT_AUTHENTICATED" => Unauthorized(result.Error),
-                    _ => StatusCode(StatusCodes.Status500InternalServerError, result.Error)
-                };
+                return AccountReadFailure(result.Error);
             }
 
             return Ok(result.Value);
@@ -262,6 +266,10 @@ namespace Planora.Auth.Api.Controllers
         }
 
         [HttpGet("me/security")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
+        [ProducesResponseType(StatusCodes.Status500InternalServerError)]
         [ProducesResponseType(typeof(UserSecurityDto), StatusCodes.Status200OK)]
         public async Task<IActionResult> GetSecurity(CancellationToken cancellationToken)
         {
@@ -269,7 +277,7 @@ namespace Planora.Auth.Api.Controllers
 
             if (result.IsFailure)
             {
-                return StatusCode(500, result.Error);
+                return AccountReadFailure(result.Error);
             }
 
             return Ok(result.Value);
@@ -328,6 +336,10 @@ namespace Planora.Auth.Api.Controllers
         }
 
         [HttpGet("me/sessions")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
+        [ProducesResponseType(StatusCodes.Status500InternalServerError)]
         [ProducesResponseType(typeof(List<SessionDto>), StatusCodes.Status200OK)]
         public async Task<IActionResult> GetSessions(CancellationToken cancellationToken)
         {
@@ -335,7 +347,7 @@ namespace Planora.Auth.Api.Controllers
 
             if (result.IsFailure)
             {
-                return StatusCode(500, result.Error);
+                return AccountReadFailure(result.Error);
             }
 
             return Ok(result.Value);
@@ -376,6 +388,10 @@ namespace Planora.Auth.Api.Controllers
         }
 
         [HttpGet("me/login-history")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
+        [ProducesResponseType(StatusCodes.Status500InternalServerError)]
         [ProducesResponseType(typeof(PagedResult<LoginHistoryPagedDto>), StatusCodes.Status200OK)]
         public async Task<IActionResult> GetLoginHistory(
             [FromQuery] GetLoginHistoryQuery query,
@@ -385,7 +401,7 @@ namespace Planora.Auth.Api.Controllers
 
             if (result.IsFailure)
             {
-                return StatusCode(500, result.Error);
+                return AccountReadFailure(result.Error);
             }
 
             return Ok(result.Value);

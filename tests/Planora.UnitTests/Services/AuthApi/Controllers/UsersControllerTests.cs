@@ -77,6 +77,26 @@ public class UsersControllerTests
         Assert.Equal(status, Assert.IsAssignableFrom<ObjectResult>(result).StatusCode);
     }
 
+    [Theory]
+    [InlineData("NOT_AUTHENTICATED", 401)]
+    [InlineData("USER_NOT_FOUND", 404)]
+    [InlineData("GET_SECURITY_ERROR", 500)]
+    public async Task PrivateAccountReadsDistinguishMissingIdentityAndOutages(string code, int status)
+    {
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(x => x.Send(It.IsAny<GetUserSecurityQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Failure<UserSecurityDto>(code, "failed"));
+        mediator.Setup(x => x.Send(It.IsAny<GetUserSessionsQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Failure<List<SessionDto>>(code, "failed"));
+        mediator.Setup(x => x.Send(It.IsAny<GetLoginHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Failure<PagedResult<LoginHistoryPagedDto>>(code, "failed"));
+        var controller = CreateController(mediator);
+        Assert.Equal(status, Assert.IsAssignableFrom<ObjectResult>(await controller.GetSecurity(CancellationToken.None)).StatusCode);
+        var history = await controller.GetLoginHistory(new GetLoginHistoryQuery(), CancellationToken.None);
+        Assert.Equal(status, Assert.IsAssignableFrom<ObjectResult>(history).StatusCode);
+        Assert.Equal(status, Assert.IsAssignableFrom<ObjectResult>(await controller.GetSessions(CancellationToken.None)).StatusCode);
+    }
+
     [Fact]
     public async Task AdminProfileDoesNotTurnAnOutageIntoMissingData()
     {
@@ -90,7 +110,11 @@ public class UsersControllerTests
     [Theory]
     [InlineData(nameof(UsersController.Enable2FA))]
     [InlineData(nameof(UsersController.Confirm2FA))]
-    public void EnrollmentResponsesDisallowStorage(string name)
+    [InlineData(nameof(UsersController.GetCurrentUser))]
+    [InlineData(nameof(UsersController.GetSessions))]
+    [InlineData(nameof(UsersController.GetSecurity))]
+    [InlineData(nameof(UsersController.GetLoginHistory))]
+    public void SensitiveAccountResponsesDisallowStorage(string name)
     {
         var action = typeof(UsersController).GetMethod(name)!;
         var cache = Assert.Single(action.GetCustomAttributes(typeof(ResponseCacheAttribute), true).Cast<ResponseCacheAttribute>());

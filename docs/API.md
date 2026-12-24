@@ -440,7 +440,7 @@ When no token is supplied, `POST /me/verify-email` returns 200 with `alreadyVeri
 
 Email verification by query or body token returns 400 for an invalid, expired or spent link. A verification service failure returns 500 with `VERIFY_EMAIL_ERROR`. Responses are marked `no-store`. The verification page lets the visitor manually retry the same link on service, network or rate-limit errors. A failed response does not guarantee that a write did not commit.
 
-For `GET /me`, a missing caller identity returns 401. Both `GET /me` and the admin detail endpoint return 404 for `USER_NOT_FOUND` and 500 on a read failure. The internal `GetUserInfo` RPC uses `NotFound` and `Internal` respectively. Its `is_active` field is true only for the `Active` account status.
+The private GET routes `/me`, `/me/security`, `/me/sessions` and `/me/login-history` set `no-store`. Missing caller identity returns 401. These routes and the admin detail endpoint return 404 for `USER_NOT_FOUND` and 500 on a read failure. The internal `GetUserInfo` RPC uses `NotFound` and `Internal` respectively. Its `is_active` field is true only for the `Active` account status.
 
 The admin user list accepts `createdFrom` and `createdTo` in UTC. An ISO calendar end date (`yyyy-MM-dd`) includes the entire day. An explicit time, including midnight, is an exact inclusive upper bound. An offset is converted to UTC. The start must precede an explicit end time. The `status` filter accepts a single case-insensitive status name or its defined numeric value. Omit it or leave it blank for all statuses. Unknown values fail validation.
 
@@ -553,9 +553,12 @@ properties such as `fullName`; they are not a reduced UI projection.
 | [UserStatisticsDto](../Services/AuthApi/Planora.Auth.Application/Common/DTOs/UserStatisticsDto.cs) — admin statistics | `totalUsers`, `activeUsers`, `inactiveUsers`, `lockedUsers`, `usersWithTwoFactor`, `newUsersToday`, `newUsersThisWeek`, `newUsersThisMonth`, `lastUpdated` |
 
 `GET /me/sessions` is an array, login history is a `PagedResult`, and admin
-collection uses `PagedResult<UserListDto>`. `activeTokens` contains token
-metadata from the account-security handler; do not treat it as a token issued
-for login. `POST /me/2fa/enable` returns exactly `secret` and `qrCodeUrl`.
+collection uses `PagedResult<UserListDto>`. The security response contains session metadata.
+For compatibility, the `token` and `replacedByToken` properties on `activeTokens` default to
+an empty string and null respectively. Neither exposes stored token hashes.
+`lastPasswordChange` is the recorded password set time, including the initial password.
+A profile edit or sign-in leaves it unchanged. The account has no independent email change
+timestamp, so `lastEmailChange` remains null. `POST /me/2fa/enable` returns exactly `secret` and `qrCodeUrl`.
 These enrolment values and the confirmation recovery codes are sensitive
 account data and should not be written to client logs.
 

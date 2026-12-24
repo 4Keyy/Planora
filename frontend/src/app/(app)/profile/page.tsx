@@ -652,6 +652,12 @@ function TwoFactorControls({ enabled, loading, refresh }: {
  * ------------------------------------------------------------------ */
 
 export default function ProfilePage() {
+  // A login starts a new profile lifetime, even for the same account. Token refresh keeps drafts.
+  const owner = useAuthStore((s) => s.isAuthenticated && s.user?.userId ? `${sessionEpoch()}:${s.user.userId}` : null)
+  return <ProfileContent key={owner} securityOwner={owner} />
+}
+
+function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
   const router = useRouter()
   const prefersReducedMotion = useReducedMotion()
   const addToast = useToastStore((s) => s.addToast)
@@ -670,12 +676,10 @@ export default function ProfilePage() {
   const [activeSection, setActiveSection] = useState<SectionId>("profile")
 
   const [user, setUser] = useState<UserDto | null>(null)
-  // A new login must also discard one-time material when the account ID stays the same.
-  const securityOwner = useAuthStore((s) => s.isAuthenticated && s.user?.userId ? `${sessionEpoch()}:${s.user.userId}` : null)
   const [securitySnapshot, setSecuritySnapshot] = useState<{ owner: string; data: SecurityOverview } | null>(null)
   const security = securitySnapshot?.owner === securityOwner ? securitySnapshot.data : null
   const securityRead = useRef(0)
-  const [sessions, setSessions] = useState<SessionDto[]>([])
+  const [sessions, setSessions] = useState<SessionDto[] | null>(null)
   const [history, setHistory] = useState<PagedResult<LoginHistoryPagedDto> | null>(null)
   const [friends, setFriends] = useState<PagedResult<FriendDto> | null>(null)
   const [incoming, setIncoming] = useState<FriendRequestDto[]>([])
@@ -729,6 +733,7 @@ export default function ProfilePage() {
   const [appliedFilters, setAppliedFilters] = useState(adminFilters)
   const [adminFailed, setAdminFailed] = useState(false)
   const adminRead = useRef(0)
+  const detailRead = useRef(0)
 
   const [friendEmailInput, setFriendEmailInput] = useState("")
   const [friendIdInput, setFriendIdInput] = useState("")
@@ -784,11 +789,8 @@ export default function ProfilePage() {
     return (value || emailInitial).toUpperCase()
   }, [profileForm.firstName, profileForm.lastName, user?.firstName, user?.lastName, user?.email])
 
+  const sessionsCount = sessions?.length ?? security?.activeSessionsCount
   const sectionBadges = useMemo(() => {
-    const sessionsCount =
-      typeof security?.activeSessionsCount === "number"
-        ? security.activeSessionsCount
-        : sessions.length || undefined
     return {
       profile: undefined,
       security: security?.twoFactorEnabled ? "2FA" : undefined,
@@ -797,7 +799,7 @@ export default function ProfilePage() {
       friends: friends?.totalCount,
       admin: adminUsers?.totalCount,
     } as Partial<Record<SectionId, string | number | undefined>>
-  }, [security, sessions.length, history?.totalCount, friends?.totalCount, adminUsers?.totalCount])
+  }, [security, sessionsCount, history?.totalCount, friends?.totalCount, adminUsers?.totalCount])
 
   /* ---------------- Scroll-spy + smooth navigation ---------------- */
 
@@ -853,6 +855,8 @@ export default function ProfilePage() {
   /* ---------------- Data loaders (contracts unchanged) ---------------- */
 
   const acceptProfile = (data: UserDto): void => {
+    const account = useAuthStore.getState().user?.userId
+    if (account && data.id !== account) throw new Error("Profile does not match the current account")
     profileRevision.current++
     setUser(data)
     updateUser({
@@ -914,11 +918,18 @@ export default function ProfilePage() {
 
   const loadSessions = async (): Promise<void> => {
     if (loadingSessions) return
+    const session = sessionSignal()
     setLoadingSessions(true)
     try {
       const res = await api.get("/auth/api/v1/users/me/sessions")
-      setSessions(parseApiResponse<SessionDto[]>(res.data))
+      if (session.aborted) return
+      const rows = parseApiResponse<SessionDto[]>(res.data)
+      if (!Array.isArray(rows)) throw new Error("Invalid session list")
+      setSessions(rows)
     } catch {
+      if (session.aborted) return
+      // A stale row may just have been revoked. Keep it out of the action list.
+      setSessions(null)
       addToast({ type: "error", title: "Couldn't load sessions" })
     } finally {
       setLoadingSessions(false)
@@ -928,14 +939,18 @@ export default function ProfilePage() {
 
   const loadHistory = async (page = history?.pageNumber ?? 1): Promise<void> => {
     if (loadingHistory) return
+    const session = sessionSignal()
     setLoadingHistory(true)
     try {
       const res = await api.get("/auth/api/v1/users/me/login-history", {
         params: { pageNumber: page, pageSize: 10 },
       })
-      setHistory(parseApiResponse<PagedResult<LoginHistoryPagedDto>>(res.data))
+      if (session.aborted) return
+      const pageData = parseApiResponse<PagedResult<LoginHistoryPagedDto>>(res.data)
+      if (!Array.isArray(pageData?.items)) throw new Error("Invalid history page")
+      setHistory(pageData)
     } catch {
-      addToast({ type: "error", title: "Couldn't load history" })
+      if (!session.aborted) addToast({ type: "error", title: "Couldn't load history" })
     } finally {
       setLoadingHistory(false)
       markLoaded("history")
@@ -1362,22 +1377,27 @@ export default function ProfilePage() {
   }
 
   const handleRemoveFriend = async (friendId: string): Promise<void> => {
+    const session = sessionSignal()
     try {
       await api.delete(`/friendships/${friendId}`)
+      if (session.aborted) return
       addToast({ type: "success", title: "Friend removed" })
       invalidateFriends()
       loadFriends()
     } catch {
-      addToast({ type: "error", title: "Couldn't remove friend" })
+      if (!session.aborted) addToast({ type: "error", title: "Couldn't remove friend" })
     }
   }
 
   const handleLoadUserDetail = async (userId: string): Promise<void> => {
+    const session = sessionSignal()
+    const read = ++detailRead.current
+    const current = () => read === detailRead.current && !session.aborted
     try {
       const res = await api.get(`/auth/api/v1/users/${userId}`)
-      setSelectedUser(parseApiResponse<UserDetailDto>(res.data))
+      if (current()) setSelectedUser(parseApiResponse<UserDetailDto>(res.data))
     } catch {
-      addToast({ type: "error", title: "Couldn't load user" })
+      if (current()) addToast({ type: "error", title: "Couldn't load user" })
     }
   }
 
@@ -1490,7 +1510,7 @@ export default function ProfilePage() {
           </div>
 
           <dl className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-gray-200 sm:grid-cols-4">
-            <MetricTile at={300} index={0} ready={heroReady} label="Active sessions" value={security?.activeSessionsCount ?? sessions.length ?? "—"} />
+            <MetricTile at={300} index={0} ready={heroReady} label="Active sessions" value={sessionsCount ?? "—"} />
             <MetricTile at={300} index={1} ready={heroReady} label="Member since" value={formatDateShort(user?.createdAt)} />
             <MetricTile at={300} index={2} ready={heroReady} label="Last login" value={formatDateShort(user?.lastLoginAt)} />
             <MetricTile at={300} index={3} ready={heroReady} label="Role" value={roles.length ? roles.join(", ") : "User"} />
@@ -1615,7 +1635,7 @@ export default function ProfilePage() {
               </li>
               <li className="flex items-center gap-2.5 text-caption font-bold text-ink-muted">
                 <Monitor className="h-4 w-4 text-ink-subtle" aria-hidden />
-                {security?.activeSessionsCount ?? sessions.length ?? 0} active sessions
+                {sessionsCount ?? "—"} active sessions
               </li>
             </EnterEach>
           </Enter>
@@ -1810,7 +1830,7 @@ export default function ProfilePage() {
                       value={security?.twoFactorEnabled === undefined ? "Unknown" : security.twoFactorEnabled ? "Enabled" : "Disabled"}
                       active={!!security?.twoFactorEnabled}
                     />
-                    <MetricTile index={1} label="Active sessions" value={security?.activeSessionsCount ?? "—"} />
+                    <MetricTile index={1} label="Active sessions" value={sessionsCount ?? "—"} />
                     <MetricTile
                       index={2}
                       label="Failed attempts"
@@ -1917,7 +1937,9 @@ export default function ProfilePage() {
               }
             >
               <SkeletonSwap loading={loadingSessions || !loaded.has("sessions")} skeleton={<LoadingRows count={3} />}>
-                {sessions.length ? (
+                {sessions === null ? (
+                  <EmptyState icon={Monitor} title="Couldn't load sessions" description="Refresh to check your signed-in devices." />
+                ) : sessions.length ? (
                   <EnterEach as="ul" tier="row" at={CARD_BODY_AT} className="space-y-2.5">
                     {sessions.map((session) => {
                       const mobile = /iphone|android|mobile|ios/i.test(`${session.deviceName} ${session.browser}`)
@@ -1990,7 +2012,9 @@ export default function ProfilePage() {
               }
             >
               <SkeletonSwap loading={loadingHistory || !loaded.has("history")} skeleton={<LoadingRows count={4} />}>
-                {history?.items.length ? (
+                {history === null ? (
+                  <EmptyState icon={HistoryIcon} title="Couldn't load history" description="Refresh to check your sign-in events." />
+                ) : history.items.length ? (
                   <>
                     <EnterEach as="ul" tier="row" at={CARD_BODY_AT} className="space-y-2">
                       {history.items.map((entry) => (

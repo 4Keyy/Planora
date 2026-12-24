@@ -268,6 +268,9 @@ public sealed class AuthSupportServicesTests
         Assert.Equal(refreshToken.Token, refreshDto.Token);
         Assert.True(refreshDto.IsActive);
         Assert.False(refreshDetail.IsRevoked);
+        Assert.Equal(refreshToken.Id, refreshDetail.Id);
+        Assert.Empty(refreshDetail.Token);
+        Assert.Null(refreshDetail.ReplacedByToken);
         Assert.Equal("Chrome", loginDto.UserAgent);
         Assert.Equal(string.Empty, loginPaged.Browser);
         Assert.Equal(refreshToken.LastLoginAt, session.LastActivityAt);
