@@ -1,3 +1,4 @@
+using Planora.BuildingBlocks.Application.Outbox;
 using Planora.Todo.Application.Common;
 using Planora.BuildingBlocks.Domain;
 using Planora.BuildingBlocks.Domain.Exceptions;
@@ -17,6 +18,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.SetViewerPreference
     public sealed class SetViewerPreferenceCommandHandler : IRequestHandler<SetViewerPreferenceCommand, Result<ViewerPreferenceResponseDto>>
     {
         private readonly ITodoRepository _repository;
+        private readonly IOutboxRepository _outboxRepository;
         private readonly IUnitOfWork _unitOfWork;
         private readonly ICurrentUserContext _currentUserContext;
         private readonly IUserTodoViewPreferenceRepository _viewerPreferenceRepository;
@@ -33,9 +35,11 @@ namespace Planora.Todo.Application.Features.Todos.Commands.SetViewerPreference
             IFriendshipService friendshipService,
             ICategoryGrpcClient categoryGrpcClient,
             ILogger<SetViewerPreferenceCommandHandler> logger,
+            IOutboxRepository outboxRepository,
             IBusinessEventLogger? businessLogger = null)
         {
             _repository = repository;
+            _outboxRepository = outboxRepository;
             _unitOfWork = unitOfWork;
             _currentUserContext = currentUserContext;
             _viewerPreferenceRepository = viewerPreferenceRepository;
@@ -121,15 +125,9 @@ namespace Planora.Todo.Application.Features.Todos.Commands.SetViewerPreference
                         "AUTHOR_ALREADY_COMPLETED",
                         "Автор уже отметил задачу выполненной — вернуть её в работу нельзя. Сделайте копию."));
 
-                preference.CompletedByViewer = request.CompletedByViewer.Value;
-                preference.CompletedByViewerAt = request.CompletedByViewer.Value ? DateTime.UtcNow : (DateTime?)null;
-
-                // A friend who has finished their part is no longer working on the task — the same
-                // rule as the status path (UpdateTodo). Without it the owner kept seeing them "in
-                // work" for good, and once the completion expired and the task left the friend's
-                // lists, the friend had no way left to leave it.
-                if (completing && todoItem.Workers.Any(w => w.UserId == viewerId))
-                    todoItem.RemoveWorker(viewerId);
+                await ViewerCompletion.ApplyAsync(todoItem, preference, request.CompletedByViewer.Value,
+                    _currentUserContext, _repository, _viewerPreferenceRepository, _friendshipService,
+                    _outboxRepository, _logger, cancellationToken);
             }
 
             await _viewerPreferenceRepository.UpsertAsync(preference, cancellationToken);

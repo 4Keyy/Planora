@@ -1518,6 +1518,7 @@ an in-app toast, and (for high-signal events) a native OS notification.
   triggered the event — you never notify yourself, and never see a dot for your own action.
 - **Recipients** = the task's audience (owner + shared-with + the owner's friends when public),
   resolved where the visibility model lives (`RealtimeAudience`), minus the actor.
+- The viewer preference and status routes use the same completion events for a shared parent task. Repeating an existing personal completion keeps the original timestamp and adds no events.
 - **Review milestone (author-only):** when every participant except the author has completed a
   public/shared task, the author gets `task.review` if **all subtasks are also done**, otherwise
   `task.participants_done` (the "people + check" mark). Fires once, only on the completion that

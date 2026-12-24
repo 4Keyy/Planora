@@ -1474,6 +1474,66 @@ public class TodoCommandHandlerExpandedTests
     // ── Review / all-participants-done author signals ────────────────────────────────────────────
 
     [Theory]
+    [InlineData(true, true, "task.review")]
+    [InlineData(true, false, "task.participants_done")]
+    [InlineData(false, true, "task.review")]
+    [InlineData(false, false, "task.participants_done")]
+    public async Task ViewerCompletion_SendsOneMilestoneAcrossBothRoutesAndKeepsTheOriginalTime(
+        bool patchFirst, bool stepsDone, string expected)
+    {
+        var owner = Guid.NewGuid();
+        var friend = Guid.NewGuid();
+        var task = TodoItem.Create(owner, "Shared", sharedWithUserIds: [friend]);
+        var fixture = new TodoCommandFixture(friend);
+        var preference = new UserTodoViewPreference { ViewerId = friend, TodoItemId = task.Id };
+        fixture.TodoRepository.Setup(x => x.GetByIdWithIncludesTrackedAsync(task.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(task);
+        fixture.FriendshipService.Setup(x => x.AreFriendsAsync(friend, owner, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        fixture.FriendshipService.Setup(x => x.GetFriendshipsAsync(owner, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new FriendshipInfo(friend, null)]);
+        fixture.ViewerPreferences.Setup(x => x.GetAsync(friend, task.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(preference);
+        fixture.ViewerPreferences.Setup(x => x.GetCompletedViewerIdsForTodoAsync(task.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HashSet<Guid>());
+        fixture.TodoRepository.Setup(x => x.AreAllSubtasksCompletedAsync(task.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(stepsDone);
+        var messages = fixture.CaptureOutbox();
+        async Task Complete(bool patch)
+        {
+            if (patch)
+                Assert.True((await fixture.CreateSetViewerPreferenceHandler().Handle(
+                    new SetViewerPreferenceCommand(task.Id, HiddenByViewer: true, CompletedByViewer: true), default)).IsSuccess);
+            else
+                Assert.True((await fixture.CreateUpdateHandler().Handle(
+                    new UpdateTodoCommand(task.Id, Status: "done"), default)).IsSuccess);
+        }
+
+        await Complete(patchFirst);
+        Assert.NotNull(preference.CompletedByViewerAt);
+        Assert.Single(messages, m => m.Type.Contains(nameof(TaskActivityIntegrationEvent)));
+        Assert.Single(messages, m => m.Type.Contains(nameof(RealtimeSyncIntegrationEvent)));
+        var notification = Assert.Single(messages, m => m.Type.Contains(nameof(NotificationEvent)));
+        Assert.Contains(expected, notification.Content);
+        Assert.Contains($"\"UserId\":\"{owner}\"", notification.Content);
+
+        var earlier = DateTime.UtcNow.AddDays(-1);
+        preference.CompletedByViewerAt = earlier;
+        task.AddWorker(friend);
+        await Complete(!patchFirst);
+        Assert.Equal(earlier, preference.CompletedByViewerAt);
+        Assert.True(preference.HiddenByViewer);
+        Assert.Empty(task.Workers);
+        Assert.Equal(3, messages.Count);
+
+        // A legacy null is unknown, not a new completion.
+        preference.CompletedByViewerAt = null;
+        await Complete(patchFirst);
+        Assert.Null(preference.CompletedByViewerAt);
+        Assert.Equal(3, messages.Count);
+    }
+
+    [Theory]
     [Trait("TestType", "Functional")]
     [InlineData(true, "task.review")]            // all subtasks done → ready for review
     [InlineData(false, "task.participants_done")] // subtasks remain → people + check
@@ -1657,7 +1717,7 @@ public class TodoCommandHandlerExpandedTests
                 ViewerPreferences.Object,
                 FriendshipService.Object,
                 CategoryGrpcClient.Object,
-                Mock.Of<ILogger<SetViewerPreferenceCommandHandler>>());
+                Mock.Of<ILogger<SetViewerPreferenceCommandHandler>>(), OutboxRepository.Object);
 
         public DeleteTodoCommandHandler CreateDeleteHandler()
             => new(
