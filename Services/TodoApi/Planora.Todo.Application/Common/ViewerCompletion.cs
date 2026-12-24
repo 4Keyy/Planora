@@ -10,10 +10,18 @@ namespace Planora.Todo.Application.Common;
 /// <summary>Personal progress is shared by the status and preference routes. The caller saves once.</summary>
 internal static class ViewerCompletion
 {
+    // Resolve current friendship before the database lock. The write scope rechecks
+    // the stored audience before using this result, including after any wait.
+    internal static Task<IReadOnlyList<Guid>> AudienceAsync(TodoItem todo, bool completing,
+        IFriendshipService friendships, ILogger logger, CancellationToken token) =>
+        completing && !todo.IsSubtask
+            ? RealtimeAudience.ResolveContentAsync(todo, friendships, token, logger)
+            : Task.FromResult<IReadOnlyList<Guid>>([]);
+
     internal static async Task ApplyAsync(
         TodoItem todo, UserTodoViewPreference preference, bool completed,
         ICurrentUserContext user, ITodoRepository todos, IUserTodoViewPreferenceRepository preferences,
-        IFriendshipService friendships, IOutboxRepository outbox, ILogger logger, CancellationToken token)
+        IReadOnlyList<Guid> audience, IOutboxRepository outbox, CancellationToken token)
     {
         var actor = user.UserId;
         if (completed && todo.Workers.Any(w => w.UserId == actor))
@@ -31,7 +39,6 @@ internal static class ViewerCompletion
             new RealtimeSyncIntegrationEvent(RealtimeSyncAction.BranchActivity, todo.Id, actor,
                 branchTaskId: todo.Id), token);
 
-        var audience = await RealtimeAudience.ResolveContentAsync(todo, friendships, token, logger);
         var participants = audience.Where(id => id != Guid.Empty && id != todo.UserId).ToHashSet();
         string? milestone = null;
         if (!todo.IsCompleted && participants.Contains(actor))

@@ -639,7 +639,7 @@ public sealed class AllFriendsSnapshotHandlersTests
         }
         public TodoItem Legacy(Guid owner) { var task = TodoItem.Create(owner, "legacy", "legacy description", isPublic: true); Todos.Add(task); return task; }
         public CreateTodoCommandHandler Create() => new(Repository.Object, _uow, _mapper, NullLogger<CreateTodoCommandHandler>.Instance, _user.Object, _category, Friendships.Object, _outbox.Object);
-        public UpdateTodoCommandHandler Update() => new(Repository.Object, _uow, _mapper, NullLogger<UpdateTodoCommandHandler>.Instance, _user.Object, _category, Friendships.Object, _preferences.Object, _outbox.Object);
+        public UpdateTodoCommandHandler Update() => new(Repository.Object, _uow, _mapper, NullLogger<UpdateTodoCommandHandler>.Instance, _user.Object, _category, Friendships.Object, _preferences.Object, _outbox.Object, new InlineViewerWrites());
         public DuplicateTodoCommandHandler Duplicate() => new(Repository.Object, _uow, _mapper, NullLogger<DuplicateTodoCommandHandler>.Instance, _user.Object, _category, Friendships.Object, _outbox.Object);
         public GetTodoByIdQueryHandler ById() => new(Repository.Object, _user.Object, _mapper, NullLogger<GetTodoByIdQueryHandler>.Instance, Friendships.Object, _category, _preferences.Object);
         public GetUserTodosQueryHandler List() => new(Repository.Object, _mapper, NullLogger<GetUserTodosQueryHandler>.Instance, _user.Object, _category, Friendships.Object, _preferences.Object);
@@ -647,7 +647,7 @@ public sealed class AllFriendsSnapshotHandlersTests
         public JoinTodoCommandHandler Join() => new(Repository.Object, _uow, _mapper, _user.Object, Friendships.Object, _outbox.Object, NullLogger<JoinTodoCommandHandler>.Instance);
         public CreateSubtaskCommandHandler Subtask() => new(Repository.Object, _uow, _mapper, NullLogger<CreateSubtaskCommandHandler>.Instance, _user.Object, Friendships.Object, _category, _outbox.Object);
         public GetSubtasksQueryHandler Subtasks() => new(Repository.Object, _user.Object, _mapper, NullLogger<GetSubtasksQueryHandler>.Instance, Friendships.Object, _category, _profiles.Object);
-        public SetViewerPreferenceCommandHandler Preference() => new(Repository.Object, _uow, _user.Object, _preferences.Object, Friendships.Object, _category, NullLogger<SetViewerPreferenceCommandHandler>.Instance, _outbox.Object);
+        public SetViewerPreferenceCommandHandler Preference() => new(Repository.Object, _uow, _user.Object, _preferences.Object, Friendships.Object, _category, NullLogger<SetViewerPreferenceCommandHandler>.Instance, _outbox.Object, new InlineViewerWrites());
         public DeleteTodoCommandHandler Delete() => new(Repository.Object, _outbox.Object, _uow, NullLogger<DeleteTodoCommandHandler>.Instance, _user.Object, Friendships.Object);
         public TodoGrpcService Grpc() => new(Mock.Of<IMediator>(), Repository.Object, Friendships.Object, NullLogger<TodoGrpcService>.Instance);
         public async Task Run(string surface, Guid id)

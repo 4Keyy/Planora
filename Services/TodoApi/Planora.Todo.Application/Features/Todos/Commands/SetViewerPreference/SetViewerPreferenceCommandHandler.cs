@@ -19,6 +19,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.SetViewerPreference
     {
         private readonly ITodoRepository _repository;
         private readonly IOutboxRepository _outboxRepository;
+        private readonly IViewerWriteScope _viewerWrites;
         private readonly IUnitOfWork _unitOfWork;
         private readonly ICurrentUserContext _currentUserContext;
         private readonly IUserTodoViewPreferenceRepository _viewerPreferenceRepository;
@@ -36,10 +37,12 @@ namespace Planora.Todo.Application.Features.Todos.Commands.SetViewerPreference
             ICategoryGrpcClient categoryGrpcClient,
             ILogger<SetViewerPreferenceCommandHandler> logger,
             IOutboxRepository outboxRepository,
+            IViewerWriteScope viewerWrites,
             IBusinessEventLogger? businessLogger = null)
         {
             _repository = repository;
             _outboxRepository = outboxRepository;
+            _viewerWrites = viewerWrites;
             _unitOfWork = unitOfWork;
             _currentUserContext = currentUserContext;
             _viewerPreferenceRepository = viewerPreferenceRepository;
@@ -80,61 +83,48 @@ namespace Planora.Todo.Application.Features.Todos.Commands.SetViewerPreference
                     "At least one viewer preference must be provided"));
             }
 
-            var preference = await _viewerPreferenceRepository.GetAsync(viewerId, request.TodoId, cancellationToken)
-                ?? new UserTodoViewPreference
-                {
-                    ViewerId = viewerId,
-                    TodoItemId = request.TodoId
-                };
-            var wasHiddenByViewer = preference.HiddenByViewer;
+            var category = request.ViewerCategoryId == Guid.Empty ? null : request.ViewerCategoryId;
+            if (request.UpdateViewerCategory && category.HasValue &&
+                await _categoryGrpcClient.GetCategoryInfoAsync(category.Value, viewerId, cancellationToken) is null)
+                throw new ForbiddenException("Viewer category does not belong to the current user");
 
-            if (request.HiddenByViewer.HasValue)
+            var audience = await ViewerCompletion.AudienceAsync(todoItem, completing,
+                _friendshipService, _logger, cancellationToken);
+            var revealed = false;
+            var result = await _viewerWrites.ExecuteAsync(todoItem, async (current, token) =>
             {
-                preference.HiddenByViewer = request.HiddenByViewer.Value;
-            }
+                var preference = await _viewerPreferenceRepository.GetAsync(viewerId, current.Id, token)
+                    ?? new UserTodoViewPreference { ViewerId = viewerId, TodoItemId = current.Id };
 
-            if (request.UpdateViewerCategory)
-            {
-                var viewerCategoryId = request.ViewerCategoryId == Guid.Empty
-                    ? null
-                    : request.ViewerCategoryId;
-
-                if (viewerCategoryId.HasValue)
-                {
-                    var categoryInfo = await _categoryGrpcClient.GetCategoryInfoAsync(
-                        viewerCategoryId.Value,
-                        viewerId,
-                        cancellationToken);
-
-                    if (categoryInfo is null)
-                        throw new ForbiddenException("Viewer category does not belong to the current user");
-                }
-
-                preference.ViewerCategoryId = viewerCategoryId;
-            }
-
-            if (request.CompletedByViewer.HasValue)
-            {
-                // A viewer may freely return THEIR OWN completion to active — UNLESS the author has
-                // marked the whole task done globally (Status == Done). Once the author closes it, the
-                // task is finished for everyone and a viewer must duplicate it to work on their own copy.
-                // (Owners never reach this handler — they are rejected above with
-                // OWNER_MUST_USE_HIDDEN_ENDPOINT.) This is the server-side guard behind the proactive UI.
-                if (!request.CompletedByViewer.Value && preference.CompletedByViewer && todoItem.IsCompleted)
+                if (request.CompletedByViewer == false && preference.CompletedByViewer && current.IsCompleted)
                     return Result<ViewerPreferenceResponseDto>.Failure(new Error(
                         "AUTHOR_ALREADY_COMPLETED",
                         "Автор уже отметил задачу выполненной — вернуть её в работу нельзя. Сделайте копию."));
 
-                await ViewerCompletion.ApplyAsync(todoItem, preference, request.CompletedByViewer.Value,
-                    _currentUserContext, _repository, _viewerPreferenceRepository, _friendshipService,
-                    _outboxRepository, _logger, cancellationToken);
-            }
+                revealed = preference.HiddenByViewer && request.HiddenByViewer == false;
+                if (request.HiddenByViewer.HasValue)
+                    preference.HiddenByViewer = request.HiddenByViewer.Value;
+                if (request.UpdateViewerCategory)
+                    preference.ViewerCategoryId = category;
+                if (request.CompletedByViewer.HasValue)
+                    await ViewerCompletion.ApplyAsync(current, preference, request.CompletedByViewer.Value,
+                        _currentUserContext, _repository, _viewerPreferenceRepository, audience,
+                        _outboxRepository, token);
 
-            await _viewerPreferenceRepository.UpsertAsync(preference, cancellationToken);
+                await _viewerPreferenceRepository.UpsertAsync(preference, token);
+                await _unitOfWork.SaveChangesAsync(token);
+                return Result<ViewerPreferenceResponseDto>.Success(new ViewerPreferenceResponseDto
+                {
+                    TodoId = current.Id,
+                    HiddenByViewer = preference.HiddenByViewer,
+                    ViewerCategoryId = preference.ViewerCategoryId,
+                    CompletedByViewer = preference.CompletedByViewer,
+                    OwnerCompleted = current.IsCompleted
+                });
+            }, cancellationToken);
+            if (!result.IsSuccess) return result;
 
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-            if (_businessLogger is not null && wasHiddenByViewer && request.HiddenByViewer == false)
+            if (_businessLogger is not null && revealed)
             {
                 _businessLogger.LogBusinessEvent(
                     HiddenTodoRevealed,
@@ -143,18 +133,11 @@ namespace Planora.Todo.Application.Features.Todos.Commands.SetViewerPreference
                     viewerId.ToString());
             }
 
+            var saved = result.Value!;
             _logger.LogInformation(
                 "Viewer {ViewerId} updated preferences for todo {TodoId}: HiddenByViewer={Hidden}, ViewerCategoryId={ViewerCategoryId}, CompletedByViewer={CompletedByViewer}",
-                viewerId, request.TodoId, preference.HiddenByViewer, preference.ViewerCategoryId, preference.CompletedByViewer);
-
-            return Result<ViewerPreferenceResponseDto>.Success(new ViewerPreferenceResponseDto
-            {
-                TodoId = request.TodoId,
-                HiddenByViewer = preference.HiddenByViewer,
-                ViewerCategoryId = preference.ViewerCategoryId,
-                CompletedByViewer = preference.CompletedByViewer,
-                OwnerCompleted = todoItem.IsCompleted
-            });
+                viewerId, request.TodoId, saved.HiddenByViewer, saved.ViewerCategoryId, saved.CompletedByViewer);
+            return result;
         }
     }
 }

@@ -91,7 +91,7 @@ public class TodoOwnershipHandlerTests
             categoryGrpcClientMock.Object,
             Mock.Of<IFriendshipService>(),
             Mock.Of<IUserTodoViewPreferenceRepository>(),
-            Mock.Of<Planora.BuildingBlocks.Application.Outbox.IOutboxRepository>());
+            Mock.Of<Planora.BuildingBlocks.Application.Outbox.IOutboxRepository>(), new InlineViewerWrites());
 
         await Assert.ThrowsAsync<ForbiddenException>(() => handler.Handle(
             new UpdateTodoCommand(todo.Id, CategoryId: foreignCategoryId),
@@ -179,7 +179,7 @@ public class TodoOwnershipHandlerTests
             Mock.Of<ICategoryGrpcClient>(),
             friendshipServiceMock.Object,
             Mock.Of<IUserTodoViewPreferenceRepository>(),
-            Mock.Of<Planora.BuildingBlocks.Application.Outbox.IOutboxRepository>());
+            Mock.Of<Planora.BuildingBlocks.Application.Outbox.IOutboxRepository>(), new InlineViewerWrites());
 
         await Assert.ThrowsAsync<ForbiddenException>(() => handler.Handle(
             new UpdateTodoCommand(todo.Id, Title: "Changed by viewer"),

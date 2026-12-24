@@ -1698,7 +1698,7 @@ public class TodoCommandHandlerExpandedTests
                 CategoryGrpcClient.Object,
                 FriendshipService.Object,
                 ViewerPreferences.Object,
-                OutboxRepository.Object);
+                OutboxRepository.Object, new InlineViewerWrites());
 
         public SetTodoHiddenCommandHandler CreateSetHiddenHandler()
             => new(
@@ -1717,7 +1717,7 @@ public class TodoCommandHandlerExpandedTests
                 ViewerPreferences.Object,
                 FriendshipService.Object,
                 CategoryGrpcClient.Object,
-                Mock.Of<ILogger<SetViewerPreferenceCommandHandler>>(), OutboxRepository.Object);
+                Mock.Of<ILogger<SetViewerPreferenceCommandHandler>>(), OutboxRepository.Object, new InlineViewerWrites());
 
         public DeleteTodoCommandHandler CreateDeleteHandler()
             => new(

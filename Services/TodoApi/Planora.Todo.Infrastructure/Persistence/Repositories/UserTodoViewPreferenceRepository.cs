@@ -149,6 +149,10 @@ namespace Planora.Todo.Infrastructure.Persistence.Repositories
 
             if (trackedEntry is not null)
             {
+                // GetAsync returns this tracked instance. EF detects precisely the
+                // fields changed by the command, leaving concurrent edits to other fields alone.
+                if (ReferenceEquals(trackedEntry.Entity, preference)) return;
+
                 trackedEntry.Entity.HiddenByViewer = preference.HiddenByViewer;
                 trackedEntry.Entity.ViewerCategoryId = preference.ViewerCategoryId;
                 trackedEntry.Entity.CompletedByViewer = preference.CompletedByViewer;

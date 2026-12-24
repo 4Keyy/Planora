@@ -173,7 +173,7 @@ public sealed class UpdateTodoOutboxPostgresTests
         return new UpdateTodoCommandHandler(
             new TodoRepository(context), new TodoUnitOfWork(context), mapper,
             NullLogger<UpdateTodoCommandHandler>.Instance, currentUser.Object, categories.Object,
-            friendships.Object, new UserTodoViewPreferenceRepository(context), outbox);
+            friendships.Object, new UserTodoViewPreferenceRepository(context), outbox, new ViewerWriteScope(context));
     }
 
     private static async Task<Seed> SeedAsync(TemporaryDatabase database, Mode mode, CancellationToken token)

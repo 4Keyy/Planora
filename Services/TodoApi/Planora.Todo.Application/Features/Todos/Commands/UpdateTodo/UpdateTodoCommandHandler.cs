@@ -28,6 +28,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
         private readonly IFriendshipService _friendshipService;
         private readonly IUserTodoViewPreferenceRepository _viewerPreferenceRepository;
         private readonly IOutboxRepository _outboxRepository;
+        private readonly IViewerWriteScope _viewerWrites;
         private readonly IBusinessEventLogger? _businessLogger;
 
         public UpdateTodoCommandHandler(
@@ -40,6 +41,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
             IFriendshipService friendshipService,
             IUserTodoViewPreferenceRepository viewerPreferenceRepository,
             IOutboxRepository outboxRepository,
+            IViewerWriteScope viewerWrites,
             IBusinessEventLogger? businessLogger = null)
         {
             _repository = repository;
@@ -51,6 +53,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
             _friendshipService = friendshipService;
             _viewerPreferenceRepository = viewerPreferenceRepository;
             _outboxRepository = outboxRepository;
+            _viewerWrites = viewerWrites;
             _businessLogger = businessLogger;
         }
 
@@ -163,45 +166,46 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
                     if (targetStatus.HasValue)
                     {
                         var completedByViewer = targetStatus == TodoStatus.Done;
-                        // Load-merge (like SetTodoHidden / SetViewerPreference) instead of writing a
-                        // fresh partial row: UpsertAsync persists ALL preference columns, so building a
-                        // new UserTodoViewPreference with only the completion fields set would silently
-                        // reset this viewer's HiddenByViewer / ViewerCategoryId back to defaults.
-                        var preference = await _viewerPreferenceRepository.GetAsync(userId, todoItem.Id, cancellationToken)
-                            ?? new UserTodoViewPreference
-                            {
-                                ViewerId = userId,
-                                TodoItemId = todoItem.Id,
-                            };
-
-                        // Same rule as SetViewerPreference (this PUT path must not bypass it): a viewer
-                        // may clear their own completion EXCEPT when the author has completed the whole
-                        // task globally — then it is closed for everyone and they must duplicate it.
-                        if (!completedByViewer && preference.CompletedByViewer && todoItem.IsCompleted)
-                            return Result<TodoItemDto>.Failure(new Error(
-                                "AUTHOR_ALREADY_COMPLETED",
-                                "Автор уже отметил задачу выполненной — вернуть её в работу нельзя. Сделайте копию."));
-
-                        await ViewerCompletion.ApplyAsync(todoItem, preference, completedByViewer,
-                            _currentUserContext, _repository, _viewerPreferenceRepository, _friendshipService,
-                            _outboxRepository, _logger, cancellationToken);
-                        await _viewerPreferenceRepository.UpsertAsync(preference, cancellationToken);
-                        await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-                        var viewerDto = TodoAccessPolicy.RedactAudience(todoItem, userId, _mapper.Map<TodoItemDto>(todoItem)) with
+                        var audience = await ViewerCompletion.AudienceAsync(todoItem, completedByViewer,
+                            _friendshipService, _logger, cancellationToken);
+                        return await _viewerWrites.ExecuteAsync(todoItem, async (current, token) =>
                         {
-                            Status = completedByViewer ? "Done" : todoItem.Status.Display(),
-                            IsCompleted = completedByViewer,
-                            IsCompletedByViewer = completedByViewer,
-                            // As in the lists: completed for this viewer at the moment they completed it.
-                            CompletedAt = todoItem.CompletedAt ?? (completedByViewer ? preference.CompletedByViewerAt : null),
-                            WorkerCount = todoItem.Workers.Count,
-                            WorkerUserIds = todoItem.Workers.Select(w => w.UserId).ToList(),
-                            RequiredWorkers = todoItem.RequiredWorkers,
-                            IsWorking = todoItem.Workers.Any(w => w.UserId == userId),
-                            CategoryId = null, CategoryName = null, CategoryColor = null, CategoryIcon = null,
-                        };
-                        return Result<TodoItemDto>.Success(viewerDto);
+                            var preference = await _viewerPreferenceRepository.GetAsync(userId, current.Id, token)
+                                ?? new UserTodoViewPreference
+                                {
+                                    ViewerId = userId,
+                                    TodoItemId = current.Id,
+                                };
+
+                            // Same rule as SetViewerPreference (this PUT path must not bypass it): a viewer
+                            // may clear their own completion EXCEPT when the author has completed the whole
+                            // task globally — then it is closed for everyone and they must duplicate it.
+                            if (!completedByViewer && preference.CompletedByViewer && current.IsCompleted)
+                                return Result<TodoItemDto>.Failure(new Error(
+                                    "AUTHOR_ALREADY_COMPLETED",
+                                    "Автор уже отметил задачу выполненной — вернуть её в работу нельзя. Сделайте копию."));
+
+                            await ViewerCompletion.ApplyAsync(current, preference, completedByViewer,
+                                _currentUserContext, _repository, _viewerPreferenceRepository, audience,
+                                _outboxRepository, token);
+                            await _viewerPreferenceRepository.UpsertAsync(preference, token);
+                            await _unitOfWork.SaveChangesAsync(token);
+
+                            var viewerDto = TodoAccessPolicy.RedactAudience(current, userId, _mapper.Map<TodoItemDto>(current)) with
+                            {
+                                Status = completedByViewer ? "Done" : current.Status.Display(),
+                                IsCompleted = completedByViewer,
+                                IsCompletedByViewer = completedByViewer,
+                                // As in the lists: completed for this viewer at the moment they completed it.
+                                CompletedAt = current.CompletedAt ?? (completedByViewer ? preference.CompletedByViewerAt : null),
+                                WorkerCount = current.Workers.Count,
+                                WorkerUserIds = current.Workers.Select(w => w.UserId).ToList(),
+                                RequiredWorkers = current.RequiredWorkers,
+                                IsWorking = current.Workers.Any(w => w.UserId == userId),
+                                CategoryId = null, CategoryName = null, CategoryColor = null, CategoryIcon = null,
+                            };
+                            return Result<TodoItemDto>.Success(viewerDto);
+                        }, cancellationToken);
                     }
                 }
 

@@ -48,6 +48,7 @@ namespace Planora.Todo.Infrastructure
 
             // Repositories & Unit of Work
             services.AddScoped<IUnitOfWork, TodoUnitOfWork>();
+            services.AddScoped<IViewerWriteScope, ViewerWriteScope>();
             services.AddScoped<ITodoRepository, TodoRepository>();
             services.AddScoped<IRepository<TodoItem>, TodoRepository>();
             services.AddScoped<IUserTodoViewPreferenceRepository, UserTodoViewPreferenceRepository>();
