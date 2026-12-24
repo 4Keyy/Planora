@@ -37,10 +37,20 @@ conformance or real-service correctness.
 For an isolated preview with the system Edge browser:
 
 ```powershell
+node tools/ui-audit/route-states.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/new-task-recovery.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/branch-touch.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/focus-scan.mjs --base http://127.0.0.1:23000 --channel msedge
 ```
+
+The route check covers 44 cases in fresh contexts. Seven guest pages open signed
+out and with an interrupted session check. Six private pages load fixture data,
+show an empty state, wait for a held response, and recover after an interrupted
+request or HTTP 503. It checks the main content on each route, including the
+active list on Tasks and the identity and security summary on Profile.
+Network failures affect API requests only. The script rotates three viewport
+sizes and alternates motion settings by route. It prints a JSON line per case
+and exits unsuccessfully if any case fails.
 
 The New Task check opens a fresh browser context for each scenario at 320, 390
 and 1440 CSS pixels. It holds the initial read until the picker is open, then
