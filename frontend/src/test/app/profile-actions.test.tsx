@@ -115,6 +115,36 @@ async function renderProfile() {
   await waitFor(() => expect(screen.getByLabelText("First name")).toHaveValue("Alex"))
 }
 
+describe("Profile overview recovery", () => {
+  it.each([true, false])("waits for the profile and security facts before showing a verdict, verified: %s", async verified => {
+    const read = vi.mocked(api.get).getMockImplementation()!
+    const failures = new Set([meUrl, meUrl + "/security"])
+    profile = { ...me, isEmailVerified: verified }
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (failures.delete(url)) throw new Error("offline")
+      return read(url, config)
+    })
+    await act(async () => { render(<ProfilePage />) })
+    const resend = () => screen.queryByRole("button", { name: "Send link again" })
+    const health = () => within(screen.getByText("Account health").parentElement!)
+    expect(health().queryByText("66")).toBeNull()
+    expect(health().getByText("Email status unknown")).toBeInTheDocument()
+    expect(screen.queryByText("Not verified yet")).toBeNull()
+    expect(resend()).toBeNull()
+    const refresh = (name: string) => {
+      const section = within(screen.getByRole("region", { name }))
+      fireEvent.click(section.getByRole("button", { name: "Refresh" }))
+    }
+    refresh("Profile")
+    expect(await health().findByText(verified ? "Email verified" : "Email pending")).toBeInTheDocument()
+    expect(health().queryByText("66")).toBeNull()
+    if (verified) expect(resend()).toBeNull()
+    else expect(resend()).toBeEnabled()
+    refresh("Security")
+    expect(await health().findByText("66")).toBeInTheDocument()
+  })
+})
+
 describe("Admin page recovery", () => {
   beforeEach(() => { useAuthStore.setState({ roles: ["Admin"] }) })
   const admin = () => within(screen.getByRole("region", { name: "Admin" }))
@@ -751,9 +781,14 @@ describe("Profile account actions", () => {
     expect(toastTitles()).not.toContain("Avatar updated")
   })
 
-  it("keeps the saved unverified address if both mail and the next profile read fail", async () => {
+  it.each([true, false])("keeps the saved address if mail and profile reload fail, initial profile loaded: %s", async loaded => {
     profile = { ...me, isEmailVerified: true }
-    await renderProfile()
+    if (loaded) await renderProfile()
+    else {
+      vi.mocked(api.get).mockRejectedValueOnce(new Error("offline"))
+      await act(async () => { render(<ProfilePage />) })
+      expect(screen.getByText("Verification status unavailable")).toBeInTheDocument()
+    }
     vi.mocked(api.post).mockResolvedValueOnce({ data: { notificationFailed: true } })
     vi.mocked(api.get).mockRejectedValueOnce(new Error("offline"))
     const email = screen.getByLabelText("New email")

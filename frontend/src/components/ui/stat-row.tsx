@@ -28,7 +28,7 @@ import { cn } from "@/lib/utils"
 export interface Stat {
   id: string
   label: string
-  value: number
+  value: number | null
   icon: LucideIcon
   tone?: "neutral" | "alert"
   onSelect?: () => void
@@ -58,7 +58,7 @@ function StatChip({ stat: s, index, entranceAt, ready }: { stat: Stat; index: nu
   // On a page's timeline the chip arrives with the page; anywhere else it animates itself.
   const entrance = useEnter("chip", { at: entranceAt, index, ready })
   const Icon = s.icon
-  const alert = s.tone === "alert" && s.value > 0
+  const alert = s.tone === "alert" && s.value !== null && s.value > 0
   const interactive = Boolean(s.onSelect)
   const Element = interactive ? motion.button : motion.div
   const own = entrance.className === undefined
@@ -67,6 +67,7 @@ function StatChip({ stat: s, index, entranceAt, ready }: { stat: Stat; index: nu
       {...(interactive
         ? { type: "button" as const, onClick: s.onSelect, "aria-pressed": s.active }
         : {})}
+      aria-label={s.value === null && interactive ? `Count unavailable for ${s.label}` : undefined}
       initial={reduce || !own ? false : { opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: DURATION_UI, ease: EASE_OUT_EXPO, delay: reduce ? 0 : index * 0.04 }}
@@ -87,9 +88,7 @@ function StatChip({ stat: s, index, entranceAt, ready }: { stat: Stat; index: nu
         aria-hidden="true"
       />
       <span className={cn("text-body-sm font-bold tabular-nums", alert ? "text-alert" : "text-ink")}>
-        {/* Remounted when the numbers are first known, so the chip arrives reading its real
-            value instead of rolling up from the 0 it held while it waited. */}
-        <NumberRoll key={ready ? "known" : "loading"} value={s.value} />
+        {s.value === null ? "—" : <NumberRoll key={ready ? "known" : "loading"} value={s.value} />}
       </span>
       <span className={cn("text-body-sm font-medium", alert ? "text-alert" : "text-ink-subtle")}>
         {s.label}

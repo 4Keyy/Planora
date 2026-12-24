@@ -345,6 +345,42 @@ describe("Dashboard", () => {
     expect(await screen.findByRole("article", { name: "Write the report" })).toBeInTheDocument()
   })
 
+  it("keeps active counts unknown through a failed first read and shows them after retry", async () => {
+    const first = deferPage()
+    const user = userEvent.setup()
+    render(<DashboardPage />)
+    await waitFor(() => expect(reads).toEqual([1]))
+    const unknown = () => {
+      expect(screen.queryByRole("heading", { name: /You have 0 open tasks/ })).toBeNull()
+      expect(screen.getByRole("heading", { name: "Active tasks count unavailable" })).toBeInTheDocument()
+      for (const label of ["overdue", "due today", "shared"]) {
+        expect(screen.getByRole("button", { name: `Count unavailable for ${label}` })).toHaveTextContent("—")
+      }
+    }
+    unknown()
+    await act(async () => first.fail())
+    expect(screen.getByText("Couldn't load your tasks")).toBeInTheDocument()
+    unknown()
+    expect(screen.getByText("completed")).toBeInTheDocument()
+    active = [task({ dueDate: day(-1) })]
+    await user.click(screen.getByRole("button", { name: "Try again" }))
+    expect(await screen.findByRole("heading", { name: "You have 1 open task." })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /overdue/ })).toHaveTextContent("1")
+    expect(screen.getByRole("button", { name: /due today/ })).toHaveTextContent("0")
+  })
+
+  it("waits for a confirmed empty list before opening the first task panel", async () => {
+    sessionStorage.setItem("planora-first-run", "1")
+    failActive = true
+    await act(async () => { render(<DashboardPage />) })
+    expect(screen.getByText("Couldn't load your tasks")).toBeInTheDocument()
+    expect(screen.getByTestId("create-panel")).toHaveAttribute("data-open", "false")
+    failActive = false
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }))
+    expect(await screen.findByText("Welcome to Planora")).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId("create-panel")).toHaveAttribute("data-open", "true"))
+  })
+
   it("welcomes a new account and opens the panel for its first task", async () => {
     sessionStorage.setItem("planora-first-run", "1")
     render(<DashboardPage />)

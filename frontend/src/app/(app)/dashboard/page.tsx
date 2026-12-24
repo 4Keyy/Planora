@@ -130,7 +130,7 @@ export default function DashboardPage() {
   const [statsTodos, setStatsTodos] = useState<Todo[]>([])
   // Undefined while loading, null on failure. Only the server can report a real zero.
   const [weekTotal, setWeekTotal] = useState<number | null>()
-  /** The active list has been read once: the counts may arrive, already right. */
+  /** The first active read settled. Even on failure the status must make its entrance. */
   const [todosLoaded, setTodosLoaded] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -266,7 +266,7 @@ export default function DashboardPage() {
       setError(null)
     } catch (err) {
       if (!latest()) return
-      if (!state.shown) setError(err instanceof Error ? err.message : "Failed to load todos")
+      if (!state.shown) setError(err instanceof Error && err.message ? err.message : "Failed to load todos")
       else if (page !== state.shown) {
         state.page = state.shown
         setCurrentPage(state.page)
@@ -290,11 +290,13 @@ export default function DashboardPage() {
     }
   }, [])
 
+  // A settled request can be a failure. Only a successful read establishes an empty list.
+  const countsKnown = todosLoaded && error === null
   useEffect(() => {
-    if (!firstRun || firstRunAutoOpenedRef.current || loading || totalCount !== 0 || isCreateOpen) return
+    if (!firstRun || firstRunAutoOpenedRef.current || loading || !countsKnown || totalCount !== 0 || isCreateOpen) return
     firstRunAutoOpenedRef.current = true
     setIsCreateOpen(true)
-  }, [firstRun, loading, totalCount, isCreateOpen])
+  }, [firstRun, loading, countsKnown, totalCount, isCreateOpen])
 
   // ── Live cross-user sync ──────────────────────────────────────────────────
   // A friend changed a task we can see. The dashboard is paginated + drives weekly stats, so the
@@ -709,15 +711,15 @@ export default function DashboardPage() {
               ready={todosLoaded}
               className="mt-2 text-title font-bold tracking-tight text-ink sm:text-display-sm"
             >
-              You have{" "}
-              {/* The headline number rolls rather than re-mounting: "one fewer task", not
-                  "this component rendered". */}
-              <span className="tabular-nums">
-                {/* Remounted when the count is first known, so it arrives reading the real
-                    number instead of rolling up from the 0 it held while loading. */}
-                <NumberRoll key={todosLoaded ? "known" : "loading"} value={activeStatsCount} announce />
-              </span>{" "}
-              {activeStatsCount === 1 ? "open task." : "open tasks."}
+              {countsKnown ? (
+                <>
+                  You have{" "}
+                  <span className="tabular-nums">
+                    <NumberRoll value={activeStatsCount} announce />
+                  </span>{" "}
+                  {activeStatsCount === 1 ? "open task." : "open tasks."}
+                </>
+              ) : loading ? "Loading open tasks…" : "Open task count unavailable"}
             </Enter>
             <p className="mt-4 flex gap-2 text-caption text-ink-muted">
               <span>On this page</span>·<span>Opens all tasks</span>
@@ -727,15 +729,15 @@ export default function DashboardPage() {
               entranceAt={DASH.stats}
               ready={todosLoaded}
               stats={[
-                { id: "overdue", label: "overdue", value: heroStats.overdue, icon: AlertTriangle, tone: "alert", onSelect: () => router.push("/tasks") },
-                { id: "today", label: "due today", value: heroStats.dueToday, icon: CalendarClock, onSelect: () => router.push("/tasks") },
-                { id: "shared", label: "shared", value: heroStats.shared, icon: Users, onSelect: () => router.push("/tasks") },
+                { id: "overdue", label: "overdue", value: countsKnown ? heroStats.overdue : null, icon: AlertTriangle, tone: "alert", onSelect: () => router.push("/tasks") },
+                { id: "today", label: "due today", value: countsKnown ? heroStats.dueToday : null, icon: CalendarClock, onSelect: () => router.push("/tasks") },
+                { id: "shared", label: "shared", value: countsKnown ? heroStats.shared : null, icon: Users, onSelect: () => router.push("/tasks") },
               ]}
             />
           </div>
 
           <div className="flex items-center gap-6 border-t border-line pt-6 lg:w-96 lg:flex-shrink-0 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
-            {weekTotal != null && !error && todosLoaded && (
+            {weekTotal != null && countsKnown && (
               <Enter tier="chip" at={DASH.ring} className="flex-shrink-0">
                 <ProgressCircle value={weekTotal} total={activeStatsCount + weekTotal} />
               </Enter>
@@ -770,6 +772,7 @@ export default function DashboardPage() {
               tier="text"
               at={DASH.listHeading}
               id="active-tasks-heading"
+              aria-label={countsKnown ? undefined : "Active tasks count unavailable"}
               className="flex items-center gap-3 text-title-sm font-bold tracking-tight text-ink"
             >
               Active tasks
@@ -780,7 +783,7 @@ export default function DashboardPage() {
                 ready={todosLoaded}
                 className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-paper-sunken px-2 text-caption font-semibold tabular-nums text-ink-muted ring-1 ring-inset ring-line"
               >
-                {totalCount}
+                {countsKnown ? totalCount : "—"}
               </Enter>
             </Enter>
             <Enter tier="chip" at={DASH.allTasks} className="-mr-3">

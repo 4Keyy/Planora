@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, useState, type FormEvent } from "react"
-import { Check, MailWarning } from "lucide-react"
+import { Check, Mail, MailWarning } from "lucide-react"
 import { api } from "@/lib/api"
 import { sessionSignal } from "@/lib/session-epoch"
 import { getAccountChangeErrorKind, getAuthRequestMessage } from "@/lib/errors"
@@ -32,7 +32,7 @@ export function ChangeEmailForm({
   resending,
 }: {
   currentEmail: string | null | undefined
-  verified: boolean
+  verified: boolean | null
   onChanged: (email: string, notificationFailed: boolean) => void
   onResend: () => void
   resending: boolean
@@ -96,21 +96,23 @@ export function ChangeEmailForm({
         <div
           className={cn(
             "flex items-center gap-3 rounded-lg border px-4 py-3",
-            verified ? "border-line bg-paper-sunken" : "border-warn/30 bg-warn-surface",
+            verified !== false ? "border-line bg-paper-sunken" : "border-warn/30 bg-warn-surface",
           )}
         >
-          {verified ? (
+          {verified === null ? (
+            <Mail className="h-4 w-4 flex-shrink-0 text-ink-muted" aria-hidden="true" />
+          ) : verified ? (
             <Check className="h-4 w-4 flex-shrink-0 text-ink" aria-hidden="true" />
           ) : (
             <MailWarning className="h-4 w-4 flex-shrink-0 text-warn" aria-hidden="true" />
           )}
           <span className="min-w-0 flex-1">
             <span className="block truncate text-body-sm font-semibold text-ink">{currentEmail || "—"}</span>
-            <span className={cn("block text-caption font-semibold", verified ? "text-ink-muted" : "text-warn")}>
-              {verified ? "Verified" : "Not verified yet"}
+            <span className={cn("block text-caption font-semibold", verified !== false ? "text-ink-muted" : "text-warn")}>
+              {verified === null ? "Verification status unavailable" : verified ? "Verified" : "Not verified yet"}
             </span>
           </span>
-          {verified ? null : (
+          {verified === false && (
             <Button type="button" variant="outline" size="sm" onClick={onResend} loading={resending} className="flex-shrink-0">
               Send link again
             </Button>

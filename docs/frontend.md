@@ -145,6 +145,12 @@ The `(app)` route group changes layout ownership, not the URL. `AppShell` keeps
 the navbar mounted across these routes and places guarded content inside `main#main`.
 `AuthGuard` waits for hydration and session restoration before rendering that content.
 
+The dashboard waits for a successful active-task read before showing zero counts
+or automatically opening the first task panel. A failed read leaves the counters
+unavailable and the weekly summary independent. On the profile page, the email
+verification status and security score each need their own data. A confirmed
+address change still offers a verification retry if reloading the profile fails.
+
 ---
 
 ## 3. Authentication and the invariants

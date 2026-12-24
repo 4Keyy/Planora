@@ -759,7 +759,13 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
   )
   const [avatarDragOver, setAvatarDragOver] = useState(false)
 
-  const isEmailVerified = user?.isEmailVerified ?? !!user?.emailVerifiedAt
+  // A change can succeed even when neither profile read is available.
+  const [changedEmail, setChangedEmail] = useState<string | null>(null)
+  const currentEmail = user?.email ?? changedEmail
+  const isEmailVerified = user ? (user.isEmailVerified ?? !!user.emailVerifiedAt) : changedEmail ? false : null
+  const healthScore = security?.twoFactorEnabled !== undefined && Number.isInteger(security.failedLoginAttempts)
+    ? 30 + (security.twoFactorEnabled ? 34 : 0) + (security.failedLoginAttempts ? 0 : 20) + 16
+    : null
   const avatarUrl = user?.profilePictureUrl || ""
 
   // Resolve after mount so window.location is available (avoids SSR/client mismatch).
@@ -859,6 +865,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
     if (account && data.id !== account) throw new Error("Profile does not match the current account")
     profileRevision.current++
     setUser(data)
+    setChangedEmail(null)
     updateUser({
       userId: data.id,
       email: data.email,
@@ -1196,6 +1203,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
 
   const handleEmailChanged = (email: string, notificationFailed: boolean): void => {
     profileRevision.current++
+    if (!user) setChangedEmail(email)
     setUser((previous) => previous ? { ...previous, email, isEmailVerified: false, emailVerifiedAt: null } : previous)
     updateUser({ email })
     addToast({
@@ -1507,11 +1515,11 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                 {displayName}
               </h1>
               <p className={cn("mt-1.5 truncate text-body-sm font-semibold text-ink-subtle", emailIn.className)} style={emailIn.style}>
-                {user?.email || "—"}
+                {currentEmail || "—"}
               </p>
               <div className={cn("mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2", pillsIn.className)} style={pillsIn.style}>
-                <StatusPill active={isEmailVerified}>
-                  {isEmailVerified ? "Verified email" : "Email pending"}
+                <StatusPill active={isEmailVerified === true}>
+                  {isEmailVerified === null ? "Email status unknown" : isEmailVerified ? "Verified email" : "Email pending"}
                 </StatusPill>
                 <StatusPill active={!!security?.twoFactorEnabled}>
                   {security?.twoFactorEnabled === undefined ? "2FA unknown" : security.twoFactorEnabled ? "2FA enabled" : "2FA off"}
@@ -1626,14 +1634,14 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
             <p className={LABEL}>Account health</p>
             <div className="mt-3 flex items-baseline gap-1.5">
               <span className="text-display-sm font-bold leading-none tracking-tight text-ink">
-                {30 + (security?.twoFactorEnabled ? 34 : 0) + (security?.failedLoginAttempts ? 0 : 20) + 16}
+                {healthScore ?? "—"}
               </span>
               <span className="text-body-sm font-bold text-ink-subtle">/ 100</span>
             </div>
             <EnterEach as="ul" tier="text" at={400} ready={heroReady} className="mt-4 space-y-2.5">
               <li className="flex items-center gap-2.5 text-caption font-bold text-ink-muted">
-                <Check className="h-4 w-4 text-ink" aria-hidden />
-                Email {isEmailVerified ? "verified" : "pending"}
+                {isEmailVerified ? <Check className="h-4 w-4 text-ink" aria-hidden /> : <Mail className="h-4 w-4 text-ink-subtle" aria-hidden />}
+                Email {isEmailVerified === null ? "status unknown" : isEmailVerified ? "verified" : "pending"}
               </li>
               <li className="flex items-center gap-2.5 text-caption font-bold text-ink-muted">
                 <Fingerprint
@@ -1793,8 +1801,8 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
 
               <SectionCard icon={BadgeCheck} title="Account" description="Read-only account metadata." at={220}>
                 <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-gray-200 xl:grid-cols-4">
-                  <MetricTile index={0} ready={profileReady} label="Email" value={user?.email || "—"} />
-                  <MetricTile index={1} ready={profileReady} label="Verified" value={isEmailVerified ? "Yes" : "No"} />
+                  <MetricTile index={0} ready={profileReady} label="Email" value={currentEmail || "—"} />
+                  <MetricTile index={1} ready={profileReady} label="Verified" value={isEmailVerified === null ? "—" : isEmailVerified ? "Yes" : "No"} />
                   <MetricTile index={2} ready={profileReady} label="Last login" value={formatDate(user?.lastLoginAt)} />
                   <MetricTile index={3} ready={profileReady} label="Roles" value={roles.length ? roles.join(", ") : "User"} />
                 </dl>
@@ -1847,7 +1855,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                       index={2}
                       label="Failed attempts"
                       value={security?.failedLoginAttempts ?? "—"}
-                      active={!security?.failedLoginAttempts}
+                      active={security?.failedLoginAttempts === 0}
                     />
                     <MetricTile index={3} label="Locked until" value={formatDate(security?.lockedUntil)} />
                     <MetricTile index={4} label="Password changed" value={formatDateShort(security?.lastPasswordChange)} />
@@ -1866,7 +1874,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                 <SectionCard icon={Mail} title="Email" description="Change the address, or verify the one you have." at={220} index={1}>
                   <Enter tier="row" at={CARD_BODY_AT} className="flex flex-1 flex-col">
                     <ChangeEmailForm
-                      currentEmail={user?.email}
+                      currentEmail={currentEmail}
                       verified={isEmailVerified}
                       onChanged={handleEmailChanged}
                       onResend={handleVerifyEmail}
