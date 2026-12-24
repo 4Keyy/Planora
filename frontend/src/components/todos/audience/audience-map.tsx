@@ -489,7 +489,7 @@ function Chip({
       disabled={disabled}
       whileTap={reduce || disabled || locked ? undefined : TAP_PRESS}
       className={cn(
-        "relative inline-flex min-h-10 max-w-full items-center gap-2 rounded-full border py-1 pl-1 pr-3",
+        "relative inline-flex min-h-11 max-w-full items-center gap-2 rounded-full border py-1 pl-1 pr-3",
         "text-body-sm font-semibold transition-[color,background-color,border-color,opacity] duration-fast disabled:cursor-default",
         on ? "border-ink bg-ink text-paper" : "border-line-strong bg-paper text-ink enabled:hover:bg-paper-sunken",
         disabled && !on && "opacity-60",

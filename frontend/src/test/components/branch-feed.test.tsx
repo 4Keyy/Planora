@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { ComponentProps } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -145,6 +145,64 @@ beforeEach(() => {
 })
 
 describe("BranchFeed", () => {
+  it.each([true, false])("offers a touch action row without hover for owner=%s", async isOwner => {
+    const media = { matches: true, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }
+    const original = window.matchMedia
+    vi.stubGlobal("matchMedia", (query: string) => query.includes("pointer: coarse")
+      ? media : original?.(query) ?? { ...media, matches: false })
+    try {
+      serve([], [subtask({ createdByUserId: "ada" })])
+      const user = userEvent.setup()
+      const view = renderFeed({ isOwner })
+      await screen.findByText("Book the venue")
+      expect(screen.getByRole("textbox", { name: "Branch message" })).toHaveAttribute("placeholder", "Write in branch…")
+      const actions = within(screen.getByRole("group", { name: "Subtask actions" }))
+      expect(actions.queryByRole("button", { name: "Delete subtask" }) !== null).toBe(isOwner)
+      expect(actions.queryByRole("button", { name: "Edit subtask" }) !== null).toBe(isOwner)
+      if (isOwner) {
+        await user.click(actions.getByRole("button", { name: "Edit subtask" }))
+        const input = screen.getByDisplayValue("Book the venue")
+        await user.type(input, " now")
+        fireEvent.keyDown(input, { key: "Enter", isComposing: true })
+        fireEvent.keyDown(input, { key: "Escape", isComposing: true })
+        expect(input).toHaveFocus()
+        await user.keyboard("{Escape}")
+        expect(api.updateSubtask).not.toHaveBeenCalled()
+      }
+      await user.click(screen.getByRole("button", { name: "Reply to subtask" }))
+      expect(screen.getByRole("button", { name: "Cancel reply" })).toBeVisible()
+      expect(api.deleteSubtask).not.toHaveBeenCalled()
+      view.unmount()
+      expect(media.removeEventListener).toHaveBeenCalledWith("change", expect.any(Function))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each(["wheel", "touch", "keyboard", "none"])("respects %s input while pinning the initial feed", async input => {
+    // Leave the shared Framer Motion frame loop on the browser clock.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      serve([message()])
+      const view = renderFeed()
+      const feed = view.container.querySelector<HTMLElement>(".branch-scroll")!
+      Object.defineProperty(feed, "scrollHeight", { configurable: true, value: 800 })
+      await act(async () => vi.advanceTimersByTimeAsync(50))
+      expect(feed.scrollTop).toBe(800)
+      // More content settles after initial paint. Only follow it if the reader hasn't intervened.
+      Object.defineProperty(feed, "scrollHeight", { value: 1000 })
+      if (input === "wheel") fireEvent.wheel(feed, { deltaY: -180 })
+      if (input === "touch") fireEvent.touchMove(feed)
+      if (input === "keyboard") fireEvent.keyDown(feed, { key: "PageUp" })
+      if (input !== "none") feed.scrollTop = 620
+      await act(async () => vi.advanceTimersByTimeAsync(650))
+      expect(feed.scrollTop).toBe(input === "none" ? 1000 : 620)
+      view.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("shows the conversation and who is typing", async () => {
     typing.names = ["Ada Lovelace"]
     serve([
@@ -170,6 +228,7 @@ describe("BranchFeed", () => {
 
     await user.type(box, "On it{Shift>}{Enter}{/Shift}today")
     expect(typing.notify).toHaveBeenCalled()
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true })
     expect(api.addComment).not.toHaveBeenCalled()
     await user.keyboard("{Enter}")
 
@@ -217,7 +276,12 @@ describe("BranchFeed", () => {
     await user.click(screen.getByRole("button", { name: "Edit message" }))
     const editor = screen.getByDisplayValue("Meet at ten")
     await user.clear(editor)
-    await user.type(editor, "Meet at eleven{Enter}")
+    await user.type(editor, "Meet at eleven")
+    fireEvent.keyDown(editor, { key: "Enter", isComposing: true })
+    fireEvent.keyDown(editor, { key: "Escape", isComposing: true })
+    expect(api.updateComment).not.toHaveBeenCalled()
+    expect(editor).toHaveFocus()
+    await user.keyboard("{Enter}")
 
     await waitFor(() => expect(api.updateComment).toHaveBeenCalledWith(TODO_ID, "c-own", "Meet at eleven"))
     expect(await screen.findByText("Meet at eleven")).toBeInTheDocument()
@@ -753,7 +817,12 @@ describe("BranchFeed", () => {
     await user.click(screen.getByRole("button", { name: "Edit" }))
     const note = screen.getByDisplayValue("Agenda")
     await user.clear(note)
-    await user.type(note, "Agenda and owners{Enter}")
+    await user.type(note, "Agenda and owners")
+    fireEvent.keyDown(note, { key: "Enter", isComposing: true })
+    fireEvent.keyDown(note, { key: "Escape", isComposing: true })
+    expect(onSaveDescription).not.toHaveBeenCalled()
+    expect(note).toHaveFocus()
+    await user.keyboard("{Enter}")
 
     await waitFor(() => expect(onSaveDescription).toHaveBeenCalledWith("Agenda and owners"))
   })

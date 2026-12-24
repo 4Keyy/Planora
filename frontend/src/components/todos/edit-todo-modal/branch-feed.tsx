@@ -163,6 +163,21 @@ interface BranchFeedProps {
 // authored exactly like the description: pick it from the "+" menu, type into the same field, send.
 type ComposeMode = "text" | "description" | "subtask"
 
+const COMPOSER_TEXT = {
+  text: {
+    label: "Branch message", submit: "Send message", compact: "Write in branch…",
+    placeholder: "Write in branch… ↵ to send · ⇧↵ new line",
+  },
+  description: {
+    label: "Task description", submit: "Save description", compact: "Description…",
+    placeholder: "Enter task description… ↵ to save · ⇧↵ new line",
+  },
+  subtask: {
+    label: "Subtask title", submit: "Add subtask", compact: "Add a subtask…",
+    placeholder: "Add a subtask… ↵ to add",
+  },
+} as const
+
 // What the composer is currently replying to. Captured client-side purely for the chip preview —
 // the server re-validates the target and takes its own snapshot on write.
 interface ReplyDraft {
@@ -207,6 +222,8 @@ type FeedItem =
 
 // A reply's ultimate thread root: a top-level message ("comment") or a subtask card ("subtask").
 type ThreadRoot = { kind: "comment" | "subtask"; id: string }
+
+const CompactActions = createContext(false)
 
 // AnimatePresence keeps the previous props during exit. A reply still in the live
 // feed has moved between the rail and a thread and must not also fade out in its old place.
@@ -394,6 +411,17 @@ function BranchTimeline({
   openSubtaskCount: seedOpenSubtaskCount = 0,
   onStartWork, onStopWork, onCompleteTask, onDuplicate,
 }: BranchFeedProps) {
+  // One listener for the whole feed. A touch user cannot hover over the delete strip.
+  const [compactActions, setCompactActions] = useState(false)
+  useEffect(() => {
+    const media = window.matchMedia?.("(max-width: 639.98px), (hover: none), (pointer: coarse)")
+    if (!media) return
+    const sync = () => setCompactActions(media.matches)
+    sync()
+    media.addEventListener("change", sync)
+    return () => media.removeEventListener("change", sync)
+  }, [])
+
   const [subtasks,   setSubtasks]   = useState<Todo[]>([])
   const [newContent, setNewContent] = useState("")
   const [submitting, setSubmitting] = useState(false)
@@ -632,6 +660,9 @@ function BranchTimeline({
     }
   }
 
+  // A reader scrolling up or following a quote takes precedence over late layout.
+  const releasePin = () => { pinBottomRef.current = false }
+
   // Honour a pending pin-to-bottom request once the new content has laid out. The programmatic
   // scrollTop change fires onScroll, which re-evaluates the condensed-note visibility.
   useEffect(() => {
@@ -642,11 +673,12 @@ function BranchTimeline({
     // RELEASE the pin ~600ms after the last comments/subtasks change (each re-run cancels the
     // pending release, so it always waits for content to settle). The programmatic scrollTop also
     // fires onScroll, refreshing the condensed-note visibility.
-    scrollToBottom()
-    const raf = requestAnimationFrame(scrollToBottom)
-    const t1 = setTimeout(scrollToBottom, 120)
-    const t2 = setTimeout(scrollToBottom, 360)
-    const release = setTimeout(() => { pinBottomRef.current = false }, 600)
+    const followLatest = () => { if (pinBottomRef.current) scrollToBottom() }
+    followLatest()
+    const raf = requestAnimationFrame(followLatest)
+    const t1 = setTimeout(followLatest, 120)
+    const t2 = setTimeout(followLatest, 360)
+    const release = setTimeout(releasePin, 600)
     return () => { cancelAnimationFrame(raf); clearTimeout(t1); clearTimeout(t2); clearTimeout(release) }
   }, [comments, subtasks])
 
@@ -671,6 +703,7 @@ function BranchTimeline({
 
   // Smoothly travel back up the branch to the full note and give it a brief highlight.
   const scrollToGenesis = useCallback(() => {
+    releasePin()
     feedRef.current?.scrollTo({ top: 0, behavior: "smooth" })
     setGenesisHighlight(false)
     if (highlightTimer.current) clearTimeout(highlightTimer.current)
@@ -709,6 +742,7 @@ function BranchTimeline({
     const key = type === "subtask" ? `s-${id}` : `c-${id}`
     const el = itemNodes.current.get(key)
     if (!el) return // target lives on an unloaded earlier page — quietly do nothing
+    releasePin()
     el.scrollIntoView({ behavior: "smooth", block: "center" })
     flashTimers.current.forEach(clearTimeout)
     setFlashKey(null)
@@ -1046,6 +1080,7 @@ function BranchTimeline({
     />
   )
 
+  const composerText = COMPOSER_TEXT[composeMode]
   const composeAccent = composeMode === "text" ? "var(--pl-ink)" : "var(--pl-accent)"
 
   // While the task is active the "+" menu offers description / subtask / take-into-work + complete.
@@ -1122,6 +1157,11 @@ function BranchTimeline({
           ref={feedRef}
           className="branch-scroll"
           onScroll={updateGenesisVisibility}
+          onWheel={releasePin}
+          onTouchMove={releasePin}
+          onPointerDown={releasePin}
+          onFocusCapture={releasePin}
+          onKeyDownCapture={releasePin}
           style={{
             position: "relative",
             paddingLeft: 6,
@@ -1205,9 +1245,10 @@ function BranchTimeline({
                 }}
                 maxLength={TASK_DESCRIPTION_MAX}
                 onKeyDown={(e) => {
+                  if (e.defaultPrevented || e.nativeEvent.isComposing) return
                   // Enter saves; Shift+Enter inserts a newline (project-wide convention).
                   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleGenesisSave() }
-                  if (e.key === "Escape") setEditingGenesis(false)
+                  if (e.key === "Escape") { e.stopPropagation(); setEditingGenesis(false) }
                 }}
                 // A boxed field: ink edge and halo on focus (globals.css "Field focus").
                 className="field-box border border-line hover:border-line-strong transition-[border-color,background-color,box-shadow] duration-base ease-emphasized"
@@ -1310,6 +1351,7 @@ function BranchTimeline({
                 to its new place. Without it the rows below snapped up once the exit ended —
                 the same unmeasured change the navbar's name once caused. */}
             <LayoutGroup id="branch-feed">
+            <CompactActions.Provider value={compactActions}>
             <LiveMessages.Provider value={liveMessages}>
             <AnimatePresence initial={false}>
               {feed.map((item) => {
@@ -1414,6 +1456,7 @@ function BranchTimeline({
               })}
             </AnimatePresence>
             </LiveMessages.Provider>
+            </CompactActions.Provider>
             </LayoutGroup>
           </div>
         )}
@@ -1862,6 +1905,7 @@ function BranchTimeline({
 
           <textarea
             ref={composeRef}
+            aria-label={composerText.label}
             value={newContent}
             onChange={(e) => {
               setNewContent(e.target.value)
@@ -1869,6 +1913,7 @@ function BranchTimeline({
               notifyTyping()
             }}
             onKeyDown={(e) => {
+              if (e.defaultPrevented || e.nativeEvent.isComposing) return
               // Project-wide convention: Enter sends/adds in every mode (message, subtask,
               // description); Shift+Enter inserts a newline.
               if (e.key === "Enter" && !e.shiftKey) {
@@ -1884,13 +1929,7 @@ function BranchTimeline({
               }
             }}
             rows={1}
-            placeholder={
-              composeMode === "description"
-                ? "Enter task description… ↵ to save · ⇧↵ new line"
-                : composeMode === "subtask"
-                  ? "Add a subtask… ↵ to add"
-                  : "Write in branch… ↵ to send · ⇧↵ new line"
-            }
+            placeholder={compactActions ? composerText.compact : composerText.placeholder}
             maxLength={
               composeMode === "description" ? TASK_DESCRIPTION_MAX
                 : composeMode === "subtask" ? SUBTASK_TITLE_MAX
@@ -1900,14 +1939,15 @@ function BranchTimeline({
             className="field-naked"
             style={{
               flex: 1, background: "transparent", border: "none",
-              minHeight: 44, padding: "11px 10px", fontSize: 14, fontWeight: 500, lineHeight: 1.5,
+              minWidth: 0, minHeight: 44, padding: compactActions ? "10px 4px" : "11px 10px", fontSize: 14, fontWeight: 500, lineHeight: 1.5,
               fontFamily: "inherit", color: "var(--pl-ink)",
               resize: "none", maxHeight: 80, overflowY: "auto",
             }}
           />
           <button
             onClick={handleSubmitWithMode}
-            aria-label={composeMode === "subtask" ? "Add subtask" : "Send message"}
+            className="touch-target"
+            aria-label={composerText.submit}
             disabled={!newContent.trim() || submitting}
             style={{
               width: 32, height: 32, borderRadius: 10, border: "none",
@@ -2147,7 +2187,7 @@ function SubtaskWorkPresence({
       title={canLeave ? "You're working on this — click to leave" : `In work · ${fullList || label}`}
       style={{
         position: "relative",
-        display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0, maxWidth: 188,
+        display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0, maxWidth: "min(188px, 100%)",
         background: leaving ? "linear-gradient(180deg,var(--pl-alert-surface),var(--pl-alert-surface))" : "linear-gradient(180deg,var(--pl-warn-surface),var(--pl-warn-surface))",
         border: `1px solid ${leaving ? "var(--pl-alert-surface)" : "var(--pl-warn-surface)"}`,
         padding: "2px 9px 2px 4px", borderRadius: 999,
@@ -2212,6 +2252,7 @@ function SubtaskWorkPresence({
         <button
           type="button"
           aria-label="Leave subtask"
+          className="touch-target"
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           onClick={e => { e.stopPropagation(); onLeave() }}
@@ -2287,8 +2328,9 @@ function SubtaskCard({
     setEditing(false)
   }
 
-  // Owner gets the slide-out delete affordance, so reserve the strip's width on the right.
-  const bodyPaddingRight = isOwner && !editing ? SUBTASK_DELETE_ZONE - 2 : 12
+  const compactActions = useContext(CompactActions)
+  const showStrip = isOwner && !editing && !compactActions
+  const bodyPaddingRight = showStrip ? SUBTASK_DELETE_ZONE - 2 : 12
 
   const completedName = meta.completedBy?.trim()
   const completedAt = meta.completedAt
@@ -2432,9 +2474,10 @@ function SubtaskCard({
                 e.target.style.height = e.target.scrollHeight + "px"
               }}
               onKeyDown={(e) => {
+                if (e.defaultPrevented || e.nativeEvent.isComposing) return
                 // Enter saves; Shift+Enter inserts a newline (project-wide convention).
                 if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); commitEdit() }
-                if (e.key === "Escape") setEditing(false)
+                if (e.key === "Escape") { e.stopPropagation(); setEditing(false) }
               }}
               onBlur={commitEdit}
               maxLength={SUBTASK_TITLE_MAX}
@@ -2470,7 +2513,7 @@ function SubtaskCard({
               area 4px on every side; at gap 2 a second button's expanded area would
               OVERLAP this one by 6px and the two would steal each other's taps. The
               utility documents that constraint and this is the row it applies to. */}
-          {!editing && isOwner && (
+          {showStrip && (
             <div onFocus={() => setEditFocused(true)} onBlur={() => setEditFocused(false)} style={{
               display: "flex", alignItems: "center", gap: 8, flexShrink: 0, marginTop: 1,
               opacity: editFocused || (hovered && !deleteOpen) ? 1 : 0, transition: "opacity 140ms",
@@ -2488,7 +2531,7 @@ function SubtaskCard({
               as always (amber pulse, crossfade to "Leave" on hover) — just anchored at the
               bottom of the card. */}
           {!editing && (
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 9, minHeight: 22 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 9, minHeight: 22 }}>
               {subtask.authorName && (
                 <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flexShrink: 1 }}>
                   <FriendAvatar
@@ -2509,14 +2552,11 @@ function SubtaskCard({
                   </span>
                 </div>
               )}
-              <div style={{ flex: 1 }} />
-
-              {/* Reply — quote this subtask in the composer */}
-              <button
+              {!compactActions && <button
                 onClick={(e) => { e.stopPropagation(); onReply() }}
                 aria-label="Reply to subtask"
                 title="Reply in branch"
-                className="touch-target"
+                className="touch-target ml-auto"
                 style={{
                   display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0,
                   minHeight: 36, padding: "0 10px", borderRadius: 10, border: "none",
@@ -2536,7 +2576,7 @@ function SubtaskCard({
               >
                 <Reply size={10} strokeWidth={2.4} />
                 Reply
-              </button>
+              </button>}
 
               <AnimatePresence initial={false}>
                 {/* In-work presence — a GLOBAL, shared chip shown identically to EVERY viewer:
@@ -2575,12 +2615,13 @@ function SubtaskCard({
                     className="touch-target"
                     style={{
                       display: "inline-flex", alignItems: "center", gap: 5, flexShrink: 0,
-                      minHeight: 36, padding: "0 12px", borderRadius: 999,
+                      maxWidth: "100%", minHeight: compactActions ? 44 : 36,
+                      padding: compactActions ? "5px 8px" : "5px 12px", borderRadius: 999,
                       border: "1px solid var(--pl-gray-150)", background: "var(--pl-paper)",
                       cursor: pending ? "default" : "pointer",
-                      fontSize: 12, fontWeight: 700, letterSpacing: "0.05em",
-                      textTransform: "uppercase", color: "var(--pl-ink-muted)", lineHeight: 1,
-                      whiteSpace: "nowrap",
+                      fontSize: 12, fontWeight: 700, letterSpacing: compactActions ? "normal" : "0.05em",
+                      textTransform: compactActions ? "none" : "uppercase", color: "var(--pl-ink-muted)", lineHeight: 1.3,
+                      whiteSpace: "normal", textAlign: "center",
                       boxShadow: "var(--pl-shadow-sm)",
                       transition: "background 160ms, color 160ms, border-color 160ms",
                       fontFamily: "inherit",
@@ -2605,12 +2646,30 @@ function SubtaskCard({
             </div>
           )}
 
+          {compactActions && !editing && (
+            <div role="group" aria-label="Subtask actions" className="-mx-1 mt-2 flex flex-wrap items-center justify-between border-t border-line pt-1">
+              <SubtaskIconButton label="Reply to subtask" title="Reply" color="var(--pl-ink-muted)" hoverBg="var(--pl-line)" onClick={onReply}>
+                <Reply size={16} />
+              </SubtaskIconButton>
+              {isOwner && (
+                <>
+                  <SubtaskIconButton label="Edit subtask" title="Edit" color="var(--pl-ink-muted)" hoverBg="var(--pl-line)" onClick={beginEdit} disabled={pending}>
+                    <Pencil size={15} />
+                  </SubtaskIconButton>
+                  <SubtaskIconButton label="Delete subtask" title="Delete" color="var(--pl-ink-muted)" hoverBg="var(--pl-alert-surface)" onClick={onDelete} disabled={pending}>
+                    <Trash2 size={15} />
+                  </SubtaskIconButton>
+                </>
+              )}
+            </div>
+          )}
+
           {/* Delete strip — slides in from the right, identical in feel to a task card's delete panel.
               The button stays mounted, parked to the right of the strip that clips it, so Tab
               reaches it last in the card (the pointer cannot: a clipped button takes no hits).
               Keyboard focus slides it in; focus from a press does not, so a pointer that drags
               off the strip parks it just as before. */}
-          {isOwner && !editing && (
+          {showStrip && (
             <div
               onMouseEnter={() => setDeleteHovered(true)}
               onMouseLeave={() => setDeleteHovered(false)}
@@ -2724,15 +2783,17 @@ interface SubtaskIconButtonProps {
   children: ReactNode
 }
 function SubtaskIconButton({ label, title, color, hoverBg, disabled, onClick, children }: SubtaskIconButtonProps) {
+  const compactActions = useContext(CompactActions)
   return (
     <button
-      onClick={onClick}
+      type="button"
+      onClick={(event) => { event.stopPropagation(); onClick() }}
       disabled={disabled}
       aria-label={label}
       title={title}
-      className="touch-target"
+      className={compactActions ? "h-11 w-11" : "touch-target h-9 w-9"}
       style={{
-        width: 36, height: 36, borderRadius: 10, border: "none",
+        borderRadius: 10, border: "none",
         display: "flex", alignItems: "center", justifyContent: "center",
         background: "transparent", cursor: disabled ? "default" : "pointer", color,
         transition: "background 120ms",
@@ -3012,17 +3073,62 @@ function MessageItem({
   onEditStart, onEditCancel, onEditSave, onEditContentChange, onDelete, onReply, onQuoteJump,
 }: MessageItemProps) {
   const [hovered, setHovered] = useState(false)
+  const compactActions = useContext(CompactActions)
   const [actionsFocused, setActionsFocused] = useState(false)
   const present = useIsPresent()
   const liveMessages = useContext(LiveMessages)
   if (!present && liveMessages.has(c.id)) {
     return <motion.div layout="position" hidden exit={{ opacity: 0 }} transition={TWEEN_FAST} />
   }
-  const showActions = hovered || actionsFocused
+  const showActions = compactActions || hovered || actionsFocused
+  const actionClass = "flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent hover:bg-line"
   const isEditing = editingId === c.id
   const canAct    = c.isOwn || isOwner
   // Default: show the quote whenever this comment is a reply (main rail / orphan). Threads override.
   const quoteVisible = showQuote ?? !!c.replyToType
+  const actions = !isEditing && (
+    <div
+      className={cn(
+        "flex flex-wrap",
+        compactActions ? "-mx-2 mt-1 justify-end" : "-mr-2 -mt-2 ml-auto",
+        showActions ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
+      )}
+      onFocus={() => setActionsFocused(true)}
+      onBlur={() => setActionsFocused(false)}
+    >
+      <button
+        type="button"
+        onClick={onReply}
+        aria-label="Reply"
+        title="Reply"
+        className={actionClass}
+      >
+        <Reply size={15} color="var(--pl-ink-muted)" strokeWidth={2.2} />
+      </button>
+      {c.isOwn && (
+        <button
+          type="button"
+          onClick={() => onEditStart(c.id, c.content)}
+          aria-label="Edit message"
+          title="Edit"
+          className={actionClass}
+        >
+          <Pencil size={15} color="var(--pl-ink-muted)" />
+        </button>
+      )}
+      {canAct && (
+        <button
+          type="button"
+          onClick={() => onDelete(c.id)}
+          aria-label="Delete message"
+          title="Delete"
+          className={actionClass}
+        >
+          <Trash2 size={15} color="var(--pl-ink-muted)" />
+        </button>
+      )}
+    </div>
+  )
 
   return (
     <motion.div
@@ -3037,7 +3143,7 @@ function MessageItem({
         padding: "9px 10px 9px 10px",
         margin: "2px 0",
         borderRadius: 12,
-        background: showActions ? "var(--pl-paper-sunken)" : "transparent",
+        background: hovered || actionsFocused ? "var(--pl-paper-sunken)" : "transparent",
         transition: "background 140ms",
       }}
     >
@@ -3061,8 +3167,8 @@ function MessageItem({
       </div>
 
       {/* Header row */}
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 7, marginBottom: 3 }}>
-        <span style={{ fontSize: 14, fontWeight: 700, letterSpacing: "-0.01em", color: "var(--pl-ink)" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 7, marginBottom: 3 }}>
+        <span style={{ fontSize: 14, fontWeight: 700, letterSpacing: "-0.01em", color: "var(--pl-ink)", overflowWrap: "anywhere" }}>
           {c.authorName}
         </span>
         {c.isOwn && (
@@ -3081,67 +3187,8 @@ function MessageItem({
           <span style={{ fontSize: 12, color: "var(--pl-ink-muted)", fontStyle: "italic" }}>edited</span>
         )}
 
-        {/* Reserve the actions' place so Tab can reach them without shifting the header. */}
-        {!isEditing && (
-          <div
-            onFocus={() => setActionsFocused(true)}
-            onBlur={() => setActionsFocused(false)}
-            style={{
-              marginLeft: "auto", display: "flex", gap: 2,
-              opacity: showActions ? 1 : 0, pointerEvents: showActions ? "auto" : "none",
-            }}
-          >
-            <button
-              type="button"
-              onClick={onReply}
-              aria-label="Reply"
-              title="Reply"
-              style={{
-                width: 20, height: 20, borderRadius: 5, border: "none",
-                display: "flex", alignItems: "center", justifyContent: "center",
-                background: "transparent", cursor: "pointer",
-              }}
-              onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--pl-line)" }}
-              onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "transparent" }}
-            >
-              <Reply size={11} color="var(--pl-ink-muted)" strokeWidth={2.2} />
-            </button>
-            {c.isOwn && (
-              <button
-                type="button"
-                onClick={() => onEditStart(c.id, c.content)}
-                aria-label="Edit message"
-                title="Edit"
-                style={{
-                  width: 20, height: 20, borderRadius: 5, border: "none",
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  background: "transparent", cursor: "pointer",
-                }}
-                onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--pl-line)" }}
-                onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "transparent" }}
-              >
-                <Pencil size={10} color="var(--pl-ink-muted)" />
-              </button>
-            )}
-            {canAct && (
-              <button
-                type="button"
-                onClick={() => onDelete(c.id)}
-                aria-label="Delete message"
-                title="Delete"
-                style={{
-                  width: 20, height: 20, borderRadius: 5, border: "none",
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  background: "transparent", cursor: "pointer",
-                }}
-                onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--pl-line)" }}
-                onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "transparent" }}
-              >
-                <Trash2 size={10} color="var(--pl-ink-muted)" />
-              </button>
-            )}
-          </div>
-        )}
+        {/* Reserve space on desktop so keyboard focus doesn't move the header. */}
+        {!compactActions && actions}
       </div>
 
       {/* Quoted target — rendered above the body so the reply reads top-down like a thread.
@@ -3161,9 +3208,10 @@ function MessageItem({
             autoFocus
             rows={2}
             onKeyDown={(e) => {
+              if (e.defaultPrevented || e.nativeEvent.isComposing) return
               // Enter saves; Shift+Enter inserts a newline (project-wide convention).
               if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); onEditSave(c.id) }
-              if (e.key === "Escape") onEditCancel()
+              if (e.key === "Escape") { e.stopPropagation(); onEditCancel() }
             }}
             className="field-box border border-line hover:border-line-strong transition-[border-color,background-color,box-shadow] duration-base ease-emphasized"
             style={{
@@ -3173,11 +3221,11 @@ function MessageItem({
             }}
           />
           <div style={{ display: "flex", gap: 6 }}>
-            <button onClick={() => onEditSave(c.id)} disabled={submitting} style={{
+            <button type="button" className="min-h-11" onClick={() => onEditSave(c.id)} disabled={submitting} style={{
               background: "var(--pl-ink)", border: "none", borderRadius: 8, padding: "4px 10px",
               fontSize: 12, fontWeight: 700, color: "var(--pl-paper)", cursor: "pointer",
             }}>Save</button>
-            <button onClick={onEditCancel} style={{
+            <button type="button" className="min-h-11" onClick={onEditCancel} style={{
               background: "none", border: "none", padding: "4px 8px",
               fontSize: 12, fontWeight: 600, color: "var(--pl-ink-muted)", cursor: "pointer",
             }}>Cancel</button>
@@ -3192,6 +3240,7 @@ function MessageItem({
           {c.content}
         </p>
       )}
+      {compactActions && actions}
     </motion.div>
   )
 }

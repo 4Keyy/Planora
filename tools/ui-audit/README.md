@@ -9,6 +9,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `a11y-static.mjs` | Accessible-name and keyboard checks | Source files |
 | `class-audit.mjs` | Classes without emitted CSS | Production build |
 | `live-scan.mjs` | Routes, viewports and fixture datasets | Running frontend, Playwright browser |
+| `branch-touch.mjs` | Branch hit targets and touch interactions | Local frontend on 127.0.0.1, Playwright browser |
 | `focus-scan.mjs` | Reached focus indicators | Running frontend, Playwright browser |
 | `lcp-probe.mjs` | Repeated page-load measurements | Running frontend, Playwright browser |
 | `mock-api.mjs` | Deterministic browser fixtures | Imported by browser tools |
@@ -34,8 +35,13 @@ conformance or real-service correctness.
 For an isolated preview with the system Edge browser:
 
 ```powershell
+node tools/ui-audit/branch-touch.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/focus-scan.mjs --base http://127.0.0.1:23000 --channel msedge
 ```
+
+The branch check uses mock data and touch input at 320, 390, 768 and 1440 CSS pixels.
+It checks the centre and edges of controls, edits and cancels, then replies to a message
+and a subtask. Delete controls receive a trial tap only. No account is needed.
 
 The focus scan exits with code 1 for a missing indicator or incomplete traversal. A redirect,
 missing fixture content, zero stops, a repeated control or the 500-stop limit makes a route
