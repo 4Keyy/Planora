@@ -179,15 +179,15 @@ const TOKEN_HEX = tokenHexSet()
 const scale = {
   // Tailwind utility + arbitrary value, plus raw CSS
   radius: [
-    ...hits(TSX, /\brounded(?:-(?:t|b|l|r|tl|tr|bl|br|s|e|ss|se|es|ee))?-(\[[^\]]+\]|none|sm|md|lg|xl|full)\b/),
+    ...hits(TSX, /\brounded(?:-(?:t|b|l|r|tl|tr|bl|br|s|e|ss|se|es|ee))?-(\[[^\]]+\]|none|sm|md|lg|xl|full)(?![\w-])/),
     ...hits(CSS, /border-radius:\s*([^;]+);/),
   ],
   shadow: [
-    ...hits(TSX, /\bshadow-(\[[^\]]+\]|none|sm|md|lg|xl)\b/),
+    ...hits(TSX, /\bshadow-(\[[^\]]+\]|none|sm|md|lg|xl)(?![\w-])/),
     ...hits(CSS, /box-shadow:\s*([^;]+);/),
   ],
   duration: [
-    ...hits(TSX, /\bduration-(\[[^\]]+\]|instant|fast|base|slow|deliberate|\d+)\b/),
+    ...hits(TSX, /\bduration-(\[[^\]]+\]|instant|fast|base|slow|deliberate|\d+)(?![\w-])/),
     ...hits(CSS, /(?:transition-duration|animation-duration):\s*([^;]+);/),
     ...hits(CSS, /animation:\s*[\w-]+\s+([\d.]+m?s)/),
     ...jsDurations(TS_ALL),
@@ -197,14 +197,14 @@ const scale = {
     ...hits(CSS, /font-size:\s*([^;]+);/),
   ],
   fontWeight: [
-    ...hits(TSX, /\bfont-(thin|extralight|light|normal|medium|semibold|bold|extrabold|black)\b/),
+    ...hits(TSX, /\bfont-(thin|extralight|light|normal|medium|semibold|bold|extrabold|black)(?![\w-])/),
     ...hits(CSS, /font-weight:\s*([^;]+);/),
   ],
   spacing: [
-    ...hits(TSX, /\b(?:p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y|space-x|space-y)-(\[[^\]]+\]|\d+(?:\.\d+)?|px|auto)\b/),
+    ...hits(TSX, /\b(?:p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y|space-x|space-y)-(\[[^\]]+\]|\d+(?:\.\d+)?|px|auto)(?![\w-])/),
   ],
   zIndex: [
-    ...hits(TSX, /\bz-(\[[^\]]+\]|base|dropdown|sticky|overlay|modal|popover|toast|tooltip|auto|\d+)\b/),
+    ...hits(TSX, /\bz-(\[[^\]]+\]|base|dropdown|sticky|overlay|modal|popover|toast|tooltip|auto|\d+)(?![\w-])/),
     // A token reference is a token USE, not a raw value. The old pattern captured
     // the identifier after the colon, so `zIndex: tokens.layer.popover` was reported
     // as a z-index literally named "tokens" — three of them, on every run.
@@ -212,7 +212,7 @@ const scale = {
     ...hits(CSS, /z-index:\s*([^;]+);/),
   ],
   easing: [
-    ...hits(TSX, /\bease-(\[[^\]]+\]|emphasized|standard|exit|linear|in|out|in-out)\b/),
+    ...hits(TSX, /\bease-(\[[^\]]+\]|emphasized|standard|exit|linear|in-out|in|out)(?![\w-])/),
     ...hits(SCALE_CODE, /cubic-bezier\([^)]+\)/),
   ],
 }

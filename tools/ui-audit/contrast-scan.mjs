@@ -42,12 +42,12 @@ function luminance(rgb) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-/** WCAG contrast ratio, rounded to 2 decimals. */
+/** Keep full precision for threshold comparisons and JSON. Round only for display. */
 function contrast(fg, bg) {
   const l1 = luminance(fg)
   const l2 = luminance(bg)
   const [hi, lo] = l1 > l2 ? [l1, l2] : [l2, l1]
-  return +((hi + 0.05) / (lo + 0.05)).toFixed(2)
+  return (hi + 0.05) / (lo + 0.05)
 }
 
 /** oklch(L C H [/ A]) → sRGB. L is 0..1, C absolute, H degrees. */
@@ -215,10 +215,11 @@ for (const [surfName, surfHex] of Object.entries(SURFACES)) {
 }
 
 /** The reverse ramp, measured where it is used: on the dark auth panel. */
-const inkSurface = hexToRgb(SEMANTIC.ink || '#171717')
+const inkHex = SEMANTIC.ink || '#171717'
+const inkSurface = hexToRgb(inkHex)
 const onInkPairs = [...TEXT_ON_INK].filter((k) => SEMANTIC[k]).map((k) => {
   const ratio = contrast(hexToRgb(SEMANTIC[k]), inkSurface)
-  return { fg: k, fgHex: SEMANTIC[k], ratio, aaNormal: ratio >= 4.5, aaLarge: ratio >= 3 }
+  return { fg: k, fgHex: SEMANTIC[k], bg: 'ink', bgHex: inkHex, ratio, aaNormal: ratio >= 4.5, aaLarge: ratio >= 3 }
 })
 
 // priority chips: their own text on their own bg
@@ -326,6 +327,7 @@ const report = {
     distance: 'Euclidean distance in OKLab',
   },
   textContrast: textPairs.sort((a, b) => a.ratio - b.ratio),
+  textOnInk: onInkPairs.sort((a, b) => a.ratio - b.ratio),
   failingNormalText: textPairs.filter((p) => !p.aaNormal).sort((a, b) => a.ratio - b.ratio),
   failingLargeText: textPairs.filter((p) => !p.aaLarge).sort((a, b) => a.ratio - b.ratio),
   priorityChips: priorityPairs,
@@ -347,7 +349,7 @@ console.log('── text on white: every neutral and semantic colour ──')
 console.log('ratio  AA-norm AA-large  colour              hex')
 for (const p of report.textContrast.filter((x) => x.bg === 'white')) {
   console.log(
-    `${String(p.ratio).padStart(5)}  ${p.aaNormal ? '  ok  ' : ' FAIL '}  ${p.aaLarge ? '  ok  ' : ' FAIL '}  ${p.fg.padEnd(18)} ${p.fgHex}`,
+    `${p.ratio.toFixed(2).padStart(5)}  ${p.aaNormal ? '  ok  ' : ' FAIL '}  ${p.aaLarge ? '  ok  ' : ' FAIL '}  ${p.fg.padEnd(18)} ${p.fgHex}`,
   )
 }
 
@@ -355,17 +357,17 @@ console.log('\n── RETIRED priority chips (kept as the evidence for PriorityM
 console.log('priority   text     bg       ratio  AA-norm  border vs white (1.4.11)')
 for (const p of report.priorityChips) {
   console.log(
-    `${p.priority.padEnd(10)} ${p.text}  ${p.bg}  ${String(p.textOnBg).padStart(5)}  ${p.aaNormal ? ' ok ' : 'FAIL'}     ${String(p.borderOnWhite).padStart(5)} ${p.borderPasses1411 ? 'ok' : 'FAIL'}`,
+    `${p.priority.padEnd(10)} ${p.text}  ${p.bg}  ${p.textOnBg.toFixed(2).padStart(5)}  ${p.aaNormal ? ' ok ' : 'FAIL'}     ${p.borderOnWhite.toFixed(2).padStart(5)} ${p.borderPasses1411 ? 'ok' : 'FAIL'}`,
   )
 }
 
 console.log('\n── the reverse ramp: text on the dark auth panel ──')
-for (const p of onInkPairs.sort((a, b) => a.ratio - b.ratio)) {
-  console.log(`${String(p.ratio).padStart(5)}  ${p.aaNormal ? ' ok ' : 'FAIL'}   ${p.fg.padEnd(18)} ${p.fgHex}`)
+for (const p of report.textOnInk) {
+  console.log(`${p.ratio.toFixed(2).padStart(5)}  ${p.aaNormal ? ' ok ' : 'FAIL'}   ${p.fg.padEnd(18)} ${p.fgHex}`)
 }
 
 console.log(`\n── focus indicator (design-tokens colors.focus = ${FOCUS_HEX}) vs 1.4.11 ──`)
-for (const f of report.focusRing) console.log(`${f.surface.padEnd(22)} ${f.effectiveHex}  ${String(f.ratio).padStart(5)}  ${f.passes1411 ? 'ok' : 'FAIL'}`)
+for (const f of report.focusRing) console.log(`${f.surface.padEnd(22)} ${f.effectiveHex}  ${f.ratio.toFixed(2).padStart(5)}  ${f.passes1411 ? 'ok' : 'FAIL'}`)
 
 /**
  * Palette drift: the same colour declared in two places, disagreeing.

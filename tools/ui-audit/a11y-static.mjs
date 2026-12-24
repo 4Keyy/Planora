@@ -17,7 +17,8 @@
  *
  *   node tools/ui-audit/a11y-static.mjs
  *
- * Exits non-zero when anything is flagged, so it can gate a build.
+ * Missing names and keyboard handling fail the build. Managed focus and
+ * backdrop dismissal require review in a browser.
  */
 
 import fs from 'node:fs'
@@ -25,7 +26,9 @@ import path from 'node:path'
 
 import { fileURLToPath } from 'node:url'
 
-const SRC = fileURLToPath(new URL('../../frontend/src/', import.meta.url))
+const SRC = process.argv[2] && !process.argv[2].startsWith('--')
+  ? path.resolve(process.argv[2], 'src')
+  : fileURLToPath(new URL('../../frontend/src/', import.meta.url))
 
 const files = []
 ;(function walk(dir) {
@@ -110,9 +113,28 @@ const ONLY_STOPS_PROPAGATION =
 const unnamed = []
 const clickable = []
 const removedFromTabOrder = []
+const managedOptions = []
+
+// Static evidence for a composite widget. Keep candidates in the report so a
+// browser check can verify the actual focus relationship and arrow-key logic.
+function hasKeyboardListbox(src) {
+  const owners = new Set()
+  const lists = new Set()
+  for (const tag of src.matchAll(/<(?:input|div|ul)\b/g)) {
+    const attrs = readTagAttrs(src, tag.index + tag[0].length)
+    if (!attrs) continue
+    const id = /(?:^|\s)id=(\{\w+\}|["'][\w-]+["'])/.exec(attrs)?.[1]
+    if (id && /\brole=["']listbox["']/.test(attrs)) lists.add(id)
+    const target = /\baria-controls=(\{\w+\}|["'][\w-]+["'])/.exec(attrs)?.[1]
+    if (target && /\brole=["']combobox["']/.test(attrs) &&
+        /\baria-activedescendant=/.test(attrs) && /\bonKeyDown=/.test(attrs)) owners.add(target)
+  }
+  return [...owners].some(id => lists.has(id))
+}
 
 for (const file of files) {
   const src = fs.readFileSync(file, 'utf8')
+  const managed = src.includes('aria-activedescendant') && hasKeyboardListbox(src)
 
   // ── 1. icon-only controls with no accessible name ────────────────────────
   for (const m of src.matchAll(/<button\b/g)) {
@@ -144,6 +166,10 @@ for (const file of files) {
     const hasTab = /\btabIndex=/.test(attrs)
     const hasKey = /\bonKeyDown=|\bonKeyUp=|\bonKeyPress=/.test(attrs)
     if (hasRole && hasTab && hasKey) continue
+    if (managed && /\brole=["']option["']/.test(attrs) && /\baria-selected=/.test(attrs) && /\sid=/.test(attrs)) {
+      managedOptions.push({ file: rel(file), line: lineOf(src, m.index) })
+      continue
+    }
     clickable.push({
       file: rel(file),
       line: lineOf(src, m.index),
@@ -152,7 +178,8 @@ for (const file of files) {
       // A full-screen overlay that closes on click is the one legitimate shape here:
       // Escape is the keyboard equivalent, and a focusable backdrop would be worse —
       // a screen reader would announce a viewport-sized button.
-      looksLikeBackdrop: /fixed inset-0/.test(attrs),
+      looksLikeBackdrop: /fixed inset-0/.test(attrs) ||
+        (/\baria-hidden=["']true["']/.test(attrs) && /\bbackdrop-surface absolute inset-0\b/.test(attrs)),
     })
   }
 
@@ -160,7 +187,7 @@ for (const file of files) {
   for (const m of src.matchAll(/<(button|a)\b/g)) {
     const attrs = readTagAttrs(src, m.index + m[0].length)
     if (attrs === null) continue
-    if (!/tabIndex=\{-1\}/.test(attrs)) continue
+    if (!/\btabIndex\s*=\s*(?:\{\s*-1\s*\}|["']-1["'])/.test(attrs)) continue
     removedFromTabOrder.push({ file: rel(file), line: lineOf(src, m.index), tag: m[1] })
   }
 }
@@ -182,9 +209,13 @@ for (const c of realClickable) console.log(`  ${c.file}:${c.line}  <${c.tag}> mi
 console.log(`\nclick-to-dismiss backdrops (need Escape, not a role): ${backdrops.length}`)
 for (const c of backdrops) console.log(`  ${c.file}:${c.line}`)
 
-console.log(`\ninteractive elements removed from the tab order: ${removedFromTabOrder.length}`)
+console.log(`\ntab order review (verify managed focus and keyboard alternatives): ${removedFromTabOrder.length}`)
 for (const t of removedFromTabOrder) console.log(`  ${t.file}:${t.line}  <${t.tag}>`)
 
+console.log(`\ncombobox keyboard review, managed options: ${managedOptions.length}`)
+for (const option of managedOptions) console.log(`  ${option.file}:${option.line}`)
+
 const failures = unnamed.length + realClickable.length
-console.log(failures ? `\n${failures} issue(s).\n` : '\nNo issues.\n')
+const advisory = backdrops.length + removedFromTabOrder.length + managedOptions.length
+console.log('\n' + failures + ' blocking issue(s), ' + advisory + (advisory === 1 ? ' advisory.' : ' advisories.'))
 process.exit(failures ? 1 : 0)

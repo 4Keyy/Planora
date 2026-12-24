@@ -49,8 +49,21 @@ incomplete. Its CLI tests serve local HTML and require a Playwright browser.
 
 ```powershell
 $env:PLANORA_TEST_BROWSER_CHANNEL = 'msedge' # omit for Playwright Chromium
-node --test tools/ui-audit/focus-scan.test.mjs
+node --test --test-concurrency=1 tools/ui-audit/contrast-scan.test.mjs tools/ui-audit/static-scan.test.mjs tools/ui-audit/live-scan.test.mjs tools/ui-audit/mock-api.test.mjs tools/ui-audit/focus-scan.test.mjs
 ```
+
+The class and accessibility scans accept the path to a separate frontend as the first
+argument. The class scan indexes complete selectors in the generated CSS via PostCSS.
+Accessibility failures affect the exit code. The advisory list covers backdrops,
+controls outside the tab order and possible combobox options. Check those in a browser,
+including focus movement and keyboard alternatives. Static matches cannot prove how
+the widget actually behaves.
+
+The token report retains unrounded ratios and the reverse palette under `textOnInk`.
+The live scan composites sRGB text, ancestor backgrounds and opacity. Check `disabled`
+for inactive controls. On a low reading it preserves the initial sample and records a
+second one under `contrastRecheck` after one second to help identify transitions.
+Gradients, images, blending and complex stacking contexts still need visual inspection.
 
 The live scan creates a separate `test-results/ui-audit/run-<id>/` directory by default.
 Screenshot paths are relative to the JSON report. Use `--shots` or `--json` for explicit

@@ -326,31 +326,6 @@ const PROBE = () => {
     const p = m[1].split(/[,\s/]+/).filter(Boolean).map(Number)
     return { rgb: [p[0], p[1], p[2]], a: p.length > 3 ? p[3] : 1 }
   }
-  const effectiveBg = (el) => {
-    let n = el
-    let acc = null
-    while (n && n !== document.documentElement) {
-      const c = parse(getComputedStyle(n).backgroundColor)
-      if (c && c.a > 0) {
-        if (c.a >= 1) return acc ? blend(acc, c.rgb) : c.rgb
-        acc = acc ? acc : null
-        // approximate: composite this translucent layer over what is behind it
-        const behind = effectiveBgFrom(n.parentElement)
-        return c.rgb.map((v, i) => v * c.a + behind[i] * (1 - c.a))
-      }
-      n = n.parentElement
-    }
-    return [255, 255, 255]
-  }
-  const effectiveBgFrom = (el) => {
-    let n = el
-    while (n && n !== document.documentElement) {
-      const c = parse(getComputedStyle(n).backgroundColor)
-      if (c && c.a >= 1) return c.rgb
-      n = n.parentElement
-    }
-    return [255, 255, 255]
-  }
   /**
    * A pill or circle is often painted by an absolutely-positioned SIBLING that
    * covers the text rather than by an ancestor background. Walking up the tree
@@ -379,17 +354,44 @@ const PROBE = () => {
         const sr = sib.getBoundingClientRect()
         const covers = sr.left <= r.left + 1 && sr.right >= r.right - 1 &&
                        sr.top <= r.top + 1 && sr.bottom >= r.bottom - 1
-        if (covers) found = c.rgb          // keep going: later siblings paint on top
+        if (covers) found = { scope, color: c }          // keep going: later siblings paint on top
       }
       if (found) return found
     }
     return null
   }
-  const blend = (a, b) => b
+  // Track the glyph and adjacent surface as separate pixels. CSS opacity applies
+  // to a finished group, after its children have painted over its background.
+  const over = (top, bottom) => {
+    if (top.a === 1 || !bottom?.a) return top
+    if (!top.a) return bottom
+    const weight = bottom.a * (1 - top.a)
+    const a = top.a + weight
+    return { a, rgb: top.rgb.map((v, i) => (v * top.a + bottom.rgb[i] * weight) / a) }
+  }
+  const pixels = (el, ink) => {
+    const backdrop = paintedBehind(el)
+    let paper = { rgb: [0, 0, 0], a: 0 }
+    for (let node = el; node; node = node.parentElement) {
+      const style = getComputedStyle(node)
+      let layer = parse(style.backgroundColor)
+      if (node === backdrop?.scope) layer = over(backdrop.color, layer)
+      ink = over(ink, layer)
+      paper = over(paper, layer)
+      const opacity = Number(style.opacity)
+      if (opacity === 0) return null
+      if (opacity < 1) {
+        ink = { ...ink, a: ink.a * opacity }
+        paper = { ...paper, a: paper.a * opacity }
+      }
+    }
+    const canvas = { rgb: [255, 255, 255], a: 1 }
+    return { fg: over(ink, canvas).rgb, bg: over(paper, canvas).rgb }
+  }
   const ratio = (fg, bg) => {
     const l1 = lum(fg), l2 = lum(bg)
     const [hi, lo] = l1 > l2 ? [l1, l2] : [l2, l1]
-    return +((hi + 0.05) / (lo + 0.05)).toFixed(2)
+    return (hi + 0.05) / (lo + 0.05)
   }
 
   const seen = new Map()
@@ -400,16 +402,19 @@ const PROBE = () => {
     const s = getComputedStyle(el)
     const fg = parse(s.color)
     if (!fg) continue
-    const bg = paintedBehind(el) ?? effectiveBg(el)
+    const pair = pixels(el, fg)
+    if (!pair) continue
+    const bg = pair.bg
     const px = parseFloat(s.fontSize)
     const bold = parseInt(s.fontWeight, 10) >= 700
     const isLarge = px >= 24 || (px >= 18.66 && bold)
-    const rr = ratio(fg.rgb, bg)
-    const key = `${s.color}|${bg.join(',')}|${Math.round(px)}|${isLarge}`
+    const rr = ratio(pair.fg, bg)
+    const disabled = Boolean(el.closest(':disabled, [aria-disabled="true"]'))
+    const key = `${s.color}|${pair.fg.join(',')}|${bg.join(',')}|${Math.round(px)}|${isLarge}|${disabled}`
     if (!seen.has(key)) {
       seen.set(key, {
-        color: s.color, bgRgb: `rgb(${bg.map(Math.round).join(', ')})`, fontSizePx: px,
-        fontWeight: s.fontWeight, isLargeText: isLarge, ratio: rr,
+        color: s.color, effectiveRgb: `rgb(${pair.fg.map(Math.round).join(', ')})`, bgRgb: `rgb(${bg.map(Math.round).join(', ')})`, fontSizePx: px,
+        fontWeight: s.fontWeight, isLargeText: isLarge, ratio: rr, disabled,
         required: isLarge ? 3 : 4.5, passes: rr >= (isLarge ? 3 : 4.5),
         count: 0, sample: '', sel: sel(el),
       })
@@ -596,6 +601,20 @@ async function measure(route, vp, mode) {
 
     let probe = null
     try { probe = await page.evaluate(PROBE) } catch (e) { probe = { probeError: String(e).slice(0, 300) } }
+
+    // A late entrance or a fading unread badge can change alpha after layout
+    // settles. Preserve the first sample (it matches the screenshot) and record
+    // a separate observation instead of silently turning failures into passes.
+    if (probe?.contrast?.failing?.length) {
+      await page.waitForTimeout(1000)
+      try {
+        const next = await page.evaluate(PROBE)
+        if (page.url() !== finalUrl) throw new Error('URL changed before contrast recheck')
+        cell.contrastRecheck = { delayMs: 1000, ...next.contrast }
+      } catch (error) {
+        cell.contrastRecheckError = String(error).slice(0, 300)
+      }
+    }
 
     // tab order — only worth measuring once per route, at the desktop width
     let tabOrder = null
