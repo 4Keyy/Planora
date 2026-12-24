@@ -1,5 +1,6 @@
 import { AxiosError, type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from "axios"
 import { demo, DEMO_FRIENDS, DEMO_USER } from "./state"
+import type { FriendDto, PagedResult } from "@/types/auth"
 import { EMPTY_GUID, type Todo } from "@/types/todo"
 
 /**
@@ -104,24 +105,51 @@ function idOf(path: string, resource: string): string | null {
   return segments[at + 1] ?? null
 }
 
-/** The friend list, in the shape `lib/friend-names.ts` and `use-friends.ts` read. */
-function friendships() {
-  return DEMO_FRIENDS.map((f) => ({
-    id: `fr-${f.id}`,
-    userId: f.id,
-    friendId: f.id,
-    email: `${f.firstName.toLowerCase()}@example.com`,
-    firstName: f.firstName,
-    lastName: f.lastName,
-    status: "Accepted",
-    profilePictureUrl: null,
-  }))
+function friendships(params: Record<string, unknown>): PagedResult<FriendDto> {
+  const pageNumber = Math.max(1, Math.trunc(Number(params.pageNumber)) || 1)
+  const size = Math.trunc(Number(params.pageSize))
+  const pageSize = size > 0 ? Math.min(size, 100) : 10
+  const totalCount = DEMO_FRIENDS.length
+  const totalPages = Math.ceil(totalCount / pageSize)
+  const offset = (pageNumber - 1) * pageSize
+  return {
+    items: DEMO_FRIENDS.slice(offset, offset + pageSize).map(friend => ({ ...friend })),
+    pageNumber, pageSize, totalCount, totalPages,
+    hasPreviousPage: pageNumber > 1, hasNextPage: pageNumber < totalPages,
+  }
+}
+
+function createCategory(config: InternalAxiosRequestConfig, body: Record<string, unknown>) {
+  const { name, description = null, color = null, icon = null, displayOrder = 0 } = body
+  if (typeof name !== "string" || !name.trim() || name.length > 50
+    || (description !== null && (typeof description !== "string" || description.length > 500))
+    || (color !== null && (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)))
+    || (icon !== null && typeof icon !== "string")
+    || typeof displayOrder !== "number" || !Number.isInteger(displayOrder) || displayOrder < 0) {
+    return respond(config, { code: "INVALID_CATEGORY" }, 400)
+  }
+  return respond(config, demo.createCategory({ name, description, color, icon, displayOrder }), 201)
+}
+
+function hasAudience(todo: Todo): boolean {
+  return Boolean(todo.isPublic || todo.sharedWithUserIds?.length || todo.hasSharedAudience)
+}
+
+function viewerDone(todo: Todo): boolean {
+  return todo.userId !== DEMO_USER.userId && todo.isCompletedByViewer === true
+}
+
+function participation(todo: Todo, joining: boolean) {
+  const workers = new Set(todo.workerUserIds)
+  if (joining) workers.add(DEMO_USER.userId)
+  else workers.delete(DEMO_USER.userId)
+  return { isWorking: joining, workerCount: workers.size, workerUserIds: [...workers] }
 }
 
 /** Resolve current category data at the transport boundary, just like the API DTOs. */
 function projectTodo(todo: Todo, mode: "detail" | "list" | "revealed-list" = "detail"): Todo {
   const isOwner = todo.userId === DEMO_USER.userId
-  const hasSharedAudience = Boolean(todo.isPublic || todo.sharedWithUserIds?.length || todo.hasSharedAudience)
+  const hasSharedAudience = hasAudience(todo)
   const categoryId = !isOwner && hasSharedAudience
     ? demo.get().viewerCategoryIds[todo.id] ?? null
     : todo.categoryId ?? null
@@ -163,7 +191,18 @@ function projectTodo(todo: Todo, mode: "detail" | "list" | "revealed-list" = "de
     }
   }
 
-  return { ...todo, ...categoryFields }
+  // Only list reads use the viewer's personal completion as the row's effective status.
+  const completedByViewer = mode !== "detail" && viewerDone(todo)
+  return {
+    ...todo,
+    ...categoryFields,
+    ownerCompleted: todo.isCompleted,
+    ...(completedByViewer ? {
+      status: "Done", isCompleted: true,
+      completedAt: todo.completedAt ?? demo.get().viewerCompletedAt[todo.id],
+    } : {}),
+    openSubtaskCount: demo.subtasks(todo.id).filter(child => !child.isCompleted).length,
+  }
 }
 
 export const demoAdapter: AxiosAdapter = async (config: InternalAxiosRequestConfig) => {
@@ -178,7 +217,7 @@ export const demoAdapter: AxiosAdapter = async (config: InternalAxiosRequestConf
   if (path.endsWith("/auth/logout")) return respond(config, { success: true })
 
   // ── friendships (no service prefix; see next.config.js rewrites) ────────────
-  if (path.includes("/friendships")) return respond(config, friendships())
+  if (path.includes("/friendships")) return respond(config, friendships(params))
 
   // ── notifications ───────────────────────────────────────────────────────────
   // SummaryDto wants { totalUnread, perTask[] }; loadList wants a BARE array of
@@ -193,6 +232,7 @@ export const demoAdapter: AxiosAdapter = async (config: InternalAxiosRequestConf
   // ── categories ──────────────────────────────────────────────────────────────
   if (path.includes("/categories")) {
     if (method === "GET") return respond(config, demo.categories())
+    if (method === "POST") return createCategory(config, body)
     return respond(config, demo.categories()[0])
   }
 
@@ -253,21 +293,33 @@ export const demoAdapter: AxiosAdapter = async (config: InternalAxiosRequestConf
   // ── viewer preferences ──────────────────────────────────────────────────────
   if (path.includes("/viewer-preferences")) {
     const id = idOf(path, "todos") ?? ""
+    const todo = demo.todo(id)
+    if (!todo) return respond(config, {}, 404)
+    if (todo.userId === DEMO_USER.userId) return respond(config, { code: "OWNER_MUST_USE_HIDDEN_ENDPOINT" }, 400)
+    if (body.completedByViewer === false && viewerDone(todo) && todo.isCompleted) {
+      return respond(config, { code: "AUTHOR_ALREADY_COMPLETED" }, 400)
+    }
     const patch: Partial<Todo> = {}
     if (typeof body.completedByViewer === "boolean") {
       patch.isCompletedByViewer = body.completedByViewer
+      if (body.completedByViewer && todo.workerUserIds?.includes(DEMO_USER.userId)) {
+        Object.assign(patch, participation(todo, false))
+      }
     }
     if (typeof body.hiddenByViewer === "boolean") patch.hidden = body.hiddenByViewer
     if (body.updateViewerCategory === true) {
-      demo.get().viewerCategoryIds[id] = typeof body.viewerCategoryId === "string" ? body.viewerCategoryId : null
+      const categoryId = typeof body.viewerCategoryId === "string" && body.viewerCategoryId !== EMPTY_GUID
+        ? body.viewerCategoryId : null
+      if (categoryId !== null && !demo.categories().some(c => c.id === categoryId)) return respond(config, {}, 403)
+      demo.get().viewerCategoryIds[id] = categoryId
     }
-    demo.patchTodo(id, patch)
+    const updated = demo.patchTodo(id, patch)
     return respond(config, {
       todoId: id,
-      hiddenByViewer: Boolean(body.hiddenByViewer),
+      hiddenByViewer: Boolean(updated?.hidden),
       viewerCategoryId: demo.get().viewerCategoryIds[id] ?? null,
-      completedByViewer: (body.completedByViewer as boolean | undefined) ?? null,
-      ownerCompleted: false,
+      completedByViewer: updated?.isCompletedByViewer ?? false,
+      ownerCompleted: todo.isCompleted,
     })
   }
 
@@ -286,25 +338,32 @@ export const demoAdapter: AxiosAdapter = async (config: InternalAxiosRequestConf
   }
 
   // ── join / leave / duplicate ────────────────────────────────────────────────
-  if (path.endsWith("/join")) {
+  if (path.endsWith("/join") || path.endsWith("/leave")) {
     const id = idOf(path, "todos") ?? ""
-    const t = demo.todo(id)
-    const updated = demo.patchTodo(id, {
-      isWorking: true,
-      workerCount: (t?.workerCount ?? 0) + 1,
-      workerUserIds: [...(t?.workerUserIds ?? []), DEMO_USER.userId],
+    const todo = demo.todo(id)
+    if (!todo) return respond(config, {}, 404)
+    // On a subtask even the owner joins explicitly. On a parent the owner is implicit.
+    const implicit = !todo.parentTodoId && todo.userId === DEMO_USER.userId
+    const joined = todo.workerUserIds?.includes(DEMO_USER.userId)
+    if (path.endsWith("/leave")) {
+      if (implicit) return respond(config, {}, 409)
+      if (!joined) return respond(config, {}, 404)
+      demo.patchTodo(id, participation(todo, false))
+      return respond(config, {}, 204)
+    }
+    let current = todo
+    if (!implicit && !joined) {
+      if (todo.requiredWorkers != null && (todo.workerUserIds?.length ?? 0) >= todo.requiredWorkers - 1) {
+        return respond(config, {}, 409)
+      }
+      current = demo.patchTodo(id, participation(todo, true)) ?? todo
+    }
+    // Join returns worker state without the category lookup done on a detail read.
+    const workerUserIds = current.workerUserIds ?? []
+    return respond(config, {
+      ...projectTodo({ ...current, isWorking: true, workerUserIds, workerCount: workerUserIds.length }),
+      categoryName: null, categoryColor: null, categoryIcon: null,
     })
-    return respond(config, updated ? projectTodo(updated) : {})
-  }
-  if (path.endsWith("/leave")) {
-    const id = idOf(path, "todos") ?? ""
-    const t = demo.todo(id)
-    demo.patchTodo(id, {
-      isWorking: false,
-      workerCount: Math.max(0, (t?.workerCount ?? 1) - 1),
-      workerUserIds: (t?.workerUserIds ?? []).filter((u) => u !== DEMO_USER.userId),
-    })
-    return respond(config, {}, 204)
   }
   if (path.endsWith("/duplicate")) {
     const id = idOf(path, "todos") ?? ""
@@ -333,8 +392,10 @@ export const demoAdapter: AxiosAdapter = async (config: InternalAxiosRequestConf
       }
       if (method === "PUT" || method === "PATCH") {
         const patch = { ...body } as Partial<Todo>
-        // As on the server: the empty GUID clears the category.
-        if (body.categoryId === EMPTY_GUID) patch.categoryId = null
+        // PUT treats both omitted and null categoryId as unchanged.
+        if (body.categoryId == null) delete patch.categoryId
+        else if (body.categoryId === EMPTY_GUID) patch.categoryId = null
+        else if (!demo.categories().some(c => c.id === body.categoryId)) return respond(config, {}, 403)
         if (typeof body.status === "string") {
           const s = body.status.toLowerCase()
           patch.status = s === "done" ? "Done" : s === "inprogress" ? "InProgress" : "Todo"
@@ -354,7 +415,8 @@ export const demoAdapter: AxiosAdapter = async (config: InternalAxiosRequestConf
     const revealHidden = params.revealHidden === true || params.revealHidden === "true"
     const categories = new Set([params.categoryId, params.categoryIds].flat().filter((id) => typeof id === "string" && id))
     const items = demo.todos()
-      .filter((t) => Boolean(t.isCompleted) === wantCompleted)
+      .filter((t) => (t.isCompleted || viewerDone(t)) === wantCompleted)
+      .filter((t) => !(wantCompleted && t.hidden && hasAudience(t)))
       .map((todo) => projectTodo(todo, revealHidden ? "revealed-list" : "list"))
       .filter((todo) => !categories.size || categories.has(todo.categoryId))
     const pageSize = Math.max(1, Number(params.pageSize ?? items.length))

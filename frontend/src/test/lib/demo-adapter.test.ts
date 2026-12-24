@@ -2,11 +2,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { InternalAxiosRequestConfig } from "axios"
 import {
   addComment, api, createSubtask, deleteComment, deleteSubtask, fetchComments, fetchSubtasks,
-  fetchTaskById, updateComment, updateSubtask,
+  fetchTaskById, setViewerPreference, updateComment, updateSubtask,
 } from "@/lib/api"
+import { getCachedFriends } from "@/hooks/use-friends"
+import { PagedFriendsSchema } from "@/lib/api-contract"
+import { ensureFriendNames } from "@/lib/friend-names"
 import { demoAdapter } from "@/lib/demo/adapter"
 import { disableDemo, enableDemo } from "@/lib/demo/enable"
-import { demo } from "@/lib/demo/state"
+import { demo, DEMO_FRIENDS, DEMO_USER } from "@/lib/demo/state"
+import type { PagedTodosResponse } from "@/types/todo"
 
 /**
  * The demo adapter answers the product's own HTTP contract, so these tests assert the
@@ -39,6 +43,67 @@ beforeEach(() => demo.reset())
 describe("landing client with the demo transport", () => {
   beforeEach(() => enableDemo("/"))
   afterEach(() => disableDemo())
+
+  it("resolves the shared audience and workers through the same friend cache as the editor", async () => {
+    const task = await fetchTaskById("dt-1")
+    const friends = await getCachedFriends()
+    expect(friends.map(f => f.id)).toEqual(DEMO_FRIENDS.map(f => f.id))
+    const names = new Map<string, string>()
+    await ensureFriendNames(new Set([...(task.sharedWithUserIds ?? []), ...(task.workerUserIds ?? [])]), names)
+    expect([...names.values()]).toEqual(["Victoria Whitfield", "Mira Sandoval"])
+    expect(await getCachedFriends()).toBe(friends)
+  })
+
+  it("recounts open children on both parent reads after every mutation", async () => {
+    const count = async (id: string, expected: number) => {
+      expect((await fetchTaskById(id)).openSubtaskCount).toBe(expected)
+      const { data } = await api.get<PagedTodosResponse>("/todos/api/v1/todos")
+      expect(data.items.find(t => t.id === id)?.openSubtaskCount).toBe(expected)
+    }
+    await count("dt-1", 2)
+    const child = await createSubtask("dt-2", { title: "Check terms" })
+    await count("dt-2", 1)
+    await updateSubtask(child.id, { status: "done" })
+    await count("dt-2", 0)
+    await updateSubtask(child.id, { status: "inprogress" })
+    await count("dt-2", 1)
+    await deleteSubtask(child.id)
+    await count("dt-2", 0)
+    await count("dt-1", 2)
+  })
+
+  it("pages a viewer's completion in their own category without closing the author's task", async () => {
+    const other = DEMO_FRIENDS[0].id
+    const task = demo.createTodo({
+      title: "Shared", userId: other, isPublic: true, categoryId: "dc-1",
+      workerUserIds: [DEMO_USER.userId, DEMO_FRIENDS[1].id], workerCount: 2, isWorking: true,
+    })
+    const read = async (isCompleted: boolean, pageNumber = 1, categoryId = "dc-2") =>
+      (await api.get<PagedTodosResponse>("/todos/api/v1/todos", {
+        params: { isCompleted, categoryId, pageSize: 1, pageNumber },
+      })).data
+    await setViewerPreference(task.id, { updateViewerCategory: true, viewerCategoryId: "dc-2" })
+    expect(await read(false)).toMatchObject({ totalCount: 2, items: [{ id: task.id }] })
+    await expect(setViewerPreference(task.id, { completedByViewer: true })).resolves.toMatchObject({
+      completedByViewer: true, ownerCompleted: false, viewerCategoryId: "dc-2",
+    })
+    expect(await read(false)).toMatchObject({ totalCount: 1, items: [{ id: "dt-2" }] })
+    expect(await read(true)).toMatchObject({ totalCount: 1, items: [{
+      id: task.id, status: "Done", isCompleted: true, isCompletedByViewer: true, ownerCompleted: false,
+      completedAt: expect.any(String), workerCount: 1, workerUserIds: [DEMO_FRIENDS[1].id], isWorking: false,
+    }] })
+    expect(await read(true, 2)).toMatchObject({ totalCount: 1, items: [] })
+    expect(await read(true, 1, "dc-1")).toMatchObject({ totalCount: 0, items: [] })
+    expect(demo.todo(task.id)).toMatchObject({ status: "Todo", isCompleted: false })
+    expect(await setViewerPreference(task.id, { hiddenByViewer: true })).toMatchObject({
+      hiddenByViewer: true, completedByViewer: true, viewerCategoryId: "dc-2",
+    })
+    expect(await read(true)).toMatchObject({ totalCount: 0, items: [] })
+    expect(await read(false)).toMatchObject({ totalCount: 1, items: [{ id: "dt-2" }] })
+    await setViewerPreference(task.id, { hiddenByViewer: false, completedByViewer: false })
+    expect(await read(true)).toMatchObject({ totalCount: 0, items: [] })
+    expect(await read(false)).toMatchObject({ totalCount: 2, items: [{ id: task.id, isCompleted: false }] })
+  })
 
   it.each(["comment", "subtask"] as const)("keeps a reply to a %s linked after refetch", async (type) => {
     const parent = "dt-1"
@@ -144,6 +209,7 @@ describe("matcher ordering", () => {
     const subtasks = await call("/todos/api/v1/todos/dt-1/subtasks")
     expect(Array.isArray(subtasks.data)).toBe(true)
 
+    demo.patchTodo("dt-1", { userId: DEMO_FRIENDS[0].id, sharedWithUserIds: [DEMO_USER.userId] })
     const prefs = await call("/todos/api/v1/todos/dt-1/viewer-preferences", "patch", {
       data: { completedByViewer: true },
     })
@@ -198,6 +264,34 @@ describe("the Author's Note is synthesised, not stored", () => {
 })
 
 describe("mutations really mutate", () => {
+  it.each(["create", "duplicate"])("keeps independent IDs after an unrelated deletion (%s)", async mode => {
+    const root = "/todos/api/v1/todos"
+    const create = async () => mode === "create"
+      ? (await call(root, "post", { data: { title: "Again" } })).data
+      : (await call(root + "/dt-1/duplicate", "post")).data
+    const first = await create()
+    await call(root + "/dt-2", "delete")
+    const second = await create()
+    expect(second.id).not.toBe(first.id)
+    await call(root + "/" + first.id, "delete")
+    expect((await call(root + "/" + first.id)).status).toBe(404)
+    expect((await call(root + "/" + second.id)).data).toEqual(second)
+  })
+
+  it("rejects owner preferences and preserves a global completion on viewer reopen", async () => {
+    const url = "/todos/api/v1/todos/dt-1/viewer-preferences"
+    const mark = (completedByViewer: boolean) => call(url, "patch", { data: { completedByViewer } })
+    expect((await mark(true)).status).toBe(400)
+    demo.patchTodo("dt-1", { userId: DEMO_FRIENDS[0].id, sharedWithUserIds: [DEMO_USER.userId] })
+    await mark(true)
+    demo.patchTodo("dt-1", { isCompleted: true, status: "Done" })
+    expect(await mark(false)).toMatchObject({ status: 400, data: { code: "AUTHOR_ALREADY_COMPLETED" } })
+    expect(demo.todo("dt-1")).toMatchObject({ isCompleted: true, isCompletedByViewer: true })
+    demo.patchTodo("dt-1", { isCompleted: false, status: "Todo" })
+    expect(demo.todo("dt-1")?.isCompletedByViewer).toBe(false)
+    expect(demo.get().viewerCompletedAt["dt-1"]).toBeUndefined()
+  })
+
   it("filters completed rows by the viewer's categories before counting and paging", async () => {
     const first = demo.createTodo({ title: "One", categoryId: "dc-1", isCompleted: true })
     const second = demo.createTodo({ title: "Two", categoryId: "dc-2", isCompleted: true })
@@ -297,25 +391,63 @@ describe("nothing hangs", () => {
 })
 
 describe("the friend list", () => {
-  it("answers /friendships, which carries no service prefix", async () => {
-    const res = await call("/friendships")
-    expect(Array.isArray(res.data)).toBe(true)
-    expect((res.data as Array<{ status: string }>)[0].status).toBe("Accepted")
+  it("returns paged friend DTOs with the participant IDs and normalized page bounds", async () => {
+    const read = async (pageNumber: number, pageSize: number) =>
+      PagedFriendsSchema.parse((await call("/friendships", "get", { params: { pageNumber, pageSize } })).data)
+    expect(await read(1, 2)).toMatchObject({
+      items: DEMO_FRIENDS.slice(0, 2), totalCount: 3, totalPages: 2, pageNumber: 1,
+      pageSize: 2, hasNextPage: true, hasPreviousPage: false,
+    })
+    expect(await read(2, 2)).toMatchObject({ items: [DEMO_FRIENDS[2]], hasNextPage: false, hasPreviousPage: true })
+    expect(await read(3, 2)).toMatchObject({ items: [], totalCount: 3 })
+    expect(await read(0, 200)).toMatchObject({ pageNumber: 1, pageSize: 100 })
+    expect(await read(1, 0)).toMatchObject({ pageSize: 10 })
   })
 })
 
 describe("the rest of the surface", () => {
-  it("joins and leaves a task, moving the worker count", async () => {
-    const joined = (await call("/todos/api/v1/todos/dt-2/join", "post")).data as {
-      workerCount: number
-      isWorking: boolean
-    }
-    expect(joined.isWorking).toBe(true)
-    expect(joined.workerCount).toBe(1)
+  it("allows a repeated join at capacity but refuses an extra worker", async () => {
+    const url = "/todos/api/v1/todos/dst-2/join"
+    demo.patchTodo("dst-2", { requiredWorkers: 2 })
+    expect((await call(url, "post")).status).toBe(409)
+    expect(demo.todo("dst-2")?.workerUserIds).toEqual([DEMO_FRIENDS[0].id])
+    demo.patchTodo("dst-2", { requiredWorkers: 3 })
+    expect((await call(url, "post")).status).toBe(200)
+    expect((await call(url, "post")).status).toBe(200)
+    expect(demo.todo("dst-2")?.workerCount).toBe(2)
+  })
 
-    await call("/todos/api/v1/todos/dt-2/leave", "post")
-    const after = (await call("/todos/api/v1/todos/dt-2")).data as { workerCount: number }
-    expect(after.workerCount).toBe(0)
+  it("keeps the masked projection for a hidden shared task on join", async () => {
+    demo.patchTodo("dt-1", { hidden: true })
+    const { data } = await call("/todos/api/v1/todos/dt-1/join", "post")
+    expect(data.title).toBe("Hidden task")
+    expect(data).not.toHaveProperty("workerUserIds")
+    expect(data).not.toHaveProperty("openSubtaskCount")
+  })
+
+  it("keeps a top-level owner implicit and rejects leaving their own task", async () => {
+    const url = "/todos/api/v1/todos/dt-1"
+    const original = { workerCount: 1, workerUserIds: [DEMO_FRIENDS[0].id] }
+    expect((await call(url + "/join", "post")).data).toMatchObject({ ...original, isWorking: true })
+    expect((await call(url + "/leave", "post")).status).toBe(409)
+    expect((await call(url)).data).toMatchObject(original)
+  })
+
+  it.each(["dt-1", "dst-2"])("counts a participant once and leaves other workers intact on %s", async id => {
+    if (id === "dt-1") demo.patchTodo(id, { userId: DEMO_FRIENDS[1].id, sharedWithUserIds: [DEMO_USER.userId] })
+    const url = "/todos/api/v1/todos/" + id
+    const join = () => call(url + "/join", "post")
+    const leave = () => call(url + "/leave", "post")
+    for (const result of await Promise.all([join(), join()])) {
+      expect(result.data).toMatchObject({
+        isWorking: true, workerCount: 2, workerUserIds: [DEMO_FRIENDS[0].id, DEMO_USER.userId],
+      })
+    }
+    expect((await leave()).status).toBe(204)
+    expect((await leave()).status).toBe(404)
+    expect((await call(url)).data).toMatchObject({
+      isWorking: false, workerCount: 1, workerUserIds: [DEMO_FRIENDS[0].id],
+    })
   })
 
   it("duplicates a task into a new row rather than mutating the source", async () => {

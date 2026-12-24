@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import type { InternalAxiosRequestConfig } from "axios"
-import type { Todo } from "@/types/todo"
+import { EMPTY_GUID, type Todo } from "@/types/todo"
+import { parseApiResponse } from "@/lib/api"
+import { CategoryListSchema, CategorySchema } from "@/lib/api-contract"
 import type { Category } from "@/types/category"
 import { demoAdapter } from "@/lib/demo/adapter"
 import { demo, DEMO_FRIENDS, DEMO_USER } from "@/lib/demo/state"
@@ -77,17 +79,62 @@ describe("demo task category metadata", () => {
     expectCategory(nextRead, "dc-2")
   })
 
-  it.each([null, "missing-category"])("clears stale metadata for category %s", async (categoryId) => {
-    const updated = (await call("/dt-1", "put", { categoryId })).data as Todo
-    expectCategory(updated, categoryId)
+  it("creates distinct categories that the editor can select and read back until reset", async () => {
+    const url = "/categories/api/v1/categories"
+    const draft = { name: "Study", color: "#123456", icon: "Folder", displayOrder: 0 }
+    const post = (name: string) => demoAdapter({
+      url, method: "post", data: JSON.stringify({ ...draft, name }),
+    } as InternalAxiosRequestConfig)
+    const list = async () => (await demoAdapter({ url, method: "get" } as InternalAxiosRequestConfig)).data
+    const initial = await list()
+    const [first, second] = await Promise.all([post(draft.name), post("Work")])
+    expect(first.status).toBe(201)
+    const category = CategorySchema.parse(parseApiResponse<Category>(first.data))
+    expect(category).toMatchObject({ ...draft, userId: DEMO_USER.userId })
+    const work = parseApiResponse<Category>(second.data)
+    expect(work.id).not.toBe(category.id)
+    expect(await list()).toEqual(expect.arrayContaining([...initial, category, work]))
+    expect(await list()).toHaveLength(initial.length + 2)
+    const saved = CategoryListSchema.parse(await list())
+    expect(saved.map(c => c.displayOrder)).toEqual([0, 0, 0, 1, 2])
+    await call("/dt-2", "put", { categoryId: category.id })
+    expect((await call("/dt-2")).data).toMatchObject({
+      categoryId: category.id, categoryName: draft.name, categoryColor: draft.color, categoryIcon: draft.icon,
+    })
+    expect((await post("  ")).status).toBe(400)
+    expect(await list()).toHaveLength(initial.length + 2)
+    demo.reset()
+    expect(await list()).toEqual(initial)
   })
 
-  it("enriches a duplicate and join response", async () => {
+  it("retains a category for omitted and null PUT values and clears only on the empty GUID", async () => {
+    for (const patch of [{ title: "Flight" }, { categoryId: null }, { categoryId: EMPTY_GUID }]) {
+      const expected = patch.categoryId === EMPTY_GUID ? null : "dc-1"
+      expectCategory((await call("/dt-1", "put", patch)).data, expected)
+      expectCategory((await call("/dt-1")).data, expected)
+    }
+  })
+
+  it("refuses an unavailable category on PUT without changing the saved task", async () => {
+    const result = await call("/dt-1", "put", { categoryId: DEMO_FRIENDS[0].id, title: "Rejected" })
+    expect(result.status).toBe(403)
+    const saved = (await call("/dt-1")).data
+    expectCategory(saved, "dc-1")
+    expect(saved.title).toBe("Book the flights for the spring trip")
+  })
+
+  it("drops stale labels when the category is missing from the directory on read", async () => {
+    demo.patchTodo("dt-1", { categoryId: "missing-category" })
+    expectCategory((await call("/dt-1")).data, "missing-category")
+  })
+
+  it("enriches a duplicate and resolves join labels only on the next detail read", async () => {
     const copy = (await call("/dt-1/duplicate", "post")).data as Todo
     expectCategory(copy, "dc-1")
     expect(copy.id).not.toBe("dt-1")
     const joined = (await call("/dt-2/join", "post")).data as Todo
-    expectCategory(joined, "dc-2")
+    expect(joined).toMatchObject({ categoryId: "dc-2", categoryName: null, categoryColor: null, categoryIcon: null })
+    expectCategory((await call("/dt-2")).data, "dc-2")
   })
 
   it.each([["dt-1", "dc-1"], ["dt-2", "dc-2"]])("enriches seeded and new subtasks of %s", async (parentId, categoryId) => {

@@ -35,12 +35,6 @@ export const DEMO_USER = {
   lastName: "",
 } as const
 
-export const DEMO_FRIENDS = [
-  { id: "d0000000-0000-4000-8000-000000000002", firstName: "Victoria", lastName: "Whitfield" },
-  { id: "d0000000-0000-4000-8000-000000000003", firstName: "Mira", lastName: "Sandoval" },
-  { id: "d0000000-0000-4000-8000-000000000004", firstName: "Tom", lastName: "Achebe" },
-] as const
-
 /**
  * A fixed instant. The server renders this page and the client renders it again, and
  * `Date.now()` is the classic way to make the two disagree — React throws away the whole
@@ -49,10 +43,22 @@ export const DEMO_FRIENDS = [
 const EPOCH = Date.parse("2026-03-02T09:00:00.000Z")
 const iso = (dayOffset: number) => new Date(EPOCH + dayOffset * 86_400_000).toISOString()
 
+export const DEMO_FRIENDS = [
+  { id: "d0000000-0000-4000-8000-000000000002", firstName: "Victoria", lastName: "Whitfield" },
+  { id: "d0000000-0000-4000-8000-000000000003", firstName: "Mira", lastName: "Sandoval" },
+  { id: "d0000000-0000-4000-8000-000000000004", firstName: "Tom", lastName: "Achebe" },
+].map((friend, index) => ({
+  ...friend,
+  email: `${friend.firstName.toLowerCase()}@example.com`,
+  profilePictureUrl: null,
+  friendsSince: iso(index - 30),
+}))
+
 export interface DemoState {
   todos: Todo[]
   categories: Category[]
   viewerCategoryIds: Record<string, string | null>
+  viewerCompletedAt: Record<string, string>
   /** Keyed by task id. The Author's Note is synthesised, not stored — see `comments()`. */
   comments: Record<string, TodoComment[]>
   subtasks: Record<string, Todo[]>
@@ -77,8 +83,11 @@ function seed(): DemoState {
       { id: "dc-1", name: "Travel", color: "#0369a1", icon: "Plane", displayOrder: 0 },
       { id: "dc-2", name: "Home", color: "#15803d", icon: "Home", displayOrder: 1 },
       { id: "dc-3", name: "Money", color: "#a16207", icon: "ShoppingCart", displayOrder: 2 },
-    ] as Category[],
+    ].map(category => ({
+      ...category, userId: DEMO_USER.userId, description: null, createdAt: iso(-10), updatedAt: null,
+    })),
     viewerCategoryIds: {},
+    viewerCompletedAt: {},
 
     todos: [
       task({
@@ -93,7 +102,6 @@ function seed(): DemoState {
         hasSharedAudience: true,
         workerUserIds: [DEMO_FRIENDS[0].id],
         workerCount: 1,
-        openSubtaskCount: 2,
       }),
       task({
         id: "dt-2",
@@ -189,6 +197,9 @@ function seed(): DemoState {
 let state: DemoState = seed()
 // Never reuse a deleted reply target's ID, even if the same text is posted again.
 let nextBranchId = 1
+// List length can shrink while an earlier creation with the same title still exists.
+let nextTodoId = 1
+let nextCategoryId = 1
 
 // Mirrors Comment.TruncatePreview in Collaboration.
 function quotePreview(text: string) {
@@ -224,6 +235,19 @@ export const demo = {
   todo: (id: string) =>
     state.todos.find((t) => t.id === id) ?? Object.values(state.subtasks).flat().find((s) => s.id === id),
   categories: () => state.categories,
+
+  createCategory: (draft: Omit<Category, "id">) => {
+    const category = {
+      ...draft,
+      id: `dc-new-${nextCategoryId++}`,
+      userId: DEMO_USER.userId,
+      color: draft.color ?? "#000000",
+      createdAt: nextStamp(),
+      updatedAt: null,
+    }
+    state.categories = [...state.categories, category].sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0))
+    return category
+  },
 
   /**
    * The Author's Note is synthesised from the task's description rather than stored as a
@@ -299,12 +323,13 @@ export const demo = {
   patchTodo: (id: string, patch: Partial<Todo>) => {
     const idx = state.todos.findIndex((t) => t.id === id)
     if (idx !== -1) {
-      state.todos = [
-        ...state.todos.slice(0, idx),
-        { ...state.todos[idx], ...patch, updatedAt: nextStamp() },
-        ...state.todos.slice(idx + 1),
-      ]
-      return state.todos[idx]
+      const current = state.todos[idx]
+      const updated = { ...current, ...patch, updatedAt: nextStamp() }
+      if (current.isCompleted && patch.isCompleted === false) updated.isCompletedByViewer = false
+      if (!updated.isCompletedByViewer) delete state.viewerCompletedAt[id]
+      else if (patch.isCompletedByViewer) state.viewerCompletedAt[id] = updated.updatedAt
+      state.todos = [...state.todos.slice(0, idx), updated, ...state.todos.slice(idx + 1)]
+      return updated
     }
     for (const [parent, list] of Object.entries(state.subtasks)) {
       const si = list.findIndex((s) => s.id === id)
@@ -318,9 +343,9 @@ export const demo = {
 
   createTodo: (payload: Partial<Todo>) => {
     const created = task({
-      id: `dt-${Math.abs(hash(String(payload.title) + state.todos.length))}`,
-      title: payload.title ?? "Untitled",
       ...payload,
+      id: `dt-new-${nextTodoId++}`,
+      title: payload.title ?? "Untitled",
       createdAt: nextStamp(),
     })
     state.todos = [created, ...state.todos]
@@ -331,6 +356,8 @@ export const demo = {
     state.todos = state.todos.filter((t) => t.id !== id)
     delete state.comments[id]
     delete state.subtasks[id]
+    delete state.viewerCategoryIds[id]
+    delete state.viewerCompletedAt[id]
     for (const [parent, list] of Object.entries(state.subtasks)) {
       state.subtasks[parent] = list.filter((s) => s.id !== id)
     }
@@ -361,14 +388,4 @@ let tick = 0
 function nextStamp(): string {
   tick += 1
   return new Date(EPOCH + tick * 60_000).toISOString()
-}
-
-/** A stable id from a string. Not security-relevant; `Math.random()` is unavailable here. */
-function hash(input: string): number {
-  let h = 2166136261
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i)
-    h = Math.imul(h, 16777619)
-  }
-  return h | 0
 }
