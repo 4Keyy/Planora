@@ -83,9 +83,10 @@ export function fuzzyMatch(haystack: string, needle: string): Match | null {
     if (!adjacent) score += 8
     if (!adjacent && !isBoundary(h[found - 1])) score += 4
     score += (found - from) * 0.5
-    indices.push(found)
-    last = found
-    from = found + 1
+    // for…of yields a code point. String indices and slice boundaries use UTF-16 units.
+    from = found + ch.length
+    for (let i = found; i < from; i++) indices.push(i)
+    last = from - 1
   }
   return { score, indices }
 }

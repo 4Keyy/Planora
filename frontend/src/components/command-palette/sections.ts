@@ -78,7 +78,7 @@ export interface PalettePerson {
 export type ItemKind = "task" | "category" | "person" | "view" | "screen" | "action" | "create"
 
 export interface PaletteItem {
-  /** Unique across the whole list: also the option's DOM id suffix. */
+  /** Stable destination identity. The same screen can appear in two groups. */
   key: string
   kind: ItemKind
   label: string
@@ -201,7 +201,7 @@ export interface BuildInput {
 }
 
 const LIMITS_ALL = { tasks: 6, categories: 3, people: 3, shortcuts: 4 }
-const LIMIT_ONE = 50
+export const LIMIT_ONE = 50
 
 /** Views with their counts over the open tasks — the chips over an empty query. */
 export function countViews(tasks: PaletteTask[], now: Date): Array<SmartView & { count: number }> {

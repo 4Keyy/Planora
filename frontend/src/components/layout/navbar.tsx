@@ -12,7 +12,8 @@ import { Wordmark } from "@/components/ui/wordmark"
 import { MENU_ITEM, POPOVER_SURFACE } from "@/components/ui/surfaces"
 import { useIsApplePlatform } from "@/components/ui/shortcuts-overlay"
 import { NotificationBell } from "@/components/notifications/notification-bell"
-import { preparePalette, requestPalette } from "@/components/command-palette"
+import { requestPreparation, requestPalette } from "@/components/command-palette/request"
+import { preloadPalette } from "@/components/command-palette/host"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
 import { api } from "@/lib/api"
@@ -21,6 +22,10 @@ import { DropletFrame, isKeyboardFocus, useDropletScroll, useIsPhone } from "@/c
 import { useExitPresence } from "@/hooks/use-exit-presence"
 import { useDismissHiddenAnchor } from "@/hooks/use-dismiss-hidden-anchor"
 import { SPRING_GENTLE, SPRING_STANDARD, TAP_PRESS, TWEEN_FAST } from "@/lib/animations"
+
+// Fetch UI code in parallel with session restoration on app routes. This doesn't
+// read tasks or register shortcuts. The host can retry if the chunk failed.
+if (typeof window !== "undefined") void preloadPalette().catch(() => undefined)
 
 /**
  * The app's bar: a droplet.
@@ -98,6 +103,7 @@ export function Navbar() {
   const router = useRouter()
   const pathname = usePathname() ?? ""
   const user = useAuthStore((s) => s.user)
+  const canSearch = useAuthStore(s => s.isAuthenticated && Boolean(s.user?.userId))
   const clearAuth = useAuthStore((s) => s.clearAuth)
   const addToast = useToastStore((s) => s.addToast)
   const isApple = useIsApplePlatform()
@@ -392,12 +398,14 @@ export function Navbar() {
               // The palette grows out of this button and folds back into it. Its reads start on
               // the way in, so the rows are there with its first frame.
               onClick={(event) => requestPalette(event.currentTarget)}
-              onPointerEnter={preparePalette}
-              onFocus={preparePalette}
+              onPointerEnter={requestPreparation}
+              onFocus={requestPreparation}
               whileTap={reduce ? undefined : TAP_PRESS}
               aria-label="Search"
+              disabled={!canSearch}
+              aria-busy={!canSearch || undefined}
               aria-keyshortcuts={isApple ? "Meta+K" : "Control+K"}
-              className="relative inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-full px-3 text-ink-muted transition-colors duration-fast hover:bg-ink/5 hover:text-ink"
+              className="relative inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-full px-3 text-ink-muted transition-colors duration-fast hover:bg-ink/5 hover:text-ink disabled:cursor-wait disabled:opacity-60"
             >
               <Search className="h-5 w-5" aria-hidden="true" />
               {!condensed ? (

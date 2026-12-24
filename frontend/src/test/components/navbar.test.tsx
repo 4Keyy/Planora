@@ -140,6 +140,14 @@ describe("Navbar", () => {
     expect(trigger).toHaveFocus()
   })
 
+  it("keeps the search trigger busy until the viewer is known", () => {
+    useAuthStore.setState({ isAuthenticated: false })
+    render(<Navbar />)
+    const search = screen.getByRole("button", { name: "Search" })
+    expect(search).toBeDisabled()
+    expect(search).toHaveAttribute("aria-busy", "true")
+  })
+
   it("opens the command palette from the search button", async () => {
     const user = userEvent.setup()
     const received: Event[] = []

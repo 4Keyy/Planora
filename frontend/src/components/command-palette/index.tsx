@@ -40,6 +40,7 @@ import { getCachedCategories } from "@/hooks/use-categories"
 import type { PagedTodosResponse, Todo } from "@/types/todo"
 import { EmptyState, Footer, RollingHint, ScopeBar, ScopeChip, SkeletonRows, TabBar, ViewChips } from "./chrome"
 import { Preview } from "./preview"
+import { listenForPalette, rectOf } from "./request"
 import { readRecent, rememberRecent, type RecentEntry } from "./recent"
 import { RowContent } from "./rows"
 import { parseQuery, toPaletteTask, type SmartView } from "./search"
@@ -49,6 +50,7 @@ import {
   countViews,
   flatten,
   inScope,
+  LIMIT_ONE,
   SECTION_TAB,
   type PaletteCategory,
   type PaletteItem,
@@ -87,23 +89,7 @@ import {
  * labelled, the result count is announced politely, and every key is in the `?` map.
  */
 
-/** Opens the palette from a control — the search button in the app bar. */
-export const OPEN_PALETTE_EVENT = "planora:open-palette"
-
-export interface PaletteRequest {
-  /** Where the control that asked sits: the palette grows out of it and folds back into it. */
-  origin?: OriginRect
-  /** The control itself, measured again on close: the bar may have condensed meanwhile. */
-  from?: HTMLElement
-}
-
-/** Opens the palette, growing it out of `from` when one is given. */
-export function requestPalette(from?: HTMLElement | null): void {
-  const origin = rectOf(from)
-  window.dispatchEvent(
-    new CustomEvent<PaletteRequest>(OPEN_PALETTE_EVENT, { detail: { origin: origin ?? undefined, from: origin ? from ?? undefined : undefined } }),
-  )
-}
+export { OPEN_PALETTE_EVENT, requestPalette, type PaletteRequest } from "./request"
 
 /** Opened from the keyboard: from just above, a touch smaller. */
 const DROP = dropMorph(parseFloat(tokens.radius.xl), -12, 0.97)
@@ -112,13 +98,6 @@ const DROP = dropMorph(parseFloat(tokens.radius.xl), -12, 0.97)
 function controlRadius(control: Element | null, origin: OriginRect): number {
   const declared = cornerRadius(control)
   return Number.isFinite(declared) ? declared : origin.height / 2
-}
-
-function rectOf(element: Element | null | undefined): OriginRect | null {
-  const rect = element?.getBoundingClientRect()
-  return rect && rect.width > 0 && rect.height > 0
-    ? { top: rect.top, left: rect.left, width: rect.width, height: rect.height }
-    : null
 }
 
 /**
@@ -235,16 +214,6 @@ async function readSnapshot(): Promise<Snapshot> {
 
 function personName(friend: FriendDto): string {
   return [friend.firstName, friend.lastName].filter(Boolean).join(" ").trim() || friend.email || ""
-}
-
-/**
- * K for the palette — also on a Cyrillic or Greek layout, where the same key
- * types "л" or "κ". A Latin layout that puts another letter there (Dvorak) keeps
- * that letter's meaning: `code` only decides when `key` is not a Latin letter.
- */
-function isPaletteKey(event: KeyboardEvent): boolean {
-  const key = event.key.toLowerCase()
-  return key === "k" || (!/^[a-z]$/.test(key) && event.code === "KeyK")
 }
 
 /** What Enter does to the highlighted row, in the footer's one word. */
@@ -364,7 +333,8 @@ function SessionPalette() {
 
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "")
   const listboxId = `palette-${uid}-results`
-  const optionId = useCallback((key: string) => `cmd-${uid}-${key.replace(/[^a-zA-Z0-9_-]/g, "-")}`, [uid])
+  // A destination can occur in both Recent and Go to. Each option needs its own DOM id.
+  const optionId = (index: number) => `cmd-${uid}-${index}`
 
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
@@ -426,29 +396,15 @@ function SessionPalette() {
 
   const close = useCallback(() => setOpen(false), [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isAuthenticated) {
       setOpen(false)
       return
     }
-    // Capture phase, so the chord works from inside any field that keeps its keys.
-    const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || !isPaletteKey(event)) return
-      event.preventDefault()
-      if (openRef.current) setOpen(false)
-      else show(null)
-    }
-    const onRequest = (event: Event) => {
-      if (openRef.current) return
-      const detail = (event as CustomEvent<PaletteRequest | null>).detail
-      show(detail?.origin ?? null, detail?.from ?? null)
-    }
-    window.addEventListener("keydown", onKey, true)
-    window.addEventListener(OPEN_PALETTE_EVENT, onRequest)
-    return () => {
-      window.removeEventListener("keydown", onKey, true)
-      window.removeEventListener(OPEN_PALETTE_EVENT, onRequest)
-    }
+    return listenForPalette((request, toggle) => {
+      if (!openRef.current) show(request.origin ?? null, request.from ?? null)
+      else if (toggle) setOpen(false)
+    }, preparePalette)
   }, [isAuthenticated, show])
 
   // ── data ──────────────────────────────────────────────────────────────────
@@ -920,7 +876,7 @@ function SessionPalette() {
                     aria-expanded="true"
                     aria-controls={listboxId}
                     aria-autocomplete="list"
-                    aria-activedescendant={activeItem ? optionId(activeItem.key) : undefined}
+                    aria-activedescendant={activeItem ? optionId(current) : undefined}
                     autoComplete="off"
                     autoCorrect="off"
                     autoCapitalize="off"
@@ -1003,7 +959,7 @@ function SessionPalette() {
                     {sections.map((section) => {
                       const headingId = `${listboxId}-${section.id}`
                       const target = !scope && shownTab === "all" ? SECTION_TAB[section.id] : undefined
-                      const more = target && section.total && section.total > section.items.length ? section.total : 0
+                      const more = section.total && section.total > section.items.length ? section.total : 0
                       return (
                         <div key={section.id} role="group" aria-labelledby={headingId}>
                           <div
@@ -1021,8 +977,10 @@ function SessionPalette() {
                                 onClick={() => selectTab(target)}
                                 className="normal-case tracking-normal text-ink-muted transition-colors duration-fast hover:text-ink"
                               >
-                                Show all {more}
+                                {more > LIMIT_ONE ? `Show top ${LIMIT_ONE} of ${more}` : `Show all ${more}`}
                               </button>
+                            ) : more ? (
+                              <span className="normal-case tracking-normal">Showing {section.items.length} of {more}</span>
                             ) : null}
                           </div>
                           {section.items.map((item) => {
@@ -1032,7 +990,7 @@ function SessionPalette() {
                                 key={item.key}
                                 item={item}
                                 index={index}
-                                id={optionId(item.key)}
+                                id={optionId(index)}
                                 active={index === current}
                                 revealed={index === current && revealed}
                                 now={now}

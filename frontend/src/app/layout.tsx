@@ -30,7 +30,7 @@ import { RealtimeManager } from "@/components/realtime-manager"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { ColorBendsLayer } from "@/components/backgrounds/color-bends-layer"
 import { MotionPreferencesProvider } from "@/components/motion-preferences-provider"
-import { CommandPalette } from "@/components/command-palette"
+import { PaletteHost } from "@/components/command-palette/host"
 import { ShortcutsHelp } from "@/components/ui/shortcuts-overlay"
 
 /**
@@ -174,7 +174,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           {/* Mounted at the root so Cmd/Ctrl+K reaches it from any screen, and so
               it survives a route change without remounting mid-keystroke. It
               renders nothing at all until a signed-in user opens it. */}
-          <CommandPalette />
+          <PaletteHost />
           {/* The `?` map. Mounted beside the palette for the same reason: the two
               are one story — the palette does anything by name, the map teaches
               the keys that do the common things without it. Renders nothing until

@@ -91,6 +91,11 @@ describe("fuzzyMatch", () => {
     expect(m!.score).toBeGreaterThanOrEqual(20)
   })
 
+  it("highlights both halves of a supplementary character in a subsequence", () => {
+    expect(fuzzyMatch("A😀 long tail", "😀t")?.indices).toEqual([1, 2, 9])
+    expect(fuzzyMatch("🚀😀 extra", "🚀😀e")?.indices).toEqual([0, 1, 2, 3, 5])
+  })
+
   it("is case- and accent-insensitive", () => {
     expect(fuzzyMatch("Résumé review", "resume")?.indices).toEqual([0, 1, 2, 3, 4, 5])
   })

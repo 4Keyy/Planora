@@ -2,6 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CommandPalette, OPEN_PALETTE_EVENT, preparePalette, requestPalette } from "@/components/command-palette"
+import { rememberRecent } from "@/components/command-palette/recent"
+import { PaletteHost } from "@/components/command-palette/host"
+import { requestPreparation } from "@/components/command-palette/request"
 import { CREATE_TASK_EVENT, takeCreateTaskRequest } from "@/lib/create-task-request"
 import { OPEN_SHORTCUTS_EVENT } from "@/components/ui/shortcuts-overlay"
 import { invalidateFriends } from "@/hooks/use-friends"
@@ -146,6 +149,43 @@ function holdOpenTasks() {
 }
 
 // ─── Opening and closing ────────────────────────────────────────────────────
+
+describe("PaletteHost", () => {
+  it("keeps a request made before the signed-in module is ready and returns focus", async () => {
+    render(<><button onClick={e => requestPalette(e.currentTarget)}>Search</button><PaletteHost /></>)
+    const button = screen.getByRole("button", { name: "Search" })
+    button.focus()
+    fireEvent.click(button)
+    const input = await screen.findByRole("combobox")
+    await waitFor(() => expect(input).toHaveFocus())
+    fireEvent.keyDown(input, { key: "Escape" })
+    await waitFor(() => expect(dialog()).toBeNull())
+    expect(button).toHaveFocus()
+    const before = get.mock.calls.length
+    act(() => requestPreparation())
+    await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(before))
+  })
+
+  it.each(["Escape", "toggle", "sign out"])("cancels a pending shortcut on %s", async cancel => {
+    render(<PaletteHost />)
+    const toggle = () => fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+    expect(toggle()).toBe(false)
+    if (cancel === "toggle") toggle()
+    if (cancel === "Escape") fireEvent.keyDown(window, { key: "Escape" })
+    if (cancel === "sign out") act(() => useAuthStore.setState({ isAuthenticated: false, user: undefined }))
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(dialog()).toBeNull()
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it("leaves shortcuts and preparation inactive before sign-in", () => {
+    useAuthStore.setState({ isAuthenticated: false, user: undefined })
+    render(<PaletteHost />)
+    requestPreparation()
+    expect(fireEvent.keyDown(window, { key: "k", ctrlKey: true })).toBe(true)
+    expect(get).not.toHaveBeenCalled()
+  })
+})
 
 describe("CommandPalette — opening and closing", () => {
   it("renders nothing for a signed-out visitor", async () => {
@@ -492,6 +532,27 @@ describe("CommandPalette — searching", () => {
     await user.click(screen.getByRole("button", { name: "Clear search" }))
     expect(field()).toHaveValue("")
     expect(field()).toHaveFocus()
+  })
+
+  it("distinguishes a recent screen from its Go to option for the active descendant", async () => {
+    rememberRecent(me, { kind: "screen", id: "categories" })
+    const user = await openPalette()
+    await screen.findByText("Recent")
+    const rows = options()
+    const categories = rows.filter(row => row.textContent?.startsWith("Categories"))
+    expect(categories).toHaveLength(2)
+    expect(new Set(rows.map(row => row.id)).size).toBe(rows.length)
+    await user.hover(categories[1])
+    expect(activeOption()).toBe(categories[1])
+  })
+
+  it("states the tab limit when a broad query has more matches than fit", async () => {
+    serve({ open: Array.from({ length: 51 }, (_, i) => todo({ id: `b${i}`, title: `Book number ${i}` })) })
+    const user = await openPalette()
+    await user.type(field(), "book")
+    await user.click(await screen.findByText("Show top 50 of 51"))
+    expect(await screen.findByText("Showing 50 of 51")).toBeInTheDocument()
+    expect(options().filter((o) => o.textContent?.startsWith("Book number"))).toHaveLength(50)
   })
 
   it("shows all of one kind from a section's link", async () => {

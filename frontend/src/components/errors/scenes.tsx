@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import { ArrowLeft, Home, LayoutDashboard, ListChecks, LogIn, RotateCw, Search } from "lucide-react"
 import { useAuthStore } from "@/store/auth"
-import { requestPalette } from "@/components/command-palette"
+import { requestPalette } from "@/components/command-palette/request"
 import {
   ErrorScene,
   GhostCard,
