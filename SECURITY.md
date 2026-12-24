@@ -28,11 +28,12 @@ No release support matrix was found in the repository. Until releases are formal
 
 ## Reporting A Vulnerability
 
-Use GitHub Private Vulnerability Reporting for this repository.
+Use GitHub Private Vulnerability Reporting for this repository when available.
+If the private reporting option is unavailable, keep the details private and
+check back for that option or an updated policy. This document lists no
+alternative contact. Do not open a public issue for exploitable vulnerabilities.
 
-Maintainer action required: enable it in GitHub under repository settings before publishing this project as an open-source repository. No project-specific security email address was found in the codebase or existing docs, so this policy does not invent one.
-
-Do not open a public issue for exploitable vulnerabilities. Include:
+Include the following in a private report:
 
 - affected commit, branch, or version;
 - exact reproduction steps;
@@ -53,6 +54,9 @@ Do not open a public issue for exploitable vulnerabilities. Include:
 These targets are policy goals, not automated guarantees in the current repository.
 
 ## Confirmed Security Model
+
+The implementation notes below reflect the repository review recorded on
+2026-10-06 in `396a449b`. Verify them against the revision you are using.
 
 - Access tokens are JWTs and are kept in frontend memory.
 - Refresh tokens are stored as httpOnly `refresh_token` cookies scoped to `/auth/api/v1/auth`.
@@ -124,14 +128,18 @@ References:
 
 ## Audit Findings And Scope
 
-The [known limitations](docs/known-limitations.md) and
-[authorization coverage map](docs/security-idor-coverage.md#known-findings-and-missing-regressions)
-record concrete implementation gaps. In particular, public-task join bypasses the normal
-friend gate/redaction, revoked subtask creators retain mutation paths, and comment deletion
-does not recheck current branch access. These are findings, not fixed behavior.
+The 2026-10-06 repository review recorded in `396a449b` reported the following
+observations for that snapshot. Verify each against the revision under review.
 
-Security-stamp checks fail open on Redis errors and use a fixed 120-minute retention;
-existing SignalR connections are not continuously revalidated. Dependency scans also
-report vulnerable package versions. Scanner results, source inspection and unit tests
-provide different evidence; none is a guarantee of deployment security or a substitute
-for resolving confirmed findings. No application behavior was changed by this documentation audit.
+- Public-task joins skipped the usual friendship and redaction checks. The review
+  also reported that subtask creators retained some write access after
+  revocation and that comment deletion did not recheck current branch access.
+- Security-stamp checks failed open on Redis errors and used a fixed 120-minute
+  retention period. Existing SignalR connections lacked continuous revalidation.
+- Dependency scans reported affected package versions at the time of the review.
+
+See the [known limitations](docs/known-limitations.md) and
+[authorization coverage map](docs/security-idor-coverage.md#known-findings-and-missing-regressions)
+for the documented scope. Scanner results, source inspection and unit tests
+provide different evidence. None alone establishes the state of a deployment
+or substitutes for resolving confirmed findings.

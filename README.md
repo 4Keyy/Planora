@@ -50,10 +50,10 @@ and a keyboard-oriented frontend.
 - **Keyboard and collaboration.** Next.js 16 App Router, shared motion tokens,
   command palette, quick capture, live task branches, SignalR notifications and
   a WebGL ribbon background.
-- **Windows development tooling.** A PowerShell launcher provisions local
-  prerequisites and coordinates services with health gating and shutdown.
-  [Database prerequisites](docs/getting-started.md) still apply; a successful
-  prerequisite check does not establish that a fresh stack can boot.
+- **Windows development tooling.** The PowerShell launcher checks prerequisites,
+  starts services, polls their endpoints and handles shutdown.
+  Check [database prerequisites](docs/getting-started.md) and each service's startup
+  logs before relying on a fresh stack.
 - **Configured quality checks.** Backend unit/architecture/error-handling tests,
   frontend coverage gates, Playwright API/UI suites and security workflows.
   The [known limitations](docs/known-limitations.md) records actual results and open gaps.
@@ -67,13 +67,13 @@ and a keyboard-oriented frontend.
 | **Profiles** | Editable profile, avatar upload (server-side image processing), and a security center. |
 | **Friendships** | Send / accept / decline friend requests; sharing is friends-only by design. |
 | **Tasks** | Create, prioritise, schedule, and categorise tasks with colour- and icon-coded categories and custom ordering. |
-| **Sharing & privacy** | Named shares and public-to-friends discovery, plus per-viewer hidden/completion preferences and server redaction. Some join/revocation paths do not fully enforce the intended friend boundary; see the [authorization audit](docs/security-idor-coverage.md). |
-| **"Take it into work" (In Progress)** | Collaborators can join a shared task as a worker, with worker counts and capacity — or leave at any time. |
-| **Branch timeline** | A task timeline with an Author's Note, threaded comments and materialized lifecycle events. Outbox/Inbox gaps can cause missing or duplicated entries; see [Architecture](docs/architecture.md). |
-| **Direct messaging** | One-to-one messages between friends. |
-| **Real-time notifications** | SignalR push with an optional Redis backplane, and notification REST reads when a Realtime database is configured. Client receipt/reconnect replay is not guaranteed. |
-| **The keyboard** | A command palette on `⌘K` / `Ctrl K`, capture on `C` from every screen that has it, `?` for the full map, and `J`/`K`, `G G`, `Shift G`, `Space`, `E`, `1`–`5`, `X` over the task list. Every action that has a key shows it. |
-| **Undo instead of confirm** | Deleting a task — on the task list or on the dashboard — drops an undo bar for five seconds instead of asking a question first. |
+| **Sharing & privacy** | Share by name or with **All friends**. Planora snapshots the All friends audience on creation, duplication or a switch to that audience. Ordinary edits leave newer friends out. Legacy public tasks without a snapshot follow the live circle. Recipients still need a current friendship. Hiding and completion are per viewer. See [redaction and exceptions](docs/security-idor-coverage.md). |
+| **"Take it into work" (In Progress)** | Collaborators can join and leave. On a regular task the owner counts towards capacity without a worker row and cannot leave. On a subtask everyone, including the owner, opts in and out individually. |
+| **Branch timeline** | Page one draws the Author's Note from the current task description when present. Threaded comments and system events follow. See [Architecture](docs/architecture.md) for missing or duplicate events. |
+| **Direct messaging** | Sending requires friendship. Both participants can still read their existing conversation after the friendship ends. |
+| **Real-time notifications** | SignalR pushes live updates. On reconnect the client rejoins active rooms and requests the unread summary via REST. The bell loads stored notifications separately. Missed toasts have no replay guarantee. |
+| **The keyboard** | `⌘K` / `Ctrl K` opens the palette and `?` shows shortcuts. Outside text fields and dialogs, `C` opens New task on Dashboard or Tasks, and New category on Categories. Navigate lists with `J`/`K` and select with `X` on Tasks only. Point to an unfinished task you own or move the list cursor to it, then use `1`–`5` to set priority. |
+| **Undo instead of confirm** | Tasks and Dashboard offer one five-second Undo timer. Dismissing the notice, leaving the page or deleting again commits the pending action early. A batch shares one timer and only failed rows return. The completed archive asks for confirmation. |
 | **Redaction as a shape** | An owner sees how far a shared task reaches as an arc that narrows with the audience; a viewer sees whose task it is instead. |
 
 Full behaviour, rule by rule, lives in **[`docs/features.md`](docs/features.md)**; the design rules
@@ -109,20 +109,21 @@ the `BuildingBlocks` projects.
 | **Todo API** | Tasks, sharing, hidden/viewer state, workers; publishes task-lifecycle events | `planora_todo` | `5100` (gRPC `5101`) |
 | **Category API** | User categories with colour, icon, and ordering | `planora_category` | `5281` (gRPC `5282`) |
 | **Messaging API** | Direct user-to-user messages | `planora_messaging` | `5058` |
-| **Collaboration API** | Task comment timeline: user / genesis / system comments + notifications | `planora_collaboration` | `5060` |
-| **Realtime API** | SignalR fan-out with a Redis backplane, plus a durable notification read-model so an offline recipient is caught up on reconnect | `planora_realtime` + Redis | `5032` |
+| **Collaboration API** | Threaded comments, system events and notifications. The Author's Note comes from Todo. | `planora_collaboration` | `5060` |
+| **Realtime API** | SignalR fan-out with an optional Redis backplane. REST history covers only persisted notifications. | `planora_realtime` (when configured) + optional Redis | `5032` |
 | **Frontend** | Next.js 16 App Router, Zustand state, Axios API client | — | `3000` |
 
-Infrastructure runs on **PostgreSQL** (`5433`), **Redis** (`6379`), and **RabbitMQ** (`5672`,
-management UI `15672`). In local development all ports bind to `127.0.0.1`.
+Compose publishes **PostgreSQL** (`5433`), **Redis** (`6379`) and **RabbitMQ** (`5672`,
+management UI `15672`) on `127.0.0.1`. Host processes use their own bind settings.
 
 ### Engineering principles
 
 Planora holds itself to a set of closed-form [architectural invariants](docs/INVARIANTS.md),
 the most important being:
 
-- **Database-per-service** — no service reads another's tables; cross-service reads go through
-  gRPC or events. Enforced by [NetArchTest](https://www.nuget.org/packages/NetArchTest.Rules) tests.
+- **Database-per-service** — services should use gRPC or events for cross-service reads.
+  [NetArchTest](https://www.nuget.org/packages/NetArchTest.Rules) checks selected static dependencies.
+  Runtime data access needs separate verification.
 - **Identity owned by Auth only** — every service validates the shared JWT locally and honours
   security-stamp revocation.
 - **Event delivery** — a shared Outbox dispatcher combines signaling with polling. Transaction boundaries and Inbox registration vary by service; the [known limitations](docs/known-limitations.md) records duplicate-delivery and partial-write gaps. These patterns do not establish an exactly-once guarantee.
@@ -133,9 +134,9 @@ the most important being:
 
 ## 🧰 Tech stack & packages
 
-Backend package versions are managed centrally in
-[`Directory.Packages.props`](Directory.Packages.props); frontend versions in
-[`frontend/package.json`](frontend/package.json).
+Backend versions come from [`Directory.Packages.props`](Directory.Packages.props).
+The frontend table shows major or minor versions from the [lockfile](frontend/package-lock.json).
+See [`frontend/package.json`](frontend/package.json) for the declared ranges.
 
 ### Backend — .NET 10
 
@@ -143,14 +144,14 @@ Backend package versions are managed centrally in
 |---|---|
 | **Runtime / API** | [.NET 10](https://dotnet.microsoft.com/) · [ASP.NET Core](https://learn.microsoft.com/aspnet/core/) · [Swashbuckle.AspNetCore `6.9.0`](https://www.nuget.org/packages/Swashbuckle.AspNetCore) (OpenAPI/Swagger) |
 | **API gateway** | [Ocelot `24.1.0`](https://www.nuget.org/packages/Ocelot) · [Ocelot.Provider.Polly `24.1.0`](https://www.nuget.org/packages/Ocelot.Provider.Polly) |
-| **CQRS / validation / mapping** | [MediatR `12.5.0`](https://www.nuget.org/packages/MediatR) · [FluentValidation `11.12.0`](https://www.nuget.org/packages/FluentValidation) · [AutoMapper `15.1.3`](https://www.nuget.org/packages/AutoMapper) |
+| **CQRS / validation / mapping** | [MediatR `12.5.0`](https://www.nuget.org/packages/MediatR) · [FluentValidation `11.12.0`](https://www.nuget.org/packages/FluentValidation) · [AutoMapper `15.1.4`](https://www.nuget.org/packages/AutoMapper) |
 | **Data access** | [EF Core `10.0.8`](https://www.nuget.org/packages/Microsoft.EntityFrameworkCore) · [Npgsql.EntityFrameworkCore.PostgreSQL `10.0.2`](https://www.nuget.org/packages/Npgsql.EntityFrameworkCore.PostgreSQL) |
 | **Messaging / events** | [RabbitMQ.Client `7.2.1`](https://www.nuget.org/packages/RabbitMQ.Client) — used directly; the outbox dispatcher and inbox live in `BuildingBlocks`, not in a bus framework |
 | **Internal RPC** | [Grpc.AspNetCore `2.80.0`](https://www.nuget.org/packages/Grpc.AspNetCore) · [Google.Protobuf `3.34.1`](https://www.nuget.org/packages/Google.Protobuf) |
 | **Caching / rate-limiting** | [StackExchange.Redis `2.12.14`](https://www.nuget.org/packages/StackExchange.Redis) · [Microsoft.Extensions.Caching.StackExchangeRedis `10.0.8`](https://www.nuget.org/packages/Microsoft.Extensions.Caching.StackExchangeRedis) · [RedisRateLimiting.AspNetCore `1.2.1`](https://www.nuget.org/packages/RedisRateLimiting.AspNetCore) |
 | **Resilience** | [Polly `8.6.6`](https://www.nuget.org/packages/Polly) · [Microsoft.Extensions.Http.Resilience `10.5.0`](https://www.nuget.org/packages/Microsoft.Extensions.Http.Resilience) |
 | **Auth / crypto** | [Microsoft.AspNetCore.Authentication.JwtBearer `10.0.8`](https://www.nuget.org/packages/Microsoft.AspNetCore.Authentication.JwtBearer) · [System.IdentityModel.Tokens.Jwt `8.18.0`](https://www.nuget.org/packages/System.IdentityModel.Tokens.Jwt) · PBKDF2 via `System.Security.Cryptography.Rfc2898DeriveBytes` (BCL) · [Otp.NET `1.4.1`](https://www.nuget.org/packages/Otp.NET) · [QRCoder `1.8.0`](https://www.nuget.org/packages/QRCoder) · [DataProtection `10.0.8`](https://www.nuget.org/packages/Microsoft.AspNetCore.DataProtection) |
-| **Real-time** | [SignalR.StackExchangeRedis `10.0.8`](https://www.nuget.org/packages/Microsoft.AspNetCore.SignalR.StackExchangeRedis) |
+| **Real-time** | [SignalR.StackExchangeRedis `10.0.15`](https://www.nuget.org/packages/Microsoft.AspNetCore.SignalR.StackExchangeRedis) |
 | **Images** | [SkiaSharp](https://www.nuget.org/packages/SkiaSharp) (version pinned centrally) |
 | **Observability** | [OpenTelemetry `1.15.3`](https://www.nuget.org/packages/OpenTelemetry) (+ ASP.NET Core / HTTP / EF Core / Runtime instrumentation & OTLP exporter) · [Serilog `4.3.1`](https://www.nuget.org/packages/Serilog) (+ [Console](https://www.nuget.org/packages/Serilog.Sinks.Console), [File](https://www.nuget.org/packages/Serilog.Sinks.File), [Seq](https://www.nuget.org/packages/Serilog.Sinks.Seq), [Grafana Loki](https://www.nuget.org/packages/Serilog.Sinks.Grafana.Loki) sinks) |
 | **Health checks** | [AspNetCore.HealthChecks](https://www.nuget.org/packages?q=AspNetCore.HealthChecks) for [NpgSql](https://www.nuget.org/packages/AspNetCore.HealthChecks.NpgSql) · [Redis](https://www.nuget.org/packages/AspNetCore.HealthChecks.Redis) · [RabbitMQ](https://www.nuget.org/packages/AspNetCore.HealthChecks.RabbitMQ) `9.0.0` |
@@ -160,8 +161,8 @@ Backend package versions are managed centrally in
 
 | Purpose | Packages |
 |---|---|
-| **Framework** | [next `16.4`](https://www.npmjs.com/package/next) · [react `19.3`](https://www.npmjs.com/package/react) · [react-dom `19.3`](https://www.npmjs.com/package/react-dom) · [typescript `5.7`](https://www.npmjs.com/package/typescript) |
-| **State / data** | [zustand `5`](https://www.npmjs.com/package/zustand) · [axios `1.20`](https://www.npmjs.com/package/axios) |
+| **Framework** | [next `16.5`](https://www.npmjs.com/package/next) · [react `19.3`](https://www.npmjs.com/package/react) · [react-dom `19.3`](https://www.npmjs.com/package/react-dom) · [typescript `5.9`](https://www.npmjs.com/package/typescript) |
+| **State / data** | [zustand `5`](https://www.npmjs.com/package/zustand) · [axios `1.23`](https://www.npmjs.com/package/axios) |
 | **Forms / validation** | [react-hook-form `7.91`](https://www.npmjs.com/package/react-hook-form) · [zod `4.6`](https://www.npmjs.com/package/zod) · [@hookform/resolvers `5.9`](https://www.npmjs.com/package/@hookform/resolvers) |
 | **UI / styling** | [tailwindcss `3.4`](https://www.npmjs.com/package/tailwindcss) · Radix primitives — [dropdown-menu](https://www.npmjs.com/package/@radix-ui/react-dropdown-menu), [popover](https://www.npmjs.com/package/@radix-ui/react-popover), [slot](https://www.npmjs.com/package/@radix-ui/react-slot) · [lucide-react](https://www.npmjs.com/package/lucide-react) · [class-variance-authority](https://www.npmjs.com/package/class-variance-authority) · [tailwind-merge](https://www.npmjs.com/package/tailwind-merge) · [clsx](https://www.npmjs.com/package/clsx) · [Plus Jakarta Sans](https://www.npmjs.com/package/@fontsource/plus-jakarta-sans) |
 | **Motion** | [framer-motion `11`](https://www.npmjs.com/package/framer-motion). The ribbon background is raw WebGL 1 — one fragment shader over one quad — and pulls in no 3D library. |
@@ -184,7 +185,7 @@ Backend package versions are managed centrally in
 ### Prerequisites
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/) (the Windows launcher auto-installs a local copy if missing)
-- [Node.js 22.22.2+](https://nodejs.org/) & npm (Vitest 5 and the test toolchain require Node 22)
+- [Node.js](https://nodejs.org/) & npm. For development and tests use 22.x from 22.22.2 or 24.x from 24.15.0. CI requests 22.x.
 - [Docker & Docker Compose](https://docs.docker.com/)
 
 ### 1. Configure secrets
@@ -212,13 +213,16 @@ try { $rng.GetBytes($b) } finally { $rng.Dispose() }
 [Convert]::ToBase64String($b)          # 48 bytes → JWT_SECRET; use 32 / 24 for the others
 ```
 
-### 2. Start everything with Docker Compose
+### 2. Start the backend with Docker Compose
 
 ```bash
 docker compose up --build
 ```
 
-This brings up PostgreSQL, Redis, RabbitMQ, every service, and the gateway. All six services initialize their configured stores. Todo validates its reviewed migration history and rejects incompatible legacy schemas. Read [database initialization](docs/database.md#startup-and-schema-initialization) before starting or upgrading a persistent database.
+Compose starts PostgreSQL, Redis, RabbitMQ, the six APIs and the gateway. A gateway response
+only confirms gateway reachability. Check each API's `/health` and `/health/ready` and review
+its startup logs. Readiness covers registered checks only. Verify store initialisation separately,
+especially [Todo migration history](docs/database.md#startup-and-schema-initialization) on existing databases.
 
 ### 3. Run the frontend
 
@@ -237,13 +241,13 @@ npm run dev
 On Windows, **`Start-Planora-Local.ps1`** orchestrates the whole stack for fast iteration: it runs a
 preflight (auto-resolving a .NET 10 SDK and starting Docker if needed), brings up the infrastructure
 containers, builds the solution, then launches every backend service + the gateway and the Next.js
-frontend as host processes — with health gating and a graceful Ctrl+C shutdown. All six services initialize their configured stores; existing data volumes are preserved
-across every run, including `-Clean`.
+frontend as host processes. It polls the APIs and gateway at `/health`, checks the frontend
+when enabled and stops this run's host jobs on Ctrl+C. Data volumes survive `-Clean`.
 
 ```powershell
 .\Start-Planora-Local.ps1                 # fresh restart (rebuilds), data preserved
 .\Start-Planora-Local.ps1 -SkipBuild      # fastest restart — reuse existing build output
-.\Start-Planora-Local.ps1 -Clean          # full clean rebuild (wipe bin/obj/.next, data preserved)
+.\Start-Planora-Local.ps1 -Clean          # clean rebuild, preserve data volumes
 .\Start-Planora-Local.ps1 -Lan            # also share on your Wi-Fi/LAN (prints a share URL)
 .\Start-Planora-Local.ps1 -Prod           # LAN share, but Release builds + a real `next build`
 .\Start-Planora-Local.ps1 -SkipFrontend   # backend + gateway only
@@ -254,19 +258,19 @@ across every run, including `-Clean`.
 | Flag | Effect |
 |---|---|
 | *(none)* | Stop verified host jobs in this checkout, check required ports, rebuild the solution and start the stack. |
-| `-Clean` | Wipe `bin`/`obj`/`.next`, `dotnet restore`, rebuild infra images `--no-cache`. Data preserved. |
+| `-Clean` | Clear `bin`/`obj`, run `dotnet restore` and rebuild infrastructure images with `--no-cache`. Both launchers try to clear `frontend/.next` unless `-SkipFrontend` is set. |
 | `-SkipBuild` | Skip `dotnet build`; start from existing output (`--no-build`). |
 | `-SkipFrontend` | Start the backend + gateway only. Leave any running frontend and its build directory alone. |
 | `-NoBrowser` | Do not open the browser when the frontend is ready. |
-| `-Lan` | Open **and verify** the firewall for `3000` + `5132`, actively self-test reachability, and print a **READY** verdict (see below). |
+| `-Lan` | Check firewall rules for `3000` and `5132` and probe LAN reachability from the host. |
 | `-Prod` | Everything `-Lan` does, in a production configuration: Release backend builds, `ASPNETCORE_ENVIRONMENT=Production`, the Redis-backed distributed rate limiter, and `next build` + `next start` instead of the dev server. A local run terminates no TLS, so it serves plain HTTP and sets `Security__RequireHttps=false` to keep the auth cookies usable. |
-| `-ExitAfterHealthCheck` | Start, verify every `/health`, then shut down (CI / smoke test). |
+| `-ExitAfterHealthCheck` | Poll the gateway and API `/health` endpoints and the frontend when enabled, then stop this run's host jobs. |
 | `-Stop` | Stop this checkout's tracked Local jobs. Infrastructure and volumes stay in place. |
 
 `Start-Planora-Docker.ps1` takes `-Clean`, `-SkipFrontend`, `-NoBrowser`, `-ExitAfterHealthCheck`,
 `-Stop`, and `-Help`. Only the local launcher accepts `-SkipBuild`, `-Lan` and `-Prod`.
 Docker `-Stop` stops the tracked Docker frontend and runs Compose down, preserving volumes.
-Host cleanup failures and failed Compose shutdowns return a nonzero exit code.
+Failed host cleanup blocks startup. A failed host or Compose shutdown returns a nonzero exit code.
 Ctrl+C and `-ExitAfterHealthCheck` stop the current run's Windows jobs and leave containers running.
 
 The launchers track Windows Job Objects per run. They never stop a process just because
@@ -274,23 +278,16 @@ it owns a port. A busy or unverifiable required host port blocks startup. A lega
 `.pids/<service>.pid` also blocks the affected operation. Verify that the previous run
 has exited before archiving its record. A PID by itself cannot establish ownership.
 
-Logs land in `.\logs` (a transcript plus a file per service); each start of either launcher removes
-the ones older than 14 days. The companion
-**`Start-Planora-Docker.ps1`** runs the entire stack (services included) inside Docker.
+Both launchers prune logs older than 14 days from `.\logs`. Next.js runs on the host unless you pass
+`-SkipFrontend`. The Docker launcher runs the gateway, APIs and infrastructure in containers.
 
 #### 📡 Sharing on your Wi-Fi/LAN
 
-Run with `-Lan` and the launcher detects your host's physical LAN IPv4 (ignoring any VPN virtual
-adapter, so a split-tunnel VPN doesn't interfere), opens the Windows Firewall for ports `3000` and
-`5132` (inbound, **LocalSubnet only**, one UAC prompt — **approve it**), **verifies the rule was
-created**, and prints a `http://<your-lan-ip>:3000` URL. Anyone on the same Wi-Fi just opens that URL —
-the client auto-targets the gateway on the same host it was opened from, and in development the gateway
-CORS and the app CSP already accept same-LAN origins, so there's nothing to configure on their device.
-After startup the launcher actively self-tests that both ports are bound **and** that the LAN IP answers
-a real TCP connection, then prints one verdict: **READY** (open the URL on the other device), or the
-single thing to fix — a closed firewall (it prints the exact elevated command) or a strict-route VPN/TUN
-on the host intercepting the LAN (it names the adapter; turn on the VPN's **Allow LAN / Bypass LAN**, or
-stop it while sharing). That VPN toggle is the one thing no host-side script can do for you.
+With `-Lan`, the local launcher selects a LAN IPv4 address, checks the Windows Firewall rule
+for ports `3000` and `5132` on the local subnet and may request elevation to create it.
+**READY** reflects listener and TCP checks on the host. Verify access from the intended
+device using the printed URL. Network isolation or VPN routing can still prevent access.
+See [troubleshooting](docs/troubleshooting.md).
 
 ---
 
@@ -307,7 +304,7 @@ required secret is missing. The full annotated reference lives in
 |---|---|
 | `JWT_SECRET` | Shared HMAC-SHA256 JWT signing key (**≥ 32 chars**). Every service must share the same value. |
 | `GRPC_SERVICE_KEY` | Internal service-to-service gRPC auth key (**≥ 16 chars**), validated on every hop. |
-| `POSTGRES_PASSWORD` | PostgreSQL password (bound to `127.0.0.1:5433`). `POSTGRES_USER` has a default of `postgres` in `.env.example` and is the only credential Compose does not demand. |
+| `POSTGRES_PASSWORD` | PostgreSQL password. Compose fixes the database user to `postgres` and ignores changes to `POSTGRES_USER` in the template. |
 | `REDIS_PASSWORD` | Redis password (`requirepass` is enforced; bound to `127.0.0.1:6379`). |
 | `RABBITMQ_USER` / `RABBITMQ_PASSWORD` | RabbitMQ credentials (management UI on `127.0.0.1:15672`). |
 
@@ -320,7 +317,7 @@ required secret is missing. The full annotated reference lives in
 | `ASPNETCORE_ENVIRONMENT` | launcher / container | Local launcher selects Development (or Production with `-Prod`); Compose sets Docker. |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:5132` | Gateway origin the browser calls (auto-derived per host in dev). |
 | `Frontend__BaseUrl` | `http://localhost:3000` | Origin used inside verification / password-reset emails. |
-| `Email__Provider` | `Log` | `Log` (prints links to logs) · `GmailSmtp` · `Smtp`. |
+| `Email__Provider` | `Log` | `Log` records only the subject. Use `GmailSmtp` or `Smtp` for delivery. In [isolated E2E](frontend/e2e/README.md), verify the message and link in Mailpit even if the request succeeded. |
 | `Email__Username` / `Email__Password` | — | Gmail App Password when `Email__Provider=GmailSmtp`. |
 | `Cors__AllowedOrigins__N` | localhost | Extra credentialed CORS origins (numbered keys). |
 
@@ -340,26 +337,33 @@ See [rate-limit policies](docs/auth-security.md#rate-limiting) and
 
 ## 🧪 Testing & quality gates
 
+Run from the repository root. Without `PLANORA_TEST_POSTGRES`, retention suites skip
+while active-list tests can start PostgreSQL via Docker. Use only disposable test stores.
+For broker restart coverage, check the separate seed and verify results around the restart
+as well as the [general test run](docs/testing.md).
+
 ```bash
-# Backend — unit, integration, and architecture tests
 dotnet test Planora.sln
-
-# Frontend — component / lib / store tests (Vitest)
-cd frontend && npm run test
-
-# End-to-end — Docker-backed Playwright flows
-cd frontend && npm run e2e
+npm --prefix frontend run test
 ```
 
-CI is split across workflows. The main CI still builds/tests backend and frontend on eligible docs-only pushes; the Docker-backed E2E workflow uses path filters:
+**Playwright writes data.** Use a disposable checkout on a dedicated runner with free ports.
+Follow the [isolated setup](frontend/e2e/README.md) to start Mailpit, the backend and the frontend
+with fresh test data. Run from that checkout's root in the prepared test terminal.
+
+```bash
+npm --prefix frontend run e2e
+```
+
+Main CI also runs on eligible docs-only pushes. Workflow triggers and outputs:
 
 | Workflow | Runs on | What it does |
 |---|---|---|
 | [`ci.yml`](.github/workflows/ci.yml) | configured push branches and PRs to main/develop | markdown lint + offline link check, the backend build (`-warnaserror`) and tests, the frontend lint / type-check / test / build pipeline, coverage artefacts |
 | [`security.yml`](.github/workflows/security.yml) | push, pull request, and weekly | **gitleaks**, **CodeQL**, **Trivy** IaC scanning, `dotnet list package --vulnerable`, `npm audit`, and CycloneDX SBOM artifacts; the frontend SBOM is attested on push |
-| [`e2e.yml`](.github/workflows/e2e.yml) | pushes to main and pull requests touching services, gateway, frontend, or Compose | Playwright API and UI flows against the Docker stack plus disposable SMTP sink; see [isolated setup](frontend/e2e/README.md). CI publishes redacted output and failure PNGs only |
-| [`openapi.yml`](.github/workflows/openapi.yml) | pull requests touching services or contracts | Swagger/Spectral artifacts for all six HTTP services, including Collaboration |
-| [`migrations.yml`](.github/workflows/migrations.yml) | pull requests touching `Services/**/Migrations/**` | SQL artifacts for all six services, including Realtime |
+| [`e2e.yml`](.github/workflows/e2e.yml) | Path-filtered main pushes and PRs to main/develop, or manual dispatch | Playwright API and UI flows against Docker and a disposable SMTP sink |
+| [`openapi.yml`](.github/workflows/openapi.yml) | Path-filtered PRs to main/develop or manual dispatch | Swagger/Spectral artifacts for all six HTTP services |
+| [`migrations.yml`](.github/workflows/migrations.yml) | PRs to main/develop matching migration, persistence, entity, migrator, package or workflow paths, or manual dispatch | Generates SQL for six services. Applying it and verifying the resulting schema are separate steps. |
 | [`perf-smoke.yml`](.github/workflows/perf-smoke.yml) | manual dispatch only | k6 absolute-threshold scenarios against Docker |
 | [`cd.yml`](.github/workflows/cd.yml) | `v*` tags or manual ref | Fly blue/green deployment path with unresolved rollout blockers |
 

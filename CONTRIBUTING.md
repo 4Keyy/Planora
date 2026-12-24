@@ -1,6 +1,6 @@
 # Contributing
 
-> **License notice — read this first.** Planora is published under a deliberately restrictive **source-available, study-only license** (see [`LICENSE`](LICENSE)). Submitting a pull request is permitted, and by submitting one you grant the copyright holder a perpetual, worldwide, royalty-free, non-exclusive license to use, modify, sublicense, and relicense your contribution on the same terms as the rest of the Software. Forking publicly, redistributing, deploying, or otherwise using Planora outside personal study is **not** permitted by the license.
+> **License notice — read this first.** See the [Planora Source-Available License (Study-Only)](LICENSE). Section 2(d) covers submissions to the upstream repository and the rights granted to the copyright holder. Section 2 is subject to Section 3. Check 3(b), 3(c) and 3(e) before choosing how to share a change. The contribution clause does not itself authorize a public fork or redistribution. For uses outside Section 2, see Section 5.
 
 Thanks for improving Planora. This repository has several service boundaries, so changes should be small, traceable, and documented.
 
@@ -29,9 +29,20 @@ Thanks for improving Planora. This repository has several service boundaries, so
 
 ## Local Setup
 
+From the repository root, create a local file only on first setup:
+
 ```powershell
-Copy-Item .env.example .env
-# edit required secrets
+[System.IO.File]::Copy("$PWD/.env.example", "$PWD/.env", $false)
+```
+
+This first-time copy fails if the destination exists. If you already have a
+local file, skip the copy and compare key names with the template. Preserve
+intentional retention settings. Fill in the required values privately and
+check the cleanup mode before starting either launcher.
+
+For local services:
+
+```powershell
 .\Start-Planora-Local.ps1
 ```
 
@@ -63,37 +74,52 @@ to confirm which checks actually ran.
 
 ## Required Checks
 
-Run the checks relevant to your change:
+Run the blocks relevant to your change as PowerShell scripts. Stop at the
+first failure. Run the remaining checks after addressing it.
 
 ```powershell
 dotnet build Planora.sln
+if (-not $? -or $LASTEXITCODE -ne 0) { throw 'Backend build failed' }
 dotnet test Planora.sln --settings coverage.runsettings
+if (-not $? -or $LASTEXITCODE -ne 0) { throw 'Backend tests failed' }
 npm --prefix frontend run lint
+if (-not $? -or $LASTEXITCODE -ne 0) { throw 'Frontend lint failed' }
 npm --prefix frontend run type-check
+if (-not $? -or $LASTEXITCODE -ne 0) { throw 'Frontend type check failed' }
 npm --prefix frontend run test:coverage
+if (-not $? -or $LASTEXITCODE -ne 0) { throw 'Frontend coverage failed' }
 ```
 
 For frontend production-impacting changes, also run:
 
 ```powershell
 npm --prefix frontend run build
+if (-not $? -or $LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
 ```
 
 For auth/todos/sharing/hidden-flow changes, run the Docker-backed e2e suite:
 
 ```powershell
 docker compose --env-file .env up -d --build
+if (-not $? -or $LASTEXITCODE -ne 0) { throw 'Compose startup failed' }
 npm --prefix frontend run e2e
+if (-not $? -or $LASTEXITCODE -ne 0) { throw 'End-to-end tests failed' }
 ```
 
 For documentation changes, CI checks all Git-listed Markdown with markdownlint and parsed local links/anchors. Run local equivalents if the tools are installed:
 
 ```powershell
-Push-Location tools/docs
-npm ci --ignore-scripts
-npm test
-npm run check
-Pop-Location
+Push-Location tools/docs -ErrorAction Stop
+try {
+    npm ci --ignore-scripts
+    if (-not $? -or $LASTEXITCODE -ne 0) { throw 'Documentation dependency installation failed' }
+    npm test
+    if (-not $? -or $LASTEXITCODE -ne 0) { throw 'Documentation tests failed' }
+    npm run check
+    if (-not $? -or $LASTEXITCODE -ne 0) { throw 'Documentation checks failed' }
+} finally {
+    Pop-Location
+}
 ```
 
 ## Change Guidelines

@@ -72,7 +72,7 @@ value can prevent the fallback. See [observability](observability.md) for the ex
 - CI e2e generates temporary values in `.env.e2e`; those values are not production credentials.
 - Templates [.env.example](../.env.example) and [.env.production.example](../.env.production.example) contain examples/placeholders.
 - Do not copy assistant OAuth/session credentials into project or assistant configuration.
-- Restrict Redis, PostgreSQL, RabbitMQ, log and backup access. Auth's default `Email:Provider=Log` writes reset/verification links into logs; those links are bearer credentials until used or expired.
+- Restrict Redis, PostgreSQL, RabbitMQ, log and backup access. Auth's default `Email:Provider=Log` records only the subject. Keep SMTP test mailboxes private. Reset and verification links grant access until used or expired.
 
 TOTP secrets are encrypted with Data Protection purpose `Planora.TwoFactorSecret.v1`
 and application name `Planora.Auth`. Backing up the Auth DB without its Redis key ring

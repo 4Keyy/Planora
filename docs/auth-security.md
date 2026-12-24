@@ -658,7 +658,7 @@ mutation shortcuts and the cached Todo list authorization path.
 | Public token validation | no stamp/blacklist check; expiry computed from current time | use JWT `exp` and authenticated endpoint behavior, not this response, to infer access validity |
 | Rate limiting | middleware runs after authentication; anonymous and gateway auth windows use IPs; trusted proxy parser accepts IPs only | verify actual client IP for anonymous quotas and keep Redis scopes distinct per service |
 | Avatar decode | dimensions checked after decode | retain decoder updates and resource limits; re-encoding is not a universal payload guarantee |
-| Email logs | default `Log` provider prints one-time bearer links | restrict log access; configure SMTP for actual production delivery |
+| Email logs | default `Log` provider records the subject only | restrict log and test mailbox access and configure SMTP for delivery |
 | Deployment | [CD workflow](../.github/workflows/cd.yml) exists, but route/listener/secret limitations remain | follow [deployment audit](deployment.md) before rollout; manifests alone do not prove a working deployment |
 | Dependencies | the initial npm/NuGet scans reported vulnerable package versions; the XML cryptography dependency is explicitly pinned in `Directory.Packages.props` | scanner severity is an inventory result, not proof of reachability; see [known limitations](known-limitations.md) |
 | Reporting | GitHub private reporting is policy; settings were not inspected | maintainers must enable the channel or publish a real owned contact |
