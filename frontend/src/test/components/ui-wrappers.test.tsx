@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { usePresence } from "framer-motion"
 import { Avatar } from "@/components/ui/avatar"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Input } from "@/components/ui/input"
@@ -303,6 +304,32 @@ describe("MasonryColumns", () => {
     expect(staying).toEqual(["a@0", "c@1", "d@2", "f@0"])
     // The same element: nothing remounted to change column.
     expect(container.querySelector('[data-card="d"]')).toBe(nodeD)
+  })
+
+  it("makes outgoing cards inert immediately and revives them on undo", () => {
+    const { container, rerender } = render(<MasonryColumns items={cards("a b")} {...props} />)
+    const b = container.querySelector('[data-card="b"]')!.closest("[data-masonry-card]")
+    rerender(<MasonryColumns items={cards("a")} {...props} />)
+    expect(b).toHaveAttribute("inert")
+    expect(container.querySelector('[data-card="a"]')!.closest("[data-masonry-card]")).not.toHaveAttribute("inert")
+    rerender(<MasonryColumns items={cards("a b")} {...props} />)
+    expect(container.querySelector('[data-card="b"]')!.closest("[data-masonry-card]")).toBe(b)
+    expect(b).not.toHaveAttribute("inert")
+  })
+
+  it("retires the row even if a nested animation never acknowledges its own exit", async () => {
+    function PendingControl({ id }: Card) {
+      usePresence()
+      return <button data-card={id} data-h="100">{id}</button>
+    }
+    const renderItem = (item: Card) => <PendingControl {...item} />
+    const { container, rerender } = render(
+      <MasonryColumns items={cards("a b")} {...props} renderItem={renderItem} />,
+    )
+    expect(container.querySelector('[data-card="b"]')).not.toBeNull()
+    rerender(<MasonryColumns items={cards("a")} {...props} renderItem={renderItem} />)
+    await waitFor(() => expect(container.querySelector('[data-card="b"]')).toBeNull(), { timeout: 1800 })
+    expect(container.querySelector('[data-card="a"]')).not.toBeNull()
   })
 
   it("lays the cards out as a plain grid before they are measured, as the server paints them", async () => {

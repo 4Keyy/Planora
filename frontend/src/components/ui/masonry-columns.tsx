@@ -10,7 +10,9 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react"
-import { AnimatePresence, animate, motionValue, useReducedMotion, type MotionValue } from "framer-motion"
+import {
+  AnimatePresence, PresenceContext, animate, motionValue, useIsPresent, useReducedMotion, type MotionValue,
+} from "framer-motion"
 import { ArrivalHandled, useEnter } from "@/components/animated/entrance"
 import { motion } from "@/components/ui/motion"
 import { cn } from "@/lib/utils"
@@ -457,6 +459,7 @@ const MasonryItem = forwardRef<HTMLDivElement, MasonryItemProps>(function Masonr
   { id, register, x, y, width, order, entranceAt, children },
   forwarded,
 ) {
+  const present = useIsPresent()
   const entrance = useEnter("card", { at: entranceAt ?? 0, index: order })
   const arrives = entranceAt !== undefined && entrance.className !== undefined
   const ref = useCallback(
@@ -471,6 +474,7 @@ const MasonryItem = forwardRef<HTMLDivElement, MasonryItemProps>(function Masonr
     <motion.div
       ref={ref}
       data-masonry-card=""
+      inert={!present}
       // Above its neighbours while pointed at or focused: its glow is never drawn under theirs.
       className="left-0 top-0 hover:z-10 focus-within:z-10"
       style={{ x, y, position: width ? "absolute" : "relative", width }}
@@ -488,9 +492,13 @@ const MasonryItem = forwardRef<HTMLDivElement, MasonryItemProps>(function Masonr
         scale: SPRING_LAYOUT,
       }}
     >
-      <div className={cn(arrives && entrance.className)} style={arrives ? entrance.style : undefined}>
-        {arrives ? <ArrivalHandled>{children}</ArrivalHandled> : children}
-      </div>
+      {/* Only the row owns its exit. A control unmounting mid-transition must
+          not keep an invisible row registered in the outer AnimatePresence. */}
+      <PresenceContext.Provider value={null}>
+        <div className={cn(arrives && entrance.className)} style={arrives ? entrance.style : undefined}>
+          {arrives ? <ArrivalHandled>{children}</ArrivalHandled> : children}
+        </div>
+      </PresenceContext.Provider>
     </motion.div>
   )
 })
