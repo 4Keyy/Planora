@@ -1,20 +1,16 @@
 import { render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { useReducedMotion } from "framer-motion"
 import { NumberRoll } from "@/components/ui/number-roll"
 
-const setReducedMotion = (matches: boolean) => {
-  vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({
-    matches,
-    media: "(prefers-reduced-motion: reduce)",
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    dispatchEvent: vi.fn(),
-  }))
-}
+vi.mock("framer-motion", async (importOriginal) => ({
+  ...await importOriginal<typeof import("framer-motion")>(),
+  useReducedMotion: vi.fn(),
+}))
 
-beforeEach(() => setReducedMotion(false))
+beforeEach(() => {
+  vi.mocked(useReducedMotion).mockReturnValue(false)
+})
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -56,9 +52,11 @@ describe("NumberRoll", () => {
     expect(container.firstElementChild).toHaveAttribute("aria-live", "polite")
   })
 
-  it("renders the plain digits under reduced motion", () => {
-    setReducedMotion(true)
-    render(<NumberRoll value={58} />)
+  it.each([true, false])("renders the digits with reduced motion=%s", (reduce) => {
+    vi.mocked(useReducedMotion).mockReturnValue(reduce)
+    const { container } = render(<NumberRoll value={58} />)
+    expect(container.querySelectorAll("[data-digit]")).toHaveLength(reduce ? 0 : 2)
+    expect(container.querySelector(".sr-only")).toHaveTextContent("58")
     expect(screen.getAllByText("5").length).toBeGreaterThan(0)
     expect(screen.getAllByText("8").length).toBeGreaterThan(0)
   })

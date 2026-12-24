@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type FormEvent } from "react"
+import { useRef, useState, type FormEvent } from "react"
 import { Check, MailWarning } from "lucide-react"
 import { api } from "@/lib/api"
 import { getAccountChangeErrorKind, getAuthRequestMessage } from "@/lib/errors"
@@ -42,9 +42,16 @@ export function ChangeEmailForm({
   const [errors, setErrors] = useState<FieldErrors>({})
   const [banner, setBanner] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  // Both fields stay editable during the POST, including the domain suggestion.
+  const edits = useRef({ email: 0, password: 0 })
+  const editEmail = (value: string) => {
+    edits.current.email++
+    setNewEmail(value)
+  }
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
+    if (saving) return
     setBanner(null)
     const email = newEmail.trim()
     const found: FieldErrors = {}
@@ -55,19 +62,25 @@ export function ChangeEmailForm({
     setErrors(found)
     if (Object.keys(found).length > 0) return
 
+    const submitted = { ...edits.current }
     setSaving(true)
     try {
       await api.post("/auth/api/v1/users/me/change-email", { newEmail: email, password })
-      setNewEmail("")
-      setBlurredEmail("")
-      setPassword("")
+      if (edits.current.email === submitted.email) {
+        setNewEmail("")
+        setBlurredEmail("")
+      }
+      if (edits.current.password === submitted.password) setPassword("")
       onChanged(email)
     } catch (err: unknown) {
       const kind = getAccountChangeErrorKind(err)
-      if (kind === "wrong-password") setErrors({ password: "That password isn't right." })
-      else if (kind === "email-taken") setErrors({ newEmail: "Another account already uses this address." })
-      else if (kind === "invalid-email") setErrors({ newEmail: "Enter a valid email address" })
-      else setBanner(getAuthRequestMessage(kind === "rate-limited" || kind === "network" ? kind : "unknown"))
+      if (kind === "wrong-password") {
+        if (edits.current.password === submitted.password) setErrors({ password: "That password isn't right." })
+      } else if (kind === "email-taken" || kind === "invalid-email") {
+        if (edits.current.email === submitted.email) {
+          setErrors({ newEmail: kind === "email-taken" ? "Another account already uses this address." : "Enter a valid email address" })
+        }
+      } else setBanner(getAuthRequestMessage(kind === "rate-limited" || kind === "network" ? kind : "unknown"))
     } finally {
       setSaving(false)
     }
@@ -110,13 +123,13 @@ export function ChangeEmailForm({
                 autoComplete="email"
                 placeholder="you@example.com"
                 value={newEmail}
-                onChange={(e) => setNewEmail(e.target.value)}
+                onChange={(e) => editEmail(e.target.value)}
                 onBlur={(e) => setBlurredEmail(e.target.value)}
               />
               <EmailSuggestion
                 email={blurredEmail}
                 onAccept={(s) => {
-                  setNewEmail(s)
+                  editEmail(s)
                   setBlurredEmail(s)
                 }}
               />
@@ -128,7 +141,10 @@ export function ChangeEmailForm({
             <PasswordInput
               {...field}
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => {
+                edits.current.password++
+                setPassword(e.target.value)
+              }}
               capsLockHint
               autoComplete="current-password"
             />

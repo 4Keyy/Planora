@@ -513,6 +513,10 @@ every control the modal has (inline title edit, priority, due date, category pic
 visibility/sharing, owner autosave, the "In progress" chip with its "Leave" button, the "+" menu) plus the
 complete branch — not a read-only view.
 
+When E opens title editing, the modal records the trigger before focusing the title and
+placing the caret at the end. During input method composition, Enter and Escape belong
+to the input method and leave the draft intact.
+
 The two variants share the title editor, the "In progress" chip and the branch but lay them out
 differently. The chip is the same one the task card shows (`accent-surface`, sentence case, a still
 dot) and "Leave" is a plain button beside it; it used to be a pill that swapped its label for "Leave"

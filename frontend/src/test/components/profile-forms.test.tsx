@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { ChangePasswordForm } from "@/components/profile/change-password-form"
@@ -89,6 +89,74 @@ describe("ChangeEmailForm", () => {
       newEmail: "alex@new.example",
       password: "Old1!password",
     })
+  })
+
+  it.each(["success", "EMAIL_EXISTS"])("keeps a newer address after a late %s and submits it separately", async (result) => {
+    const pending = Promise.withResolvers<{ data: object }>()
+    post.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ data: {} })
+    const onChanged = vi.fn()
+    render(<ChangeEmailForm {...props} onChanged={onChanged} />)
+    const email = screen.getByLabelText("New email")
+    const password = screen.getByLabelText("Password")
+    const submit = screen.getByRole("button", { name: "Change email" })
+    fireEvent.change(email, { target: { value: "first@example.com" } })
+    fireEvent.change(password, { target: { value: "first password" } })
+    fireEvent.click(submit)
+    expect(submit).toBeDisabled()
+    expect(email).toBeEnabled()
+    expect(post).toHaveBeenCalledExactlyOnceWith("/auth/api/v1/users/me/change-email", {
+      newEmail: "first@example.com", password: "first password",
+    })
+    fireEvent.change(email, { target: { value: "second@example.com" } })
+    expect(post).toHaveBeenCalledOnce()
+    await act(async () => {
+      if (result === "success") pending.resolve({ data: {} })
+      else pending.reject(refusal("EMAIL_EXISTS"))
+    })
+    expect(submit).toBeEnabled()
+    expect(email).toHaveValue("second@example.com")
+    expect(password).toHaveValue(result === "success" ? "" : "first password")
+    expect(email).not.toHaveAttribute("aria-invalid", "true")
+    expect(screen.queryByText("Another account already uses this address.")).toBeNull()
+    if (result === "success") expect(onChanged).toHaveBeenCalledExactlyOnceWith("first@example.com")
+    else expect(onChanged).not.toHaveBeenCalled()
+
+    fireEvent.change(password, { target: { value: "second password" } })
+    fireEvent.click(submit)
+    await waitFor(() => expect(onChanged).toHaveBeenLastCalledWith("second@example.com"))
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(post).toHaveBeenLastCalledWith("/auth/api/v1/users/me/change-email", {
+      newEmail: "second@example.com", password: "second password",
+    })
+    expect(email).toHaveValue("")
+    expect(password).toHaveValue("")
+  })
+
+  it.each(["success", "INVALID_PASSWORD"])("preserves a corrected domain and a new password after %s", async (result) => {
+    const pending = Promise.withResolvers<{ data: object }>()
+    post.mockReturnValueOnce(pending.promise)
+    const onChanged = vi.fn()
+    render(<ChangeEmailForm {...props} onChanged={onChanged} />)
+    const email = screen.getByLabelText("New email")
+    const password = screen.getByLabelText("Password")
+    fireEvent.change(email, { target: { value: "alex@gmial.com" } })
+    fireEvent.blur(email)
+    fireEvent.change(password, { target: { value: "first password" } })
+    fireEvent.click(screen.getByRole("button", { name: "Change email" }))
+    fireEvent.click(screen.getByRole("button", { name: "alex@gmail.com" }))
+    fireEvent.change(password, { target: { value: "second password" } })
+    fireEvent.submit(email.closest("form")!)
+    expect(post).toHaveBeenCalledOnce()
+    await act(async () => {
+      if (result === "success") pending.resolve({ data: {} })
+      else pending.reject(refusal(result))
+    })
+    expect(post).toHaveBeenCalledOnce()
+    expect(email).toHaveValue("alex@gmail.com")
+    expect(password).toHaveValue("second password")
+    expect(password).not.toHaveAttribute("aria-invalid", "true")
+    if (result === "success") expect(onChanged).toHaveBeenCalledExactlyOnceWith("alex@gmial.com")
+    else expect(onChanged).not.toHaveBeenCalled()
   })
 
   it("refuses the current address and a missing password without a round trip", async () => {

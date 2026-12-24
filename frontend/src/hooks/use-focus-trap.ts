@@ -14,7 +14,7 @@ const FOCUSABLE_SELECTOR = [
 
 /**
  * Focus management for a custom modal dialog. When `active` becomes true it remembers the element
- * that had focus, moves focus into the dialog (first focusable, else the container), and traps
+ * that had focus, moves focus into the dialog (preferred field, first focusable, or container), and traps
  * Tab / Shift+Tab inside it; when `active` becomes false it restores focus to where it was. Pair the
  * returned ref with `role="dialog"`, `aria-modal="true"` and `tabIndex={-1}` on the same node so the
  * dialog is announced and can hold focus when it has no focusable child.
@@ -23,7 +23,11 @@ const FOCUSABLE_SELECTOR = [
  * keyboard / screen-reader user lands inside the dialog and returns to their trigger on close.
  * Only the top active trap owns Tab and, when supplied, the unclaimed Escape callback.
  */
-export function useFocusTrap<T extends HTMLElement = HTMLElement>(active: boolean, onEscape?: () => void) {
+export function useFocusTrap<T extends HTMLElement = HTMLElement>(
+  active: boolean,
+  onEscape?: () => void,
+  initialFocusSelector?: string,
+) {
   /**
    * A CALLBACK ref backed by state, not a `useRef`. Every modal in this product
    * mounts through `ModalPortal`, which renders null on its first pass and only
@@ -67,8 +71,11 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(active: boolea
     // Move focus into the dialog (deferred a frame so the entrance animation has mounted children).
     const raf = requestAnimationFrame(() => {
       if (!isTop()) return
-      const items = focusable()
-      ;(items[0] ?? container).focus()
+      // An editor can request a specific field. Respect a choice made before this frame.
+      if (initialFocusSelector && container.contains(document.activeElement)) return
+      const preferred = initialFocusSelector ? container.querySelector<HTMLElement>(initialFocusSelector) : null
+      const target = preferred ?? focusable()[0] ?? container
+      target.focus()
     })
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -121,7 +128,7 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(active: boolea
         trap.returnTo.focus()
       }
     }
-  }, [active, container])
+  }, [active, container, initialFocusSelector])
 
   return ref
 }

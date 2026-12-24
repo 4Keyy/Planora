@@ -140,7 +140,9 @@ export function TodoEditor({
    * is the exact defect that was fixed for `C`. The title IS editable in place here;
    * it just needed the door opened with the caret already in it.
    */
-  const [editingTitle, setEditingTitle] = useState(openInTitleEdit && isOwner)
+  const [editingTitle, setEditingTitle] = useState<"opening" | "inline" | null>(
+    openInTitleEdit && isOwner ? "opening" : null,
+  )
 
   const initialVis = (todo.isPublic || (todo.sharedWithUserIds?.length ?? 0) > 0)
     ? "friends" as const
@@ -271,9 +273,9 @@ export function TodoEditor({
   // Escape key — peel back popover, then title edit, then (modal only) close.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing) {
         if (openPopover) { setOpenPopover(null); return }
-        if (editingTitle) { setEditingTitle(false); setTitleDraft(title); return }
+        if (editingTitle) { setEditingTitle(null); setTitleDraft(title); return }
         onClose?.()
       }
     }
@@ -295,19 +297,20 @@ export function TodoEditor({
   useEffect(() => {
     if (editingTitle && titleTextareaRef.current) {
       const el = titleTextareaRef.current
-      el.focus()
+      // The modal trap must record the outside trigger before moving focus into the editor.
+      if (variant === "page" || editingTitle === "inline") el.focus()
       // Place the caret at the END of the existing title (not the left edge, which is
       // where a bare focus() lands) so editing continues from where the text finishes.
       const end = el.value.length
       el.setSelectionRange(end, end)
     }
-  }, [editingTitle])
+  }, [editingTitle, variant])
 
   const commitTitle = () => {
     const t = titleDraft.trim()
     if (t) setTitle(t)
     else setTitleDraft(title)
-    setEditingTitle(false)
+    setEditingTitle(null)
   }
 
   // ── Autosave ────────────────────────────────────────────────────────────────
@@ -396,6 +399,7 @@ export function TodoEditor({
     return editingTitle && isOwner ? (
       <textarea
         ref={titleTextareaRef}
+        data-task-title=""
         value={titleDraft}
         onChange={(e) => {
           setTitleDraft(e.target.value)
@@ -403,8 +407,9 @@ export function TodoEditor({
           e.target.style.height = e.target.scrollHeight + e.target.offsetHeight - e.target.clientHeight + "px"
         }}
         onKeyDown={(e) => {
+          if (e.defaultPrevented || e.nativeEvent.isComposing) return
           if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); commitTitle() }
-          if (e.key === "Escape") { setEditingTitle(false); setTitleDraft(title) }
+          if (e.key === "Escape") { e.preventDefault(); setEditingTitle(null); setTitleDraft(title) }
         }}
         onBlur={commitTitle}
         maxLength={TASK_TITLE_MAX}
@@ -419,7 +424,7 @@ export function TodoEditor({
       // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- a pointer shortcut into title editing; from the keyboard, E on a focused task opens the editor in it (openInTitleEdit)
       <h1
         ref={titleH1Ref}
-        onClick={() => isOwner && setEditingTitle(true)}
+        onClick={() => isOwner && setEditingTitle("inline")}
         style={{
           ...box,
           // The same 1px edge as the field it turns into, so swapping them moves nothing.
@@ -680,7 +685,7 @@ export const EDITOR_DIALOG_GEOMETRY = {
  */
 export function EditTodoModal(props: EditTodoModalProps) {
   // The wrapper is mounted only while the modal is shown, so the trap is always active here.
-  const dialogRef = useFocusTrap<HTMLDivElement>(true)
+  const dialogRef = useFocusTrap<HTMLDivElement>(true, undefined, "[data-task-title]")
   useScrollLock(true)
   const reduce = useReducedMotion() ?? false
 

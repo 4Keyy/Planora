@@ -1,8 +1,19 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { useReducedMotion } from "framer-motion"
 import { cleanup, render, screen } from "@testing-library/react"
 import { NotificationBadge } from "@/components/notifications/notification-badge"
 
+// Motion caches the first media query. Control the hook for each render instead.
+vi.mock("framer-motion", async (importOriginal) => ({
+  ...await importOriginal<typeof import("framer-motion")>(),
+  useReducedMotion: vi.fn(),
+}))
+
 describe("NotificationBadge", () => {
+  beforeEach(() => {
+    vi.mocked(useReducedMotion).mockReturnValue(false)
+  })
+
   afterEach(() => {
     // Unmount before putting globals back: React 19 defers passive effects, and Testing Library's
     // own cleanup runs after this nested hook, so a last effect would otherwise meet the real
@@ -53,24 +64,22 @@ describe("NotificationBadge", () => {
     expect(screen.getByRole("status")).toHaveAttribute("aria-label", "Notification")
   })
 
+  const pulseRings = () => screen.getByRole("status").querySelectorAll(":scope > .absolute.inset-0.rounded-full")
+
   it("renders with the pulse disabled", () => {
-    const { container } = render(<NotificationBadge type="task.review" pulse={false} />)
-    expect(container.querySelector("[role='status']")).toBeInTheDocument()
+    const { rerender } = render(<NotificationBadge type="task.review" />)
+    expect(pulseRings()).toHaveLength(1)
+    rerender(<NotificationBadge type="task.review" pulse={false} />)
+    expect(screen.getByRole("status")).toHaveAttribute("aria-label", "Ready for review")
+    expect(pulseRings()).toHaveLength(0)
   })
 
-  it("respects reduced motion", () => {
-    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({
-      matches: true,
-      media: "(prefers-reduced-motion: reduce)",
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }))
+  it.each([false, true])("keeps the count with reduced motion=%s", (reduce) => {
+    vi.mocked(useReducedMotion).mockReturnValue(reduce)
     render(<NotificationBadge type="comment.added" count={3} showCount />)
     expect(screen.getAllByText("3").length).toBeGreaterThan(0)
-    expect(screen.getByRole("status")).toHaveAttribute("aria-label", expect.stringContaining("3 unread"))
+    expect(screen.getByRole("status")).toHaveAttribute("aria-label", "3 unread · New message")
+    expect(pulseRings()).toHaveLength(reduce ? 0 : 1)
   })
 
   describe("pill variant", () => {

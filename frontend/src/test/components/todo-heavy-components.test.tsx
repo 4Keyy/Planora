@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -343,10 +343,26 @@ describe("TodoCard", () => {
     expect(onEdit).toHaveBeenCalledOnce()
   })
 
+  it.each(["default", "completed"] as const)("limits both delete controls to the owner on a %s card", (variant) => {
+    const todo = baseTodo(variant === "completed" ? { status: TodoStatus.Done, isCompleted: true } : {})
+    const card = (viewerId: string) => (
+      <TodoCard todo={todo} viewerId={viewerId} variant={variant}
+        onComplete={vi.fn()} onDelete={vi.fn()} onEdit={vi.fn()} />
+    )
+    const { rerender } = render(card("owner-1"))
+    const deletes = () => screen.queryAllByRole("button", { name: `Delete task: ${todo.title}` })
+    const meters = () => screen.queryAllByRole("img", { name: /^Priority / })
+    expect(deletes()).toHaveLength(2)
+    expect(meters()).toHaveLength(variant === "completed" ? 0 : 1)
+    rerender(card("friend-1"))
+    expect(deletes()).toHaveLength(0)
+    expect(meters()).toHaveLength(variant === "completed" ? 0 : 1)
+  })
+
   it("renders completed and shared viewer states without owner-only delete control", async () => {
     resetAuthState("friend-1")
     const onComplete = vi.fn()
-    const { container } = render(
+    render(
       <TodoCard
         todo={baseTodo({
           userId: "owner-1",
@@ -366,7 +382,8 @@ describe("TodoCard", () => {
 
     expect(screen.getByRole("button", { name: "Mark as incomplete" })).toBeInTheDocument()
     expect(screen.queryByText(/Priority/)).not.toBeInTheDocument()
-    expect(container.querySelector('button[class*="bg-red-500"]')).toBeNull()
+    expect(screen.queryByRole("img", { name: /^Priority / })).toBeNull()
+    expect(screen.queryAllByRole("button", { name: /^Delete task:/ })).toHaveLength(0)
 
     fireEvent.click(screen.getByRole("button", { name: "Mark as incomplete" }))
     await waitFor(() => expect(onComplete).toHaveBeenCalledOnce())
@@ -401,16 +418,25 @@ describe("TodoCard", () => {
     expect(onToggleHidden).toHaveBeenCalledOnce()
   })
 
-  it("keeps hidden refresh visual state from redacted DTO metadata", () => {
+  it.each([
+    { urgent: true, dueDate: null, alert: true },
+    { urgent: false, dueDate: null, alert: false },
+    { urgent: false, dueDate: "2000-01-01T00:00:00.000Z", alert: false },
+    { urgent: undefined, dueDate: "2000-01-01T00:00:00.000Z", alert: true },
+  ])("keeps hidden refresh visual state with urgent=$urgent and dueDate=$dueDate", ({ urgent, dueDate, alert }) => {
     const { container } = render(
       <TodoCard
         todo={baseTodo({
           hidden: true,
           priority: "",
+          dueDate,
+          dueDateStart: null,
+          expectedDate: null,
+          delay: null,
           isPublic: false,
           sharedWithUserIds: [],
           hasSharedAudience: true,
-          isVisuallyUrgent: true,
+          isVisuallyUrgent: urgent,
           categoryName: "Focus",
           categoryIcon: null,
         })}
@@ -421,11 +447,10 @@ describe("TodoCard", () => {
       />,
     )
 
-    // `isVisuallyUrgent` arrives on the redacted DTO with no dueDate or priority to
-    // derive it from, so the server's verdict has to survive on its own.
-    const card = container.querySelector(".border-alert")
-    expect(card).not.toBeNull()
-    expect(card).not.toHaveClass("border-accent")
+    // Only an absent verdict may fall back to the date.
+    const card = container.querySelector("[data-task-card]")
+    expect(card).toHaveClass(alert ? "border-alert" : "border-accent")
+    expect(card).not.toHaveClass(alert ? "border-accent" : "border-alert")
     expect(screen.getAllByText("Focus")[0]).toHaveClass("blur-[3px]")
   })
 
@@ -1227,6 +1252,22 @@ describe("EditTodoModal", () => {
 
 
 describe("EditTodoModal — opened into title editing", () => {
+  beforeEach(() => {
+    const previous = useAuthStore.getState()
+    resetAuthState()
+    return () => {
+      cleanup()
+      vi.useRealTimers()
+      useAuthStore.setState(previous, true)
+    }
+  })
+
+  async function settleFocus() {
+    await act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    })
+  }
+
   /**
    * The keyboard map prints "Edit it in place" beside `E`. For a while `E` opened
    * exactly what `Enter` opened, which is the same defect that was fixed for `C`:
@@ -1246,23 +1287,96 @@ describe("EditTodoModal — opened into title editing", () => {
       />,
     )
 
-  it("puts the caret in the title when asked", async () => {
-    open({ openInTitleEdit: true })
-    const field = await screen.findByDisplayValue("Write coverage tests")
-    expect(field.tagName).toBe("TEXTAREA")
-  })
-
-  it("opens read-only by default, the way a click does", () => {
-    open()
-    expect(screen.queryByDisplayValue("Write coverage tests")).toBeNull()
-    expect(screen.getByRole("heading", { name: "Write coverage tests" })).toBeInTheDocument()
-  })
-
-  it("ignores the request for a viewer who cannot rename it", () => {
-    // Opening a field somebody is not allowed to save is a worse lie than the one
-    // this feature fixes.
+  it("ignores the request for a viewer who cannot rename it", async () => {
     resetAuthState("someone-else")
     open({ openInTitleEdit: true })
+    await settleFocus()
+    expect(screen.getByRole("button", { name: "Open page" })).toHaveFocus()
     expect(screen.queryByDisplayValue("Write coverage tests")).toBeNull()
+  })
+
+  it("puts the caret in the title when asked", async () => {
+    const user = userEvent.setup()
+    render(<button>Open task</button>)
+    const trigger = screen.getByRole("button", { name: "Open task" })
+    trigger.focus()
+    const { unmount } = open({ openInTitleEdit: true })
+    await settleFocus()
+    const field = screen.getByDisplayValue<HTMLTextAreaElement>("Write coverage tests")
+    expect(field.tagName).toBe("TEXTAREA")
+    expect(field).toBeInTheDocument()
+    expect(field).toHaveFocus()
+    expect(field.selectionStart).toBe(field.value.length)
+    expect(field.selectionEnd).toBe(field.value.length)
+    await user.keyboard("!")
+    expect(field).toHaveValue("Write coverage tests!")
+    unmount()
+    expect(trigger).toHaveFocus()
+  })
+
+  it("opens read-only by default, the way a click does", async () => {
+    open()
+    await settleFocus()
+    expect(screen.queryByDisplayValue("Write coverage tests")).toBeNull()
+    expect(screen.getByRole("heading", { name: "Write coverage tests" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Open page" })).toHaveFocus()
+  })
+
+  it("keeps an explicit focus choice made before the first frame", async () => {
+    open()
+    const close = screen.getByRole("button", { name: "Close task" })
+    close.focus()
+    await settleFocus()
+    expect(close).toHaveFocus()
+  })
+
+  it.each(["Enter", "Escape"])("keeps the title draft during IME %s until a normal key", async (key) => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    const onClose = vi.fn()
+    open({ onSave, onClose })
+    await settleFocus()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    fireEvent.click(screen.getByRole("heading", { level: 1 }))
+    const field = screen.getByDisplayValue("Write coverage tests")
+    fireEvent.compositionStart(field)
+    fireEvent.change(field, { target: { value: "新しい題名" } })
+    expect(fireEvent.keyDown(field, { key, isComposing: true })).toBe(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(720) })
+    expect(field).toHaveFocus()
+    expect(field).toHaveValue("新しい題名")
+    expect(onSave).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.compositionEnd(field)
+    expect(fireEvent.keyDown(field, { key: "Enter", shiftKey: true })).toBe(true)
+    expect(field).toHaveFocus()
+    fireEvent.keyDown(field, { key })
+    await act(async () => { await vi.advanceTimersByTimeAsync(720) })
+    expect(field).not.toBeInTheDocument()
+    expect(screen.getByRole("heading", {
+      name: key === "Enter" ? "新しい題名" : "Write coverage tests",
+    })).toBeInTheDocument()
+    if (key === "Enter") {
+      expect(onSave).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: "新しい題名" }))
+    } else {
+      expect(onSave).not.toHaveBeenCalled()
+    }
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: "Escape" })
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it("leaves a claimed Escape and IME cancellation to the focused control", async () => {
+    const onClose = vi.fn()
+    open({ onClose })
+    await settleFocus()
+    const button = screen.getByRole("button", { name: "Open page" })
+    fireEvent.keyDown(button, { key: "Escape", isComposing: true })
+    expect(onClose).not.toHaveBeenCalled()
+    button.addEventListener("keydown", (event) => event.preventDefault(), { once: true })
+    fireEvent.keyDown(button, { key: "Escape" })
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.keyDown(button, { key: "Escape" })
+    expect(onClose).toHaveBeenCalledOnce()
   })
 })
