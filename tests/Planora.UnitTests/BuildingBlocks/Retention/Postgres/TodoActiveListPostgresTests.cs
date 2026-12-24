@@ -164,18 +164,32 @@ public sealed class TodoActiveListPostgresTests(TodoActiveListPostgresFixture fi
                 preferences.Add(HiddenPreference(viewer, todo));
             todos.Add(todo);
         }
-        await SeedAsync(db, todos.ToArray(), preferences.ToArray());
+        var seeded = todos.ToArray();
+        await SeedAsync(db, seeded, preferences.ToArray());
 
         using (ViewerCalendar.Use(zone))
         {
-            var whole = await PageAsync(db, todos.ToArray(), viewer, now: golden.Now);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            var whole = await PageAsync(db, seeded, viewer, now: golden.Now, cancellationToken: timeout.Token);
+            whole.TotalCount.Should().Be(golden.Expected.Length);
             whole.Items.Select(t => t.Title).Should().Equal(golden.Expected);
 
+            const int pageSize = 6;
+            var pageCount = (golden.Expected.Length + pageSize - 1) / pageSize;
             var paged = new List<string>();
-            for (var pageNumber = 1; paged.Count < golden.Expected.Length; pageNumber++)
-                paged.AddRange((await PageAsync(db, todos.ToArray(), viewer, pageNumber, pageSize: 6, now: golden.Now))
-                    .Items.Select(t => t.Title));
+            for (var pageNumber = 1; pageNumber <= pageCount; pageNumber++)
+            {
+                var page = await PageAsync(db, seeded, viewer, pageNumber, pageSize, golden.Now, timeout.Token);
+                page.TotalCount.Should().Be(golden.Expected.Length);
+                var remaining = golden.Expected.Length - (pageNumber - 1) * pageSize;
+                page.Items.Should().HaveCount(Math.Min(pageSize, remaining), "page {0} must be complete", pageNumber);
+                paged.AddRange(page.Items.Select(t => t.Title));
+            }
             paged.Should().Equal(golden.Expected);
+
+            var pastEnd = await PageAsync(db, seeded, viewer, pageCount + 1, pageSize, golden.Now, timeout.Token);
+            pastEnd.TotalCount.Should().Be(golden.Expected.Length);
+            pastEnd.Items.Should().BeEmpty();
         }
     }
 
@@ -380,11 +394,12 @@ public sealed class TodoActiveListPostgresTests(TodoActiveListPostgresFixture fi
     }
 
     private static Task<(IReadOnlyList<TodoItem> Items, int TotalCount)> PageAsync(
-        TodoDbContext db, TodoItem[] todos, Guid? viewerId, int pageNumber = 1, int pageSize = 50, DateTime? now = null)
+        TodoDbContext db, TodoItem[] todos, Guid? viewerId, int pageNumber = 1, int pageSize = 50, DateTime? now = null,
+        CancellationToken cancellationToken = default)
     {
         var ids = todos.Select(t => t.Id).ToArray();
         return new TodoRepository(db, new FixedTimeProvider(now ?? UtcNow)).GetPagedWithIncludesAsync(
-            t => ids.Contains(t.Id), pageNumber, pageSize, sortCompletedByCompletionTime: false, viewerId);
+            t => ids.Contains(t.Id), pageNumber, pageSize, sortCompletedByCompletionTime: false, viewerId, cancellationToken);
     }
 
     private sealed class FixedTimeProvider(DateTime utcNow) : TimeProvider

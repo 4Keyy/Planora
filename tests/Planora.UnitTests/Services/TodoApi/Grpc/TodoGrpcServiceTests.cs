@@ -1,5 +1,8 @@
 using Grpc.Core;
+using Planora.BuildingBlocks.Application.Context;
+using Planora.BuildingBlocks.Application.Outbox;
 using Planora.BuildingBlocks.Application.Pagination;
+using Planora.BuildingBlocks.Domain.Interfaces;
 using Planora.UnitTests.Shared;
 using Planora.GrpcContracts;
 using Planora.Todo.Api.Grpc;
@@ -9,6 +12,9 @@ using Planora.Todo.Application.Features.Todos.Commands.DeleteTodo;
 using Planora.Todo.Application.Features.Todos.Commands.UpdateTodo;
 using Planora.Todo.Application.Features.Todos.Queries.GetTodosByCategory;
 using Planora.Todo.Application.Features.Todos.Queries.GetUserTodos;
+using Planora.Todo.Application.Services;
+using Planora.Todo.Domain.Entities;
+using Planora.Todo.Domain.Repositories;
 using MediatR;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -23,6 +29,7 @@ public class TodoGrpcServiceTests
     [Trait("TestType", "Regression")]
     public async Task GetUserTodos_MapsQueryAndTodoModels()
     {
+        using var cancellation = new CancellationTokenSource();
         var mediator = new Mock<IMediator>();
         GetUserTodosQuery? sentQuery = null;
         var userId = Guid.NewGuid();
@@ -40,8 +47,9 @@ public class TodoGrpcServiceTests
 
         var response = await service.GetUserTodos(
             new GetUserTodosRequest { UserId = userId.ToString(), Page = 2, PageSize = 25 },
-            CreateContext());
+            new FakeServerCallContext(cancellation.Token));
 
+        mediator.Verify(x => x.Send(It.IsAny<GetUserTodosQuery>(), cancellation.Token), Times.Once);
         Assert.Equal(1, response.TotalCount);
         Assert.Equal(userId, sentQuery!.UserId);
         Assert.Equal(2, sentQuery.PageNumber);
@@ -84,6 +92,7 @@ public class TodoGrpcServiceTests
     [Trait("TestType", "Regression")]
     public async Task GetTodosByCategory_MapsSuccessAndFailure()
     {
+        using var cancellation = new CancellationTokenSource();
         var mediator = new Mock<IMediator>();
         GetTodosByCategoryQuery? sentQuery = null;
         var userId = Guid.NewGuid();
@@ -106,8 +115,9 @@ public class TodoGrpcServiceTests
                 Page = 3,
                 PageSize = 5
             },
-            CreateContext());
+            new FakeServerCallContext(cancellation.Token));
 
+        mediator.Verify(x => x.Send(It.IsAny<GetTodosByCategoryQuery>(), cancellation.Token), Times.Once);
         Assert.Equal(categoryId, sentQuery!.CategoryId);
         Assert.Equal(userId, sentQuery.UserId);
         Assert.Equal(3, sentQuery.PageNumber);
@@ -171,6 +181,7 @@ public class TodoGrpcServiceTests
     [Trait("TestType", "Regression")]
     public async Task UpdateAndDelete_SendCommandsAndReturnSuccess()
     {
+        using var cancellation = new CancellationTokenSource();
         var mediator = new Mock<IMediator>();
         UpdateTodoCommand? sentUpdate = null;
         DeleteTodoCommand? sentDelete = null;
@@ -194,8 +205,10 @@ public class TodoGrpcServiceTests
         updateRequest.SharedWithUserIds.Add(sharedUserId.ToString());
 
         var update = await service.UpdateTodo(updateRequest, CreateContext());
-        var delete = await service.DeleteTodo(new DeleteTodoRequest { Id = todoId.ToString() }, CreateContext());
+        var delete = await service.DeleteTodo(new DeleteTodoRequest { Id = todoId.ToString() },
+            new FakeServerCallContext(cancellation.Token));
 
+        mediator.Verify(x => x.Send(It.IsAny<DeleteTodoCommand>(), cancellation.Token), Times.Once);
         Assert.True(update.Success);
         Assert.Equal(todoId, sentUpdate!.TodoId);
         Assert.Equal("Updated", sentUpdate.Title);
@@ -203,6 +216,41 @@ public class TodoGrpcServiceTests
         Assert.Equal(sharedUserId, Assert.Single(sentUpdate.SharedWithUserIds!));
         Assert.True(delete.Success);
         Assert.Equal(todoId, sentDelete!.TodoId);
+    }
+
+    [Fact]
+    [Trait("TestType", "Regression")]
+    public async Task DeleteTodo_CancelledDuringRead_DoesNotStageEventsOrSave()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var repository = new Mock<ITodoRepository>();
+        var outbox = new Mock<IOutboxRepository>();
+        var unitOfWork = new Mock<IUnitOfWork>();
+        var todo = TodoItem.Create(Guid.NewGuid(), "Cancel during read");
+        repository.Setup(x => x.GetByIdWithIncludesTrackedAsync(todo.Id, It.IsAny<CancellationToken>()))
+            .Returns((Guid _, CancellationToken token) =>
+            {
+                cancellation.Cancel();
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult<TodoItem?>(todo);
+            });
+        repository.Setup(x => x.GetSubtasksTrackedAsync(todo.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<TodoItem>());
+        var handler = new DeleteTodoCommandHandler(repository.Object, outbox.Object, unitOfWork.Object,
+            Mock.Of<ILogger<DeleteTodoCommandHandler>>(), Mock.Of<ICurrentUserContext>(x => x.UserId == todo.UserId),
+            Mock.Of<IFriendshipService>());
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(x => x.Send(It.IsAny<DeleteTodoCommand>(), It.IsAny<CancellationToken>()))
+            .Returns((DeleteTodoCommand command, CancellationToken token) => handler.Handle(command, token));
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CreateService(mediator).DeleteTodo(new DeleteTodoRequest { Id = todo.Id.ToString() },
+                new FakeServerCallContext(cancellation.Token)));
+
+        Assert.Equal(cancellation.Token, error.CancellationToken);
+        Assert.False(todo.IsDeleted);
+        outbox.VerifyNoOtherCalls();
+        unitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -311,8 +359,8 @@ public class TodoGrpcServiceTests
     private static TodoGrpcService CreateService(Mock<IMediator> mediator)
         => new(
             mediator.Object,
-            Mock.Of<Planora.Todo.Domain.Repositories.ITodoRepository>(),
-            Mock.Of<Planora.Todo.Application.Services.IFriendshipService>(),
+            Mock.Of<ITodoRepository>(),
+            Mock.Of<IFriendshipService>(),
             Mock.Of<ILogger<TodoGrpcService>>());
 
     private static ServerCallContext CreateContext() => new FakeServerCallContext();

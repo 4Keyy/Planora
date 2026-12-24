@@ -147,30 +147,38 @@ public sealed class AllFriendsSnapshotBackfillTests
         var owner = Guid.NewGuid();
         var todo = Legacy(owner, "Startup retry");
         var calls = 0;
-        var attempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var recovered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retryResponse = new TaskCompletionSource<IReadOnlyList<FriendshipInfo>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var client = new Mock<IFriendshipService>();
         client.Setup(x => x.GetFriendshipsAsync(owner, It.IsAny<CancellationToken>()))
-            .Returns((Guid _, CancellationToken _) =>
+            .Returns((Guid _, CancellationToken token) =>
             {
                 if (Interlocked.Increment(ref calls) == 1)
-                {
-                    attempted.TrySetResult();
                     return Task.FromException<IReadOnlyList<FriendshipInfo>>(Unavailable());
-                }
-                recovered.TrySetResult();
-                return Task.FromResult<IReadOnlyList<FriendshipInfo>>(Array.Empty<FriendshipInfo>());
+
+                retryStarted.TrySetResult();
+                return retryResponse.Task.WaitAsync(token);
             });
         await using var host = await TestHost.CreateAsync(client.Object, todo);
 
-        await host.Service.StartAsync(CancellationToken.None);
-        await attempted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Null((await host.ReadAsync(todo.Id)).AllFriendsSnapshotAt);
-        await recovered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await host.Service.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal(Created, (await host.ReadAsync(todo.Id)).AllFriendsSnapshotAt);
-        await host.Service.StopAsync(CancellationToken.None);
-        Assert.Equal(2, calls);
+        var timeout = TimeSpan.FromSeconds(5);
+        try
+        {
+            await host.Service.StartAsync(CancellationToken.None);
+            await retryStarted.Task.WaitAsync(timeout);
+            Assert.Null((await host.ReadAsync(todo.Id)).AllFriendsSnapshotAt);
+
+            retryResponse.SetResult([]);
+            await host.Service.ExecuteTask!.WaitAsync(timeout);
+            Assert.Equal(Created, (await host.ReadAsync(todo.Id)).AllFriendsSnapshotAt);
+            Assert.Equal(2, calls);
+        }
+        finally
+        {
+            retryResponse.TrySetCanceled();
+            using var stop = new CancellationTokenSource(timeout);
+            await host.Service.StopAsync(stop.Token);
+        }
     }
 
     [Fact]

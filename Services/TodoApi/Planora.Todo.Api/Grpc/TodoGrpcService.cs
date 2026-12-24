@@ -132,7 +132,7 @@ public class TodoGrpcService : TodoService.TodoServiceBase
             request.Page,
             request.PageSize);
 
-        var result = await _mediator.Send(query);
+        var result = await _mediator.Send(query, context.CancellationToken);
 
         var response = new GetUserTodosResponse
         {
@@ -161,7 +161,7 @@ public class TodoGrpcService : TodoService.TodoServiceBase
             request.Page,
             request.PageSize);
 
-        var result = await _mediator.Send(query);
+        var result = await _mediator.Send(query, context.CancellationToken);
 
         if (result.IsFailure)
         {
@@ -266,7 +266,7 @@ public class TodoGrpcService : TodoService.TodoServiceBase
     public override async Task<DeleteTodoResponse> DeleteTodo(DeleteTodoRequest request, ServerCallContext context)
     {
         var command = new DeleteTodoCommand(ParseGuid(request.Id, "id"));
-        var result = await _mediator.Send(command);
+        var result = await _mediator.Send(command, context.CancellationToken);
 
         if (result.IsFailure)
         {
