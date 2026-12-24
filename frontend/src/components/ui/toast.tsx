@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react"
-import { AnimatePresence, useReducedMotion, type PanInfo } from "framer-motion"
+import { AnimatePresence, useIsPresent, useReducedMotion, type PanInfo } from "framer-motion"
 import { AlertTriangle, Check, Info, Undo2, X } from "lucide-react"
 import { motion } from "@/components/ui/motion"
 import { cn } from "@/lib/utils"
@@ -99,10 +99,12 @@ export function Toaster() {
     const focused = active instanceof HTMLElement && list.contains(active) ? active : null
     const leaving = focused?.closest<HTMLElement>("[data-toast-id]")?.dataset.toastId
     if (focused && leaving && !toasts.some((toast) => toast.id === leaving)) {
-      const next = list.querySelector<HTMLElement>(
-        `[data-toast-id]:not([data-toast-id="${CSS.escape(leaving)}"]) button[aria-label="Dismiss notification"]`,
+      // Several notices may still be animating out. Only a live one can take focus.
+      const newest = toasts.at(-1)
+      const next = newest && list.querySelector<HTMLElement>(
+        `[data-toast-id="${CSS.escape(newest.id)}"] button[aria-label="Dismiss notification"]`,
       )
-      if (next && toasts.length > 0) {
+      if (next) {
         // Handed on, the focus is read the way it was before: by a keyboard, or not at all.
         const reading = focusInRef.current
         next.focus()
@@ -115,8 +117,14 @@ export function Toaster() {
     if (toasts.length === 0 || !list.matches(":hover")) setPointerIn(false)
   }, [toasts])
 
-  const onHeight = useCallback((id: string, height: number) => {
-    setHeights((current) => (current[id] === height ? current : { ...current, [id]: height }))
+  const onHeight = useCallback((id: string, height: number | undefined) => {
+    setHeights((current) => {
+      if (current[id] === height) return current
+      const next = { ...current }
+      if (height === undefined) delete next[id]
+      else next[id] = height
+      return next
+    })
   }, [])
 
   // Newest first: index 0 is the front of the deck, at the bottom.
@@ -202,10 +210,11 @@ function Notice({
   expanded: boolean
   paused: boolean
   reduce: boolean
-  onHeight: (id: string, height: number) => void
+  onHeight: (id: string, height: number | undefined) => void
 }) {
   const removeToast = useToastStore((state) => state.removeToast)
   const actOn = useToastStore((state) => state.actOn)
+  const present = useIsPresent()
   const content = useRef<HTMLDivElement>(null)
   const [thrown, setThrown] = useState(0)
 
@@ -214,10 +223,12 @@ function Notice({
     if (!element) return
     const report = () => onHeight(toast.id, element.offsetHeight)
     report()
-    if (typeof ResizeObserver === "undefined") return
-    const observer = new ResizeObserver(report)
-    observer.observe(element)
-    return () => observer.disconnect()
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(report)
+    observer?.observe(element)
+    return () => {
+      observer?.disconnect()
+      onHeight(toast.id, undefined)
+    }
   }, [toast.id, onHeight])
 
   const behind = !expanded && index > 0
@@ -273,7 +284,7 @@ function Notice({
       style={{ zIndex: 9 - index, transformOrigin: "50% 0%" }}
       className={cn(
         "absolute inset-x-0 bottom-0 overflow-hidden rounded-[calc(var(--pl-radius-xl)+var(--pl-radius-sm))] border border-paper/10 bg-ink bg-gradient-to-b from-paper/[0.06] to-transparent text-paper shadow-xl",
-        gone && "pointer-events-none",
+        (gone || !present) && "pointer-events-none",
         // The ones behind say nothing until the deck opens: only their edge shows.
         behind && "[&_[data-toast-body]]:opacity-0",
       )}
@@ -310,6 +321,7 @@ function Notice({
         {toast.action ? (
           <button
             type="button"
+            tabIndex={present ? undefined : -1}
             onClick={() => actOn(toast.id)}
             className="touch-target flex flex-shrink-0 items-center gap-1.5 self-center rounded-full border border-paper/10 bg-paper/10 px-2.5 py-1.5 text-body-sm font-bold text-paper transition-colors duration-fast hover:bg-paper/20 focus-visible:bg-paper/20"
           >
@@ -320,6 +332,7 @@ function Notice({
 
         <button
           type="button"
+          tabIndex={present ? undefined : -1}
           onClick={() => removeToast(toast.id)}
           aria-label="Dismiss notification"
           className="touch-target flex h-7 w-7 flex-shrink-0 items-center justify-center self-center rounded-full bg-paper/5 text-paper/70 transition-colors duration-fast hover:bg-paper/15 hover:text-paper"

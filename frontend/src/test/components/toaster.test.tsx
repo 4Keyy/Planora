@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { render, screen, act, within } from "@testing-library/react"
+import { render, screen, act, fireEvent, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Toaster } from "@/components/ui/toast"
 import { TOAST_DURATIONS, useToastStore } from "@/store/toast"
@@ -90,6 +90,50 @@ describe("Toaster clocks", () => {
     expire()
 
     expect(useToastStore.getState().toasts).toHaveLength(0)
+  })
+
+  it("skips every exiting notice when two dismissals overlap", async () => {
+    const user = setup()
+    render(<><Toaster /><button>Continue</button></>)
+    say("First")
+    say("Second")
+    say("Third")
+    const close = (title: string) =>
+      within(screen.getByText(title).closest<HTMLElement>("[data-toast-id]")!)
+        .getByRole("button", { name: "Dismiss notification" })
+
+    await user.tab()
+    expect(close("Third")).toHaveFocus()
+    fireEvent.keyDown(close("Third"), { key: "Escape" })
+    expect(close("Second")).toHaveFocus()
+    fireEvent.keyDown(close("Second"), { key: "Escape" })
+    expect(close("First")).toHaveFocus()
+    expect(useToastStore.getState().paused).toBe(true)
+
+    await user.tab()
+    expect(screen.getByRole("button", { name: "Continue" })).toHaveFocus()
+    expect(useToastStore.getState().paused).toBe(false)
+    expire()
+    expect(useToastStore.getState().toasts).toHaveLength(0)
+  })
+
+  it("keeps Undo and dismiss on a leaving notice out of the tab order", async () => {
+    const user = setup()
+    render(<><Toaster /><button>Continue</button></>)
+    act(() => {
+      useToastStore.getState().addToast({
+        type: "info", title: "Deleted", action: { label: "Undo", onClick: vi.fn() },
+      })
+    })
+    say("Saved")
+    await user.tab()
+    const saved = screen.getByText("Saved").closest<HTMLElement>("[data-toast-id]")!
+    expect(within(saved).getByRole("button")).toHaveFocus()
+    const deleted = screen.getByText("Deleted").closest<HTMLElement>("[data-toast-id]")!
+    act(() => useToastStore.getState().removeToast(deleted.dataset.toastId!))
+    await user.tab()
+    expect(screen.getByRole("button", { name: "Continue" })).toHaveFocus()
+    expect(useToastStore.getState().paused).toBe(false)
   })
 
   it("keeps the keyboard in the stack, and the clocks stopped, when one of several is closed", async () => {
