@@ -62,7 +62,7 @@ and a keyboard-oriented frontend.
 
 | Area | What you get |
 |---|---|
-| **Accounts & sessions** | Email/password sign-up with verification, JWT access tokens + rotating refresh tokens, multi-device session lifecycle, and seamless silent session restore. |
+| **Accounts & sessions** | Email/password sign-up with verification, JWT access tokens + rotating refresh tokens, multi-device session lifecycle, and [session restore](docs/auth-security.md) with a valid refresh cookie. Temporary rate limits can delay restoration. Expired sessions require sign-in. |
 | **Two-factor auth** | Opt-in TOTP 2FA with a scannable QR code (works with any authenticator app) and recovery flow. |
 | **Profiles** | Editable profile, avatar upload (server-side image processing), and a security center. |
 | **Friendships** | Send / accept / decline friend requests; sharing is friends-only by design. |

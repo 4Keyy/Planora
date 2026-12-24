@@ -1,4 +1,5 @@
 import axios, { AxiosInstance, AxiosError } from "axios"
+import { canRetryRefresh, getAuthRetryAfterMs } from "@/lib/refresh-retry"
 import { useAuthStore } from "@/store/auth"
 import { getCsrfToken, shouldIncludeCsrfToken, clearCsrfToken, isCsrfRejection, CSRF_HEADER_NAME } from "@/lib/csrf"
 import { refreshAccessToken } from "@/lib/auth-public"
@@ -21,18 +22,6 @@ const BASE_URL = getApiBaseUrl()
  * triggering request just fails once.
  */
 let refreshBackoff: { epoch: number; until: number } | undefined
-
-/**
- * Back-off duration after a 429 on refresh, taken from the Retry-After header (seconds) and
- * defaulting to 60s to match the gateway's 1-minute fixed window. Clamped to [1s, 300s] so a
- * malformed/hostile header cannot freeze refresh indefinitely.
- */
-const refreshBackoffMs = (error: AxiosError): number => {
-  const header = error.response?.headers?.["retry-after"]
-  const seconds = typeof header === "string" ? Number.parseInt(header, 10) : NaN
-  const clamped = Number.isFinite(seconds) ? Math.min(Math.max(seconds, 1), 300) : 60
-  return clamped * 1000
-}
 
 type RetriableRequestConfig = NonNullable<AxiosError["config"]> & {
   _sessionEpoch?: number
@@ -404,9 +393,11 @@ api.interceptors.response.use(
             // out here is wrong (the httpOnly refresh cookie is still good) and feeds a re-login
             // loop that keeps the limit tripped. Back off for the Retry-After window and preserve
             // the session; only the triggering request fails this once.
-            if (axios.isAxiosError(refreshError) && refreshError.response?.status === 429) {
-              refreshBackoff = { epoch, until: Date.now() + refreshBackoffMs(refreshError) }
-              console.warn("[API] Token refresh rate-limited (429) — backing off, session preserved")
+            if (axios.isAxiosError(refreshError) && canRetryRefresh(refreshError)) {
+              refreshBackoff = { epoch, until: Date.now() + getAuthRetryAfterMs(refreshError) }
+              console.warn(refreshError.response?.status === 429
+                ? "[API] Token refresh rate-limited (429) — backing off, session preserved"
+                : "[API] Session lookup unavailable — backing off, session preserved")
               return Promise.reject(error)
             }
             console.warn("[API] Token refresh failed, clearing auth")

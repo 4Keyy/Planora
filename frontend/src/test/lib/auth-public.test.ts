@@ -189,6 +189,21 @@ describe("auth public client", () => {
     expect(mocks.post).toHaveBeenCalledTimes(surface === "csrf" ? 1 : 2)
   })
 
+  it("shares one delayed retry when Auth confirms rotation has not started", async () => {
+    vi.useFakeTimers()
+    const unavailable = new AxiosError("Unavailable", undefined, undefined, undefined, {
+      status: 503, statusText: "Unavailable", headers: { "retry-after": "5" },
+      config: { headers: new axios.AxiosHeaders() }, data: { code: "REFRESH_UNAVAILABLE" },
+    })
+    mocks.post.mockRejectedValueOnce(unavailable).mockResolvedValueOnce({ data: { accessToken: "restored" } })
+    const pending = Promise.all([refreshAccessToken(), refreshAccessToken()]).catch(error => error)
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(mocks.post).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(101)
+    await expect(pending).resolves.toEqual([{ accessToken: "restored" }, { accessToken: "restored" }])
+    expect(mocks.post).toHaveBeenCalledTimes(2)
+  })
+
   it("drops the old cooldown and starts a separate refresh after logout", async () => {
     vi.useFakeTimers()
     mocks.post.mockRejectedValueOnce(limited("2")).mockResolvedValueOnce({ data: { accessToken: "current" } })

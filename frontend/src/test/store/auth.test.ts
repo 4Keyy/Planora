@@ -41,6 +41,7 @@ const resetAuthState = () => {
     isAuthenticated: false,
     hasHydrated: false,
     hasRestoredSession: false,
+    restoreRetryAt: undefined,
   })
 }
 
@@ -382,6 +383,20 @@ describe("auth store", () => {
       expect(fetch).not.toHaveBeenCalled()
       expect(pending()).toHaveLength(1)
     })
+  })
+
+  it.each([429, 503])("keeps a cold restore private and retryable after %s", async status => {
+    const start = Date.now()
+    vi.mocked(refreshAccessToken).mockRejectedValueOnce({
+      response: { status, data: { code: "REFRESH_UNAVAILABLE" }, headers: { "retry-after": "5" } },
+    })
+    await useAuthStore.getState().restoreSession()
+    const state = useAuthStore.getState()
+    expect(state.isAuthenticated).toBe(false)
+    expect(state.hasRestoredSession).toBe(true)
+    expect(state.restoreRetryAt).toBeGreaterThanOrEqual(start + 5000)
+    state.setAuth({ accessToken: authToken() })
+    expect(useAuthStore.getState().restoreRetryAt).toBeUndefined()
   })
 
   it("preserves the session when silent refresh is rate-limited (429)", async () => {

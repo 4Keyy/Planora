@@ -144,6 +144,7 @@ namespace Planora.Auth.Api.Controllers
         [ProducesResponseType(typeof(TokenDto), StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status204NoContent)]
         [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
         public async Task<IActionResult> RefreshToken(
             CancellationToken cancellationToken)
         {
@@ -160,6 +161,13 @@ namespace Planora.Auth.Api.Controllers
 
             if (result.IsFailure)
             {
+                if (result.Error!.Code == "REFRESH_UNAVAILABLE")
+                {
+                    Response.Headers.RetryAfter = "5";
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                        new { error = result.Error.Message, code = result.Error.Code });
+                }
+
                 // Clear the invalid cookie
                 Response.Cookies.Delete("refresh_token", new CookieOptions { Path = "/auth/api/v1/auth" });
                 return result.Error!.Code switch

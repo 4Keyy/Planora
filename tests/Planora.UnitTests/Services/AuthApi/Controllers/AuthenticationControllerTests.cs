@@ -336,7 +336,26 @@ public class AuthenticationControllerTests
         Assert.Contains("INVALID_CREDENTIALS", JsonSerializer.Serialize(unauthorized.Value));
     }
 
+    [Fact]
+    public async Task RefreshToken_WhenLookupUnavailable_LeavesCookieAloneAndAsksClientToWait()
+    {
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(x => x.Send(It.IsAny<RefreshTokenCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ApplicationResult.Failure<TokenDto>("REFRESH_UNAVAILABLE", "Service unavailable"));
+        var context = new DefaultHttpContext();
+        context.Request.Headers.Cookie = "refresh_token=fixture";
+        var controller = CreateController(mediator, context);
+
+        var response = Assert.IsType<ObjectResult>(await controller.RefreshToken(CancellationToken.None));
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, response.StatusCode);
+        Assert.False(context.Response.Headers.ContainsKey("Set-Cookie"));
+        Assert.Equal("5", context.Response.Headers.RetryAfter.ToString());
+        Assert.Contains("REFRESH_UNAVAILABLE", JsonSerializer.Serialize(response.Value));
+    }
+
     [Theory]
+    [InlineData("REFRESH_ERROR", typeof(UnauthorizedObjectResult))]
     [InlineData("REFRESH_TOKEN_NOT_FOUND", typeof(NotFoundObjectResult))]
     [InlineData("REFRESH_TOKEN_INVALID", typeof(BadRequestObjectResult))]
     [InlineData("REFRESH_TOKEN_EXPIRED", typeof(UnauthorizedObjectResult))]

@@ -34,9 +34,11 @@ namespace Planora.Auth.Application.Features.Authentication.Handlers.RefreshToken
             RefreshTokenCommand command,
             CancellationToken cancellationToken)
         {
+            var lookupCompleted = false;
             try
             {
                 var user = await _unitOfWork.Users.GetByRefreshTokenAsync(command.RefreshToken, cancellationToken);
+                lookupCompleted = true;
 
                 if (user == null)
                 {
@@ -131,6 +133,12 @@ namespace Planora.Auth.Application.Features.Authentication.Handlers.RefreshToken
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "Error refreshing token");
+                // Only the initial read is known to have no side effects. Retrying
+                // after a lost rotation acknowledgement could revoke a live session.
+                if (!lookupCompleted)
+                    return Result.Failure<TokenDto>(
+                        Error.InternalServer("REFRESH_UNAVAILABLE", "Session service temporarily unavailable"));
+
                 return Result.Failure<TokenDto>(
                     Error.InternalServer("REFRESH_ERROR", "An error occurred while refreshing token"));
             }

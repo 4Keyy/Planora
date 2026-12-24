@@ -435,7 +435,31 @@ public class AuthLifecycleHandlerTests
             CancellationToken.None);
 
         Assert.True(result.IsFailure);
+        Assert.Equal("REFRESH_UNAVAILABLE", result.Error!.Code);
+        fixture.RefreshTokens.Verify(x => x.TryRotateAsync(It.IsAny<RefreshTokenEntity>(),
+            It.IsAny<RefreshTokenEntity>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RefreshToken_DoesNotSuggestRetryAfterUncertainRotation()
+    {
+        var fixture = new AuthFixture();
+        var user = CreateUser();
+        var token = new RefreshTokenEntity(user.Id, "before", "127.0.0.1", DateTime.UtcNow.AddDays(1));
+        AddRefreshTokenToUser(user, token);
+        fixture.Users.Setup(x => x.GetByRefreshTokenAsync("before", It.IsAny<CancellationToken>())).ReturnsAsync(user);
+        fixture.TokenService.Setup(x => x.GenerateAccessToken(user)).Returns("new-access");
+        fixture.TokenService.Setup(x => x.GenerateRefreshToken()).Returns("after");
+        fixture.TokenService.Setup(x => x.GetRefreshTokenLifetime()).Returns(TimeSpan.FromDays(7));
+        fixture.RefreshTokens.Setup(x => x.TryRotateAsync(token, It.IsAny<RefreshTokenEntity>(),
+            It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException());
+
+        var result = await fixture.CreateRefreshTokenHandler().Handle(
+            new RefreshTokenCommand { RefreshToken = "before" }, CancellationToken.None);
+
         Assert.Equal("REFRESH_ERROR", result.Error!.Code);
+        fixture.RefreshTokens.Verify(x => x.TryRotateAsync(token, It.IsAny<RefreshTokenEntity>(),
+            It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

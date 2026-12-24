@@ -335,9 +335,12 @@ Errors:
 - `204 No Content` if the refresh cookie is absent (this is an anonymous restore result, not an error);
 - `400` + `{ error, code: "INVALID_REFRESH_TOKEN" }` for missing/expired/revoked/reused tokens: the controller tests the `INVALID` code substring rather than the semantic `ErrorType`;
 - `401` + `{ error, code: "USER_LOCKED" }` for an account locked at refresh time;
-- `401` + `{ error, code: "REFRESH_ERROR" }` for a caught refresh-handler failure.
+- `503` with `code: "REFRESH_UNAVAILABLE"` and `Retry-After: 5` when the initial session lookup fails before rotation. The response leaves the cookie untouched.
+- `401` with `code: "REFRESH_ERROR"` for a caught failure after lookup, including uncertain rotation outcomes.
 
-Any handler failure deletes the browser refresh cookie. Re-presenting an already-rotated token revokes every active refresh token for that user and rotates the security stamp. The success `expiresAt` remains the new refresh expiry; the raw replacement is sent only in `Set-Cookie`.
+The client shares one delayed retry for a rate limit or a confirmed lookup outage. After a second refusal, protected pages stay closed and offer a retry after the cooldown. The browser does not automatically retry an arbitrary 503. Other handler failures expire the cookie.
+
+Re-presenting an already-rotated token revokes every active refresh token for that user and rotates the security stamp. The success `expiresAt` remains the new refresh expiry; the raw replacement is sent only in `Set-Cookie`.
 
 ### `POST /auth/api/v1/auth/logout`
 

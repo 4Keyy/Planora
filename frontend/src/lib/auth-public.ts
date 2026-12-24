@@ -3,6 +3,8 @@ import type { AuthTokenDto, TokenValidationDto } from "@/types/auth"
 import { getApiBaseUrl } from "@/lib/config"
 import { sessionSignal } from "@/lib/session-epoch"
 import { waitForRetry } from "@/lib/retry-delay"
+import { canRetryRefresh, getAuthRetryAfterMs } from "@/lib/refresh-retry"
+export { getAuthRetryAfterMs } from "@/lib/refresh-retry"
 import { clearCsrfToken, CSRF_HEADER_NAME, getCsrfToken, isCsrfRejection } from "@/lib/csrf"
 
 const authPublic = axios.create({
@@ -94,23 +96,13 @@ const postWithCsrfRetry = async <T,>(
   }
 }
 
-/** Respect the gateway window while bounding malformed or excessive Retry-After values. */
-export const getAuthRetryAfterMs = (error: unknown): number => {
-  const header = (error as { response?: { headers?: Record<string, unknown> } } | null)?.response?.headers?.["retry-after"]
-  const raw = typeof header === "string" ? header : ""
-  const seconds = /^\d+(?:\.\d+)?$/.test(raw)
-    ? Number(raw)
-    : (Date.parse(raw) - Date.now()) / 1000
-  return (Number.isFinite(seconds) ? Math.min(Math.max(seconds, 1), 300) : 60) * 1000
-}
-
 const requestAccessTokenRefresh = async (signal: AbortSignal): Promise<AuthTokenDto> => {
   let res
   try {
     res = await postWithCsrfRetry("/auth/api/v1/auth/refresh", {}, {}, signal)
   } catch (error) {
     signal.throwIfAborted()
-    if (!axios.isAxiosError(error) || error.response?.status !== 429) throw error
+    if (!axios.isAxiosError(error) || !canRetryRefresh(error)) throw error
     // The shared refresh remains pending, so a cold AuthGuard cannot redirect before a token
     // is obtained. Retry once; repeated limits and genuine auth failures remain visible.
     await waitForRetry(getAuthRetryAfterMs(error) + 100, signal)

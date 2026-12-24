@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { canRetryRefresh, getAuthRetryAfterMs } from "@/lib/refresh-retry"
 import { persist, createJSONStorage } from "zustand/middleware"
 import { decodeJwt, getJwtEmailVerified, getJwtRoles } from "@/lib/jwt"
 import { refreshAccessToken, validateAccessToken } from "@/lib/auth-public"
@@ -50,6 +51,8 @@ type AuthState = {
   isAuthenticated: boolean
   hasHydrated: boolean
   hasRestoredSession: boolean
+  /** In-memory only. A failed cold refresh must not unlock a protected route. */
+  restoreRetryAt?: number
   setAuth: (payload: AuthPayload) => void
   applyRefresh: (payload: AuthTokenDto) => void
   updateUser: (patch: Partial<AuthUser>) => void
@@ -184,6 +187,7 @@ export const useAuthStore = create(
             emailVerified,
             isAuthenticated: true,
             hasRestoredSession: true,
+            restoreRetryAt: undefined,
           }
         })
         get().scheduleTokenRefresh()
@@ -218,6 +222,7 @@ export const useAuthStore = create(
             user,
             isAuthenticated: true,
             hasRestoredSession: switched || state.hasRestoredSession,
+            restoreRetryAt: undefined,
           }
         })
         get().scheduleTokenRefresh()
@@ -249,6 +254,7 @@ export const useAuthStore = create(
           emailVerified: undefined,
           isAuthenticated: false,
           hasRestoredSession: true,
+          restoreRetryAt: undefined,
         })
         if (!silent) {
           broadcastLogout()
@@ -325,16 +331,13 @@ export const useAuthStore = create(
           trackProductEvent(PRODUCT_EVENTS.sessionRestored, { method: "refresh" }, refreshed.accessToken)
         } catch (error) {
           if (epoch !== sessionEpoch()) return
-          // A 429 means the refresh endpoint is rate-limited right now, NOT that the session is
-          // gone — the httpOnly refresh cookie may still be valid. Clearing auth here would hard-
-          // log-out (and broadcast logout to every open tab) over a transient limit and feed a
-          // reload → refresh → 429 loop. Leave the session untouched; the scheduled refresh or the
-          // next foreground request renews the token once the window clears.
-          // There is no working token to report this with (after a reload there is none at all), so
-          // the event waits for the next session (FE-17).
+          // Temporary failures must not broadcast logout. On cold start there is
+          // no access token, so keep the guard closed and allow a later retry.
           const status = (error as { response?: { status?: number } })?.response?.status
-          if (status === 429) {
-            queueProductEvent(PRODUCT_EVENTS.tokenRefreshFailed, { surface: "restore_session_rate_limited" }, state.user?.userId)
+          if (canRetryRefresh(error)) {
+            if (!state.isAuthenticated) set({ restoreRetryAt: Date.now() + getAuthRetryAfterMs(error) })
+            const surface = status === 429 ? "restore_session_rate_limited" : "restore_session"
+            queueProductEvent(PRODUCT_EVENTS.tokenRefreshFailed, { surface }, state.user?.userId)
           } else {
             queueProductEvent(PRODUCT_EVENTS.tokenRefreshFailed, { surface: "restore_session" }, state.user?.userId)
             get().clearAuth()

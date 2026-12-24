@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { AuthGuard } from "@/components/auth-guard"
 import { useAuthStore } from "@/store/auth"
@@ -21,6 +21,7 @@ const setAuthGuardState = (state: {
   useAuthStore.setState({
     hasHydrated: state.hasHydrated,
     hasRestoredSession: state.hasRestoredSession,
+    restoreRetryAt: undefined,
     isAuthenticated: state.isAuthenticated,
   })
 }
@@ -61,6 +62,26 @@ describe("AuthGuard", () => {
 
     expect(screen.queryByText("Private page")).not.toBeInTheDocument()
     await waitFor(() => expect(routerMocks.replace).toHaveBeenCalledWith("/auth/login"))
+  })
+
+  it("blocks protected data and offers a retry after the refresh cooldown", async () => {
+    vi.useFakeTimers()
+    const retry = vi.spyOn(useAuthStore.getState(), "restoreSession").mockResolvedValue(undefined)
+    try {
+      useAuthStore.setState({ hasHydrated: true, hasRestoredSession: true, restoreRetryAt: Date.now() + 5000 })
+      render(<AuthGuard><div>Private page</div></AuthGuard>)
+      expect(screen.queryByText("Private page")).toBeNull()
+      expect(routerMocks.replace).not.toHaveBeenCalled()
+      await act(() => vi.advanceTimersByTimeAsync(4999))
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
+      await act(() => vi.advanceTimersByTimeAsync(1))
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Try again" })))
+      expect(retry).toHaveBeenCalledOnce()
+      expect(routerMocks.replace).not.toHaveBeenCalled()
+    } finally {
+      retry.mockRestore()
+      vi.useRealTimers()
+    }
   })
 
   it("renders children for authenticated users", () => {

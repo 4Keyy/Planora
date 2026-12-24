@@ -379,6 +379,28 @@ describe("api interceptors", () => {
     expect(errorSpy).not.toHaveBeenCalledWith("[API Error]", expect.anything())
   })
 
+  it("preserves auth and backs off on a confirmed pre-rotation failure", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    useAuthStore.getState().setAuth({ accessToken: token() })
+    vi.mocked(refreshAccessToken).mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 503, data: { code: "REFRESH_UNAVAILABLE" }, headers: { "retry-after": "5" } },
+    })
+    const fail = async () => {
+      const error = { response: { status: 401 }, config: { url: "/todos/api/v1/todos", method: "get", headers: {} } }
+      await expect(responseRejected()(error)).rejects.toBe(error)
+    }
+    await fail()
+    vi.setSystemTime(Date.now() + 4999)
+    await fail()
+    expect(refreshAccessToken).toHaveBeenCalledOnce()
+    expect(useAuthStore.getState().isAuthenticated).toBe(true)
+    expect(clearCsrfToken).not.toHaveBeenCalled()
+    vi.setSystemTime(Date.now() + 1)
+    await fail()
+    expect(refreshAccessToken).toHaveBeenCalledTimes(2)
+  })
+
   it("clears auth and CSRF state when protected 401 refresh fails", async () => {
     useAuthStore.setState({
       accessToken: "expired-token",
