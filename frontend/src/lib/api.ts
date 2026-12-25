@@ -350,6 +350,14 @@ api.interceptors.response.use(
           return Promise.reject(error)
         }
 
+        // A slower request can report a 401 after another request (or the timer)
+        // has already rotated the token. Only compare within the recorded session.
+        const currentToken = useAuthStore.getState().accessToken
+        const sent = originalRequest.headers?.Authorization
+        const rotatedToken = originalRequest._sessionEpoch === epoch && currentToken &&
+          typeof sent === "string" && sent.startsWith("Bearer ") && sent !== `Bearer ${currentToken}`
+          ? currentToken : undefined
+
         if (!originalRequest._retry) {
           // RESILIENCE: best-effort background calls (notification-summary polling while the
           // WebSocket is down, subtask/comment polling) must NOT drive the global refresh/logout
@@ -364,20 +372,22 @@ api.interceptors.response.use(
           // Honor a prior 429 back-off: while rate-limited, do not re-initiate a refresh (that is
           // exactly what tripped the limit). The session is still valid — surface the error so the
           // caller can retry once the window clears.
-          if (refreshBackoff?.epoch === epoch && Date.now() < refreshBackoff.until) {
+          if (!rotatedToken && refreshBackoff?.epoch === epoch && Date.now() < refreshBackoff.until) {
             return Promise.reject(error)
           }
 
           originalRequest._retry = true
           try {
-            // No token arg - httpOnly cookie is sent automatically via withCredentials.
-            // Do not gate on persisted expiry; the cookie is not readable from JS.
-            const refreshed = await refreshAccessToken()
-            if (epoch !== sessionEpoch()) return Promise.reject(error)
-            useAuthStore.getState().applyRefresh(refreshed)
-            if (epoch !== sessionEpoch()) return Promise.reject(error)
+            let retryToken = rotatedToken
+            if (!retryToken) {
+              const refreshed = await refreshAccessToken()
+              if (epoch !== sessionEpoch()) return Promise.reject(error)
+              useAuthStore.getState().applyRefresh(refreshed)
+              if (epoch !== sessionEpoch()) return Promise.reject(error)
+              retryToken = refreshed.accessToken
+            }
             originalRequest.headers = originalRequest.headers ?? {}
-            originalRequest.headers.Authorization = `Bearer ${refreshed.accessToken}`
+            originalRequest.headers.Authorization = `Bearer ${retryToken}`
             // OBSERVABILITY: keep the original trace-id but issue a fresh span-id so
             // the backend collector groups the retry under the same trace. The span-id
             // must change because span-ids are unique-per-span by W3C spec.
@@ -414,6 +424,9 @@ api.interceptors.response.use(
             }
           }
         } else {
+          // A replay still has a one-attempt limit. Its stale rejection says
+          // nothing about the token that replaced it while it was in flight.
+          if (rotatedToken) return Promise.reject(error)
           console.warn('[API] Unauthorized - clearing auth')
           useAuthStore.getState().clearAuth()
           clearCsrfToken()

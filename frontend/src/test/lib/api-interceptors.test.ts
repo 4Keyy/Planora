@@ -245,6 +245,43 @@ describe("api interceptors", () => {
     expect(refreshAccessToken).not.toHaveBeenCalled()
   })
 
+  it("uses a newer token from the same session for late 401s without another rotation", async () => {
+    useAuthStore.getState().setAuth({ accessToken: token({ jti: "first" }) })
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({
+      config, data: {}, status: 200, statusText: "OK", headers: {},
+    }))
+    const requests = await Promise.all(["/first", "/second"].map(url =>
+      requestFulfilled()({ method: "get", url, headers: {}, adapter })))
+    const traces = requests.map(config => config.headers.traceparent)
+    const next = token({ jti: "second" })
+    useAuthStore.getState().applyRefresh({ accessToken: next })
+    vi.mocked(refreshAccessToken).mockResolvedValue({ accessToken: token({ jti: "extra" }) })
+    for (const config of requests) {
+      await expect(responseRejected()({ config, response: { status: 401 } })).resolves.toMatchObject({ status: 200 })
+    }
+    expect(refreshAccessToken).not.toHaveBeenCalled()
+    expect(adapter).toHaveBeenCalledTimes(2)
+    adapter.mock.calls.forEach(([config], i) => {
+      expect(config.headers.Authorization).toBe(`Bearer ${next}`)
+      expect(config.headers.traceparent).not.toBe(traces[i])
+      expect(String(config.headers.traceparent).split("-")[1]).toBe(traces[i].split("-")[1])
+    })
+  })
+
+  it("rejects a late 401 on a retry without logging out a session that already rotated", async () => {
+    useAuthStore.getState().setAuth({ accessToken: token({ jti: "first" }) })
+    const adapter = vi.fn()
+    const config = await requestFulfilled()({ method: "get", url: "/tasks", headers: {}, adapter, _retry: true })
+    const next = token({ jti: "second" })
+    useAuthStore.getState().applyRefresh({ accessToken: next })
+    const failure = { config, response: { status: 401 } }
+    await expect(responseRejected()(failure)).rejects.toBe(failure)
+    expect(useAuthStore.getState().accessToken).toBe(next)
+    expect(clearCsrfToken).not.toHaveBeenCalled()
+    expect(refreshAccessToken).not.toHaveBeenCalled()
+    expect(adapter).not.toHaveBeenCalled()
+  })
+
   it("does not replay a mutation when the shared cookie refresh returns a different subject", async () => {
     vi.mocked(getCsrfToken).mockResolvedValue("fixture-csrf")
     const next = token({ sub: "user-2" })

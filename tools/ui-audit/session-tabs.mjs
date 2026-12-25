@@ -141,8 +141,60 @@ async function checkShortSession(browser) {
   }
 }
 
+// Both lists leave with the first token. Deliver the second 401 only after
+// the picker has rendered the response to the first list's successful replay.
+async function checkStaggeredUnauthorized(browser, width) {
+  const context = await browser.newContext({ viewport: { width, height: 844 }, serviceWorkers: 'block' })
+  const paths = ['/categories/api/v1/categories', '/friendships']
+  const reads = paths.map(() => [])
+  const pending = paths.map(() => Promise.withResolvers())
+  const sessions = []
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context)
+    await context.route(url => url.pathname === sessionPath + 'refresh', route => {
+      const session = mockSession({ lifetimeSeconds: 3600 + sessions.length * 60 })
+      sessions.push('Bearer ' + session.accessToken)
+      return route.fulfill({ json: session })
+    })
+    await context.route(url => paths.includes(url.pathname), async route => {
+      const request = route.request()
+      const index = paths.indexOf(new URL(request.url()).pathname)
+      reads[index].push(sessions.indexOf(await request.headerValue('authorization')))
+      if (reads[index].length > 1) return route.fallback()
+      if (await pending[index].promise) return route.fulfill({ status: 401, json: {} })
+      return route.abort()
+    })
+    const page = await context.newPage()
+    page.setDefaultTimeout(10000)
+    const button = name => page.getByRole('button', { name, exact: true })
+    await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
+    await button('Open create task panel').click()
+    const title = page.getByPlaceholder('What needs to be done?')
+    await title.fill('Keep this draft')
+    await button('Category').click()
+    await expect.poll(() => reads.map(list => list.length)).toEqual([1, 1])
+    pending[0].resolve(true)
+    await expect(page.getByRole('group', { name: 'Categories', exact: true })
+      .getByText('Travel', { exact: true })).toBeVisible()
+    await title.click()
+    await button('Private task').click()
+    pending[1].resolve(true)
+    await expect(button('Share with Sam Rivera')).toBeVisible()
+    await expect(title).toHaveValue('Keep this draft')
+    console.log('Staggered 401', width, 'refresh requests', sessions.length, 'list token generations', reads)
+    assert.equal(sessions.length, 2)
+    assert.deepEqual(reads, [[0, 1], [0, 1]])
+  } finally {
+    pending.forEach(item => item.resolve(false))
+    await context.close()
+  }
+}
+
 const browser = await chromium.launch({ channel: values.channel })
 try {
+  for (const width of [1440, 390]) await checkStaggeredUnauthorized(browser, width)
   await checkShortSession(browser)
   for (const limited of [false, true]) await check(browser, limited)
 } finally {
