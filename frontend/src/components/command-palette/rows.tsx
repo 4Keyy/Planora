@@ -256,6 +256,7 @@ function taskLine(task: PaletteTask, names: Map<string, string>, hideCategory: b
 
 export interface RowProps {
   item: PaletteItem
+  openNotice?: string
   active: boolean
   now: Date
   names: Map<string, string>
@@ -271,14 +272,14 @@ export interface RowProps {
   revealed?: boolean
 }
 
-export function RowContent({ item, active, now, names, highlight, hideCategory = false, revealed = false }: RowProps) {
+export function RowContent({ item, active, now, names, highlight, hideCategory = false, revealed = false, openNotice }: RowProps) {
   const task = item.task
   const due = task ? describeDue(task, now) : null
   const veiled = Boolean(task?.hidden)
 
   let secondary: ReactNode = item.hint ?? null
   if (task) secondary = taskLine(task, names, hideCategory)
-  else if (item.category) secondary = `${item.category.open} open ${item.category.open === 1 ? "task" : "tasks"}`
+  else if (item.category) secondary = openNotice ?? `${item.category.open} open ${item.category.open === 1 ? "task" : "tasks"}`
   else if (item.person) secondary = item.person.shared ? `${item.person.shared} shared ${item.person.shared === 1 ? "task" : "tasks"}` : item.person.email
   else if (item.view) secondary = item.view.hint
 
@@ -327,7 +328,7 @@ export function RowContent({ item, active, now, names, highlight, hideCategory =
 
       <span className="relative flex flex-shrink-0 items-center gap-2">
         {dueChip && veiled ? <Veil revealed={revealed}>{dueChip}</Veil> : dueChip}
-        {item.view ? (
+        {item.view && !openNotice ? (
           <span className={cn("min-w-6 rounded-full px-2 py-0.5 text-center text-caption font-semibold tabular-nums", item.view.count ? TONE_GLYPH[item.view.tone] : "text-ink-subtle")}>
             {item.view.count}
           </span>

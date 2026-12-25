@@ -162,7 +162,7 @@ export function ScopeChip({ scope, onRemove }: { scope: Scope; onRemove: () => v
  * reader sees where the matches are before switching; typing `#`, `@` or `>`
  * moves the drop on its own.
  */
-export function TabBar({ tab, counts, onSelect }: { tab: Tab; counts: MatchCounts | null; onSelect: (tab: Tab) => void }) {
+export function TabBar({ tab, counts, onSelect }: { tab: Tab; counts: Partial<MatchCounts> | null; onSelect: (tab: Tab) => void }) {
   const reduce = useReducedMotion() ?? false
   return (
     // Full row height, so the tabs' 44px hit areas fit inside the strip and it never
@@ -171,7 +171,7 @@ export function TabBar({ tab, counts, onSelect }: { tab: Tab; counts: MatchCount
     <div role="group" aria-label="Show" className="flex h-full min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {TABS.map((t) => {
         const selected = tab === t.id
-        const count = t.id === "all" || !counts ? null : counts[t.id]
+        const count = t.id === "all" ? null : counts?.[t.id] ?? null
         return (
           <button
             key={t.id}
@@ -205,10 +205,10 @@ export function TabBar({ tab, counts, onSelect }: { tab: Tab; counts: MatchCount
 }
 
 /** Replaces the tabs while narrowed: what the scope holds, and the way back. */
-export function ScopeBar({ scope, open, done, onBack }: { scope: Scope; open: number; done: number; onBack: () => void }) {
-  const summary = scope.kind === "view"
+export function ScopeBar({ scope, open, done, openNotice, onBack }: { scope: Scope; open: number; done: number; openNotice?: string; onBack: () => void }) {
+  const summary = openNotice ?? (scope.kind === "view"
     ? `${open} ${open === 1 ? "task" : "tasks"}`
-    : `${open} open${done ? ` · ${done} done` : ""}`
+    : `${open} open${done ? ` · ${done} done` : ""}`)
   return (
     <div className="flex min-w-0 items-center gap-2">
       <button

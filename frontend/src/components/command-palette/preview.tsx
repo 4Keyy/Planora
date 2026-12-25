@@ -178,8 +178,9 @@ function ScopeGlyph({ scope, email }: { scope: Scope; email?: string | null }) {
 }
 
 /** A category, a person or a view: what narrowing to it would show. */
-function ScopePreview({ scope, description, email, tasks, now }: {
+function ScopePreview({ scope, description, email, tasks, now, openNotice }: {
   scope: Scope
+  openNotice?: string
   description?: string | null
   email?: string | null
   tasks: PaletteTask[]
@@ -194,10 +195,10 @@ function ScopePreview({ scope, description, email, tasks, now }: {
       </div>
       <h3 className="relative mt-3 text-body font-bold tracking-tight text-ink">{scope.label}</h3>
       <p className="relative mt-1 text-caption font-medium text-ink-muted">
-        {open.length} open {open.length === 1 ? "task" : "tasks"}
+        {openNotice ?? `${open.length} open ${open.length === 1 ? "task" : "tasks"}`}
         {description ? ` · ${description}` : ""}
       </p>
-      <TaskSample tasks={open.slice(0, 5)} empty="Nothing open here." />
+      {!openNotice && <TaskSample tasks={open.slice(0, 5)} empty="Nothing open here." />}
       {open.length > 5 ? (
         <p className="relative mt-2 text-caption font-medium text-ink-subtle">and {open.length - 5} more</p>
       ) : null}
@@ -205,8 +206,9 @@ function ScopePreview({ scope, description, email, tasks, now }: {
   )
 }
 
-export function Preview({ item, scope, tasks, now, names, revealed = false }: {
+export function Preview({ item, scope, tasks, now, names, revealed = false, openNotice }: {
   item: PaletteItem | null
+  openNotice?: string
   /** What the search is narrowed to: described when nothing in it is highlighted. */
   scope: Scope | null
   tasks: PaletteTask[]
@@ -216,7 +218,7 @@ export function Preview({ item, scope, tasks, now, names, revealed = false }: {
   revealed?: boolean
 }) {
   if (!item) {
-    if (scope) return <ScopePreview scope={scope} tasks={tasks} now={now} />
+    if (scope) return <ScopePreview scope={scope} tasks={tasks} now={now} openNotice={openNotice} />
     return (
       <div className="flex h-full flex-col items-center justify-center text-center">
         <Search className="h-6 w-6 text-ink-subtle" aria-hidden="true" />
@@ -234,6 +236,7 @@ export function Preview({ item, scope, tasks, now, names, revealed = false }: {
     return (
       <ScopePreview
         scope={item.action.scope}
+        openNotice={openNotice}
         description={item.category?.description}
         email={item.person?.email}
         tasks={tasks}

@@ -230,6 +230,7 @@ const TOP: Highlighted = { index: 0, reached: null }
 
 interface OptionProps {
   item: PaletteItem
+  openNotice?: string
   index: number
   id: string
   active: boolean
@@ -257,7 +258,7 @@ const keepFocus = (event: ReactMouseEvent) => event.preventDefault()
  * list is highlighted without anyone choosing it, so pointing at that row has to
  * count too: the move reveals it even though the highlight is already there.
  */
-const Option = memo(function Option({ item, index, id, active, revealed, now, names, hideCategory, onPoint, onRun }: OptionProps) {
+const Option = memo(function Option({ item, index, id, active, revealed, now, names, hideCategory, onPoint, onRun, openNotice }: OptionProps) {
   const reduce = useReducedMotion() ?? false
   const veiled = Boolean(item.task?.hidden)
   // A veiled row does not glow in its category's colour either: the colour is the task's.
@@ -286,6 +287,7 @@ const Option = memo(function Option({ item, index, id, active, revealed, now, na
     >
       <RowContent
         item={item}
+        openNotice={openNotice}
         active={active}
         revealed={revealed}
         now={now}
@@ -448,12 +450,14 @@ function SessionPalette() {
   const tasks = useMemo(() => {
     // A task that carries only its category's id borrows the colour, icon and name
     // from the category list, so its glyph and glow still say which one it is.
-    const byId = new Map(catalog.map((c) => [c.id, c]))
+    const byId = new Map(catalog.map((c) => [c.id.toLowerCase(), c]))
     return (snapshot?.todos ?? []).map((todo) => {
-      const category = todo.categoryId ? byId.get(todo.categoryId) : undefined
+      const category = todo.categoryId ? byId.get(todo.categoryId.toLowerCase()) : undefined
       const filled = category
         ? {
             ...todo,
+            // Use the viewer's catalog spelling for counts and scope matching.
+            categoryId: category.id,
             categoryName: todo.categoryName ?? category.name,
             categoryColor: todo.categoryColor ?? category.color ?? null,
             categoryIcon: todo.categoryIcon ?? category.icon ?? null,
@@ -524,6 +528,8 @@ function SessionPalette() {
   const current = Math.min(active, Math.max(items.length - 1, 0))
   const loading = snapshot === null
   const missingTasks = snapshot?.missingTasks
+  const openNotice = loading ? "Loading open tasks…"
+    : missingTasks === "open" || missingTasks === "both" ? "Open tasks unavailable" : undefined
   const searching = parsed.tokens.length > 0
   const home = !scope && !searching && !parsed.narrow && tab === "all"
   const found = items.filter((item) => item.kind !== "create").length
@@ -933,9 +939,14 @@ function SessionPalette() {
               {/* Where to look */}
               <div className="flex h-11 flex-shrink-0 items-center border-b border-line px-2 sm:px-3">
                 {scope ? (
-                  <ScopeBar scope={scope} open={scopeCounts.open} done={scopeCounts.done} onBack={() => narrowTo(null)} />
+                  <ScopeBar scope={scope} open={scopeCounts.open} done={scopeCounts.done} openNotice={openNotice} onBack={() => narrowTo(null)} />
                 ) : (
-                  <TabBar tab={shownTab} counts={counts} onSelect={selectTab} />
+                  <TabBar tab={shownTab} counts={counts && {
+                    tasks: loading || missingTasks ? undefined : counts.tasks,
+                    categories: categoryStatus === "ready" ? counts.categories : undefined,
+                    people: friendStatus === "ready" ? counts.people : undefined,
+                    shortcuts: counts.shortcuts,
+                  }} onSelect={selectTab} />
                 )}
               </div>
 
@@ -1019,6 +1030,7 @@ function SessionPalette() {
                               <Option
                                 key={item.key}
                                 item={item}
+                                openNotice={openNotice}
                                 index={index}
                                 id={optionId(index)}
                                 active={index === current && activeItem !== null}
@@ -1041,7 +1053,7 @@ function SessionPalette() {
                   aria-label="Details"
                   className="relative hidden w-72 flex-shrink-0 flex-col overflow-hidden border-l border-line bg-paper-sunken p-5 md:flex"
                 >
-                  <Preview item={activeItem} scope={scope} tasks={tasks} now={now} names={names} revealed={revealed} />
+                  <Preview item={activeItem} scope={scope} tasks={tasks} openNotice={openNotice} now={now} names={names} revealed={revealed} />
                 </aside>
               </div>
 

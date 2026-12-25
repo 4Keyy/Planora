@@ -951,6 +951,49 @@ describe("CommandPalette — hidden task privacy", () => {
 // ─── Narrowing ──────────────────────────────────────────────────────────────
 
 describe("CommandPalette — narrowing", () => {
+  it("counts a viewer category across ID casing without borrowing the author's category", async () => {
+    serve({ open: [
+      todo({ id: "shared", userId: "ada", title: "Flight tickets", categoryId: "TRAVEL" }),
+      todo({ id: "other", userId: "ada", title: "Packing list", categoryId: null, authorCategoryName: "Travel" }),
+    ], done: [] })
+    const user = await openPalette()
+    await user.keyboard("flight")
+    expect(options()[0]).toHaveTextContent("Travel")
+    await user.clear(field())
+    await user.keyboard("#trav")
+    expect(options()[0]).toHaveTextContent("1 open task")
+    await user.keyboard("{Tab}")
+    expect(optionTexts()).toEqual([expect.stringContaining("Flight tickets")])
+  })
+
+  it("does not turn a failed open list into empty category results and recovers in place", async () => {
+    serve({ failTasks: true })
+    const user = await openPalette()
+    await user.keyboard("#trav")
+    expect(options()[0]).not.toHaveTextContent("0 open tasks")
+    expect(screen.queryByText("Nothing open here.")).toBeNull()
+    expect(screen.getByRole("button", { name: "Tasks" })).toBeVisible()
+    await user.keyboard("{Tab}")
+    expect(dialog()).not.toHaveTextContent("0 open")
+    expect(screen.queryByText("Nothing open here.")).toBeNull()
+    serve()
+    await user.click(screen.getByRole("button", { name: "Try again" }))
+    await screen.findByRole("option", { name: /Book the flights/ })
+    expect(dialog()).toHaveTextContent("1 open")
+  })
+
+  it("waits for the open list before confirming that a category really is empty", async () => {
+    const finish = holdTasks()
+    const user = userEvent.setup()
+    render(<CommandPalette />)
+    await user.keyboard("{Control>}k{/Control}#trav")
+    expect(options()[0]).not.toHaveTextContent("0 open tasks")
+    expect(screen.queryByText("Nothing open here.")).toBeNull()
+    await act(async () => finish([]))
+    await waitFor(() => expect(options()[0]).toHaveTextContent("0 open tasks"))
+    expect(screen.getByText("Nothing open here.")).toBeInTheDocument()
+  })
+
   it("limits the search with # and narrows into a category with Tab", async () => {
     const user = await openPalette()
     await user.type(field(), "#trav")
