@@ -303,6 +303,83 @@ describe("notifications store", () => {
     })
   })
 
+  describe("older notifications", () => {
+    const page = (id: string, cursor?: string) => ({
+      data: [payload({ id, occurredOnUtc: "2026-12-25T10:00:00.123456Z" })],
+      headers: cursor ? { "x-next-cursor": cursor } : {},
+    })
+
+    it("uses the opaque server cursor, keeps ties and returns to the latest page", async () => {
+      const get = vi.spyOn(api, "get").mockResolvedValueOnce(page("a", "AAA"))
+        .mockResolvedValueOnce(page("b", "BBB")).mockResolvedValueOnce(page("c"))
+        .mockResolvedValueOnce(page("b", "BBB")).mockResolvedValueOnce(page("a", "AAA"))
+      await notices().loadList()
+      expect(notices().hasOlder).toBe(true)
+      for (const id of ["b", "c"]) {
+        await notices().loadList("older")
+        expect(notices().items.map(n => n.id)).toEqual([id])
+      }
+      expect(notices().hasOlder).toBe(false)
+      await notices().loadList("older")
+      expect(get).toHaveBeenCalledTimes(3)
+      expect(notices().ingest(payload({ id: "c" }))).toBe(false)
+      expect(notices().ingest(payload({ id: "new" }))).toBe(true)
+      expect(notices().items.map(n => n.id)).toEqual(["c"])
+      expect(notices().totalUnread).toBe(1)
+      await notices().loadList("newer")
+      await notices().loadList("newer")
+      expect(notices().hasNewer).toBe(false)
+      expect(get.mock.calls.map(([, config]) => config?.params)).toEqual([
+        undefined, { cursor: "AAA" }, { cursor: "BBB" }, { cursor: "AAA" }, undefined,
+      ])
+    })
+
+    it("keeps history intact if a live event races a failed return to the newest page", async () => {
+      const failed = deferred()
+      const retry = deferred()
+      vi.spyOn(api, "get").mockResolvedValueOnce(page("a", "AAA")).mockResolvedValueOnce(page("b"))
+        .mockReturnValueOnce(failed.promise as never).mockReturnValueOnce(retry.promise as never)
+      await notices().loadList()
+      await notices().loadList("older")
+      const request = notices().loadList("newer")
+      notices().ingest(payload({ id: "event" }))
+      failed.reject(new Error("offline"))
+      await request
+      expect(notices().items.map(n => n.id)).toEqual(["b"])
+      expect(notices().totalUnread).toBe(1)
+      const request2 = notices().loadList("retry")
+      notices().ingest(payload({ id: "second" }))
+      expect(notices().items.map(n => n.id)).toEqual(["b"])
+      retry.resolve({ data: [payload({ id: "event" }), payload({ id: "a" })] })
+      await request2
+      expect(notices().items.map(n => n.id)).toEqual(["second", "event", "a"])
+    })
+
+    it("keeps the previous page after failure, retries the same cursor and ignores a late page on logout", async () => {
+      const slow = deferred()
+      const get = vi.spyOn(api, "get").mockResolvedValueOnce(page("a", "AAA"))
+        .mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(page("b", "BBB"))
+        .mockReturnValueOnce(slow.promise as never)
+      await notices().loadList()
+      await notices().loadList("older")
+      expect(notices().listStatus).toBe("error")
+      expect(notices().items[0].id).toBe("a")
+      await notices().loadList("retry")
+      expect(notices().items[0].id).toBe("b")
+      const pending = notices().loadList("older")
+      await notices().loadList("older")
+      expect(get.mock.calls.map(([, config]) => config?.params)).toEqual([
+        undefined, { cursor: "AAA" }, { cursor: "AAA" }, { cursor: "BBB" },
+      ])
+      login("u2")
+      slow.resolve(page("late", "CCC"))
+      await pending
+      expect(notices().items).toEqual([])
+      expect(notices().hasOlder).toBe(false)
+      expect(notices().hasNewer).toBe(false)
+    })
+  })
+
   describe("ingest", () => {
     it("bumps per-task + total, prepends, and toasts", () => {
       const toast = vi.spyOn(useToastStore.getState(), "addToast")

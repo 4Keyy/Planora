@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+// Open the bell before refresh completes, then exercise both pagination directions.
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { parseArgs } from 'node:util'
+import { installMockApi } from './mock-api.mjs'
+
+const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
+const { chromium, expect } = require('@playwright/test')
+const { values } = parseArgs({ options: {
+  base: { type: 'string', default: 'http://127.0.0.1:3200' },
+  channel: { type: 'string' },
+} })
+const base = new URL(values.base)
+assert.equal(base.protocol, 'http:')
+assert.equal(base.hostname, '127.0.0.1')
+
+const id = n => 'd0000000-0000-4000-8000-' + String(n).padStart(12, '0')
+const occurredOnUtc = '2026-12-25T10:00:00.1234560Z'
+const cursor = Buffer.from(JSON.stringify({ v: 1, occurredOnUtc, id: id(2) })).toString('base64url')
+const row = i => ({
+  id: id(i), userId: '11111111-1111-4111-8111-111111111111', taskId: id(21), actorId: id(6),
+  type: 'comment.added', title: 'Record ' + i, message: 'Test message', occurredOnUtc, isRead: false,
+})
+
+async function check(browser, width) {
+  const context = await browser.newContext({
+    viewport: { width, height: 844 }, hasTouch: width < 768, serviceWorkers: 'block',
+  })
+  const restore = Promise.withResolvers()
+  const requests = []
+  const errors = []
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context)
+    const page = await context.newPage()
+    page.setDefaultTimeout(10000)
+    page.on('pageerror', error => errors.push(error.message))
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url())
+      if (url.pathname.endsWith('/auth/refresh') && !await restore.promise) return route.abort()
+      if (url.pathname !== '/realtime/api/v1/notifications') return route.fallback()
+      const key = url.searchParams.get('cursor')
+      requests.push(key)
+      if (requests.length === 2) return route.fulfill({ status: 503, json: { error: 'fixture' } })
+      await route.fulfill({
+        json: key ? [row(1)] : [row(3), row(2)],
+        headers: key ? {} : { 'X-Next-Cursor': cursor },
+      })
+    })
+    await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
+    const bell = page.getByRole('button', { name: /^Notifications(,|$)/ }).filter({ visible: true }).first()
+    await bell.click()
+    const panel = page.getByRole('dialog', { name: 'Notifications' })
+    const button = name => panel.getByRole('button', { name })
+    await expect(panel).toBeVisible()
+    assert.equal(requests.length, 0)
+    restore.resolve(true)
+    await button('Older notifications').click()
+    await expect(button('Retry notifications')).toBeVisible()
+    await expect(button(/Record 3/)).toBeVisible()
+    await button('Retry notifications').press('Enter')
+    await expect(button(/Record 1/)).toBeFocused()
+    await expect(button('Older notifications')).toHaveCount(0)
+    await expect(button(/Record 3/)).toHaveCount(0)
+    await button('Newer notifications').press('Enter')
+    await expect(button(/Record 3/)).toBeFocused()
+    await expect(button(/Record 1/)).toHaveCount(0)
+    assert.ok(await panel.evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      return el.scrollWidth <= el.clientWidth && rect.left >= 0 && rect.right <= innerWidth
+    }))
+    await page.keyboard.press('Escape')
+    await expect(bell).toBeFocused()
+    assert.deepEqual(requests, [null, cursor, cursor, null])
+    assert.deepEqual(errors, [])
+    console.log('PASS', width, 'delayed login, paged retry, keyboard focus, bounds, Escape')
+  } finally {
+    restore.resolve(false)
+    await context.close()
+  }
+}
+
+const browser = await chromium.launch({ channel: values.channel })
+try {
+  for (const width of [320, 390, 1440]) await check(browser, width)
+} finally {
+  await browser.close()
+}

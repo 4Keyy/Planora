@@ -67,11 +67,13 @@ interface NotificationsState {
   listLoaded: boolean
   /** Last list request, independent of the unread summary and live arrivals. */
   listStatus: "idle" | "loading" | "ready" | "error"
+  hasOlder: boolean
+  hasNewer: boolean
   /** Ids ever ingested live — guards against a double count on a redelivered push. */
   seen: Set<string>
 
   hydrate: () => Promise<void>
-  loadList: () => Promise<void>
+  loadList: (direction?: "older" | "newer" | "retry") => Promise<void>
   ingest: (payload: NotificationPayload) => boolean
   markTaskRead: (taskId: string) => Promise<void>
   markRead: (ids: string[]) => Promise<void>
@@ -131,6 +133,12 @@ function newOwner() {
     epoch: sessionEpoch(),
     config: { suppressErrorLog: true, signal: sessionSignal() },
     listReads: null as Set<ReadTarget> | null,
+    // Keep page boundaries only. While returning to the head, queue pushes
+    // separately so a failed read cannot mix new arrivals into history.
+    returningLive: null as AppNotification[] | null,
+    trail: [] as string[],
+    nextCursor: undefined as string | undefined,
+    requestedTrail: [] as string[],
     revision: 0,
     pendingReads: new Set<ReadTarget>(),
     hydrating: false,
@@ -160,6 +168,9 @@ async function mark(
   const revision = ++scope.revision
   scope.pendingReads.add(body)
   scope.listReads?.add(body)
+  if (scope.returningLive) {
+    scope.returningLive = scope.returningLive.map(it => matchesRead(it, body) ? { ...it, isRead: true } : it)
+  }
   useNotificationStore.setState(optimistic)
   try {
     if (!current(scope)) return
@@ -183,6 +194,8 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   totalUnread: 0,
   listLoaded: false,
   listStatus: "idle",
+  hasOlder: false,
+  hasNewer: false,
   seen: new Set<string>(),
 
   /** Load the compact unread summary (total + per-task). Called on login and after reconnects. */
@@ -213,19 +226,35 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   },
 
   /** Fetch the newest notifications for the bell dropdown (lazy, on first open). */
-  loadList: async () => {
+  loadList: async (direction) => {
     const scope = owner
     if (!current(scope)) return
+    // Reopening the bell refreshes the latest page and supersedes any older read.
+    if (direction && scope.listReads) return
+    let trail: string[] = []
+    if (direction === "older") {
+      if (!scope.nextCursor) return
+      trail = [...scope.trail, scope.nextCursor]
+    } else if (direction === "newer") {
+      if (!scope.trail.length) return
+      trail = scope.trail.slice(0, -1)
+    } else if (direction === "retry") {
+      trail = scope.requestedTrail
+    }
+    scope.requestedTrail = trail
+    const cursor = trail.at(-1)
     // Only reads overlapping this GET override its rows. A later GET must be able
     // to correct an optimistic read that the server never saved.
     const reads = new Set(scope.pendingReads)
     scope.listReads = reads
-    set({ listStatus: "loading" })
+    scope.returningLive = !cursor && get().hasNewer ? [] : null
     const before = get().seen
+    set({ listStatus: "loading" })
     try {
-      const res = await api.get<NotificationPayload[]>(LIST_URL, scope.config)
+      const res = await api.get<NotificationPayload[]>(LIST_URL,
+        cursor ? { ...scope.config, params: { cursor } } : scope.config)
       if (!current(scope) || reads !== scope.listReads) return
-      const live = get().items.filter(it => !before.has(it.id))
+      const live = cursor ? [] : scope.returningLive ?? get().items.filter(it => !before.has(it.id))
       const added = new Set(live.map(it => it.id))
       const targets = [...reads]
       const fetched = (res.data ?? [])
@@ -234,11 +263,18 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
       const items = [...live, ...fetched].slice(0, MAX_ITEMS)
       const seen = new Set(get().seen)
       for (const it of items) seen.add(it.id)
-      set({ items, listLoaded: true, listStatus: "ready", seen })
+      const next = res.headers?.["x-next-cursor"]
+      scope.nextCursor = typeof next === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(next) && !trail.includes(next)
+        ? next : undefined
+      scope.trail = trail
+      set({ items, listLoaded: true, listStatus: "ready", seen, hasOlder: !!scope.nextCursor, hasNewer: !!cursor })
     } catch {
       if (current(scope) && reads === scope.listReads) set({ listLoaded: true, listStatus: "error" })
     } finally {
-      if (scope.listReads === reads) scope.listReads = null
+      if (scope.listReads === reads) {
+        scope.listReads = null
+        scope.returningLive = null
+      }
     }
   },
 
@@ -258,7 +294,9 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
       const seen = new Set(state.seen)
       seen.add(id)
 
-      const items = [n, ...state.items].slice(0, MAX_ITEMS)
+      // Pushes still update unread badges and toasts while browsing history.
+      if (scope.returningLive) scope.returningLive = [n, ...scope.returningLive].slice(0, MAX_ITEMS)
+      const items = state.hasNewer ? state.items : [n, ...state.items].slice(0, MAX_ITEMS)
 
       let perTask = state.perTask
       if (n.taskId && n.taskId !== EMPTY_GUID && !n.isRead) {
@@ -364,7 +402,8 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   reset: () => {
     const previous = owner
     owner = newOwner()
-    set({ items: [], perTask: {}, totalUnread: 0, listLoaded: false, listStatus: "idle", seen: new Set<string>() })
+    set({ items: [], perTask: {}, totalUnread: 0, listLoaded: false, listStatus: "idle",
+      hasOlder: false, hasNewer: false, seen: new Set<string>() })
     for (const id of previous.toastIds) useToastStore.getState().removeToast(id)
   },
 }))

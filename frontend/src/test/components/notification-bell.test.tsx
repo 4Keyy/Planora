@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { NotificationBell } from "@/components/notifications/notification-bell"
 import { useNotificationStore, type AppNotification } from "@/store/notifications"
+import { useAuthStore } from "@/store/auth"
 
 const push = vi.fn()
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }))
@@ -33,6 +34,8 @@ function seed(over: Partial<ReturnType<typeof useNotificationStore.getState>> = 
     totalUnread: 0,
     listLoaded: false,
     listStatus: "ready",
+    hasOlder: false,
+    hasNewer: false,
     seen: new Set<string>(),
     loadList,
     markAllRead,
@@ -43,6 +46,7 @@ function seed(over: Partial<ReturnType<typeof useNotificationStore.getState>> = 
 
 describe("NotificationBell", () => {
   beforeEach(() => {
+    useAuthStore.setState({ isAuthenticated: true, user: { userId: "u", email: "u@example.test", firstName: "Me", lastName: "Test" } })
     push.mockClear()
     loadList.mockClear()
     markAllRead.mockClear()
@@ -54,6 +58,27 @@ describe("NotificationBell", () => {
   it("shows the bell with no badge when nothing is unread", () => {
     render(<NotificationBell />)
     expect(screen.getByRole("button", { name: "Notifications" })).toBeInTheDocument()
+  })
+
+  it("loads an already open bell once the session is restored", () => {
+    useAuthStore.setState({ isAuthenticated: false })
+    render(<NotificationBell />)
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }))
+    expect(loadList).not.toHaveBeenCalled()
+    act(() => useAuthStore.setState({ isAuthenticated: true }))
+    expect(loadList).toHaveBeenCalledOnce()
+    act(() => useAuthStore.setState({ accessToken: "refreshed" }))
+    expect(loadList).toHaveBeenCalledOnce()
+  })
+
+  it("only offers available directions and requests the chosen notification page", () => {
+    seed({ items: [item()], hasOlder: true, hasNewer: true })
+    render(<NotificationBell />)
+    fireEvent.click(screen.getByRole("button", { name: "Notifications" }))
+    fireEvent.click(screen.getByRole("button", { name: "Older notifications" }))
+    expect(loadList).toHaveBeenLastCalledWith("older")
+    fireEvent.click(screen.getByRole("button", { name: "Newer notifications" }))
+    expect(loadList).toHaveBeenLastCalledWith("newer")
   })
 
   it("shows the unread count, capping at 99+", () => {

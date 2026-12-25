@@ -13,6 +13,8 @@ import { ICON_BUTTON, POPOVER_SURFACE } from "@/components/ui/surfaces"
 import { useExitPresence } from "@/hooks/use-exit-presence"
 import { getNotificationKind } from "@/lib/notifications/types"
 import { ensurePermission } from "@/lib/notifications/web-notifications"
+import { sessionEpoch } from "@/lib/session-epoch"
+import { useAuthStore } from "@/store/auth"
 import { useNotificationStore, type AppNotification } from "@/store/notifications"
 import { formatDate } from "@/lib/datetime"
 
@@ -63,6 +65,8 @@ export function NotificationBell({
   }
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const requestedPage = useRef(false)
   useDismissHiddenAnchor(open, triggerRef, () => setOpen(false))
   const headingId = useId()
   // The listeners below are attached once per opening; they read the latest setter
@@ -72,16 +76,24 @@ export function NotificationBell({
     setOpenRef.current = setOpen
   })
 
+  const viewer = useAuthStore((s) => s.isAuthenticated ? s.user?.userId : undefined)
+  const epoch = useAuthStore(() => sessionEpoch())
   const totalUnread = useNotificationStore((s) => s.totalUnread)
   const items = useNotificationStore((s) => s.items)
   const loadList = useNotificationStore((s) => s.loadList)
   const listStatus = useNotificationStore((s) => s.listStatus)
+  const hasOlder = useNotificationStore((s) => s.hasOlder)
+  const hasNewer = useNotificationStore((s) => s.hasNewer)
   const markAllRead = useNotificationStore((s) => s.markAllRead)
   const markRead = useNotificationStore((s) => s.markRead)
 
+  // The app bar is interactive while the initial session is still being restored.
+  useEffect(() => {
+    if (open && viewer) void loadList()
+  }, [open, viewer, epoch, loadList])
+
   useEffect(() => {
     if (!open) return
-    void loadList()
     // Opening the bell is a user gesture — the moment to (politely) ask for OS-notification
     // permission so future high-signal events can surface natively while the tab is backgrounded.
     void ensurePermission()
@@ -101,7 +113,7 @@ export function NotificationBell({
       document.removeEventListener("mousedown", handle)
       document.removeEventListener("keydown", onKey)
     }
-  }, [open, loadList])
+  }, [open])
 
   const openItem = (n: AppNotification) => {
     setOpen(false)
@@ -111,7 +123,23 @@ export function NotificationBell({
 
   const badge = totalUnread > 99 ? "99+" : String(totalUnread)
   const pending = listStatus === "loading" || listStatus === "idle"
-  const unavailable = listStatus === "error" || (!pending && items.length === 0 && totalUnread > 0)
+  const unavailable = listStatus === "error" || (!hasNewer && !pending && items.length === 0 && totalUnread > 0)
+  const changePage = (direction: "older" | "newer" | "retry") => {
+    if (pending) return
+    requestedPage.current = true
+    void loadList(direction)
+  }
+  useEffect(() => {
+    if (!open) requestedPage.current = false
+    if (!requestedPage.current || pending) return
+    requestedPage.current = false
+    const list = listRef.current
+    if (!list) return
+    list.scrollTop = 0
+    if (list.contains(document.activeElement) || document.activeElement === document.body) {
+      list.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true })
+    }
+  }, [open, pending])
 
   return (
     // Positioned only from `sm` up. On a phone the panel resolves against the app bar
@@ -172,7 +200,7 @@ export function NotificationBell({
             )}
           </div>
 
-          <div data-cascade className="max-h-96 overflow-y-auto overscroll-contain">
+          <div ref={listRef} data-cascade aria-busy={pending} className="max-h-96 overflow-y-auto overscroll-contain">
             {unavailable && (
               <div className="flex items-center justify-between gap-2 px-4 py-3 text-body-sm text-ink-muted">
                 <span role="status">{items.length ? "Couldn't refresh notifications" : "Notifications unavailable"}</span>
@@ -180,7 +208,7 @@ export function NotificationBell({
                   type="button"
                   aria-label="Retry notifications"
                   className="touch-target rounded-md px-2 py-1 font-semibold text-ink hover:bg-paper-sunken"
-                  onClick={() => void loadList()}
+                  onClick={() => changePage("retry")}
                 >
                   Retry
                 </button>
@@ -188,7 +216,7 @@ export function NotificationBell({
             )}
             {items.length === 0 && !unavailable && (
               <p role="status" className="px-4 py-12 text-center text-body-sm text-ink-muted">
-                {pending ? "Loading notifications…" : "You're all caught up"}
+                {pending ? "Loading notifications…" : hasNewer ? "No older notifications" : "You're all caught up"}
               </p>
             )}
             {items.map((n) => {
@@ -224,6 +252,25 @@ export function NotificationBell({
                 </button>
               )
             })}
+            {(hasNewer || hasOlder) && (
+              <div className="flex items-center justify-between gap-2 px-3 py-1 text-caption font-semibold text-ink-muted">
+                {hasNewer && (
+                  <button type="button" aria-label="Newer notifications" aria-disabled={pending}
+                    className="touch-target rounded-md px-2 hover:bg-paper-sunken hover:text-ink"
+                    onClick={() => changePage("newer")}>
+                    Newer
+                  </button>
+                )}
+                {pending && <span role="status">Loading…</span>}
+                {hasOlder && (
+                  <button type="button" aria-label="Older notifications" aria-disabled={pending}
+                    className="touch-target ml-auto rounded-md px-2 hover:bg-paper-sunken hover:text-ink"
+                    onClick={() => changePage("older")}>
+                    Older
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
