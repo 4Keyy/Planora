@@ -67,6 +67,13 @@ describe("fold", () => {
     expect(fold("Ёлка")).toBe("елка")
     expect(fold("Straße")).toHaveLength("Straße".length)
   })
+
+  it("uses the same letter forms in a whole title and in a partial query", () => {
+    expect(fold("ΟΣ Σος Σ")).toBe("οσ σος σ")
+    expect(fuzzyMatch("ΟΣ", "σ")?.indices).toEqual([1])
+    expect(fold("\u0301\u0308")).toBe("\u0301\u0308")
+    expect(fold("Ёжик · A\u0301 · 🎯")).toBe("ежик · a · 🎯")
+  })
 })
 
 describe("fuzzyMatch", () => {

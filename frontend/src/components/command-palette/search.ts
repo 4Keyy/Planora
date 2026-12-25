@@ -14,10 +14,12 @@ import { calendarDayOf, daysBetween, formatDay, localDay } from "@/lib/calendar-
 /** Fold the whole string so precomposed and combining accents rank alike. */
 export function fold(text: string): string {
   if (!/\P{ASCII}/u.test(text)) return text.toLowerCase()
-  let out = ""
-  for (const ch of text.normalize("NFD").replace(/\p{M}+/gu, "")) out += ch.toLowerCase()
+  const stripped = text.normalize("NFD").replace(/\p{M}+/gu, "")
   // A nonempty mark-only token must never turn into includes("").
-  return out || text
+  if (!stripped) return text
+  // Lowercase whole descriptions in one pass. Keep the per-letter form of
+  // sigma even at the end of a word, so a standalone query still matches.
+  return stripped.replaceAll("Σ", "σ").toLowerCase()
 }
 
 /**
