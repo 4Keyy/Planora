@@ -14,6 +14,7 @@ import { useExitPresence } from "@/hooks/use-exit-presence"
 import { getNotificationKind } from "@/lib/notifications/types"
 import { ensurePermission } from "@/lib/notifications/web-notifications"
 import { sessionEpoch } from "@/lib/session-epoch"
+import { realtime } from "@/lib/realtime/client"
 import { useAuthStore } from "@/store/auth"
 import { useNotificationStore, type AppNotification } from "@/store/notifications"
 import { formatDate } from "@/lib/datetime"
@@ -89,7 +90,12 @@ export function NotificationBell({
 
   // The app bar is interactive while the initial session is still being restored.
   useEffect(() => {
-    if (open && viewer) void loadList()
+    if (!open || !viewer) return
+    void loadList()
+    return realtime.onResync(() => {
+      const state = useNotificationStore.getState()
+      if (epoch === sessionEpoch() && !state.hasNewer && state.listStatus !== "loading") void loadList()
+    })
   }, [open, viewer, epoch, loadList])
 
   useEffect(() => {

@@ -289,6 +289,7 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
     if (!current(scope) || payload.userId !== scope.userId || !id || get().seen.has(id)) return false
 
     const n = normalize(payload)
+    const increment = !n.isRead && !payload.isReplay
     scope.revision++
     set((state) => {
       const seen = new Set(state.seen)
@@ -299,7 +300,7 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
       const items = state.hasNewer ? state.items : [n, ...state.items].slice(0, MAX_ITEMS)
 
       let perTask = state.perTask
-      if (n.taskId && n.taskId !== EMPTY_GUID && !n.isRead) {
+      if (n.taskId && n.taskId !== EMPTY_GUID && increment) {
         const existing = state.perTask[n.taskId]
         const groups = existing ? existing.groups.map((g) => ({ ...g })) : []
         const gi = groups.findIndex((g) => g.type === n.type)
@@ -319,11 +320,14 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
         seen,
         items,
         perTask,
-        totalUnread: state.totalUnread + (n.isRead ? 0 : 1),
+        totalUnread: state.totalUnread + (increment ? 1 : 0),
       }
     })
 
     if (!current(scope)) return false
+    // A summary read while disconnected can include this unseen ID already.
+    // Reconcile only on replay. Normal live events need no extra request.
+    if (payload.isReplay) void get().hydrate()
     if (!n.isRead && n.title) {
       const toasts = useToastStore.getState()
       const id = toasts.addToast({ type: "info", title: n.title, description: n.message })

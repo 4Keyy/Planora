@@ -45,6 +45,8 @@ export interface NotificationPayload {
   occurredOnUtc?: string
   occurredOn?: string
   isRead: boolean
+  /** The durable event may already be included in the last unread summary. */
+  isReplay?: boolean
 }
 
 interface ServerEventMap {

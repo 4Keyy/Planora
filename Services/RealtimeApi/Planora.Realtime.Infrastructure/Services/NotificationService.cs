@@ -105,6 +105,7 @@ namespace Planora.Realtime.Infrastructure.Services
             message = payload.Message,
             occurredOnUtc = payload.OccurredOnUtc,
             isRead = payload.IsRead,
+            isReplay = payload.IsReplay,
         };
 
         /// <summary>

@@ -15,7 +15,7 @@ namespace Planora.UnitTests.Services.RealtimeApi.Infrastructure;
 public sealed class NotificationWireShapeTests
 {
     private static readonly string[] ClientFields =
-        ["id", "userId", "taskId", "actorId", "type", "title", "message", "occurredOnUtc", "isRead"];
+        ["id", "userId", "taskId", "actorId", "type", "title", "message", "occurredOnUtc", "isRead", "isReplay"];
 
     [Fact]
     [Trait("TestType", "Functional")]
@@ -40,6 +40,12 @@ public sealed class NotificationWireShapeTests
         Assert.Equal(at, sent[0].GetProperty("occurredOnUtc").GetDateTime());
         Assert.Equal(taskId, sent[0].GetProperty("taskId").GetGuid());
         Assert.Equal("Ada commented", sent[0].GetProperty("title").GetString());
+        Assert.All(sent, push => Assert.False(push.GetProperty("isReplay").GetBoolean()));
+        var retry = new NotificationPayload(Guid.NewGuid(), userId, taskId, Guid.NewGuid(), "comment.added",
+            "Title", "Message", at, false) { IsReplay = true };
+        await service.SendToUserAsync(retry);
+        Assert.True(sent[^1].GetProperty("isReplay").GetBoolean());
+        Assert.DoesNotContain("isReplay", JsonSerializer.Serialize(retry), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

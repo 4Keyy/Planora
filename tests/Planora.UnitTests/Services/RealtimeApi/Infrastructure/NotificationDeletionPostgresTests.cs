@@ -19,6 +19,127 @@ namespace Planora.UnitTests.Services.RealtimeApi.Infrastructure;
 public sealed class NotificationDeletionPostgresTests
 {
     [PostgresFact]
+    public async Task CrashBeforeSend_ResumesOnlyPendingLogForOriginalScope()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await MigrateAsync(database);
+        var recipient = Guid.NewGuid();
+        var task = Guid.NewGuid();
+        var evt = Event(recipient, task);
+        Notification Original(Guid user, Guid branch) =>
+            new(user, "Stored", "Original body", evt.Type, evt.OccurredOn, evt.Id, branch);
+        var first = Original(recipient, task);
+        await using (var db = NewContext(database))
+            Assert.NotNull(await Store(db).PreparePushAsync(first));
+
+        await using (var db = NewContext(database))
+        {
+            var store = Store(db);
+            Assert.Null(await store.PreparePushAsync(Original(Guid.NewGuid(), task)));
+            Assert.Null(await store.PreparePushAsync(Original(recipient, Guid.NewGuid())));
+            await store.CompletePushAsync(first.Id, Guid.NewGuid());
+        }
+        var push = new Mock<INotificationService>();
+        await DeliverAsync(database, evt, push.Object);
+        push.Verify(service => service.SendToUserAsync(It.Is<NotificationPayload>(n =>
+            n.IsReplay && n.Id == first.Id && n.Message == first.Message && n.UserId == recipient),
+            It.IsAny<CancellationToken>()), Times.Once);
+        await using var check = NewContext(database);
+        var delivery = await check.NotificationDeliveries.SingleAsync();
+        Assert.Equal(2, delivery.AttemptCount);
+        Assert.NotNull(delivery.DeliveredAtUtc);
+        // Legacy rows and rows whose completed delivery aged out must remain silent.
+        await check.NotificationDeliveries.ExecuteDeleteAsync();
+        await DeliverAsync(database, evt, push.Object);
+        Assert.Single(push.Invocations);
+        Assert.Empty(await check.NotificationDeliveries.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task AcceptanceWriteFailure_RedeliveryUsesOriginalIdThenClosesDispatch()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await MigrateAsync(database);
+        var evt = Event(Guid.NewGuid(), Guid.NewGuid());
+        var push = new Mock<INotificationService>();
+        await using var db = NewContext(database);
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE FUNCTION reject_acceptance() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'Synthetic acceptance failure'; END $$;
+            CREATE TRIGGER reject_acceptance BEFORE UPDATE ON "NotificationDeliveries"
+            FOR EACH ROW WHEN (NEW."DeliveredAtUtc" IS NOT NULL) EXECUTE FUNCTION reject_acceptance();
+            """);
+        var failure = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => DeliverAsync(database, evt, push.Object));
+        Assert.Equal("Synthetic acceptance failure", failure.MessageText);
+        await db.Database.ExecuteSqlRawAsync("""DROP TRIGGER reject_acceptance ON "NotificationDeliveries" """);
+        await DeliverAsync(database, evt, push.Object);
+        await DeliverAsync(database, evt, push.Object);
+        var note = await db.Notifications.SingleAsync();
+        push.Verify(service => service.SendToUserAsync(It.Is<NotificationPayload>(n => n.Id == note.Id),
+            It.IsAny<CancellationToken>()), Times.Exactly(2));
+        Assert.Equal(2, push.Invocations.Count);
+        Assert.NotNull((await db.NotificationDeliveries.SingleAsync()).DeliveredAtUtc);
+    }
+
+    [PostgresFact]
+    public async Task PushFailure_ReplaySendsStoredIdentityOnceAndPreservesReadState()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await MigrateAsync(database);
+        var evt = Event(Guid.NewGuid(), Guid.NewGuid());
+        var sent = new List<NotificationPayload>();
+        var push = new Mock<INotificationService>();
+        push.Setup(p => p.SendToUserAsync(It.IsAny<NotificationPayload>(), It.IsAny<CancellationToken>()))
+            .Returns((NotificationPayload payload, CancellationToken _) =>
+            {
+                sent.Add(payload);
+                return sent.Count == 1 ? Task.FromException(new IOException("SignalR down")) : Task.CompletedTask;
+            });
+
+        await Assert.ThrowsAsync<IOException>(() => DeliverAsync(database, evt, push.Object));
+        await using (var db = NewContext(database))
+        {
+            var stored = await db.Notifications.SingleAsync();
+            Assert.Equal(Assert.Single(sent).Id, stored.Id);
+            stored.MarkRead();
+            await db.SaveChangesAsync();
+        }
+
+        await DeliverAsync(database, evt, push.Object);
+        await DeliverAsync(database, evt, push.Object);
+        Assert.Equal(2, sent.Count);
+        Assert.Equal(sent[0].Id, sent[1].Id);
+        Assert.False(sent[0].IsReplay);
+        Assert.True(sent[1].IsReplay);
+        Assert.True(sent[1].IsRead);
+        await using var check = NewContext(database);
+        Assert.Equal(sent[0].Id, (await check.Notifications.SingleAsync()).Id);
+        var delivery = await check.NotificationDeliveries.SingleAsync();
+        Assert.Equal(sent[0].Id, delivery.NotificationId);
+        Assert.Equal(2, delivery.AttemptCount);
+        Assert.NotNull(delivery.DeliveredAtUtc);
+    }
+
+    [PostgresFact]
+    public async Task FailedPush_DeletedBeforeReplay_CannotReachRecipient()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await MigrateAsync(database);
+        var evt = Event(Guid.NewGuid(), Guid.NewGuid());
+        var push = new Mock<INotificationService>();
+        push.Setup(p => p.SendToUserAsync(It.IsAny<NotificationPayload>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IOException("SignalR down"));
+        await Assert.ThrowsAsync<IOException>(() => DeliverAsync(database, evt, push.Object));
+        await using (var db = NewContext(database))
+            Assert.Equal(1, await Store(db).DeleteByTaskIdAsync(evt.TaskId));
+        await DeliverAsync(database, evt, push.Object);
+        await using var check = NewContext(database);
+        Assert.Empty(await check.NotificationDeliveries.ToListAsync());
+        Assert.Empty(await check.Notifications.ToListAsync());
+        push.Verify(p => p.SendToUserAsync(It.IsAny<NotificationPayload>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [PostgresFact]
     public async Task TaskCleanup_DropsReplayAndFirstLateDeliveryAcrossContexts()
     {
         await using var database = await TemporaryDatabase.CreateAsync();
@@ -35,9 +156,7 @@ public sealed class NotificationDeletionPostgresTests
 
         await using (var db = NewContext(database))
         {
-            var notes = await db.Notifications.ToListAsync();
-            db.NotificationDeliveries.AddRange(notes.Select(note => new NotificationDelivery(note.Id, note.UserId)));
-            await db.SaveChangesAsync();
+            Assert.Equal(2, await db.NotificationDeliveries.CountAsync());
         }
 
         await using (var db = NewContext(database))
@@ -55,8 +174,8 @@ public sealed class NotificationDeletionPostgresTests
         Assert.Equal(2, remaining.Count);
         Assert.DoesNotContain(remaining, note => note.TaskId == task);
         Assert.Contains(remaining, note => note.TaskId == Guid.Empty);
-        var delivery = Assert.Single(await check.NotificationDeliveries.ToListAsync());
-        Assert.Equal(Assert.Single(remaining, note => note.SourceEventId == unrelated.Id).Id, delivery.NotificationId);
+        var deliveries = await check.NotificationDeliveries.ToListAsync();
+        Assert.Equal(remaining.Select(n => n.Id).Order(), deliveries.Select(d => d.NotificationId).Order());
         push.Verify(service => service.SendToUserAsync(It.IsAny<NotificationPayload>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
     }
 
@@ -105,7 +224,7 @@ public sealed class NotificationDeletionPostgresTests
         try
         {
             await pause.Entered.Task.WaitAsync(token);
-            var insert = Store(writerDb).TryAddAsync(new Notification(recipient, "Title", "Body", "task.review",
+            var insert = Store(writerDb).PreparePushAsync(new Notification(recipient, "Title", "Body", "task.review",
                 DateTime.UtcNow, Guid.NewGuid(), task), token);
             try
             {
@@ -125,7 +244,7 @@ public sealed class NotificationDeletionPostgresTests
                 }
                 pause.Resume.TrySetResult();
                 Assert.Equal(0, await cleanup);
-                Assert.False(await insert);
+                Assert.Null(await insert);
                 Assert.Empty(await observer.Notifications.IgnoreQueryFilters().ToListAsync(token));
             }
             finally
@@ -149,9 +268,7 @@ public sealed class NotificationDeletionPostgresTests
         var note = new Notification(Guid.NewGuid(), "Title", "Body", "task.review", DateTime.UtcNow, Guid.NewGuid(), Guid.NewGuid());
         await using (var db = NewContext(database))
         {
-            Assert.True(await Store(db).TryAddAsync(note));
-            db.NotificationDeliveries.Add(new NotificationDelivery(note.Id, note.UserId));
-            await db.SaveChangesAsync();
+            Assert.NotNull(await Store(db).PreparePushAsync(note));
             await db.Database.ExecuteSqlRawAsync("""
                 CREATE FUNCTION reject_notification_delete() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN RAISE EXCEPTION 'Synthetic cleanup failure'; END $$;
@@ -165,7 +282,7 @@ public sealed class NotificationDeletionPostgresTests
         await using var check = NewContext(database);
         Assert.Equal(note.Id, (await check.Notifications.SingleAsync()).Id);
         Assert.Equal(note.Id, (await check.NotificationDeliveries.SingleAsync()).NotificationId);
-        Assert.True(await Store(check).TryAddAsync(new Notification(note.UserId, "Title", "Body", "task.review",
+        Assert.NotNull(await Store(check).PreparePushAsync(new Notification(note.UserId, "Title", "Body", "task.review",
             DateTime.UtcNow, Guid.NewGuid(), note.TaskId)));
     }
 

@@ -3,6 +3,7 @@ import { act, render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { NotificationBell } from "@/components/notifications/notification-bell"
 import { useNotificationStore, type AppNotification } from "@/store/notifications"
 import { useAuthStore } from "@/store/auth"
+import { realtime } from "@/lib/realtime/client"
 
 const push = vi.fn()
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }))
@@ -69,6 +70,24 @@ describe("NotificationBell", () => {
     expect(loadList).toHaveBeenCalledOnce()
     act(() => useAuthStore.setState({ accessToken: "refreshed" }))
     expect(loadList).toHaveBeenCalledOnce()
+  })
+
+  it("refreshes the open latest page on reconnect without navigating away from history", () => {
+    const unsubscribe = vi.fn()
+    const resync = vi.spyOn(realtime, "onResync").mockReturnValue(unsubscribe)
+    render(<NotificationBell />)
+    expect(resync).not.toHaveBeenCalled()
+    const bell = screen.getByRole("button", { name: "Notifications" })
+    fireEvent.click(bell)
+    expect(resync).toHaveBeenCalledOnce()
+    const reconnect = resync.mock.calls[0][0]
+    act(reconnect)
+    expect(loadList).toHaveBeenCalledTimes(2)
+    act(() => useNotificationStore.setState({ hasNewer: true }))
+    act(reconnect)
+    expect(loadList).toHaveBeenCalledTimes(2)
+    fireEvent.click(bell)
+    expect(unsubscribe).toHaveBeenCalledOnce()
   })
 
   it("only offers available directions and requests the chosen notification page", () => {

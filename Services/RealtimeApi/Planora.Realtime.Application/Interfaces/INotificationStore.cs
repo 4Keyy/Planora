@@ -1,4 +1,5 @@
 using Planora.Realtime.Domain.Entities;
+using Planora.Realtime.Application.Response;
 
 namespace Planora.Realtime.Application.Interfaces;
 
@@ -9,13 +10,13 @@ namespace Planora.Realtime.Application.Interfaces;
 public interface INotificationStore
 {
     /// <summary>
-    /// Persists <paramref name="notification"/> unless the source event already has a row
-    /// or the task or recipient was deleted.
+    /// Commits the notification and a pending dispatch, or resumes the original pending dispatch.
+    /// Returns null for a closed dispatch, a legacy duplicate, or a deleted recipient or task.
     /// </summary>
-    /// <returns>
-    /// <c>true</c> when accepted for delivery. <c>false</c> means the caller must skip delivery.
-    /// </returns>
-    Task<bool> TryAddAsync(Notification notification, CancellationToken cancellationToken = default);
+    Task<NotificationPayload?> PreparePushAsync(Notification notification, CancellationToken cancellationToken = default);
+
+    /// <summary>Close a pending dispatch after SignalR accepted the send.</summary>
+    Task CompletePushAsync(Guid notificationId, Guid userId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Marks the task deleted and hard-deletes its notifications and delivery rows atomically.

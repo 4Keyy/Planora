@@ -3,7 +3,7 @@ using Planora.Realtime.Domain.Enums;
 namespace Planora.Realtime.Domain.Entities;
 
 /// <summary>
-/// One row per SignalR delivery attempt for a <see cref="Notification"/>. Decoupled
+/// One row per notification and recipient, shared by all SignalR attempts. Decoupled
 /// from <see cref="Notification"/> so an offline client coming back online can be
 /// served a "you missed N notifications" replay without rewriting the original record.
 /// </summary>
@@ -36,6 +36,14 @@ public sealed class NotificationDelivery : BaseEntity
         UserId = userId;
         Status = NotificationDeliveryStatus.Pending;
         AttemptCount = 0;
+    }
+
+    /// <summary>Reserve an attempt before fan-out. A crash can precede the actual send.</summary>
+    public void BeginDispatch()
+    {
+        if (Status != NotificationDeliveryStatus.Pending)
+            throw new InvalidOperationException("Only a pending delivery can be dispatched.");
+        AttemptCount++;
     }
 
     public void MarkDelivered()

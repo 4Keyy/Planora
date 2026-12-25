@@ -3,7 +3,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using Planora.Realtime.Application.Interfaces;
+using Planora.Realtime.Application.Response;
 using Planora.Realtime.Domain.Entities;
+using Planora.Realtime.Domain.Enums;
 using Planora.Realtime.Infrastructure.Persistence;
 using Planora.Realtime.Infrastructure.Persistence.Configurations;
 
@@ -23,7 +25,7 @@ public sealed class NotificationStore : INotificationStore
         _logger = logger;
     }
 
-    public async Task<bool> TryAddAsync(Notification notification, CancellationToken cancellationToken = default)
+    public async Task<NotificationPayload?> PreparePushAsync(Notification notification, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -39,20 +41,33 @@ public sealed class NotificationStore : INotificationStore
                     // Query after acquiring the locks to see any cleanup that committed while waiting.
                     if (await _db.NotificationDeletions.AnyAsync(d =>
                             (d.Scope == NotificationDeletionScope.Recipient && d.ScopeId == note.UserId) ||
-                            (d.Scope == NotificationDeletionScope.Task && d.ScopeId == note.TaskId), token) ||
-                        await _db.Notifications.IgnoreQueryFilters().AnyAsync(n => n.SourceEventId == note.SourceEventId, token))
-                        return false;
+                            (d.Scope == NotificationDeletionScope.Task && d.ScopeId == note.TaskId), token))
+                        return null;
 
+                    var stored = await _db.Notifications.AsNoTracking().IgnoreQueryFilters()
+                        .SingleOrDefaultAsync(n => n.SourceEventId == note.SourceEventId, token);
+                    if (stored is not null)
+                    {
+                        if (stored.UserId != note.UserId || stored.TaskId != note.TaskId) return null;
+                        var pending = await Pending(stored.Id, stored.UserId).ExecuteUpdateAsync(setters =>
+                            setters.SetProperty(d => d.AttemptCount, d => d.AttemptCount + 1), token);
+                        return pending == 1 ? NotificationPayload.From(stored) with { IsReplay = true } : null;
+                    }
+
+                    var delivery = new NotificationDelivery(note.Id, note.UserId);
+                    delivery.BeginDispatch();
                     _db.Notifications.Add(note);
+                    _db.NotificationDeliveries.Add(delivery);
                     try
                     {
                         await _db.SaveChangesAsync(token);
-                        return true;
+                        return NotificationPayload.From(note);
                     }
                     finally
                     {
                         // Each retry must start without a tracked row from a rolled-back attempt.
                         _db.Entry(note).State = EntityState.Detached;
+                        _db.Entry(delivery).State = EntityState.Detached;
                     }
                 },
                 (note, token) => _db.Notifications.IgnoreQueryFilters().AnyAsync(n => n.Id == note.Id, token),
@@ -68,8 +83,22 @@ public sealed class NotificationStore : INotificationStore
             _logger.LogDebug(
                 "Notification for source event {SourceEventId} already stored by a concurrent consumer",
                 notification.SourceEventId);
-            return false;
+            return null;
         }
+    }
+
+    private IQueryable<NotificationDelivery> Pending(Guid notificationId, Guid userId) =>
+        _db.NotificationDeliveries.Where(d => d.NotificationId == notificationId && d.UserId == userId &&
+            d.Status == NotificationDeliveryStatus.Pending);
+
+    // A concurrent cleanup or completion may already have removed the pending marker.
+    // Never recreate it, even if the send succeeded after a task was deleted.
+    public Task CompletePushAsync(Guid notificationId, Guid userId, CancellationToken cancellationToken = default)
+    {
+        var acceptedAt = DateTime.UtcNow;
+        return Pending(notificationId, userId).ExecuteUpdateAsync(setters => setters
+            .SetProperty(d => d.Status, NotificationDeliveryStatus.Delivered)
+            .SetProperty(d => d.DeliveredAtUtc, acceptedAt), cancellationToken);
     }
 
     public Task<int> DeleteByTaskIdAsync(Guid taskId, CancellationToken cancellationToken = default) =>
@@ -128,8 +157,11 @@ public sealed class NotificationStore : INotificationStore
 /// </summary>
 public sealed class NullNotificationStore : INotificationStore
 {
-    public Task<bool> TryAddAsync(Notification notification, CancellationToken cancellationToken = default)
-        => Task.FromResult(true);
+    public Task<NotificationPayload?> PreparePushAsync(Notification notification, CancellationToken cancellationToken = default)
+        => Task.FromResult<NotificationPayload?>(NotificationPayload.From(notification));
+
+    public Task CompletePushAsync(Guid notificationId, Guid userId, CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
 
     public Task<int> DeleteByTaskIdAsync(Guid taskId, CancellationToken cancellationToken = default)
         => Task.FromResult(0);

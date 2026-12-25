@@ -1,5 +1,4 @@
 using Planora.Realtime.Application.Interfaces;
-using Planora.Realtime.Application.Response;
 using Planora.Realtime.Domain.Entities;
 
 namespace Planora.Realtime.Application.Handlers;
@@ -9,7 +8,7 @@ namespace Planora.Realtime.Application.Handlers;
 /// log (idempotent on the event id), and pushes the full persisted shape over SignalR. Persisting
 /// before fan-out means an offline recipient still has the notification waiting when they reconnect,
 /// and it backs the read-model the UI queries for unread counts. The durable store suppresses
-/// duplicates that still have a row and rejects events for deleted tasks and recipients.
+/// completed deliveries and rejects events for deleted tasks and recipients.
 /// </summary>
 public sealed class NotificationEventHandler : IIntegrationEventHandler<NotificationEvent>
 {
@@ -54,14 +53,17 @@ public sealed class NotificationEventHandler : IIntegrationEventHandler<Notifica
             @event.TaskId,
             @event.ActorId);
 
-        var isNew = await _store.TryAddAsync(notification, cancellationToken);
-        if (!isNew)
+        var payload = await _store.PreparePushAsync(notification, cancellationToken);
+        if (payload is null)
         {
             _logger.LogDebug("NotificationEvent {EventId} rejected by the notification store, skipping push", @event.Id);
             return;
         }
 
-        await _notificationService.SendToUserAsync(NotificationPayload.From(notification), cancellationToken);
-        _logger.LogInformation("✅ Notification {NotificationId} delivered to user {UserId}", notification.Id, @event.UserId);
+        // Never hold database locks during a network send. An exception in either step
+        // propagates to the bus, which can redeliver the same persisted notification.
+        await _notificationService.SendToUserAsync(payload, cancellationToken);
+        await _store.CompletePushAsync(payload.Id, payload.UserId, cancellationToken);
+        _logger.LogInformation("SignalR accepted notification {NotificationId} for user {UserId}", payload.Id, payload.UserId);
     }
 }

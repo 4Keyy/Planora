@@ -19,6 +19,10 @@ public sealed record NotificationPayload(
     DateTime OccurredOnUtc,
     bool IsRead)
 {
+    // Transport metadata used only by the SignalR adapter. Keep list responses unchanged.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsReplay { get; init; }
+
     public static NotificationPayload From(Notification n) => new(
         n.Id,
         n.UserId,

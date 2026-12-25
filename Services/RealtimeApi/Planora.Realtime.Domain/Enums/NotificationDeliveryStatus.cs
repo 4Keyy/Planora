@@ -8,7 +8,7 @@ public enum NotificationDeliveryStatus
     /// <summary>Persisted, not yet dispatched to SignalR.</summary>
     Pending = 0,
 
-    /// <summary>SignalR send completed without throwing for at least one active connection.</summary>
+    /// <summary>SignalR accepted the send. Group sends cannot confirm an active connection.</summary>
     Delivered = 1,
 
     /// <summary>SignalR send attempted; no connections found for the target user.</summary>

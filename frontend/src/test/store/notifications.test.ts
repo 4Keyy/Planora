@@ -59,6 +59,23 @@ describe("notifications store", () => {
   })
 
   describe("session ownership", () => {
+    it("reconciles an unseen replay already counted on reconnect without doubling badges or toasts", async () => {
+      const sync = deferred()
+      const get = vi.spyOn(api, "get").mockResolvedValueOnce(summary(1)).mockReturnValueOnce(sync.promise as never)
+      await notices().hydrate()
+      const retry = payload({ id: "retry", type: "task.review", isReplay: true })
+      expect(notices().ingest(retry)).toBe(true)
+      expect(notices().totalUnread).toBe(1)
+      expect(notices().perTask[TASK].count).toBe(1)
+      expect(notices().ingest(retry)).toBe(false)
+      expect(useToastStore.getState().addToast).toHaveBeenCalledOnce()
+      expect(get).toHaveBeenCalledTimes(2)
+      sync.resolve(summary(2))
+      await sync.promise
+      expect(notices().totalUnread).toBe(2)
+      expect(notices().perTask[TASK].count).toBe(2)
+    })
+
     it("dismisses only notification toasts at account change", () => {
       vi.mocked(useToastStore.getState().addToast).mockRestore()
       const unrelated = useToastStore.getState().addToast({ type: "success", title: "Saved" })
