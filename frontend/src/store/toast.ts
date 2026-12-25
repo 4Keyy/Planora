@@ -148,7 +148,8 @@ export const useToastStore = create<Store>((set, get) => {
               : t,
           ),
         }))
-        if (!paused) startClock(existing.id, duration)
+        if (paused) input.onPause?.()
+        else startClock(existing.id, duration)
         return existing.id
       }
 
@@ -156,7 +157,10 @@ export const useToastStore = create<Store>((set, get) => {
       const toast: ToastState = { ...input, id, count: 1, startedAt: now(), remaining: duration, total: duration, revision: ++clockEpoch }
       const overflow = toasts.length + 1 - TOAST_LIMIT
       set((state) => ({ toasts: [...state.toasts, toast] }))
-      if (!paused) startClock(id, duration)
+      // Undo has a separate commit timer. It must join an existing pause too,
+      // otherwise the deletion can be sent while its offer still looks active.
+      if (paused) input.onPause?.()
+      else startClock(id, duration)
       // The oldest make room, through the same exit as any other dismissal.
       for (const old of toasts.slice(0, Math.max(0, overflow))) drop(old.id, "dismiss")
       return id

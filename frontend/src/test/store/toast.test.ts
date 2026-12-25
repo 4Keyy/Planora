@@ -66,6 +66,24 @@ describe("toast store", () => {
     expect(onResume).toHaveBeenCalledTimes(1)
   })
 
+  it("holds the action clock of a new or replaced notice while the stack is already paused", () => {
+    const hold = vi.fn()
+    const replacementHold = vi.fn()
+    const release = vi.fn()
+    act(() => store().pause())
+    act(() => {
+      store().addToast({ id: "undo", type: "info", title: "Removed", onPause: hold })
+      store().addToast({ id: "undo", type: "info", title: "Removed again", onPause: replacementHold, onResume: release })
+    })
+    expect(hold).toHaveBeenCalledOnce()
+    expect(replacementHold).toHaveBeenCalledOnce()
+    expect(release).not.toHaveBeenCalled()
+    act(() => store().resume())
+    expect(release).toHaveBeenCalledOnce()
+    act(() => vi.advanceTimersByTime(TOAST_DURATIONS.info))
+    expect(store().toasts).toHaveLength(0)
+  })
+
   it("runs an action once and dismisses without calling onDismiss", () => {
     const onClick = vi.fn()
     const onDismiss = vi.fn()

@@ -130,6 +130,25 @@ describe("UndoBar", () => {
     expect(screen.queryByRole("status")).toBeNull()
   })
 
+  it("keeps an offer created during an existing pause actionable after returning to the tab", () => {
+    vi.useFakeTimers()
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden")
+    const commit = vi.fn()
+    const rollback = vi.fn()
+    render(<UndoHarness onCommit={commit} onRollback={rollback} />)
+    expect(useToastStore.getState().paused).toBe(true)
+    act(() => screen.getByText("delete").click())
+    act(() => vi.advanceTimersByTime(UNDO_WINDOW_MS * 2))
+    expect(commit).not.toHaveBeenCalled()
+    visibility.mockReturnValue("visible")
+    act(() => { document.dispatchEvent(new Event("visibilitychange")) })
+    act(() => vi.advanceTimersByTime(UNDO_WINDOW_MS - 100))
+    act(() => screen.getByRole("button", { name: /Undo/ }).click())
+    act(() => vi.advanceTimersByTime(UNDO_WINDOW_MS))
+    expect(rollback).toHaveBeenCalledTimes(1)
+    expect(commit).not.toHaveBeenCalled()
+  })
+
   it("defers the commit until the window closes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const commit = vi.fn()
