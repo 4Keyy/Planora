@@ -12,6 +12,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `branch-touch.mjs` | Branch hit targets and touch interactions | Local frontend on 127.0.0.1, Playwright browser |
 | `new-task-recovery.mjs` | First-open categories and sharing after a failed read | Local frontend on 127.0.0.1, Playwright browser |
 | `notification-pages.mjs` | Delayed login, older notifications, 503 retry and keyboard focus | Local frontend on 127.0.0.1, Playwright browser |
+| `session-tabs.mjs` | Concurrent session restore, rotating HttpOnly test cookie, 429 and logout | Local frontend on 127.0.0.1, Chromium with Web Locks |
 | `search-timing.mjs` | First and repeated search openings | Local frontend on 127.0.0.1, Chromium |
 | `focus-scan.mjs` | Reached focus indicators | Running frontend, Playwright browser |
 | `lcp-probe.mjs` | Repeated page-load measurements | Running frontend, Playwright browser |
@@ -41,6 +42,7 @@ For an isolated preview with the system Edge browser:
 node tools/ui-audit/route-states.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/new-task-recovery.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/notification-pages.mjs --base http://127.0.0.1:23000 --channel msedge
+node tools/ui-audit/session-tabs.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/branch-touch.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/focus-scan.mjs --base http://127.0.0.1:23000 --channel msedge
 ```

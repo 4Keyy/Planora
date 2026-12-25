@@ -45,6 +45,13 @@ function mintToken(overrides = {}) {
 
 const iso = (daysFromNow) => new Date(Date.now() + daysFromNow * 86400000).toISOString()
 
+export function mockSession() {
+  return {
+    accessToken: mintToken(), expiresAt: iso(7), refreshTokenExpiresAt: iso(7),
+    userId: USER.userId, email: USER.email, firstName: USER.firstName, lastName: USER.lastName,
+  }
+}
+
 const taskId = i => `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`
 export const MOCK_TASK_ID = taskId(0)
 
@@ -272,12 +279,7 @@ export async function installMockApi(context, opts = {}) {
       return route.fulfill({ status: 204, body: '' })
     }
     if (p.endsWith('/auth/refresh') || p.endsWith('/auth/login')) {
-      return json(route, {
-        accessToken: mintToken(),
-        expiresAt: new Date(Date.now() + 7 * 86400000).toISOString(),
-        refreshTokenExpiresAt: new Date(Date.now() + 7 * 86400000).toISOString(),
-        userId: USER.userId, email: USER.email, firstName: USER.firstName, lastName: USER.lastName,
-      })
+      return json(route, mockSession())
     }
     if (p.endsWith('/auth/validate-token')) return json(route, { isValid: true, valid: true })
     if (p.endsWith('/auth/logout')) return json(route, { success: true })
