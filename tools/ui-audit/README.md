@@ -79,6 +79,14 @@ from the initial task page render, add `--settle-ms 750` (0 by default,
 up to 10000). This wait applies only before iteration 0, after Search becomes
 enabled. Compare runs with the same `freshBrowser` and `settleMs` fields.
 
+Add `--trace-input` for a separate diagnostic run. Each record then includes
+`keystrokes` for the seven synthetic letters. The script checks their event
+order and stores timings only. `down`, `capture`, `bubble` and `up` are milliseconds
+since opening. `wait` measures the interval from the browser's keydown timestamp
+to the capture listener. The difference between `bubble` and `capture` includes
+synchronous input handlers. Rendering can continue after that interval.
+Compare traced runs separately because these listeners add work.
+
 The fixture provides no tasks, a full
 search page, a 600 ms delay on the first category or friend read, or failures on
 both task reads. Hover preparation may precede the click. The test waits for

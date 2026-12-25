@@ -12,6 +12,7 @@ const { values } = parseArgs({ options: {
   base: { type: 'string', default: 'http://127.0.0.1:3200' },
   channel: { type: 'string' },
   'fresh-browser': { type: 'boolean', default: false },
+  'trace-input': { type: 'boolean', default: false },
   'settle-ms': { type: 'string', default: '0' },
   width: { type: 'string', default: '1440' },
 } })
@@ -25,7 +26,7 @@ const settleMs = Number(values['settle-ms'])
 assert.ok(Number.isSafeInteger(settleMs) && settleMs >= 0 && settleMs <= 10000)
 const launch = () => chromium.launch({ channel: values.channel })
 
-function instrument() {
+function instrument(traceInput) {
   let sample
   const observe = new PerformanceObserver(list => {
     for (const entry of list.getEntries()) {
@@ -35,8 +36,28 @@ function instrument() {
     }
   })
   observe.observe({ type: 'longtask' })
+  if (traceInput) {
+    // Capture and bubble bound the synchronous work for each input. A frame gap
+    // and an event waiting for dispatch are different from a slow handler.
+    const ms = time => Math.round(time * 10) / 10
+    const inField = e => sample && e.target.matches('[data-command-palette] input')
+    window.addEventListener('keydown', e => {
+      if (!inField(e) || e.ctrlKey || e.key.length !== 1) return
+      const now = performance.now()
+      sample.keystrokes.push({ down: ms(now - sample.start), wait: ms(now - e.timeStamp) })
+    }, true)
+    const mark = phase => e => {
+      if (!inField(e) || (phase === 'up' && e.key.length !== 1)) return
+      const stroke = sample.keystrokes.at(-1)
+      if (stroke) stroke[phase] ??= ms(performance.now() - sample.start)
+    }
+    window.addEventListener('input', mark('capture'), true)
+    window.addEventListener('input', mark('bubble'))
+    window.addEventListener('keyup', mark('up'), true)
+  }
   const start = () => {
     const data = sample = window.paletteTiming = { start: performance.now(), frames: [], long: [], rows: [] }
+    if (traceInput) data.keystrokes = []
     let previous
     const frame = () => {
       const now = Math.round(performance.now() - data.start)
@@ -90,7 +111,7 @@ async function measure(browser, scenario, method) {
     const page = await context.newPage()
     page.setDefaultTimeout(10000)
     page.on('pageerror', e => errors.push(e.message))
-    await page.addInitScript(instrument)
+    await page.addInitScript(instrument, values['trace-input'])
     await page.route('**/*', async route => {
       const url = new URL(route.request().url())
       const params = url.searchParams
@@ -120,6 +141,12 @@ async function measure(browser, scenario, method) {
       const sample = await page.evaluate(() => window.paletteTiming)
       assert.ok([sample.focus, sample.visible, sample.input, sample.typed].every(Number.isFinite))
       assert.ok(sample.rows.length)
+      if (values['trace-input']) {
+        assert.equal(sample.keystrokes.length, 'flights'.length)
+        for (const { down, wait, capture, bubble, up } of sample.keystrokes) {
+          assert.ok(Number.isFinite(wait) && 0 <= down && down <= capture && capture <= bubble && bubble <= up)
+        }
+      }
       assert.equal(requests.open, iteration + 1)
       assert.equal(requests.done, iteration + 1)
       if (scenario === 'unavailable') await expect(panel.getByRole('button', { name: 'Try again' })).toBeVisible()
