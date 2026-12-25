@@ -45,11 +45,14 @@ function mintToken(overrides = {}) {
 
 const iso = (daysFromNow) => new Date(Date.now() + daysFromNow * 86400000).toISOString()
 
-export function mockSession({ lifetimeSeconds = 3600 } = {}) {
+export function mockSession({ lifetimeSeconds = 3600, user = USER } = {}) {
   return {
-    accessToken: mintToken({ exp: Math.floor(Date.now() / 1000) + lifetimeSeconds }),
+    accessToken: mintToken({
+      sub: user.userId, email: user.email, firstName: user.firstName, lastName: user.lastName,
+      exp: Math.floor(Date.now() / 1000) + lifetimeSeconds,
+    }),
     expiresAt: iso(7), refreshTokenExpiresAt: iso(7),
-    userId: USER.userId, email: USER.email, firstName: USER.firstName, lastName: USER.lastName,
+    userId: user.userId, email: user.email, firstName: user.firstName, lastName: user.lastName,
   }
 }
 

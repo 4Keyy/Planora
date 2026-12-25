@@ -1,9 +1,10 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { Fragment, useEffect, useState } from "react"
 import { StatusPanel } from "@/components/ui/status-panel"
 import { useRouter } from "next/navigation"
 import { useAuthStore } from "@/store/auth"
+import { sessionEpoch } from "@/lib/session-epoch"
 
 function RestoreUnavailable({ retryAt }: { retryAt: number }) {
   const [ready, setReady] = useState(false)
@@ -40,6 +41,9 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   const hasRestoredSession = useAuthStore((s) => s.hasRestoredSession)
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const retryAt = useAuthStore((s) => s.restoreRetryAt)
+  // A refresh can pick up another tab's login without ever rendering a signed-out
+  // frame. Discard page state at that boundary, but keep drafts on token rotation.
+  const sessionKey = useAuthStore((s) => `${sessionEpoch()}:${s.user?.userId ?? ""}`)
 
   useEffect(() => {
     if (!hasHydrated || !hasRestoredSession) return
@@ -56,5 +60,5 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   // Redirect is in flight — render nothing to avoid flash of protected content
   if (!isAuthenticated) return null
 
-  return <>{children}</>
+  return <Fragment key={sessionKey}>{children}</Fragment>
 }

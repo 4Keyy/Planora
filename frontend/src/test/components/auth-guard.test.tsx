@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { AuthGuard } from "@/components/auth-guard"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
 import { useAuthStore } from "@/store/auth"
 
 const routerMocks = vi.hoisted(() => ({
@@ -29,11 +30,31 @@ const setAuthGuardState = (state: {
 describe("AuthGuard", () => {
   beforeEach(() => {
     routerMocks.replace.mockClear()
+    useAuthStore.setState({ user: undefined, accessToken: undefined })
     setAuthGuardState({
       hasHydrated: false,
       hasRestoredSession: false,
       isAuthenticated: false,
     })
+  })
+
+  it.each(["another user", "same user signing in again"])("clears private form state for %s", (scenario) => {
+    const user = { userId: "a", firstName: "A", lastName: "", email: "a@example.invalid" }
+    setAuthGuardState({ hasHydrated: true, hasRestoredSession: true, isAuthenticated: true })
+    useAuthStore.setState({ user, accessToken: "first" })
+    render(<AuthGuard><input aria-label="Private draft" /></AuthGuard>)
+    const field = () => screen.getByRole("textbox", { name: "Private draft" })
+    fireEvent.change(field(), { target: { value: "Only for A" } })
+    act(() => useAuthStore.setState({ user: { ...user }, accessToken: "rotated" }))
+    expect(field()).toHaveValue("Only for A")
+
+    act(() => {
+      advanceSessionEpoch()
+      const userId = scenario === "another user" ? "b" : "a"
+      useAuthStore.setState({ user: { ...user, userId }, accessToken: "new-session" })
+    })
+    expect(field()).toHaveValue("")
+    expect(routerMocks.replace).not.toHaveBeenCalled()
   })
 
   it("renders nothing while auth state is hydrating", () => {

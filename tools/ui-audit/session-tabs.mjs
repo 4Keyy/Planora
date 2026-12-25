@@ -192,8 +192,51 @@ async function checkStaggeredUnauthorized(browser, width) {
   }
 }
 
+// A second login in another tab can replace the cookie while Dashboard is still open.
+async function checkAccountSwitch(browser, width) {
+  const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' })
+  const release = Promise.withResolvers()
+  const next = {
+    userId: '33333333-3333-4333-8333-333333333333', email: 'next@example.invalid',
+    firstName: 'Second', lastName: 'Reader',
+  }
+  let restores = 0
+  let reads = 0
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context)
+    await context.route(url => url.pathname === sessionPath + 'refresh', route =>
+      route.fulfill({ json: mockSession({ user: restores++ === 0 ? MOCK_USER : next }) }))
+    await context.route(url => url.pathname === '/categories/api/v1/categories', async route => {
+      if (++reads !== 1) return route.fallback()
+      if (await release.promise) return route.fulfill({ status: 401, json: {} })
+      return route.abort()
+    })
+    const page = await context.newPage()
+    page.setDefaultTimeout(15000)
+    const open = page.getByRole('button', { name: 'Open create task panel' })
+    const title = page.getByPlaceholder('What needs to be done?')
+    await page.goto(base.origin + '/dashboard', { waitUntil: 'domcontentloaded' })
+    await open.click()
+    await title.fill('First account private draft')
+    await expect.poll(() => reads).toBe(1)
+    release.resolve(true)
+    await expect(page.locator('[aria-label="User menu for Second Reader"]')).toHaveCount(1)
+    await expect(title).not.toHaveValue('First account private draft', { timeout: 2000 })
+    await open.click()
+    await expect(title).toHaveValue('')
+    assert.equal(restores, 2)
+    console.log('Dashboard account switch', width, 'fresh draft, refresh requests', restores)
+  } finally {
+    release.resolve(false)
+    await context.close()
+  }
+}
+
 const browser = await chromium.launch({ channel: values.channel })
 try {
+  for (const width of [1440, 390]) await checkAccountSwitch(browser, width)
   for (const width of [1440, 390]) await checkStaggeredUnauthorized(browser, width)
   await checkShortSession(browser)
   for (const limited of [false, true]) await check(browser, limited)
