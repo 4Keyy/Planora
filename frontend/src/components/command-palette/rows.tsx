@@ -20,7 +20,7 @@ import { RedactionBadge } from "@/components/ui/redaction-badge"
 import { Kbd } from "@/components/ui/shortcuts-overlay"
 import { ICON_MAP } from "@/lib/icon-map"
 import { cn } from "@/lib/utils"
-import { describeDue, toRanges, type DueTone, type PaletteTask, type ViewId } from "./search"
+import { describeDue, paletteName, toRanges, type DueTone, type PaletteTask, type ViewId } from "./search"
 import type { PaletteItem } from "./sections"
 
 // ─── Highlight ──────────────────────────────────────────────────────────────
@@ -179,7 +179,7 @@ export function audience(task: PaletteTask, names: Map<string, string>): string 
   if (!task.mine) return task.ownerName ? `from ${task.ownerName}` : "shared with you"
   if (task.sharedWithAll) return "all friends"
   if (task.sharedWith.length === 0) return null
-  const known = task.sharedWith.map((id) => names.get(id)).filter((n): n is string => Boolean(n))
+  const known = task.sharedWith.map((id) => paletteName(names, id)).filter((n): n is string => Boolean(n))
   if (known.length === 0) return `with ${task.sharedWith.length} ${task.sharedWith.length === 1 ? "friend" : "friends"}`
   if (known.length === 1 && task.sharedWith.length === 1) return `with ${known[0]}`
   const rest = task.sharedWith.length - 1

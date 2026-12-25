@@ -981,6 +981,24 @@ describe("CommandPalette — narrowing", () => {
     expect(screen.getByText("Up next")).toBeInTheDocument()
   })
 
+  it("shows a consistent friend count and name across differently cased IDs", async () => {
+    serve({
+      friends: [{ ...FRIENDS[0], id: "AdA" }],
+      open: [
+        todo({ id: "mine", title: "Plan route", sharedWithUserIds: ["ADA"], workerUserIds: ["ada"] }),
+        todo({ id: "theirs", title: "Check seats", userId: "Ada" }),
+      ],
+    })
+    const user = await openPalette()
+    await user.type(field(), "@ada")
+    expect(options()[0]).toHaveTextContent("2 shared tasks")
+    await user.keyboard("{Enter}")
+    const texts = optionTexts()
+    expect(texts).toHaveLength(2)
+    expect(texts.join(" ")).toContain("from Ada Lovelace")
+    expect(texts.join(" ")).toContain("with Ada Lovelace")
+  })
+
   it("searches inside the scope, and can still create", async () => {
     const user = await openPalette()
     await user.type(field(), "#trav")

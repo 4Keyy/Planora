@@ -4,6 +4,7 @@ import {
   ACTIONS,
   SCREENS,
   buildResults,
+  countOpenByPerson,
   countViews,
   flatten,
   inScope,
@@ -276,6 +277,33 @@ describe("buildSections — narrowed", () => {
 })
 
 describe("inScope", () => {
+  it("counts each open task once per participant and agrees with the person filter", () => {
+    const tasks = [...TASKS,
+      task({ id: "team", title: "Meet", ownerId: "ADA", sharedWith: ["ada", "Ben", "ben"],
+        workers: [{ id: "Ada", name: null }, { id: "LEE", name: null }] }),
+      task({ id: "done", title: "Done", ownerId: "Ben", completed: true }),
+      task({ id: "private", title: "Private", hidden: true, sharedWith: ["lee"] }),
+    ]
+    const counts = countOpenByPerson(tasks)
+    expect(counts.get("ada")).toBe(3)
+    expect(counts.get("ben")).toBe(1)
+    expect(counts.get("lee")).toBe(2)
+    for (const id of ["Ada", "BEN", "lee", "me", "unrelated"]) {
+      const scope: Scope = { kind: "person", id, label: id, avatar: null }
+      expect(counts.get(id.toLowerCase()) ?? 0).toBe(tasks.filter(t => !t.completed && inScope(t, scope, NOW)).length)
+    }
+  })
+
+  it("uses the same person identity across every role and ignores the empty GUID", () => {
+    const person: Scope = { kind: "person", id: "ada", label: "Ada", avatar: null }
+    const base = TASKS[0]
+    for (const role of [{ ownerId: "ADA" }, { sharedWith: ["Ada"] }, { workers: [{ id: "aDa", name: null }] }]) {
+      expect(inScope({ ...base, ...role }, person, NOW)).toBe(true)
+    }
+    const empty = "00000000-0000-0000-0000-000000000000"
+    expect(inScope({ ...base, ownerId: empty }, { ...person, id: empty }, NOW)).toBe(false)
+  })
+
   it("matches a category, the people on a task and a view", () => {
     const [flights, bank, bills, , report] = TASKS
     expect(inScope(flights, { kind: "category", id: "travel", label: "", color: null, icon: null }, NOW)).toBe(true)

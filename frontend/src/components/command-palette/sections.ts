@@ -1,3 +1,4 @@
+import { EMPTY_GUID, sameUserId } from "@/types/todo"
 import {
   CheckCircle2,
   FolderOpen,
@@ -183,10 +184,29 @@ const byCompletion = (a: PaletteTask, b: PaletteTask) => (b.completedAt ?? "").l
 export function inScope(task: PaletteTask, scope: Scope, now: Date): boolean {
   if (scope.kind === "category") return task.categoryId === scope.id
   if (scope.kind === "person") {
-    return task.ownerId === scope.id || task.sharedWith.includes(scope.id) || task.workers.some((w) => w.id === scope.id)
+    return sameUserId(task.ownerId, scope.id) ||
+      task.sharedWith.some((id) => sameUserId(id, scope.id)) ||
+      task.workers.some((w) => sameUserId(w.id, scope.id))
   }
   const view = SMART_VIEWS.find((v) => v.id === scope.id)
   return view ? view.test(task, now) : false
+}
+
+/** Match the person scope once per open task, even when someone fills multiple roles. */
+export function countOpenByPerson(tasks: PaletteTask[]): Map<string, number> {
+  const counts = new Map<string, number>()
+  const participants = new Set<string>()
+  for (const task of tasks) {
+    if (task.completed) continue
+    participants.clear()
+    if (task.ownerId) participants.add(task.ownerId.toLowerCase())
+    for (const id of task.sharedWith) if (id) participants.add(id.toLowerCase())
+    for (const worker of task.workers) if (worker.id) participants.add(worker.id.toLowerCase())
+    for (const id of participants) {
+      if (id !== EMPTY_GUID) counts.set(id, (counts.get(id) ?? 0) + 1)
+    }
+  }
+  return counts
 }
 
 export interface BuildInput {

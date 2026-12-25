@@ -258,6 +258,16 @@ describe("toPaletteTask", () => {
     expect(t.workers).toEqual([{ id: "ada", name: "Ada L." }])
   })
 
+  it("finds the owner, workers and recipients by name when task IDs differ in case", () => {
+    const shared = toPaletteTask(todo({
+      userId: "ADA", authorName: null, workerUserIds: ["BEN"],
+      sharedWithUserIds: ["LEE"],
+    }), ME, new Map([...names, ["lee", "Lee Smith"]]))
+    expect(shared.ownerName).toBe("Ada Lovelace")
+    expect(shared.workers).toEqual([{ id: "BEN", name: "Ben Okri" }])
+    expect(shared.keywords).toContain("lee smith")
+  })
+
   it("names the owner of a task a friend shared, and searches by them", () => {
     const shared = toPaletteTask(todo({ userId: "ada", authorName: null, description: "  " }), ME, names)
     expect(shared.mine).toBe(false)

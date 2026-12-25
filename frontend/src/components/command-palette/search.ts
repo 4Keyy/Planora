@@ -1,4 +1,4 @@
-import { isCompletedTodoStatus, sameUserId, toApiTodoStatus, type Todo } from "@/types/todo"
+import { EMPTY_GUID, isCompletedTodoStatus, sameUserId, toApiTodoStatus, type Todo } from "@/types/todo"
 import { getPriorityNumber } from "@/components/todos/edit-todo-modal/utils"
 import { calendarDayOf, daysBetween, formatDay, localDay } from "@/lib/calendar-date"
 
@@ -171,6 +171,11 @@ export interface PaletteTask {
   keywords: string
 }
 
+/** Both the result row and search keywords use the same normalized friend directory. */
+export function paletteName(names: ReadonlyMap<string, string>, id: string): string | undefined {
+  return id && id !== EMPTY_GUID ? names.get(id.toLowerCase()) : undefined
+}
+
 /**
  * The palette's view of a task. `names` resolves a user id to a display name
  * (friends, plus the API's own `authorName`), so a search for "ada" finds the
@@ -186,13 +191,13 @@ export function toPaletteTask(todo: Todo, viewerId: string | null, names: Map<st
   const workerIds = todo.workers?.length ? todo.workers.map((w) => w.userId) : (todo.workerUserIds ?? [])
   const workers = workerIds.map((id) => ({
     id,
-    name: sameUserId(id, viewerId) ? "You" : (named.get(id) ?? names.get(id) ?? null),
+    name: sameUserId(id, viewerId) ? "You" : (named.get(id) ?? paletteName(names, id) ?? null),
   }))
-  const ownerName = mine ? null : (todo.authorName ?? names.get(todo.userId) ?? null)
+  const ownerName = mine ? null : (todo.authorName ?? paletteName(names, todo.userId) ?? null)
   const categoryName = todo.categoryName ?? null
   const people = [
     ownerName,
-    ...sharedWith.map((id) => names.get(id)),
+    ...sharedWith.map((id) => paletteName(names, id)),
     ...workers.filter((w) => !sameUserId(w.id, viewerId)).map((w) => w.name),
   ]
   return {

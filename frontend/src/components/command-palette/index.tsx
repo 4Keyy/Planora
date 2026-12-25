@@ -45,6 +45,7 @@ import { RowContent } from "./rows"
 import { parseQuery, toPaletteTask, type SmartView } from "./search"
 import {
   buildResults,
+  countOpenByPerson,
   countViews,
   flatten,
   inScope,
@@ -435,10 +436,11 @@ function SessionPalette() {
     const map = new Map<string, string>()
     for (const friend of friends) {
       const name = personName(friend)
-      if (name) map.set(friend.id, name)
+      if (name) map.set(friend.id.toLowerCase(), name)
     }
     for (const todo of snapshot?.todos ?? []) {
-      if (todo.authorName && !map.has(todo.userId)) map.set(todo.userId, todo.authorName)
+      const owner = todo.userId?.toLowerCase()
+      if (owner && todo.authorName && !map.has(owner)) map.set(owner, todo.authorName)
     }
     return map
   }, [friends, snapshot])
@@ -478,21 +480,22 @@ function SessionPalette() {
 
   const people = useMemo<PalettePerson[]>(() => {
     const list: PalettePerson[] = []
+    if (!friends.length) return list
+    const shared = countOpenByPerson(tasks)
     for (const friend of friends) {
       const name = personName(friend)
       if (!name) continue
-      const theirs: Scope = { kind: "person", id: friend.id, label: name, avatar: null }
       list.push({
         id: friend.id,
         name,
         email: friend.email || null,
         avatar: friend.profilePictureUrl ?? null,
-        shared: tasks.filter((t) => !t.completed && inScope(t, theirs, now)).length,
+        shared: shared.get(friend.id.toLowerCase()) ?? 0,
       })
     }
     // The people you actually share work with first.
     return list.sort((a, b) => b.shared - a.shared || a.name.localeCompare(b.name))
-  }, [friends, tasks, now])
+  }, [friends, tasks])
 
   // ── results ───────────────────────────────────────────────────────────────
 
