@@ -182,6 +182,29 @@ describe("Navbar", () => {
     expect(trigger).toHaveFocus()
   })
 
+  it("keeps cached identity and account actions private until the session is verified", async () => {
+    const user = userEvent.setup()
+    useAuthStore.setState({ isAuthenticated: false, accessToken: undefined, hasRestoredSession: false })
+    render(<Navbar />)
+    const menu = screen.getByRole("button", { name: /User menu for/ })
+    expect(menu).not.toHaveAccessibleName(/Ada/)
+    expect(menu).toBeDisabled()
+    expect(screen.queryAllByText("AL")).toHaveLength(0)
+    await user.click(screen.getByRole("button", { name: "Open menu" }))
+    const sheet = within(screen.getByTestId("navbar-mobile"))
+    expect(sheet.queryByText("ada@example.com")).toBeNull()
+    expect(sheet.getByRole("button", { name: "Sign out" })).toBeDisabled()
+    expect(sheet.getByRole("button", { name: "Profile" })).toBeDisabled()
+    act(() => useAuthStore.setState({
+      user: { userId: "other", firstName: "Sam", lastName: "Lee", email: "sam@example.com" },
+      isAuthenticated: true, hasRestoredSession: true, accessToken: "restored",
+    }))
+    expect(menu).toBeEnabled()
+    expect(menu).toHaveAccessibleName(/Sam Lee/)
+    expect(sheet.getByText("sam@example.com")).toBeVisible()
+    expect(sheet.getByRole("button", { name: "Sign out" })).toBeEnabled()
+  })
+
   it("keeps the search trigger busy until the viewer is known", () => {
     useAuthStore.setState({ isAuthenticated: false })
     render(<Navbar />)

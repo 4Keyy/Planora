@@ -106,8 +106,9 @@ const pendingLogouts = new WeakSet<AbortSignal>()
 export function Navbar() {
   const router = useRouter()
   const pathname = usePathname() ?? ""
-  const user = useAuthStore((s) => s.user)
-  const canSearch = useAuthStore(s => s.isAuthenticated && Boolean(s.user?.userId))
+  // Session storage can describe a previous account until the cookie is verified.
+  const user = useAuthStore(s => s.isAuthenticated && s.user?.userId ? s.user : undefined)
+  const ready = Boolean(user)
   const clearAuth = useAuthStore((s) => s.clearAuth)
   const addToast = useToastStore((s) => s.addToast)
   const isApple = useIsApplePlatform()
@@ -415,8 +416,8 @@ export function Navbar() {
               onFocus={requestPreparation}
               whileTap={reduce ? undefined : TAP_PRESS}
               aria-label="Search"
-              disabled={!canSearch}
-              aria-busy={!canSearch || undefined}
+              disabled={!ready}
+              aria-busy={!ready || undefined}
               aria-keyshortcuts={isApple ? "Meta+K" : "Control+K"}
               className="relative inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-full px-3 text-ink-muted transition-colors duration-fast hover:bg-ink/5 hover:text-ink disabled:cursor-wait disabled:opacity-60"
             >
@@ -444,13 +445,15 @@ export function Navbar() {
               <motion.button
                 ref={menuTriggerRef}
                 type="button"
+                disabled={!ready}
+                aria-busy={!ready || undefined}
                 onClick={() => setOpen(menuOpen ? null : "menu")}
                 whileTap={reduce ? undefined : TAP_PRESS}
                 aria-label={`User menu for ${displayName}`}
                 aria-expanded={menuOpen}
                 aria-controls="navbar-account"
                 className={cn(
-                  "flex h-11 w-11 items-center justify-center rounded-full ring-offset-2 ring-offset-paper transition-shadow duration-fast",
+                  "flex h-11 w-11 items-center justify-center rounded-full ring-offset-2 ring-offset-paper transition-shadow duration-fast disabled:cursor-wait",
                   menuOpen ? "ring-2 ring-ink" : "hover:ring-2 hover:ring-line-strong",
                 )}
               >
@@ -486,11 +489,11 @@ export function Navbar() {
                     </div>
                   </div>
                   <div className="my-1 h-px bg-line" aria-hidden="true" />
-                  <button type="button" onClick={goToProfile} className={MENU_ITEM}>
+                  <button type="button" disabled={!ready} onClick={goToProfile} className={MENU_ITEM}>
                     <User className="h-4 w-4" aria-hidden="true" />
                     Profile
                   </button>
-                  <button type="button" onClick={handleLogout} className={MENU_ITEM}>
+                  <button type="button" disabled={!ready} onClick={handleLogout} className={MENU_ITEM}>
                     <LogOut className="h-4 w-4" aria-hidden="true" />
                     Sign out
                   </button>
@@ -576,11 +579,11 @@ export function Navbar() {
                     {user?.email ? <p className="truncate text-caption text-ink-muted">{user.email}</p> : null}
                   </div>
                 </div>
-                <button type="button" onClick={goToProfile} className={cn(MENU_ITEM, "h-12 rounded-xl px-4")}>
+                <button type="button" disabled={!ready} onClick={goToProfile} className={cn(MENU_ITEM, "h-12 rounded-xl px-4 disabled:opacity-50")}>
                   <User className="h-4 w-4" aria-hidden="true" />
                   Profile
                 </button>
-                <button type="button" onClick={handleLogout} className={cn(MENU_ITEM, "h-12 rounded-xl px-4")}>
+                <button type="button" disabled={!ready} onClick={handleLogout} className={cn(MENU_ITEM, "h-12 rounded-xl px-4 disabled:opacity-50")}>
                   <LogOut className="h-4 w-4" aria-hidden="true" />
                   Sign out
                 </button>

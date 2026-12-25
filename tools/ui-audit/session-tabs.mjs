@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { parseArgs } from 'node:util'
-import { installMockApi, mockSession } from './mock-api.mjs'
+import { installMockApi, mockSession, MOCK_USER } from './mock-api.mjs'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
 const { chromium, expect } = require('@playwright/test')
@@ -64,19 +64,36 @@ async function check(browser, limited) {
       }))
     }), lock)
     const tabs = await Promise.all([context.newPage(), context.newPage()])
+    await tabs[1].setViewportSize({ width: 390, height: 844 })
+    for (const page of tabs) await page.addInitScript(() => {
+      if (location.pathname !== '/tasks') return
+      const user = { userId: 'old', firstName: 'Previous', lastName: 'Viewer', email: 'previous@example.invalid' }
+      sessionStorage.setItem('planora-auth', JSON.stringify({ state: { user }, version: 0 }))
+    })
     for (const page of tabs) page.on('pageerror', error => errors.push(error.name))
     await Promise.all(tabs.map(page => page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })))
     await control.waitForFunction(async name =>
       (await navigator.locks.query()).pending.filter(entry => entry.name === name).length === 2, lock)
     assert.equal(attempts.length, 0)
-    await control.evaluate(() => window.releaseTestLock())
     const menu = page => page.getByRole('button', { name: /^User menu for / })
+    await expect(menu(tabs[0])).toBeDisabled()
+    await tabs[1].getByRole('button', { name: 'Open menu' }).click()
+    const sheet = tabs[1].getByTestId('navbar-mobile')
+    const mobileLogout = sheet.getByRole('button', { name: 'Sign out' })
+    await expect(mobileLogout).toBeDisabled()
+    await expect(sheet).not.toContainText('Previous')
+    await expect(sheet).not.toContainText('previous@example.invalid')
+    await expect(menu(tabs[0])).not.toHaveAccessibleName(/Previous/)
+    await control.evaluate(() => window.releaseTestLock())
     for (const tab of tabs) {
       // The app bar is mounted before the protected page has restored its session.
       await expect(tab.getByRole('button', { name: 'Search', exact: true })).toBeEnabled({ timeout: 15000 })
-      await expect(menu(tab)).toBeVisible({ timeout: 15000 })
       assert.equal(await tab.evaluate(name => document.cookie.includes(name), cookie), false)
     }
+    await expect(menu(tabs[0])).toBeEnabled()
+    await expect(menu(tabs[0])).toHaveAccessibleName('User menu for ' + MOCK_USER.firstName + ' ' + MOCK_USER.lastName)
+    await expect(mobileLogout).toBeEnabled()
+    await expect(sheet).toContainText(MOCK_USER.email)
     assert.deepEqual(attempts.map(a => a.generation), limited ? [0, 0, 1] : [0, 1])
     assert.ok(attempts.every(a => a.matches))
     const wait = Math.round(attempts[1].time - attempts[0].time)
@@ -87,6 +104,7 @@ async function check(browser, limited) {
     for (const page of tabs) {
       await page.waitForURL(url => url.pathname === '/auth/login')
       await expect(menu(page)).toHaveCount(0)
+      await expect(page.getByTestId('navbar-mobile')).toHaveCount(0)
     }
     assert.equal(logoutCount, 1)
     assert.ok(signedOut)
