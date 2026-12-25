@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { REVEAL_WAIT_MS, useTaskVisibility } from "@/hooks/use-task-visibility"
 import { fetchTaskById, setTaskHidden, setViewerPreference } from "@/lib/api"
 import { sortTasks } from "@/utils/sort-tasks"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
 import type { Todo } from "@/types/todo"
 
 vi.mock("@/lib/api", () => ({
@@ -104,6 +105,67 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+describe("visibility work belongs to the page and session that started it", () => {
+  it.each(["leave page", "switch session"])("does not fetch shared details after a delayed write on %s", async mode => {
+    const write = deferred<Awaited<ReturnType<typeof setTaskHidden>>>()
+    vi.mocked(setTaskHidden).mockReturnValue(write.promise)
+    vi.mocked(fetchTaskById).mockResolvedValue(fullShared)
+    const { hook, onError, task } = setup([maskedShared])
+    let done!: Promise<void>
+    act(() => { done = hook.result.current.toggle("shared") })
+    expect(setTaskHidden).toHaveBeenCalledOnce()
+    if (mode === "leave page") hook.unmount()
+    else advanceSessionEpoch()
+    await act(async () => {
+      write.resolve({ hidden: false, categoryName: null, categoryId: null })
+      await done
+    })
+    expect(fetchTaskById).not.toHaveBeenCalled()
+    expect(onError).not.toHaveBeenCalled()
+    expect(task("shared")).toEqual(maskedShared)
+  })
+
+  it("cancels the read and its deadline when the page leaves", async () => {
+    const read = deferred<Todo>()
+    vi.mocked(fetchTaskById).mockReturnValue(read.promise)
+    const { hook, task } = setup([hiddenOwn])
+    const baseline = vi.getTimerCount()
+    let done!: Promise<void>
+    act(() => { done = hook.result.current.toggle("own") })
+    const signal = vi.mocked(fetchTaskById).mock.calls[0][1]
+    hook.unmount()
+    await act(async () => {
+      read.resolve(fullOwn)
+      await done
+    })
+    expect(signal?.aborted).toBe(true)
+    expect(vi.getTimerCount()).toBe(baseline)
+    expect(task("own")).toEqual(hiddenOwn)
+  })
+
+  it("clears the reveal deadline immediately after a fast read", async () => {
+    vi.mocked(fetchTaskById).mockResolvedValue(fullOwn)
+    const { hook } = setup([hiddenOwn])
+    const baseline = vi.getTimerCount()
+    await act(async () => { await hook.result.current.toggle("own") })
+    expect(vi.getTimerCount()).toBe(baseline)
+  })
+
+  it("does not show an old visibility error in another session", async () => {
+    const write = deferred<Awaited<ReturnType<typeof setTaskHidden>>>()
+    vi.mocked(setTaskHidden).mockReturnValue(write.promise)
+    const { hook, onError } = setup([{ ...fullOwn, hidden: false }])
+    let done!: Promise<void>
+    act(() => { done = hook.result.current.toggle("own") })
+    advanceSessionEpoch()
+    await act(async () => {
+      write.reject(new Error("offline"))
+      await done
+    })
+    expect(onError).not.toHaveBeenCalled()
+  })
+})
+
 describe("useTaskVisibility — the owner's own task", () => {
   it("opens once, with the content fetched ahead while the pointer rested on it", async () => {
     vi.mocked(fetchTaskById).mockResolvedValue(fullOwn)
@@ -130,7 +192,7 @@ describe("useTaskVisibility — the owner's own task", () => {
     act(() => {
       done = hook.result.current.toggle("own")
     })
-    expect(fetchTaskById).toHaveBeenCalledWith("own")
+    expect(fetchTaskById).toHaveBeenCalledWith("own", expect.any(AbortSignal))
     expect(setTaskHidden).toHaveBeenCalledWith("own", false)
     expect(hook.result.current.isPending("own")).toBe(true)
     // Still folded while the content is on its way.
@@ -276,7 +338,7 @@ describe("useTaskVisibility — a masked task", () => {
       write.resolve({ hidden: false, categoryName: null, categoryId: null })
       await done
     })
-    expect(fetchTaskById).toHaveBeenCalledWith("shared")
+    expect(fetchTaskById).toHaveBeenCalledWith("shared", expect.any(AbortSignal))
     expect(task("shared")).toMatchObject({ hidden: false, title: "Plan the trip" })
     expect(sortTasks(current()).map((t) => t.id)).toEqual(before)
   })

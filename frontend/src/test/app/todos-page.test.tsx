@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import TodosPage from "@/app/(app)/tasks/page"
-import { api, fetchTaskById, setViewerPreference } from "@/lib/api"
+import { api, fetchTaskById, setTaskHidden, setViewerPreference } from "@/lib/api"
 import { ensureFriendNames } from "@/lib/friend-names"
 import { useAuthStore } from "@/store/auth"
 import { readFilter, writeFilter } from "@/utils/category-filter"
@@ -280,7 +280,7 @@ describe("TodosPage hidden shared task privacy", () => {
 
     await waitFor(() => {
       expect(setViewerPreference).toHaveBeenCalledWith(hiddenTodo.id, { hiddenByViewer: false })
-      expect(fetchTaskById).toHaveBeenCalledWith(hiddenTodo.id)
+      expect(fetchTaskById).toHaveBeenCalledWith(hiddenTodo.id, expect.any(AbortSignal))
       expect(screen.getByText("Shared project plan")).toBeInTheDocument()
     })
   })
@@ -299,7 +299,7 @@ describe("TodosPage hidden shared task privacy", () => {
 
     await waitFor(() => {
       expect(setViewerPreference).toHaveBeenCalledWith(hiddenTodo.id, { hiddenByViewer: false })
-      expect(fetchTaskById).toHaveBeenCalledWith(hiddenTodo.id)
+      expect(fetchTaskById).toHaveBeenCalledWith(hiddenTodo.id, expect.any(AbortSignal))
     })
 
     expect(screen.getByRole("button", { name: "Reveal" })).toBeInTheDocument()
@@ -370,6 +370,22 @@ describe("TodosPage active list paging", () => {
     // (missing) global. See docs/testing.md, "Vitest 5 and jest-dom 7 conventions".
     cleanup()
     vi.unstubAllGlobals()
+  })
+
+  it("restores the original order when hiding a card in a long list is refused", async () => {
+    serveActivePages({ 1: { items: pageOf(1, 66), totalCount: 66 } })
+    const request = Promise.withResolvers<Awaited<ReturnType<typeof setTaskHidden>>>()
+    vi.mocked(setTaskHidden).mockReturnValueOnce(request.promise)
+    render(<TodosPage />)
+    const hide = (await screen.findAllByRole("button", { name: "Hide" }))[0]
+    const order = () => screen.getAllByRole("article").map(row => row.getAttribute("data-testid"))
+    const before = order()
+    fireEvent.click(hide)
+    expect(setTaskHidden).toHaveBeenCalledOnce()
+    await waitFor(() => expect(order()[0]).not.toBe(before[0]))
+    await act(async () => { request.reject(new Error("refused")) })
+    await waitFor(() => expect(order()).toEqual(before))
+    expect(fetchTaskById).not.toHaveBeenCalled()
   })
 
   it("observes the next window after the saved filter finally resolves", async () => {

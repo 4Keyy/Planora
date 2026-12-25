@@ -1,7 +1,8 @@
 "use client"
 
-import { useCallback, useRef, useState } from "react"
+import { startTransition, useCallback, useLayoutEffect, useRef, useState } from "react"
 import { fetchTaskById, setTaskHidden, setViewerPreference } from "@/lib/api"
+import { sessionSignal } from "@/lib/session-epoch"
 import { isTodoOwner, type Todo } from "@/types/todo"
 import { keepPlace } from "@/utils/sort-tasks"
 
@@ -27,6 +28,8 @@ export interface TaskVisibilityOptions {
   authorName?: (userId: string) => string | null | undefined
   /** A change could not be saved; the card is back as it was. */
   onError: () => void
+  /** Let a long, progressively mounted grid reorder after the card starts folding. */
+  deferHideReorder?: boolean
   /**
    * What a task hidden by its viewer looks like in memory once the server has it. The tasks list
    * drops the details there, as the server will on the next load.
@@ -70,14 +73,21 @@ function mergeDetails(before: Todo, current: Todo, details: Todo): Todo {
 }
 
 /** The fetch's outcome if it settles within `ms`; `null` if it is still on its way. */
-function within(promise: Promise<Todo>, ms: number): Promise<Settled> {
-  return Promise.race([
+function within(promise: Promise<Todo>, ms: number, signal: AbortSignal): Promise<Settled> {
+  return new Promise(resolve => {
+    const finish = (result: Settled) => {
+      clearTimeout(timer)
+      signal.removeEventListener("abort", stop)
+      resolve(result)
+    }
+    const stop = () => finish(null)
+    const timer = setTimeout(stop, ms)
+    signal.addEventListener("abort", stop, { once: true })
     promise.then(
-      (value): Settled => ({ ok: true, value }),
-      (): Settled => ({ ok: false }),
-    ),
-    new Promise<Settled>((resolve) => setTimeout(() => resolve(null), ms)),
-  ])
+      value => finish({ ok: true, value }),
+      () => finish({ ok: false }),
+    )
+  })
 }
 
 /**
@@ -104,21 +114,43 @@ export function useTaskVisibility({
   viewerId,
   authorName,
   onError,
+  deferHideReorder,
   redactViewerHidden,
 }: TaskVisibilityOptions): TaskVisibility {
   const ahead = useRef(new Map<string, { at: number; todo: Todo; promise: Promise<Todo> }>())
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set())
   const inFlight = useRef(new Set<string>())
-  const options = useRef({ find, update, viewerId, authorName, onError, redactViewerHidden })
-  options.current = { find, update, viewerId, authorName, onError, redactViewerHidden }
+  const reads = useRef<AbortSignal | null>(null)
+  const options = useRef({ find, update, viewerId, authorName, onError, deferHideReorder, redactViewerHidden })
+  options.current = { find, update, viewerId, authorName, onError, deferHideReorder, redactViewerHidden }
+
+  // The write belongs to the user. Follow-up reads and messages belong only
+  // to the page and session that initiated it.
+  useLayoutEffect(() => {
+    const page = new AbortController()
+    const session = sessionSignal()
+    const cache = ahead.current
+    reads.current = page.signal
+    const stop = () => {
+      page.abort()
+      cache.clear()
+    }
+    session.addEventListener("abort", stop, { once: true })
+    return () => {
+      session.removeEventListener("abort", stop)
+      stop()
+    }
+  }, [])
 
   const prefetch = useCallback((id: string) => {
+    const signal = reads.current
+    if (!signal || signal.aborted) return
     const { find, viewerId } = options.current
     const todo = find(id)
     if (!todo?.hidden || isMasked(todo, viewerId)) return
     const held = ahead.current.get(id)
     if (held?.todo === todo && Date.now() - held.at < PREFETCH_TTL_MS) return
-    const promise = fetchTaskById(id)
+    const promise = fetchTaskById(id, signal)
     const entry = { at: Date.now(), todo, promise }
     ahead.current.set(id, entry)
     promise.catch(() => {
@@ -140,13 +172,18 @@ export function useTaskVisibility({
     return { ...next, heldPlace: keepPlace(todo, next, options.current.viewerId) }
   }
 
-  const hide = async (todo: Todo, isOwner: boolean) => {
+  const hide = async (todo: Todo, isOwner: boolean, signal: AbortSignal) => {
     const { update, onError, redactViewerHidden } = options.current
     const id = todo.id
-    update(id, (t) => ({ ...t, hidden: true }))
+    // The card folds immediately. Reordering the list can invalidate styles on
+    // every sibling, so let React schedule that separately from the first frame.
+    const reorder = () => update(id, (t) => ({ ...t, hidden: true }))
+    if (options.current.deferHideReorder) startTransition(reorder)
+    else reorder()
     try {
       if (isOwner) {
         const response = await setTaskHidden(id, true)
+        if (signal.aborted) return
         update(id, (t) => ({
           ...t,
           hidden: response.hidden,
@@ -155,25 +192,28 @@ export function useTaskVisibility({
         }))
       } else {
         await setViewerPreference(id, { hiddenByViewer: true })
-        if (redactViewerHidden) update(id, redactViewerHidden)
+        if (!signal.aborted && redactViewerHidden) update(id, redactViewerHidden)
       }
     } catch {
+      if (signal.aborted) return
       update(id, (t) => ({ ...t, hidden: false }))
       onError()
     }
   }
 
-  const revealPrivate = async (todo: Todo) => {
+  const revealPrivate = async (todo: Todo, signal: AbortSignal) => {
     const { update, onError } = options.current
     const id = todo.id
-    const full = takeAhead(todo) ?? fetchTaskById(id)
+    const full = takeAhead(todo) ?? fetchTaskById(id, signal)
     const write = setTaskHidden(id, false)
     // A failed or slow write must not leave an unhandled rejection behind while the read is awaited.
     write.catch(() => {})
-    const first = await within(full, REVEAL_WAIT_MS)
+    const first = await within(full, REVEAL_WAIT_MS, signal)
+    if (signal.aborted) return
     update(id, (t) => opened(t, first?.ok ? mergeDetails(todo, t, first.value) : null))
     try {
       const response = await write
+      if (signal.aborted) return
       update(id, (t) => ({
         ...t,
         hidden: response.hidden,
@@ -181,6 +221,7 @@ export function useTaskVisibility({
         categoryId: response.categoryId ?? t.categoryId,
       }))
     } catch {
+      if (signal.aborted) return
       update(id, (t) => ({ ...t, hidden: true }))
       onError()
       return
@@ -188,27 +229,32 @@ export function useTaskVisibility({
     if (first?.ok) return
     // Opened with what it had: the rest is one more glide when it comes.
     try {
-      const late = first === null ? await full : await fetchTaskById(id)
+      const late = first === null ? await full : await fetchTaskById(id, signal)
+      if (signal.aborted) return
       update(id, (t) => (t.hidden ? t : opened(t, mergeDetails(todo, t, late))))
     } catch {
       // The card stays open with what it has; the next load brings the rest.
     }
   }
 
-  const revealMasked = async (todo: Todo, isOwner: boolean) => {
+  const revealMasked = async (todo: Todo, isOwner: boolean, signal: AbortSignal) => {
     const { update, onError } = options.current
     const id = todo.id
     try {
       if (isOwner) await setTaskHidden(id, false)
       else await setViewerPreference(id, { hiddenByViewer: false })
-      const full = await fetchTaskById(id)
+      if (signal.aborted) return
+      const full = await fetchTaskById(id, signal)
+      if (signal.aborted) return
       update(id, (t) => opened(t, full))
     } catch {
-      onError()
+      if (!signal.aborted) onError()
     }
   }
 
   const toggle = useCallback(async (id: string) => {
+    const signal = reads.current
+    if (!signal || signal.aborted) return
     const { find, viewerId } = options.current
     const todo = find(id)
     if (!todo || inFlight.current.has(id)) return
@@ -216,9 +262,9 @@ export function useTaskVisibility({
     setPending((previous) => new Set(previous).add(id))
     try {
       const isOwner = isTodoOwner(todo, viewerId)
-      if (!todo.hidden) await hide(todo, isOwner)
-      else if (isMasked(todo, viewerId)) await revealMasked(todo, isOwner)
-      else await revealPrivate(todo)
+      if (!todo.hidden) await hide(todo, isOwner, signal)
+      else if (isMasked(todo, viewerId)) await revealMasked(todo, isOwner, signal)
+      else await revealPrivate(todo, signal)
     } finally {
       inFlight.current.delete(id)
       setPending((previous) => {

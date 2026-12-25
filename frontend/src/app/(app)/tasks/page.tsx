@@ -681,6 +681,7 @@ function ViewerTasks() {
       setCompletedPreview(apply)
     },
     viewerId: user?.userId,
+    deferHideReorder: todos.length > INITIAL_VISIBLE_TASKS,
     authorName: authorNameOf,
     onError: () => addToast({ type: "error", title: "Couldn't update task visibility" }),
     redactViewerHidden: redactHiddenSharedTodo,

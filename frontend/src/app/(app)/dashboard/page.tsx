@@ -595,7 +595,7 @@ export default function DashboardPage() {
     const todo = todosRef.current.find(t => t.id === todoId)
     const hiding = !!todo && !todo.hidden
     await toggleVisibility(todoId)
-    if (!hiding) return
+    if (!hiding || view.current.signal?.aborted) return
     if (hideSettleRef.current) clearTimeout(hideSettleRef.current)
     hideSettleRef.current = setTimeout(() => {
       hideSettleRef.current = null

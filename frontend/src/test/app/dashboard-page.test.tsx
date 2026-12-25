@@ -872,6 +872,19 @@ describe("Dashboard", () => {
       expect(screen.queryByText("Couldn't load your tasks")).toBeNull()
     })
 
+    it("does not schedule the hide refresh if the page left during the write", async () => {
+      await start(1)
+      const request = Promise.withResolvers<Awaited<ReturnType<typeof setTaskHidden>>>()
+      vi.mocked(setTaskHidden).mockReturnValueOnce(request.promise)
+      await act(async () => { click("Hide") })
+      expect(setTaskHidden).toHaveBeenCalledOnce()
+      await act(async () => cleanup())
+      const before = vi.getTimerCount()
+      await act(async () => { request.resolve({ hidden: true, categoryName: null, categoryId: null }) })
+      expect(vi.getTimerCount()).toBe(before)
+      expect(reads).toEqual([1])
+    })
+
     it("commits an Undo on unmount without starting a new page read", async () => {
       await start(1)
       remove(1)
