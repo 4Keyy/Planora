@@ -45,6 +45,8 @@ type AuthState = {
   // it is never written to sessionStorage or localStorage.
   accessToken?: string
   accessTokenExpiresAt?: string
+  /** In-memory deadline for this access token. Re-arming a timer must not move it. */
+  automaticRefreshAt?: number
   refreshTokenExpiresAt?: string
   roles: string[]
   emailVerified?: boolean
@@ -68,8 +70,9 @@ type AuthState = {
 
 const STORAGE_KEY = "planora-auth"
 
-/** A scheduled refresh runs this long before the access token expires. */
+/** Maximum lead time. Short-lived tokens renew halfway through their lifetime. */
 const REFRESH_LEAD_MS = 5 * 60 * 1000
+const MAX_TIMEOUT_MS = 2_147_483_647
 /** After a scheduled refresh fails, the next attempt waits this long. */
 const REFRESH_RETRY_MS = 5 * 60 * 1000
 
@@ -122,11 +125,23 @@ const storage = createJSONStorage<Partial<AuthState>>(() => {
   }
 })
 
-const deriveAccessExpiry = (accessToken?: string): string | undefined => {
-  if (!accessToken) return undefined
-  const decoded = decodeJwt(accessToken)
-  if (!decoded?.exp) return undefined
-  return new Date(decoded.exp * 1000).toISOString()
+function accessSchedule(decoded: ReturnType<typeof decodeJwt>, refreshed: boolean) {
+  const expires = Number(decoded?.exp) * 1000
+  if (!expires || !Number.isFinite(new Date(expires).getTime())) {
+    return { accessTokenExpiresAt: undefined, automaticRefreshAt: undefined }
+  }
+  const now = Date.now()
+  // Use the issue time on login. A refresh starts a new wait even if the
+  // issuer omits iat or returns a token with an unexpectedly short lifetime.
+  const issued = refreshed ? now : Math.min(now, Number(decoded?.iat) * 1000)
+  let automaticRefreshAt = expires - REFRESH_LEAD_MS
+  if (refreshed && expires - now < 1000) {
+    // An unusable response must not rotate the cookie in a zero-delay loop.
+    automaticRefreshAt = now + REFRESH_RETRY_MS
+  } else if (Number.isFinite(issued)) {
+    automaticRefreshAt = Math.max(automaticRefreshAt, issued + (expires - issued) / 2)
+  }
+  return { accessTokenExpiresAt: new Date(expires).toISOString(), automaticRefreshAt }
 }
 
 function resolveUser(payload: AuthPayload, decoded: ReturnType<typeof decodeJwt>, previous?: AuthUser): AuthUser | undefined {
@@ -168,7 +183,6 @@ export const useAuthStore = create(
       setAuth: (payload) => {
         advanceSessionEpoch()
         set((state) => {
-          const accessTokenExpiresAt = deriveAccessExpiry(payload.accessToken)
           const decoded = decodeJwt(payload.accessToken)
           const roles = getJwtRoles(decoded)
           const emailVerified = getJwtEmailVerified(decoded)
@@ -178,7 +192,7 @@ export const useAuthStore = create(
             // SECURITY: accessToken kept in-memory only; never written to sessionStorage
             accessToken: payload.accessToken,
             // refreshToken is deliberately omitted here — it lives in an httpOnly cookie
-            accessTokenExpiresAt,
+            ...accessSchedule(decoded, false),
             refreshTokenExpiresAt:
               payload.refreshTokenExpiresAt instanceof Date
                 ? payload.refreshTokenExpiresAt.toISOString()
@@ -208,14 +222,13 @@ export const useAuthStore = create(
         const switched = Boolean(previous && previous.userId !== user?.userId)
         if (switched) advanceSessionEpoch()
         set((state) => {
-          const accessTokenExpiresAt = deriveAccessExpiry(payload.accessToken)
           const roles = getJwtRoles(decoded)
           const emailVerified = getJwtEmailVerified(decoded)
 
           return {
             accessToken: payload.accessToken,
             // refreshToken intentionally omitted — lives in httpOnly cookie
-            accessTokenExpiresAt,
+            ...accessSchedule(decoded, true),
             refreshTokenExpiresAt: payload.expiresAt ?? (switched ? undefined : state.refreshTokenExpiresAt),
             roles: roles.length || switched ? roles : state.roles,
             emailVerified: emailVerified ?? (switched ? undefined : state.emailVerified),
@@ -249,6 +262,7 @@ export const useAuthStore = create(
           user: undefined,
           accessToken: undefined,
           accessTokenExpiresAt: undefined,
+          automaticRefreshAt: undefined,
           refreshTokenExpiresAt: undefined,
           roles: [],
           emailVerified: undefined,
@@ -358,13 +372,18 @@ export const useAuthStore = create(
         // The sandbox's session is seeded locally and has no refresh cookie to renew.
         if (!state.accessTokenExpiresAt || isDemoSession()) return undefined
 
-        const timeUntilExpiry = new Date(state.accessTokenExpiresAt).getTime() - Date.now()
-        // Refresh 5 minutes before expiry (or immediately if less than 5 minutes remain)
-        const refreshInMs = Math.max(0, timeUntilExpiry - REFRESH_LEAD_MS)
+        const due = state.automaticRefreshAt ?? Date.parse(state.accessTokenExpiresAt) - REFRESH_LEAD_MS
+        if (!Number.isFinite(due)) return undefined
+        const refreshInMs = Math.max(0, Math.ceil(due - Date.now()))
 
         const timer = setTimeout(async () => {
           if (epoch !== sessionEpoch()) return
           if (refreshTimer === timer) refreshTimer = null
+          // Larger setTimeout delays wrap to an immediate callback in browsers.
+          if (refreshInMs > MAX_TIMEOUT_MS) {
+            get().scheduleTokenRefresh()
+            return
+          }
           try {
             // No token argument — backend reads httpOnly cookie. applyRefresh schedules the next one.
             const refreshed = await refreshAccessToken()
@@ -382,7 +401,7 @@ export const useAuthStore = create(
               get().scheduleTokenRefresh()
             }, REFRESH_RETRY_MS)
           }
-        }, refreshInMs)
+        }, Math.min(refreshInMs, MAX_TIMEOUT_MS))
         refreshTimer = timer
 
         // Stops this tab's scheduled refreshing, whichever timer is pending by then.

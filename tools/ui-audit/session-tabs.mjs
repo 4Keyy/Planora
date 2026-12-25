@@ -116,8 +116,34 @@ async function check(browser, limited) {
   }
 }
 
+async function checkShortSession(browser) {
+  const context = await browser.newContext({ serviceWorkers: 'block' })
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context)
+    const attempts = []
+    await context.route(url => url.pathname === sessionPath + 'refresh', route => {
+      attempts.push(performance.now())
+      // Bound the old failure mode even when the browser is running unattended.
+      if (attempts.length >= 4) return route.fulfill({ status: 429, headers: { 'Retry-After': '60' } })
+      return route.fulfill({ json: mockSession({ lifetimeSeconds: 300 }) })
+    })
+    const page = await context.newPage()
+    await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('button', { name: 'Search', exact: true })).toBeEnabled({ timeout: 15000 })
+    // Detect a scheduled request immediately following a successful restore.
+    await page.waitForTimeout(1500)
+    console.log('Short session refresh offsets in ms', attempts.map(time => Math.round(time - attempts[0])))
+    assert.equal(attempts.length, 1)
+  } finally {
+    await context.close()
+  }
+}
+
 const browser = await chromium.launch({ channel: values.channel })
 try {
+  await checkShortSession(browser)
   for (const limited of [false, true]) await check(browser, limited)
 } finally {
   await browser.close()

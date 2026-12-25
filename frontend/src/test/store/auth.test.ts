@@ -35,6 +35,7 @@ const resetAuthState = () => {
     user: undefined,
     accessToken: undefined,
     accessTokenExpiresAt: undefined,
+    automaticRefreshAt: undefined,
     refreshTokenExpiresAt: undefined,
     roles: [],
     emailVerified: undefined,
@@ -655,6 +656,49 @@ describe("scheduled token refresh", () => {
     await vi.advanceTimersByTimeAsync(5 * MINUTE)
 
     expect(refreshAccessToken).toHaveBeenCalledOnce()
+  })
+
+  it.each([1, 5, 6])("does not immediately rotate a fresh %i-minute token, even after rearming", async minutes => {
+    vi.setSystemTime(new Date("2026-12-25T10:00:00Z"))
+    const fresh = () => authToken({ iat: Date.now() / 1000, exp: Date.now() / 1000 + minutes * 60 })
+    vi.mocked(refreshAccessToken).mockResolvedValue({ accessToken: inMinutes(60) })
+    useAuthStore.getState().applyRefresh({ accessToken: fresh() })
+    useAuthStore.getState().scheduleTokenRefresh()
+    await vi.advanceTimersByTimeAsync(minutes * MINUTE / 2 - 1)
+    expect(refreshAccessToken).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(refreshAccessToken).toHaveBeenCalledOnce()
+  })
+
+  it("uses the issue time on login and preserves the deadline when rearmed", async () => {
+    vi.setSystemTime(new Date("2026-12-25T10:00:00Z"))
+    vi.mocked(refreshAccessToken).mockResolvedValue({ accessToken: inMinutes(60) })
+    useAuthStore.getState().setAuth({ accessToken: authToken({ iat: Date.now() / 1000, exp: Date.now() / 1000 + 300 }) })
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    useAuthStore.getState().scheduleTokenRefresh()
+    await vi.advanceTimersByTimeAsync(89999)
+    expect(refreshAccessToken).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(refreshAccessToken).toHaveBeenCalledOnce()
+  })
+
+  it("does not overflow a long browser timer into an immediate refresh", async () => {
+    vi.setSystemTime(new Date("2026-12-25T10:00:00Z"))
+    vi.mocked(refreshAccessToken).mockResolvedValue({ accessToken: inMinutes(60) })
+    const lifetime = 30 * 24 * 60
+    useAuthStore.getState().applyRefresh({ accessToken: inMinutes(lifetime) })
+    await vi.advanceTimersByTimeAsync((lifetime - 5) * MINUTE - 1)
+    expect(refreshAccessToken).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(refreshAccessToken).toHaveBeenCalledOnce()
+  })
+
+  it("waits after a refresh returns an already expired token instead of immediately rotating again", async () => {
+    vi.mocked(refreshAccessToken).mockResolvedValue({ accessToken: inMinutes(60) })
+    useAuthStore.getState().applyRefresh({ accessToken: inMinutes(-1) })
+    useAuthStore.getState().scheduleTokenRefresh()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(refreshAccessToken).not.toHaveBeenCalled()
   })
 
   it("keeps exactly one refresh pending however often it is armed", async () => {
