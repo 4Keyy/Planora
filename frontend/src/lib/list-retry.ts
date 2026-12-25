@@ -5,17 +5,33 @@ import { readRetryAfterMs } from "@/lib/retry-delay"
 const RETRY_DELAYS_MS = [600, 1_500, 4_000] as const
 /** List reads can hit a full one-minute data-policy window. */
 const MAX_RETRY_AFTER_MS = 60_000
+/** Bound the effect of a malformed Retry-After, as for session refresh. */
+const MAX_BACKOFF_MS = 300_000
 
-/** How long to wait before retrying `error`, or null when retrying cannot help. */
-export function listRetryDelay(error: unknown, attempt: number): number | null {
-  if (attempt >= RETRY_DELAYS_MS.length) return null
-  if (axios.isCancel(error)) return null
-  if (!axios.isAxiosError(error)) return null
-  const status = error.response?.status
-  if (status === undefined) return RETRY_DELAYS_MS[attempt]
-  if (status === 429) {
-    const after = readRetryAfterMs(error) ?? RETRY_DELAYS_MS[attempt]
-    return after <= MAX_RETRY_AFTER_MS ? after : null
+/** A server deadline belongs to the viewer's list, even if a write replaces the current read. */
+export function createListRetryPolicy() {
+  let retryAt = 0
+
+  function delay(error: unknown, attempt: number): number | null {
+    if (axios.isCancel(error) || !axios.isAxiosError(error)) return null
+    const status = error.response?.status
+    const fallback = RETRY_DELAYS_MS[attempt]
+    if (status === 429) {
+      // Remember the last response even if this read has exhausted its retries.
+      const after = readRetryAfterMs(error) ?? fallback
+      if (after === undefined) return null
+      retryAt = Date.now() + Math.min(after, MAX_BACKOFF_MS)
+      return fallback !== undefined && after <= MAX_RETRY_AFTER_MS ? after : null
+    }
+    return status === undefined || status >= 500 ? fallback ?? null : null
   }
-  return status >= 500 ? RETRY_DELAYS_MS[attempt] : null
+
+  function remainingMs(): number {
+    const remaining = retryAt - Date.now()
+    // Keep an oversized server delay out of setTimeout and leave the picker retryable.
+    if (remaining > MAX_RETRY_AFTER_MS) throw new Error("List retry window exceeds one minute")
+    return Math.max(remaining, 0)
+  }
+
+  return { delay, remainingMs, reset: () => { retryAt = 0 } }
 }

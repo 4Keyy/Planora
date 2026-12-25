@@ -2,12 +2,14 @@
 
 import { useEffect, useSyncExternalStore } from "react"
 import { api } from "@/lib/api"
-import { listRetryDelay } from "@/lib/list-retry"
+import { createListRetryPolicy } from "@/lib/list-retry"
 import { waitForRetry } from "@/lib/retry-delay"
+import { sessionEpoch } from "@/lib/session-epoch"
 import { useAuthStore } from "@/store/auth"
 import type { FriendDto, PagedResult } from "@/types/auth"
 
 const TTL_MS = 60_000
+const retry = createListRetryPolicy()
 const EMPTY: FriendDto[] = []
 // Hydration can restore the viewer's name before the session is authenticated.
 const selectViewer = (state: ReturnType<typeof useAuthStore.getState>) =>
@@ -45,6 +47,8 @@ const PAGE_SIZE = 100
 const PAGE_LIMIT = 50
 
 async function fetchAllFriends(signal: AbortSignal): Promise<FriendDto[]> {
+  const remaining = retry.remainingMs()
+  if (remaining) await waitForRetry(remaining, signal)
   const byId = new Map<string, FriendDto>()
   let page = 1
   let retries = 0
@@ -60,7 +64,8 @@ async function fetchAllFriends(signal: AbortSignal): Promise<FriendDto[]> {
       data = res.data
     } catch (error) {
       // Retry the failed page. The retry budget is shared across the whole read.
-      const delay = listRetryDelay(error, retries++)
+      signal.throwIfAborted()
+      const delay = retry.delay(error, retries++)
       if (delay === null) throw error
       await waitForRetry(delay, signal)
       continue
@@ -137,8 +142,11 @@ export function useFriends(enabled: boolean): FriendDto[] {
 }
 
 // Invalidate even when no picker is mounted, including a logout/login to the same account.
+let epoch = sessionEpoch()
 useAuthStore.subscribe((state, previous) => {
-  if (state.user?.userId !== previous.user?.userId || state.isAuthenticated !== previous.isAuthenticated) {
+  if (epoch !== sessionEpoch() || state.user?.userId !== previous.user?.userId || state.isAuthenticated !== previous.isAuthenticated) {
+    epoch = sessionEpoch()
+    retry.reset()
     invalidateFriends()
   }
 })

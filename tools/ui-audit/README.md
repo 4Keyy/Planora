@@ -55,7 +55,8 @@ and exits unsuccessfully if any case fails.
 The New Task check opens a fresh browser context for each scenario at 320, 390
 and 1440 CSS pixels. It holds the initial read until the picker is open, then
 simulates a headerless 429 with a two-second delay or an error requiring manual
-retry. It checks the number and timing of reads, the recovered option, the
+retry. Four consecutive category limits exercise all three automatic retries
+and a manual retry during the final delay. It checks each interval, the recovered option, the
 private selection, the typed draft and horizontal overflow. It never submits a task.
 
 The branch check uses mock data and touch input at 320, 390, 768 and 1440 CSS pixels.

@@ -46,3 +46,35 @@ origins, credentials policy, limits and partition keys remain unchanged.
 Rollback removes the additional exposed header and client fallback together.
 Older clients remain compatible. The previous cross-origin delay mismatch
 would recur for clients that cannot read the header.
+
+## Replaced reads and exhausted retries, 25 December 2026
+
+The shared list caches used to keep the deadline only in the pending request.
+Replacing it after an edit or exhausting all three automatic retries allowed a
+new request during the server's wait. A persisted name could also trigger an
+unauthenticated category read. A new login with the same account ID could
+inherit the previous cache or retry timer.
+
+Each list now remembers the deadline independently for this login. A replacement
+waits only the remaining time. Ordinary token refresh keeps the cache. A new
+login clears it, and cancelled reads cannot write a new deadline. Automatic
+waits remain limited to one minute. Longer delays leave retry available without
+starting a timer and are bounded at five minutes, as in session refresh.
+
+- Seven new hook tests failed before their respective fixes. Two additional
+  checks cover oversized delays and a late 429 after cancellation. Both branch
+  test suites now enter with an authenticated viewer and a fresh list cache,
+  matching the private route guard. All 75 targeted tests passed.
+- Chrome 159 with loopback HTTP fixtures, production build of the app from
+  `39a6dfee`. After four consecutive 429 responses the manual retry left
+  after 434 ms despite a 2000 ms instruction. On the final build the four
+  waits were 2019/2015/2007/2014 ms at 320 px, 2033/2005/2005/2019 ms at
+  390 px and 2056/2029/2012/2009 ms at 1440 px. All 12 scenarios in
+  `tools/ui-audit/new-task-recovery.mjs` passed, including draft preservation,
+  a successful manual retry following a 400 and recovery of both pickers.
+- Full Vitest passed 2890/2890 in 182 files. Coverage was 91.10% statements,
+  86.42% branches, 88.67% functions and 93.42% lines.
+- TypeScript, ESLint on changed files and the production bundle budget passed
+  (811.38 KiB compressed static JS and CSS). No policy, quota, schema or
+  backend changes are required. Reverting the client change would allow
+  newly opened pickers to retry early again.

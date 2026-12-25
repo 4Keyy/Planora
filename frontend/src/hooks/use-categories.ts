@@ -1,10 +1,11 @@
 "use client"
 
 import { useCallback, useEffect, useSyncExternalStore } from "react"
-import { listRetryDelay } from "@/lib/list-retry"
+import { createListRetryPolicy } from "@/lib/list-retry"
 import { api, parseApiResponse, type ApiResponse } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
 import { waitForRetry } from "@/lib/retry-delay"
+import { sessionEpoch } from "@/lib/session-epoch"
 import { toCategoryList, type Category, type CategoryListResponse } from "@/types/category"
 
 /**
@@ -35,7 +36,11 @@ let viewerGeneration = 0
 let inflight: { userId: string; promise: Promise<Category[]>; controller: AbortController } | null = null
 const listeners = new Set<() => void>()
 
-const viewerId = () => useAuthStore.getState().user?.userId ?? null
+const retry = createListRetryPolicy()
+const viewerId = () => {
+  const state = useAuthStore.getState()
+  return state.isAuthenticated ? state.user?.userId ?? null : null
+}
 
 function publish(next: Entry | null) {
   entry = next
@@ -46,13 +51,16 @@ const isValid = (c: Category | null | undefined): c is Category =>
   Boolean(c?.id) && typeof c?.name === "string" && c.name.trim() !== ""
 
 async function fetchCategories(signal: AbortSignal): Promise<Category[]> {
+  const remaining = retry.remainingMs()
+  if (remaining) await waitForRetry(remaining, signal)
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted()
     try {
       const res = await api.get<ApiResponse<CategoryListResponse>>(URL, { signal })
       return toCategoryList(parseApiResponse<CategoryListResponse>(res.data)).filter(isValid)
     } catch (error) {
-      const delay = listRetryDelay(error, attempt)
+      signal.throwIfAborted()
+      const delay = retry.delay(error, attempt)
       if (delay === null) throw error
       await waitForRetry(delay, signal)
     }
@@ -64,12 +72,15 @@ function load(force = false): Promise<Category[]> {
   const userId = viewerId()
   if (!userId) return Promise.resolve(EMPTY)
   if (entry && entry.userId !== userId) publish(null)
-  if (!force && entry?.status === "ready" && Date.now() - entry.at < TTL_MS) return Promise.resolve(entry.value)
+  const generation = viewerGeneration
+  if (!force && entry?.status === "ready" && Date.now() - entry.at < TTL_MS) {
+    const cached = entry.value
+    return Promise.resolve().then(() => generation === viewerGeneration && viewerId() === userId ? cached : EMPTY)
+  }
   if (!force && inflight?.userId === userId) return inflight.promise
 
   inflight?.controller.abort()
   const controller = new AbortController()
-  const generation = viewerGeneration
   // A write can replace a pending read. Give its existing callers the newer result too.
   const replacement = () => {
     if (generation !== viewerGeneration || viewerId() !== userId) return EMPTY
@@ -158,10 +169,14 @@ const serverSnapshot = () => null
 // The read starts as soon as the session is restored, before any page mounts; a sign-out drops
 // the list so the next account never sees it.
 if (typeof window !== "undefined") {
+  let epoch = sessionEpoch()
   useAuthStore.subscribe((state, previous) => {
+    const newSession = epoch !== sessionEpoch()
+    epoch = sessionEpoch()
     const userId = state.user?.userId ?? null
-    if (!state.isAuthenticated || !userId || userId !== previous.user?.userId) {
+    if (newSession || !state.isAuthenticated || !userId || userId !== previous.user?.userId) {
       viewerGeneration++
+      retry.reset()
       inflight?.controller.abort()
       inflight = null
       if (entry) publish(null)
@@ -171,7 +186,7 @@ if (typeof window !== "undefined") {
     const wasReady =
       previous.isAuthenticated && previous.hasRestoredSession && Boolean(previous.accessToken) &&
       (previous.user?.userId ?? null) === userId
-    if (ready && !wasReady) ensureCategories()
+    if (ready && (newSession || !wasReady)) ensureCategories()
   })
 }
 
@@ -206,6 +221,7 @@ export function useCategories(enabled: boolean): CategoriesState {
 
 /** Test seam: forget everything between tests. */
 export function resetCategoriesCache(): void {
+  retry.reset()
   inflight?.controller.abort()
   entry = null
   inflight = null

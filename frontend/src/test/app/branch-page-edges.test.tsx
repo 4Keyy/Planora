@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import BranchPage from "@/app/(app)/branch/[id]/page"
 import { api, fetchTaskById } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
+import { resetCategoriesCache } from "@/hooks/use-categories"
 import { advanceSessionEpoch } from "@/lib/session-epoch"
 import { TodoPriority, TodoStatus, type Todo } from "@/types/todo"
 
@@ -56,7 +57,11 @@ const task: Todo = {
 beforeEach(() => {
   route.params = { id: "t-1" }
   editor.props = undefined
-  useAuthStore.setState({ user: { userId: "user-me", email: "me@example.com", firstName: "Grace", lastName: "Hopper" } })
+  resetCategoriesCache()
+  useAuthStore.setState({
+    isAuthenticated: true,
+    user: { userId: "user-me", email: "me@example.com", firstName: "Grace", lastName: "Hopper" },
+  })
   vi.mocked(fetchTaskById).mockReset().mockResolvedValue(task)
   vi.mocked(api.get).mockReset().mockResolvedValue({ data: [] })
 })

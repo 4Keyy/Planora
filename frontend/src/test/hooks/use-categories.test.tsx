@@ -10,6 +10,7 @@ vi.mock("@/lib/api", () => ({
 }))
 
 import { useAuthStore } from "@/store/auth"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
 import {
   ensureCategories,
   getCachedCategories,
@@ -54,6 +55,98 @@ afterEach(() => {
 })
 
 describe("use-categories", () => {
+  it("preloads fresh data on a new login with the same id but not on an ordinary refresh", async () => {
+    get.mockResolvedValueOnce(ok([HOME])).mockResolvedValueOnce(ok([WORK]))
+    signIn()
+    await getCachedCategories()
+    useAuthStore.setState({ accessToken: "refreshed" })
+    expect(get).toHaveBeenCalledOnce()
+    advanceSessionEpoch()
+    signIn()
+    expect(get).toHaveBeenCalledTimes(2)
+    await expect(getCachedCategories()).resolves.toEqual([WORK])
+  })
+
+  it("drops an already cached result when the viewer changes before delivery", async () => {
+    get.mockResolvedValueOnce(ok([HOME])).mockResolvedValueOnce(ok([WORK]))
+    signIn()
+    await getCachedCategories()
+    const cached = getCachedCategories()
+    signIn("next")
+    await expect(cached).resolves.toEqual([])
+    await expect(getCachedCategories()).resolves.toEqual([WORK])
+  })
+
+  it("does not start an oversized retry timer or apply the old deadline to another viewer", async () => {
+    vi.useFakeTimers()
+    get.mockRejectedValueOnce(failure(429, { "retry-after": "120" })).mockResolvedValueOnce(ok([WORK]))
+    signIn()
+    await expect(getCachedCategories()).rejects.toBeInstanceOf(AxiosError)
+    await expect(getCachedCategories()).rejects.toThrow()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(get).toHaveBeenCalledOnce()
+    signIn("next")
+    await expect(getCachedCategories()).resolves.toEqual([WORK])
+  })
+
+  it("ignores a late 429 for a cancelled read in a different session", async () => {
+    vi.useFakeTimers()
+    const pending = Promise.withResolvers<never>()
+    get.mockReturnValueOnce(pending.promise).mockResolvedValue(ok([WORK]))
+    signIn()
+    const first = getCachedCategories()
+    signIn("next")
+    await getCachedCategories()
+    pending.reject(failure(429, { "retry-after": "60" }))
+    await expect(first).resolves.toEqual([])
+    const read = reloadCategories()
+    expect(get).toHaveBeenCalledTimes(3)
+    await expect(read).resolves.toEqual([WORK])
+  })
+
+  it("waits for authentication even if the viewer and the search trigger are already present", async () => {
+    get.mockResolvedValue(ok([HOME]))
+    useAuthStore.setState({ user: { userId: "me", email: "me@example.test", firstName: "Me", lastName: "Self" } })
+    ensureCategories()
+    await expect(getCachedCategories()).resolves.toEqual([])
+    expect(get).not.toHaveBeenCalled()
+    signIn()
+    await expect(getCachedCategories()).resolves.toEqual([HOME])
+    expect(get).toHaveBeenCalledOnce()
+  })
+
+  it("respects the original 429 deadline when a write replaces a pending read", async () => {
+    vi.useFakeTimers()
+    get.mockRejectedValueOnce(failure(429, { "retry-after": "3" })).mockResolvedValueOnce(ok([WORK]))
+    signIn()
+    const first = getCachedCategories()
+    await vi.advanceTimersByTimeAsync(1200)
+    const next = reloadCategories()
+    await vi.advanceTimersByTimeAsync(1799)
+    expect(get).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(next).resolves.toEqual([WORK])
+    await expect(first).resolves.toEqual([WORK])
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  it("holds the last 429 across reopening New task after all retries failed", async () => {
+    vi.useFakeTimers()
+    get.mockRejectedValue(failure(429, { "retry-after": "2" }))
+    signIn()
+    const failed = getCachedCategories().catch(error => error)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(await failed).toBeInstanceOf(AxiosError)
+    get.mockResolvedValueOnce(ok([HOME]))
+    ensureCategories()
+    const reopened = getCachedCategories()
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(get).toHaveBeenCalledTimes(4)
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(reopened).resolves.toEqual([HOME])
+    expect(get).toHaveBeenCalledTimes(5)
+  })
+
   it.each(["me", "another"])("does not forward the new session's categories to a cancelled caller after signing in as %s", async next => {
     const pending = Promise.withResolvers<ReturnType<typeof ok>>()
     get.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(ok([WORK]))

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import BranchPage from "@/app/(app)/branch/[id]/page"
 import { api, duplicateTodo, fetchTaskById, joinTodo, leaveTodo, setViewerPreference } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
+import { resetCategoriesCache } from "@/hooks/use-categories"
 import { useToastStore } from "@/store/toast"
 import { TodoPriority, TodoStatus, type Todo, type UpdateTodoPayload } from "@/types/todo"
 
@@ -87,7 +88,11 @@ beforeEach(() => {
   router.push.mockReset()
   editor.props = undefined
   useToastStore.setState({ toasts: [] })
-  useAuthStore.setState({ user: { userId: ME, email: "me@example.com", firstName: "Grace", lastName: "Hopper" } })
+  resetCategoriesCache()
+  useAuthStore.setState({
+    isAuthenticated: true,
+    user: { userId: ME, email: "me@example.com", firstName: "Grace", lastName: "Hopper" },
+  })
   vi.mocked(fetchTaskById).mockReset().mockResolvedValue(task())
   vi.mocked(api.get).mockReset().mockResolvedValue({ data: [{ id: "cat-1", name: "Work", color: "#111827" }] })
   vi.mocked(api.put).mockReset()

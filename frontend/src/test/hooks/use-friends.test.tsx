@@ -3,6 +3,7 @@ import { AxiosError, AxiosHeaders } from "axios"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useFriends, invalidateFriends, getCachedFriends } from "@/hooks/use-friends"
 import { useAuthStore } from "@/store/auth"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
 import { api } from "@/lib/api"
 import type { FriendDto, PagedResult } from "@/types/auth"
 
@@ -36,6 +37,21 @@ describe("useFriends", () => {
     invalidateFriends() // reset the shared module cache so tests stay isolated
     useAuthStore.setState({ isAuthenticated: false, user: undefined })
     vi.restoreAllMocks()
+  })
+
+  it("drops the previous retry timer on a new login with the same user id", async () => {
+    vi.useFakeTimers()
+    const get = vi.spyOn(api, "get").mockRejectedValueOnce(limited())
+      .mockResolvedValueOnce({ data: page([friend("new")]) })
+    const first = getCachedFriends()
+    await vi.advanceTimersByTimeAsync(1)
+    advanceSessionEpoch()
+    account("viewer")
+    const next = getCachedFriends()
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+    await expect(next).resolves.toEqual([friend("new")])
+    await expect(first).resolves.toEqual([])
   })
 
   it("does not load when disabled", () => {
@@ -86,6 +102,22 @@ describe("useFriends", () => {
     expect(get.mock.calls.map(([, config]) => config?.params)).toEqual(
       [1, 2, 2].map(pageNumber => ({ pageNumber, pageSize: 100 })),
     )
+  })
+
+  it("keeps Retry-After across an invalidation within the same session", async () => {
+    vi.useFakeTimers()
+    const get = vi.spyOn(api, "get").mockRejectedValueOnce(limited())
+      .mockResolvedValueOnce({ data: page([friend("new")]) })
+    const old = getCachedFriends()
+    await vi.advanceTimersByTimeAsync(400)
+    invalidateFriends()
+    const current = getCachedFriends()
+    await vi.advanceTimersByTimeAsync(1599)
+    expect(get).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(old).resolves.toEqual([])
+    await expect(current).resolves.toEqual([friend("new")])
+    expect(get).toHaveBeenCalledTimes(2)
   })
 
   it("cancels the delay and discards results on viewer change", async () => {
