@@ -143,38 +143,27 @@ public sealed class IntegrationEventHandlerTests
     [Fact]
     [Trait("TestType", "Integration")]
     [Trait("TestType", "Regression")]
-    public async Task CategoryDeletedEventHandler_ShouldClearCategoryFromTodosAndSkipEmptyCategories()
+    public async Task CategoryDeletedEventHandler_CleansOnlyTheEventOwnerAndPropagatesCancellation()
     {
         var categoryId = Guid.NewGuid();
         var userId = Guid.NewGuid();
-        var todos = new List<TodoItem>
-        {
-            TodoItem.Create(userId, "First", categoryId: categoryId),
-            TodoItem.Create(userId, "Second", categoryId: categoryId)
-        };
-        var repository = new Mock<ITodoRepository>();
-        var unitOfWork = new Mock<IUnitOfWork>();
+        using var stop = new CancellationTokenSource();
+        var repository = new Mock<ITodoRepository>(MockBehavior.Strict);
         repository
-            .SetupSequence(x => x.GetByCategoryIdAsync(categoryId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Array.Empty<TodoItem>())
-            .ReturnsAsync(todos);
-        unitOfWork
-            .Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(2);
+            .SetupSequence(x => x.ClearDeletedCategoryAsync(userId, categoryId, stop.Token))
+            .ReturnsAsync((2, 1))
+            .ReturnsAsync((0, 0));
         var handler = new CategoryDeletedEventHandler(
             repository.Object,
-            unitOfWork.Object,
             Mock.Of<ILogger<CategoryDeletedEventHandler>>());
 
-        await handler.HandleAsync(new CategoryDeletedIntegrationEvent(categoryId, userId), CancellationToken.None);
+        var message = new CategoryDeletedIntegrationEvent(categoryId, userId);
+        await handler.HandleAsync(message, stop.Token);
+        await handler.HandleAsync(message, stop.Token);
+
+        repository.Verify(x => x.ClearDeletedCategoryAsync(userId, categoryId, stop.Token), Times.Exactly(2));
         repository.Verify(x => x.Update(It.IsAny<TodoItem>()), Times.Never);
-        unitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
-
-        await handler.HandleAsync(new CategoryDeletedIntegrationEvent(categoryId, userId), CancellationToken.None);
-
-        Assert.All(todos, todo => Assert.Null(todo.CategoryId));
-        repository.Verify(x => x.Update(It.IsAny<TodoItem>()), Times.Exactly(2));
-        unitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+        repository.VerifyNoOtherCalls();
     }
 
     [Fact]
@@ -185,11 +174,10 @@ public sealed class IntegrationEventHandlerTests
         var categoryId = Guid.NewGuid();
         var repository = new Mock<ITodoRepository>();
         repository
-            .Setup(x => x.GetByCategoryIdAsync(categoryId, It.IsAny<CancellationToken>()))
+            .Setup(x => x.ClearDeletedCategoryAsync(It.IsAny<Guid>(), categoryId, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("todo category lookup failed"));
         var handler = new CategoryDeletedEventHandler(
             repository.Object,
-            Mock.Of<IUnitOfWork>(),
             Mock.Of<ILogger<CategoryDeletedEventHandler>>());
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>

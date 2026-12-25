@@ -75,6 +75,47 @@ namespace Planora.Todo.Infrastructure.Persistence.Repositories
                 .ToListAsync(cancellationToken);
         }
 
+        public Task<(int Owned, int Shared)> ClearDeletedCategoryAsync(
+            Guid userId, Guid categoryId, CancellationToken cancellationToken)
+        {
+            return Context.Database.CreateExecutionStrategy().ExecuteAsync(async ct =>
+            {
+                await using var transaction = await Context.Database.BeginTransactionAsync(ct);
+
+                // A detached read loses the original PostgreSQL xmin. Keep domain events and
+                // audit fields, and let a conflicting edit fail the whole delivery for retry.
+                var owned = await DbSet.AsTracking()
+                    .Where(t => t.UserId == userId && t.CategoryId == categoryId && !t.IsDeleted)
+                    .ToListAsync(ct);
+                try
+                {
+                    foreach (var task in owned)
+                        task.UpdateCategory(null, userId);
+
+                    // Preferences have no xmin. Match the assignment in the UPDATE so
+                    // a simultaneous move to a different category survives.
+                    var shared = await Context.UserTodoViewPreferences
+                        .Where(p => p.ViewerId == userId && p.ViewerCategoryId == categoryId)
+                        .ExecuteUpdateAsync(setters => setters.SetProperty(p => p.ViewerCategoryId, (Guid?)null), ct);
+
+                    if (owned.Count != 0)
+                        await Context.SaveChangesAsync(acceptAllChangesOnSuccess: false, cancellationToken: ct);
+                    await transaction.CommitAsync(ct);
+                    if (owned.Count != 0)
+                        Context.ChangeTracker.AcceptAllChanges();
+                    return (owned.Count, shared);
+                }
+                catch
+                {
+                    // The execution strategy reuses this context. Discard this attempt's edits
+                    // even for tasks that will no longer match the query on retry.
+                    foreach (var task in owned)
+                        Context.Entry(task).State = EntityState.Detached;
+                    throw;
+                }
+            }, cancellationToken);
+        }
+
         public async Task<int> GetUncompletedCountAsync(Guid userId, CancellationToken cancellationToken = default)
         {
             return await DbSet

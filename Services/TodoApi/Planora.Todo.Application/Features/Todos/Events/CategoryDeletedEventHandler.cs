@@ -7,16 +7,13 @@ namespace Planora.Todo.Application.Features.Todos.Events
     public sealed class CategoryDeletedEventHandler : IIntegrationEventHandler<CategoryDeletedIntegrationEvent>
     {
         private readonly ITodoRepository _todoRepository;
-        private readonly IUnitOfWork _unitOfWork;
         private readonly ILogger<CategoryDeletedEventHandler> _logger;
 
         public CategoryDeletedEventHandler(
             ITodoRepository todoRepository,
-            IUnitOfWork unitOfWork,
             ILogger<CategoryDeletedEventHandler> logger)
         {
             _todoRepository = todoRepository;
-            _unitOfWork = unitOfWork;
             _logger = logger;
         }
 
@@ -24,31 +21,15 @@ namespace Planora.Todo.Application.Features.Todos.Events
         {
             try
             {
-                // Get all todos with this category
-                var todos = await _todoRepository.GetByCategoryIdAsync(@event.CategoryId, cancellationToken);
-
-                // Set CategoryId to null for all related todos
-                if (todos.Any())
-                {
-                    foreach (var todo in todos)
-                    {
-                        todo.UpdateCategory(null, @event.UserId);
-                        _todoRepository.Update(todo);
-                    }
-
-                    await _unitOfWork.SaveChangesAsync(cancellationToken);
-                    
-                    _logger.LogInformation(
-                        "Successfully nullified CategoryId for {Count} todos after category {CategoryId} deletion",
-                        todos.Count,
-                        @event.CategoryId);
-                }
-                else
-                {
-                    _logger.LogInformation(
-                        "No todos found for category {CategoryId} to update",
-                        @event.CategoryId);
-                }
+                var (owned, shared) = await _todoRepository.ClearDeletedCategoryAsync(
+                    @event.UserId, @event.CategoryId, cancellationToken);
+                _logger.LogInformation(
+                    "Cleared deleted category {CategoryId} from {OwnedCount} tasks and {SharedCount} viewer preferences",
+                    @event.CategoryId, owned, shared);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {

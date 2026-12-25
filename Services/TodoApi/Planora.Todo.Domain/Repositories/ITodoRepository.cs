@@ -17,6 +17,8 @@ namespace Planora.Todo.Domain.Repositories
         Task<IReadOnlyList<TodoItem>> GetCompletedByUserIdAsync(Guid userId, CancellationToken cancellationToken = default);
         Task<IReadOnlyList<TodoItem>> GetByUserIdAndCategoryIdAsync(Guid userId, Guid categoryId, CancellationToken cancellationToken = default);
         Task<IReadOnlyList<TodoItem>> GetByCategoryIdAsync(Guid categoryId, CancellationToken cancellationToken = default);
+        /// <summary>Atomically clears one user's own and viewer-specific references to a deleted category.</summary>
+        Task<(int Owned, int Shared)> ClearDeletedCategoryAsync(Guid userId, Guid categoryId, CancellationToken cancellationToken);
         Task<int> GetUncompletedCountAsync(Guid userId, CancellationToken cancellationToken = default);
         Task<IReadOnlyList<TodoItem>> GetOverdueAsync(Guid userId, CancellationToken cancellationToken = default);
         Task<TodoItem?> GetByIdWithIncludesAsync(Guid id, CancellationToken cancellationToken = default);
