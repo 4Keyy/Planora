@@ -13,7 +13,7 @@ import { useCategories } from "@/hooks/use-categories"
 import { useFriendList }       from "@/hooks/use-friends"
 import { DURATION_FAST, DURATION_UI, EASE_STANDARD, SPRING_LAYOUT, TWEEN_FAST } from "@/lib/animations"
 import { editorDialogRect, originTransform, takeOrigin } from "@/lib/shared-origin"
-import { EMPTY_GUID, Todo, type UpdateTodoPayload, isTodoOwner } from "@/types/todo"
+import { EMPTY_GUID, Todo, type UpdateTodoPayload, isTodoOwner, knownPriorityLevel } from "@/types/todo"
 import { Category }         from "@/types/category"
 import { BranchFeed }       from "./branch-feed"
 import { InlineTokenStrip } from "./inline-token-strip"
@@ -23,7 +23,6 @@ import { PresenceRow } from "@/components/ui/presence-row"
 import { TASK_TITLE_MAX } from "@/lib/limits"
 import { Button } from "@/components/ui/button"
 import {
-  getPriorityNumber,
   getPriorityString,
   todoToOwnerPayload,
 } from "./utils"
@@ -324,7 +323,7 @@ export function TodoEditor({
   const buildOwnerPayload = useCallback((descOverride?: string | null): UpdateTodoPayload => ({
     title: title.trim(),
     description: descOverride !== undefined ? descOverride : (description.trim() || null),
-    priority: getPriorityNumber(priority),
+    priority: knownPriorityLevel(priority),
     dueDate: dueDate ? new Date(dueDate).toISOString() : null,
     dueDateStart: dueDateStart ? new Date(dueDateStart).toISOString() : null,
     // No end bound → no date at all: signal an explicit clear (a null dueDate alone reads as

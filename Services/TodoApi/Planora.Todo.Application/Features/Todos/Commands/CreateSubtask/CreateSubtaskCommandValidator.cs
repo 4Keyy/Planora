@@ -4,6 +4,9 @@ namespace Planora.Todo.Application.Features.Todos.Commands.CreateSubtask
     {
         public CreateSubtaskCommandValidator()
         {
+            RuleFor(x => x.Priority)
+                .IsInEnum().WithMessage("Priority must be between 1 and 5");
+
             RuleFor(x => x.ParentTodoId)
                 .NotEmpty().WithMessage("Parent task is required");
 

@@ -69,6 +69,12 @@ export const TodoPriorityOrder: Record<string, number> = {
   "1": 1, "2": 2, "3": 3, "4": 4, "5": 5,
 }
 
+/** Unknown historic values may use a visual fallback, but must never become implicit writes. */
+export function knownPriorityLevel(priority: string | number | null | undefined): number | undefined {
+  const level = TodoPriorityOrder[String(priority)]
+  return typeof level === "number" ? level : undefined
+}
+
 /** A single worker's live display identity for a subtask's shared "in work" presence. */
 export type TodoWorker = {
   userId: string

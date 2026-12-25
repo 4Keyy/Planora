@@ -268,6 +268,29 @@ describe("Share auto-selects All friends", () => {
   })
 })
 
+describe("priority in the owner autosave payload", () => {
+  it("leaves a legacy value alone on a share edit until Medium is explicitly picked", async () => {
+    const { onSave } = editor(todo({ priority: "6", sharedWithUserIds: ["friend-1"] }))
+    expect(fixture.baseline?.priority).toBeUndefined()
+    expect(fixture.ownerPayload).toEqual(fixture.baseline)
+    fireEvent.click(await screen.findByRole("button", { name: "Share with Grace Friend" }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce())
+    expect(onSave.mock.calls[0][0].priority).toBeUndefined()
+    fireEvent.keyDown(window, { key: "Escape" })
+    fireEvent.click(screen.getByRole("button", { name: "Unset" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Priority Medium" }))
+    await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ priority: 3 })))
+  })
+
+  it.each([["1", 1], ["Critical", 5], ["Urgent", 5], ["Medium", 3]] as const)(
+    "keeps %s in sync with its numeric value", (priority, value) => {
+      editor(todo({ priority }), "page")
+      expect(fixture.baseline?.priority).toBe(value)
+      expect(fixture.ownerPayload?.priority).toBe(value)
+    },
+  )
+})
+
 describe("todoToOwnerPayload audience parity", () => {
   it("preserves public visibility and unlimited workers while clearing the client share list", () => {
     expect(todoToOwnerPayload(todo({ isPublic: true, sharedWithUserIds: ["friend-1"] }))).toMatchObject(publicPayload)

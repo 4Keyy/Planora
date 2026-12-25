@@ -72,6 +72,12 @@ namespace Planora.Todo.Application.Features.Todos.Commands.DuplicateTodo
                     throw new ForbiddenException("You can only duplicate tasks you have access to");
             }
 
+            // Historic rows can carry an unknown number. Keep them readable without
+            // propagating the invalid priority into another user's list.
+            if (!Enum.IsDefined(source.Priority))
+                return Result<TodoItemDto>.Failure(Error.Validation(
+                    "INVALID_PRIORITY", "The task owner must select a valid priority before duplication"));
+
             // Category is the owner's own; re-validate it still exists. If it was deleted, drop it
             // rather than failing the duplicate (the copy simply starts uncategorised).
             Guid? categoryId = source.CategoryId;

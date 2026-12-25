@@ -6,6 +6,9 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
     {
         public UpdateTodoCommandValidator()
         {
+            RuleFor(x => x.Priority)
+                .IsInEnum().WithMessage("Priority must be between 1 and 5");
+
             RuleFor(x => x.TodoId)
                 .NotEmpty().WithMessage("Todo ID is required");
 

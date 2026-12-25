@@ -1066,7 +1066,12 @@ as `InvalidArgument`.
 `priority` must be sent as a **number**: `VeryLow` = 1, `Low` = 2, `Medium` = 3 (the default),
 `High` = 4, `Urgent` = 5. No service registers a `JsonStringEnumConverter`, so `"priority": "Medium"`
 fails model binding. The DTO nonetheless **returns the name** as a string — the AutoMapper profile
-projects `Priority.ToString()` — so the field you read back is not the field you send.
+projects `Priority.ToString()`. Task creation, subtask creation and updates reject numeric values
+outside 1–5 with HTTP 400 before any write. Omission defaults to 3 on creation and leaves the
+stored value unchanged on update. This also applies to legacy rows with an unknown priority,
+returned as a numeric string. The editor displays these as “Unset” and omits the field on other
+edits. Explicitly choosing a supported level repairs the value. Duplicating an accessible task
+with an unknown priority returns HTTP 400 (`INVALID_PRIORITY`) until its owner corrects it.
 
 Update body fields are optional:
 

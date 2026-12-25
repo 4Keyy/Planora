@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react"
 import { announce } from "@/lib/announce"
-import { TodoPriorityOrder, type Todo } from "@/types/todo"
+import { knownPriorityLevel, type Todo } from "@/types/todo"
 import { calendarDayOf, localDay } from "@/lib/calendar-date"
 
 /**
@@ -35,7 +35,7 @@ const LABELS = ["Very low", "Low", "Medium", "High", "Urgent"] as const
 
 /** Any spelling the API or the UI uses for a priority, as 1–5. Unknown reads as Medium. */
 export function priorityLevel(priority: Todo["priority"] | number | null | undefined): number {
-  return TodoPriorityOrder[String(priority)] ?? 3
+  return knownPriorityLevel(priority) ?? 3
 }
 
 /**
@@ -70,8 +70,8 @@ export interface PriorityWriterOptions {
 }
 
 interface Entry {
-  /** The level the server holds, as far as this page knows. */
-  confirmed: number
+  /** Preserve the raw server value for rollback, including unknown legacy values. */
+  confirmed: Todo["priority"]
   /** The level waiting to be saved. */
   wanted: number | null
   timer: ReturnType<typeof setTimeout> | null
@@ -92,7 +92,7 @@ export function usePriorityWriter(options: PriorityWriterOptions): (id: string, 
     }
     if (entry.saving || entry.wanted === null) return
     const level = entry.wanted
-    if (level === entry.confirmed) {
+    if (level === knownPriorityLevel(entry.confirmed)) {
       // Pressed back to where the server already is: nothing to send.
       entry.wanted = null
       entries.current.delete(id)
@@ -102,7 +102,7 @@ export function usePriorityWriter(options: PriorityWriterOptions): (id: string, 
     entry.saving = true
     try {
       const saved = await latest.current.save(id, level)
-      entry.confirmed = saved?.priority != null ? priorityLevel(saved.priority) : level
+      entry.confirmed = saved?.priority ?? NAMES[level - 1]
       if (entry.wanted === level) {
         entry.wanted = null
         if (saved) {
@@ -117,7 +117,10 @@ export function usePriorityWriter(options: PriorityWriterOptions): (id: string, 
       if (entry.wanted === level) {
         entry.wanted = null
         const todo = latest.current.read(id)
-        if (todo) latest.current.patch(id, priorityFields(todo, entry.confirmed))
+        if (todo) latest.current.patch(id, {
+          ...priorityFields(todo, priorityLevel(entry.confirmed)),
+          priority: entry.confirmed,
+        })
         latest.current.onError?.(id)
       }
     } finally {
@@ -147,10 +150,10 @@ export function usePriorityWriter(options: PriorityWriterOptions): (id: string, 
     if (!Number.isInteger(level) || level < 1 || level > 5) return
     const todo = latest.current.read(id)
     if (!todo) return
-    const shown = priorityLevel(todo.priority)
+    const shown = knownPriorityLevel(todo.priority)
     let entry = entries.current.get(id)
     if (!entry) {
-      entry = { confirmed: shown, wanted: null, timer: null, saving: false }
+      entry = { confirmed: todo.priority, wanted: null, timer: null, saving: false }
       entries.current.set(id, entry)
     }
     announce(`Priority ${level} of 5, ${LABELS[level - 1]}`)

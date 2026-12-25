@@ -81,6 +81,8 @@ namespace Planora.Todo.Domain.Entities
             if (string.IsNullOrWhiteSpace(title))
                 throw new InvalidValueObjectException(nameof(TodoItem), "Title cannot be empty");
 
+            ValidatePriority(priority);
+
             // Estimated-completion interval invariants (mirror SetDueRange): a start requires an
             // end, and the start can never be after the end. A bare end is a single target date.
             if (dueDateStart.HasValue && !dueDate.HasValue)
@@ -151,6 +153,8 @@ namespace Planora.Todo.Domain.Entities
 
             if (string.IsNullOrWhiteSpace(title))
                 throw new InvalidValueObjectException(nameof(TodoItem), "Title cannot be empty");
+
+            ValidatePriority(priority);
 
             // A subtask always belongs to the PARENT TASK'S OWNER, regardless of which collaborator
             // added it: it is "part of" the parent task, inherits the parent's category/visibility/
@@ -243,8 +247,15 @@ namespace Planora.Todo.Domain.Entities
 
         public void UpdatePriority(TodoPriority priority, Guid userId)
         {
+            ValidatePriority(priority);
             Priority = priority;
             MarkAsModified(userId);
+        }
+
+        private static void ValidatePriority(TodoPriority priority)
+        {
+            if (!Enum.IsDefined(priority))
+                throw new InvalidValueObjectException(nameof(TodoItem), "Priority must be between 1 and 5");
         }
 
         public void UpdateExpectedDate(DateTime? expectedDate, Guid userId)

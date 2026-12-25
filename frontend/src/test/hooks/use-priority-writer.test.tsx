@@ -80,6 +80,7 @@ describe("priorityLevel", () => {
   it("reads anything else as Medium", () => {
     expect(priorityLevel("")).toBe(3)
     expect(priorityLevel(undefined)).toBe(3)
+    expect(priorityLevel("constructor")).toBe(3)
   })
 })
 
@@ -107,6 +108,20 @@ describe("priorityFields", () => {
 })
 
 describe("usePriorityWriter", () => {
+  it("can repair an unknown priority with 3 and restores the raw value on rejection", async () => {
+    const save = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(task())
+    const { write, store, onError } = harness([task({ priority: "6" })], save)
+    write("t-1", 3)
+    await settle()
+    expect(save).toHaveBeenCalledWith("t-1", 3)
+    expect(onError).toHaveBeenCalledOnce()
+    expect(store.get("t-1")?.priority).toBe("6")
+    write("t-1", 3)
+    await settle()
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(store.get("t-1")?.priority).toBe("Medium")
+  })
+
   it("shows the level on the keypress and saves the last of a burst once", async () => {
     const save = vi.fn(async (_id: string, level: number) => task({ priority: level === 4 ? "High" : "Urgent" }))
     const { write, store } = harness([task()], save)

@@ -1,12 +1,49 @@
+using Planora.BuildingBlocks.Domain.Exceptions;
 using Planora.Todo.Application.Features.Todos.Commands.CreateTodo;
 using Planora.Todo.Application.Features.Todos.Commands.UpdateTodo;
 using Planora.Todo.Application.Features.Todos.Commands.CreateSubtask;
 using Planora.Todo.Domain.Enums;
+using Planora.Todo.Domain.Entities;
 
 namespace Planora.UnitTests.Services.TodoApi.Validators;
 
 public class TodoValidatorTests
 {
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(6)]
+    [InlineData(int.MaxValue)]
+    public void UnknownPriority_IsRejectedOnAllThreeCommandPaths(int raw)
+    {
+        var priority = (TodoPriority)raw;
+        var id = Guid.NewGuid();
+        var create = new CreateTodoCommand(null, "task", null, null, null, null, priority);
+        var child = new CreateSubtaskCommand(id, "child", Priority: priority);
+        var edit = new UpdateTodoCommand(id, Priority: priority);
+        Assert.Equal("Priority", Assert.Single(new CreateTodoCommandValidator().Validate(create).Errors).PropertyName);
+        Assert.Equal("Priority", Assert.Single(new CreateSubtaskCommandValidator().Validate(child).Errors).PropertyName);
+        Assert.Equal("Priority", Assert.Single(new UpdateTodoCommandValidator().Validate(edit).Errors).PropertyName);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(6)]
+    [InlineData(int.MaxValue)]
+    public void UnknownPriority_CannotMutateParentOrCreateTasksOutsideThePipeline(int raw)
+    {
+        var priority = (TodoPriority)raw;
+        var user = Guid.NewGuid();
+        var parent = TodoItem.Create(user, "parent");
+        var before = parent.UpdatedAt;
+        Assert.Throws<InvalidValueObjectException>(() => TodoItem.Create(user, "task", priority: priority));
+        Assert.Throws<InvalidValueObjectException>(() => TodoItem.CreateSubtask(parent, user, "child", null, priority));
+        Assert.Throws<InvalidValueObjectException>(() => parent.UpdatePriority(priority, user));
+        Assert.Equal(TodoPriority.Medium, parent.Priority);
+        Assert.Equal(before, parent.UpdatedAt);
+    }
+
     [Fact]
     public void CreateTodoValidator_ShouldAcceptValidPastAndFutureDates_WhenExpectedIsNotAfterDue()
     {

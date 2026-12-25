@@ -6,6 +6,9 @@ namespace Planora.Todo.Application.Features.Todos.Commands.CreateTodo
     {
         public CreateTodoCommandValidator()
         {
+            RuleFor(x => x.Priority)
+                .IsInEnum().WithMessage("Priority must be between 1 and 5");
+
             RuleFor(x => x.Title)
                 .NotEmpty().WithMessage("Title is required")
                 .MaximumLength(200).WithMessage("Title cannot exceed 200 characters");

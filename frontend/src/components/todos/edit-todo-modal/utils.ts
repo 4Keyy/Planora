@@ -1,5 +1,5 @@
 import { calendarDayOf, daysBetween, localDay } from "@/lib/calendar-date"
-import { EMPTY_GUID } from "@/types/todo"
+import { EMPTY_GUID, knownPriorityLevel } from "@/types/todo"
 
 // Priority levels. There is deliberately no colour here: five hues collapse under
 // deuteranopia (measured 0.049 apart in OKLab for the two lowest) and read as
@@ -12,21 +12,13 @@ export const PRIORITY_LEVELS = [
   { key: "Urgent",  label: "Urgent",   desc: "Do it now" },
 ] as const
 
-const PRIORITY_TO_NUM: Record<string, number> = {
-  VeryLow: 1, Low: 2, Medium: 3, High: 4, Urgent: 5, Critical: 5,
-}
-const NUM_TO_PRIORITY: Record<string, string> = {
-  "1": "VeryLow", "2": "Low", "3": "Medium", "4": "High", "5": "Urgent",
-}
-
 export function getPriorityNumber(priority: string): number {
-  return PRIORITY_TO_NUM[priority] ?? 3
+  return knownPriorityLevel(priority) ?? 3
 }
 
 export function getPriorityString(priority: string | number): string {
-  const s = String(priority)
-  if (PRIORITY_LEVELS.some((p) => p.key === s)) return s
-  return NUM_TO_PRIORITY[s] ?? "Medium"
+  const level = knownPriorityLevel(priority)
+  return level === undefined ? "" : PRIORITY_LEVELS[level - 1].key
 }
 
 /** @deprecated Priority is not encoded by colour. Use `PriorityMeter`. */
@@ -35,7 +27,7 @@ export function getPriorityColor(): string {
 }
 
 export function getPriorityLabel(priority: string): string {
-  return PRIORITY_LEVELS.find((p) => p.key === priority)?.label ?? "Medium"
+  return PRIORITY_LEVELS.find((p) => p.key === priority)?.label ?? "Unset"
 }
 
 // English locale helpers
@@ -205,7 +197,7 @@ export function todoToOwnerPayload(todo: {
 }): {
   title: string
   description: string | null
-  priority: number
+  priority?: number
   dueDate: string | null
   dueDateStart: string | null
   clearDueDate: boolean
@@ -228,7 +220,7 @@ export function todoToOwnerPayload(todo: {
   return {
     title: todo.title.trim(),
     description: (todo.description ?? "").trim() || null,
-    priority: getPriorityNumber(getPriorityString(todo.priority)),
+    priority: knownPriorityLevel(todo.priority),
     dueDate,
     dueDateStart,
     clearDueDate: !todo.dueDate,
