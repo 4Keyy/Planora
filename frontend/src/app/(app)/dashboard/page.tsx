@@ -160,6 +160,12 @@ export default function DashboardPage() {
   // Friends' names on the page's tasks, read once per friend (`useAuthorNames`).
   const { enrich: enrichTodosWithAuthorNames, nameOf: authorNameOf } = useAuthorNames(user?.userId)
   const view = useRef({ page: 1, shown: 0, seq: 0, stats: 0, deleting: new Map<string, number>(), signal: undefined as AbortSignal | undefined })
+  // Only edits that overlap the current page read need protecting. A later
+  // read starts with no overrides, including after a page or session change.
+  const pageEdits = useRef<{
+    visibility: Set<string>
+    priorities: Map<string, Partial<Todo>>
+  } | null>(null)
 
   // PERF: TodoCard is memoized and ignores callback identity, so the handlers it
   // holds may be from an earlier render. We mirror the live lists into refs and
@@ -223,6 +229,8 @@ export default function DashboardPage() {
     const { signal } = state
     if (signal?.aborted) return
     const seq = ++state.seq
+    const edits = { visibility: new Set<string>(), priorities: new Map<string, Partial<Todo>>() }
+    pageEdits.current = edits
     const latest = () => seq === state.seq && !signal?.aborted
     state.page = page
     setCurrentPage(page)
@@ -257,7 +265,23 @@ export default function DashboardPage() {
           state.deleting.set(id, 0)
         } else if (origin && origin !== page) hidden++
       }
-      setTodos(items.filter(t => !state.deleting.has(t.id)))
+      const visible = items.filter(t => !state.deleting.has(t.id))
+      if (!edits.visibility.size && !edits.priorities.size) {
+        setTodos(visible)
+      } else {
+        // A hide schedules a page read. The user may already have reopened
+        // that card while its older (possibly masked) copy was in transit.
+        // Never insert an absent task or carry data over to a different owner.
+        setTodos(previous => visible.map(item => {
+          if (edits.visibility.has(item.id)) {
+            const current = previous.find(t => t.id === item.id && sameUserId(t.userId, item.userId))
+            if (current && current.hidden !== item.hidden) return current
+          }
+          const priority = edits.priorities.get(item.id)
+          return priority && !item.hidden && sameUserId(item.userId, user?.userId)
+            ? { ...item, ...priority } : item
+        }))
+      }
       setTotalCount(Math.max(0, total - hidden))
       state.shown = page
       setLastFetchedPage(page)
@@ -273,12 +297,13 @@ export default function DashboardPage() {
         addToast({ type: "error", title: "Couldn't load that page" })
       }
     } finally {
+      if (pageEdits.current === edits) pageEdits.current = null
       if (latest()) {
         setLoading(false)
         setTodosLoaded(true)
       }
     }
-  }, [pageSize, enrichTodosWithAuthorNames, addToast])
+  }, [pageSize, enrichTodosWithAuthorNames, addToast, user?.userId])
 
   // Set mounted flag on client side to prevent hydration mismatches
   useEffect(() => {
@@ -548,6 +573,7 @@ export default function DashboardPage() {
   const visibility = useTaskVisibility({
     find: findTodo,
     update: (id, change) => {
+      pageEdits.current?.visibility.add(id)
       const apply = (prev: Todo[]) => prev.map(t => t.id === id ? change(t) : t)
       setTodos(apply)
       setStatsTodos(apply)
@@ -595,6 +621,8 @@ export default function DashboardPage() {
   const writePriority = usePriorityWriter({
     read: findTodo,
     patch: (id, fields) => {
+      const priorities = pageEdits.current?.priorities
+      if (priorities) priorities.set(id, { ...priorities.get(id), ...fields })
       const merge = (prev: Todo[]) => prev.map(t => t.id === id ? { ...t, ...fields } : t)
       setTodos(merge)
       setStatsTodos(merge)

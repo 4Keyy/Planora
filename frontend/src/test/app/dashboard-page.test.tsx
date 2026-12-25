@@ -36,6 +36,7 @@ vi.mock("@/components/ui/masonry-columns", () => ({
 
 type CardProps = {
   todo: Todo
+  onToggleHidden: () => Promise<void>
   rowProps?: HTMLAttributes<HTMLElement>
   onComplete: () => void
   onDelete: () => void
@@ -44,8 +45,9 @@ type CardProps = {
   onPriority?: (level: number) => void
 }
 vi.mock("@/components/todos/todo-card", () => ({
-  TodoCard: ({ todo, rowProps, onComplete, onDelete, onEdit, onJoin, onPriority }: CardProps) => (
+  TodoCard: ({ todo, rowProps, onComplete, onDelete, onEdit, onJoin, onPriority, onToggleHidden }: CardProps) => (
     <article aria-label={todo.title} data-priority={todo.priority} {...rowProps}>
+      <button type="button" onClick={onToggleHidden}>{todo.hidden ? "Reveal" : "Hide"}</button>
       <button type="button" onClick={onComplete}>Complete</button>
       <button type="button" onClick={onDelete}>Delete</button>
       <button type="button" onClick={onEdit}>Edit</button>
@@ -636,6 +638,51 @@ describe("Dashboard", () => {
 
     beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }) })
     afterEach(() => { vi.useRealTimers() })
+
+    it("does not collapse a reopened card when the earlier hide refresh arrives late", async () => {
+      await start(1)
+      vi.mocked(setTaskHidden).mockImplementation(async (_, hidden) => ({ hidden, categoryName: null, categoryId: null }))
+      vi.mocked(fetchTaskById).mockResolvedValue(active[0])
+      await act(async () => { click("Hide") })
+      const old = deferPage()
+      await act(() => vi.advanceTimersByTimeAsync(651))
+      expect(reads).toEqual([1, 1])
+      await act(async () => { click("Reveal") })
+      expect(screen.getByText("Hide")).toBeInTheDocument()
+      await act(async () => old.show([{ ...active[0], hidden: true }]))
+      expect(screen.getByText("Hide")).toBeInTheDocument()
+      expect(reads).toEqual([1, 1])
+      active = []
+      await refresh()
+      expect(cards()).toEqual([])
+    })
+
+    it.each(["removed", "different owner"])("does not restore a locally opened card after a listing change (%s)", async mode => {
+      active = [task({ hidden: true })]
+      await act(async () => { render(<DashboardPage />) })
+      vi.mocked(setTaskHidden).mockResolvedValue({ hidden: false, categoryName: null, categoryId: null })
+      vi.mocked(fetchTaskById).mockResolvedValue(task())
+      const old = deferPage()
+      await refresh()
+      await act(async () => { click("Reveal") })
+      expect(screen.getByText("Hide")).toBeInTheDocument()
+      await act(async () => old.show(mode === "removed" ? [] : [task({ hidden: true, userId: FRIEND, title: "Hidden task" })]))
+      expect(cards()).toEqual(mode === "removed" ? [] : ["Hidden task"])
+      expect(screen.queryByText("Hide")).toBeNull()
+    })
+
+    it("keeps a confirmed priority through an older read while accepting other fields", async () => {
+      await start(1)
+      const old = deferPage()
+      await refresh()
+      vi.mocked(api.put).mockResolvedValue({ data: { ...active[0], priority: TodoPriority.Urgent } })
+      click("Priority 5")
+      await act(() => vi.advanceTimersByTimeAsync(PRIORITY_SETTLE_MS + 1))
+      await act(async () => old.show([{ ...active[0], title: "New title" }]))
+      expect(screen.getByRole("article", { name: "New title" })).toHaveAttribute("data-priority", TodoPriority.Urgent)
+      await refresh()
+      expect(screen.getByRole("article", { name: "Row 1" })).toHaveAttribute("data-priority", TodoPriority.Medium)
+    })
 
     it("keeps a pending deletion out of a refreshed page and restores it once on Undo", async () => {
       await start(2)
