@@ -158,9 +158,8 @@ namespace Planora.Todo.Infrastructure.Retention
             return RetentionExecutor.RunAsync(
                 Name, db, _lock, context,
                 ct => db.Set<UserTodoViewPreference>().CountAsync(eligible, ct),
-                // Set-based hide in one statement (bounded by the tripwire). The second pass matches
-                // nothing because HiddenByViewer is now true, so the executor's loop terminates.
                 (batch, ct) => db.Set<UserTodoViewPreference>().Where(eligible)
+                    .OrderBy(p => p.ViewerId).ThenBy(p => p.TodoItemId).Take(batch)
                     .ExecuteUpdateAsync(s => s.SetProperty(p => p.HiddenByViewer, true), ct),
                 _logger, cancellationToken);
         }
@@ -207,9 +206,9 @@ namespace Planora.Todo.Infrastructure.Retention
             return RetentionExecutor.RunAsync(
                 Name, db, _lock, context,
                 ct => db.Set<TodoItemWorker>().CountAsync(eligible, ct),
-                // Set-based delete in one statement (bounded by the tripwire); the second pass matches
-                // nothing, so the executor's loop terminates.
-                (batch, ct) => db.Set<TodoItemWorker>().Where(eligible).ExecuteDeleteAsync(ct),
+                (batch, ct) => db.Set<TodoItemWorker>().Where(eligible)
+                    .OrderBy(w => w.TodoItemId).ThenBy(w => w.UserId).Take(batch)
+                    .ExecuteDeleteAsync(ct),
                 _logger, cancellationToken);
         }
     }

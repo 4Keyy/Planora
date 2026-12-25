@@ -1,4 +1,6 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Planora.BuildingBlocks.Application.Outbox;
@@ -23,6 +25,27 @@ public sealed class TodoRetentionPostgresTests
 {
     private static readonly Guid Owner = Guid.NewGuid();
     private static readonly Guid Friend = Guid.NewGuid();
+
+    private sealed class ConcurrentCompletions(Func<Task> write) : DbCommandInterceptor
+    {
+        public List<int> Affected { get; } = [];
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (Affected.Count == 0) await write();
+            return result;
+        }
+
+        public override ValueTask<int> NonQueryExecutedAsync(
+            DbCommand command, CommandExecutedEventData eventData, int result,
+            CancellationToken cancellationToken = default)
+        {
+            Affected.Add(result);
+            return ValueTask.FromResult(result);
+        }
+    }
 
     private static async Task<(TemporaryDatabase Database, ServiceProvider Services)> CreateAsync()
     {
@@ -240,6 +263,60 @@ public sealed class TodoRetentionPostgresTests
             var hidden = await db.UserTodoViewPreferences.Where(p => p.HiddenByViewer).Select(p => p.TodoItemId).ToListAsync();
             Assert.Equal(new[] { undatedId }, hidden);
         }
+    }
+
+    [PostgresFact]
+    public Task ViewerRelease_RespectsRemainingBudgetAfterConcurrentCompletions() =>
+        CheckViewerBudgetAsync(new TodoCompletedViewerReleasePolicy(
+            new PostgresRetentionLock(), NullLogger<TodoCompletedViewerReleasePolicy>.Instance));
+
+    [PostgresFact]
+    public Task ViewerHide_RespectsRemainingBudgetAfterConcurrentCompletions() =>
+        CheckViewerBudgetAsync(new TodoCompletedViewerHidePolicy(
+            new PostgresRetentionLock(), NullLogger<TodoCompletedViewerHidePolicy>.Instance));
+
+    private static async Task CheckViewerBudgetAsync(IRetentionPolicy policy)
+    {
+        var (database, provider) = await CreateAsync();
+        await using var _ = database;
+        await using var __ = provider;
+        await using var writer = new TodoDbContext(database.Options<TodoDbContext>());
+        var now = DateTime.UtcNow;
+        var tasks = Enumerable.Range(1, 5).Select(i =>
+            TodoItem.Create(Owner, $"shared {i}", sharedWithUserIds: new[] { Friend })).ToArray();
+        foreach (var task in tasks) task.AddWorker(Friend);
+        writer.AddRange(tasks);
+        await writer.SaveChangesAsync();
+
+        async Task CompletePairAsync(int offset)
+        {
+            writer.UserTodoViewPreferences.AddRange(tasks.Skip(offset).Take(2).Select(task =>
+                new UserTodoViewPreference
+                {
+                    ViewerId = Friend, TodoItemId = task.Id, CompletedByViewer = true,
+                    CompletedByViewerAt = now.AddDays(-40)
+                }));
+            await writer.SaveChangesAsync();
+        }
+
+        await CompletePairAsync(0);
+        // The second connection commits between the eligibility count and the first write.
+        var concurrent = new ConcurrentCompletions(() => CompletePairAsync(2));
+        var dbOptions = new DbContextOptionsBuilder<TodoDbContext>(database.Options<TodoDbContext>())
+            .AddInterceptors(concurrent).Options;
+        await using var reader = new TodoDbContext(dbOptions);
+        await using var services = new ServiceCollection().AddSingleton<DbContext>(reader).BuildServiceProvider();
+        var options = Live(o => o.MaxDeletionsPerRun = 3);
+
+        var result = await RunAsync(policy, services, options, now);
+        Assert.Equal(2, result.Scanned);
+        Assert.Equal(3, result.Deleted);
+        Assert.Equal(new[] { 2, 1 }, concurrent.Affected);
+        Assert.Equal(1, (await RunAsync(policy, services, options, now)).Deleted);
+        Assert.Equal(0, (await RunAsync(policy, services, options, now)).Deleted);
+        Assert.Equal(5, await reader.Set<TodoItem>().CountAsync());
+        Assert.True(await reader.Set<TodoItemWorker>().AnyAsync(w => w.TodoItemId == tasks[4].Id));
+        Assert.False(await reader.UserTodoViewPreferences.AnyAsync(p => p.TodoItemId == tasks[4].Id));
     }
 
     [PostgresFact]

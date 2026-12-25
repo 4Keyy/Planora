@@ -46,6 +46,52 @@ public sealed class RealtimeRetentionPostgresTests
     }
 
     [PostgresFact]
+    public async Task SeparateWriter_AddingOldNotificationsCannotExceedOnePassBudget()
+    {
+        var (database, provider) = await CreateAsync();
+        await using var _ = database;
+        await using var __ = provider;
+        await using var readScope = provider.CreateAsyncScope();
+        await using var writeScope = provider.CreateAsyncScope();
+        var reader = readScope.ServiceProvider.GetRequiredService<RealtimeDbContext>();
+        var writer = writeScope.ServiceProvider.GetRequiredService<RealtimeDbContext>();
+        var now = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var cutoff = now.AddDays(-90);
+        var old = cutoff.AddDays(-1);
+        writer.Notifications.AddRange(Arrived("a", old), Arrived("b", old), Arrived("recent", now));
+        await writer.SaveChangesAsync();
+
+        var options = new RetentionOptions { DryRun = false, BatchSize = 2, MaxDeletionsPerRun = 3 };
+        var gate = new PostgresRetentionLock();
+        const string policy = "unread-notification-purge";
+        System.Linq.Expressions.Expression<Func<Notification, bool>> eligible =
+            n => !n.IsRead && n.OccurredOnUtc < cutoff;
+        var batches = 0;
+        var result = await RetentionExecutor.RunAsync(
+            policy, reader, gate, new RetentionContext(options, now),
+            ct => RetentionExecutor.CountAsync(reader, eligible, ct),
+            async (size, ct) =>
+            {
+                var deleted = await RetentionExecutor.DeleteBatchByIdAsync(reader, eligible, size, ct);
+                if (++batches == 1)
+                {
+                    writer.Notifications.AddRange(Arrived("c", old), Arrived("d", old), Arrived("e", old));
+                    await writer.SaveChangesAsync(ct);
+                }
+                return deleted;
+            }, NullLogger.Instance, CancellationToken.None);
+
+        Assert.Equal(2, result.Scanned);
+        Assert.Equal(3, result.Deleted);
+        Assert.Equal(2, batches);
+        Assert.Equal(2, await reader.Notifications.CountAsync(eligible));
+        Assert.True(await reader.Notifications.AnyAsync(n => n.Title == "recent"));
+        var key = PostgresAdvisoryLock.KeyFor(policy);
+        Assert.True(await gate.TryAcquireAsync(writer, key, CancellationToken.None));
+        await gate.ReleaseAsync(writer, key);
+    }
+
+    [PostgresFact]
     public async Task NotificationPolicies_PurgeExactlyWhatHasOutlivedItsWindow()
     {
         var (database, provider) = await CreateAsync();

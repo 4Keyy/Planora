@@ -120,6 +120,101 @@ public sealed class RetentionExecutorGuardTests
 
     [Fact]
     [Trait("TestType", "Unit")]
+    public async Task AtCap_DoesNotProbeForMoreWithAnotherDelete()
+    {
+        var options = new RetentionOptions { DryRun = false, MaxDeletionsPerRun = 10, BatchSize = 10 };
+        var batches = new Queue<int>([10, 1, 0]);
+        var fakeLock = new FakeLock();
+        await using var db = NewDbContext();
+
+        var result = await RetentionExecutor.RunAsync(
+            "p", db, fakeLock, Ctx(options),
+            _ => Task.FromResult(10),
+            (_, _) => Task.FromResult(batches.Dequeue()),
+            NullLogger.Instance, CancellationToken.None);
+
+        Assert.Equal(10, result.Deleted);
+        Assert.Equal(2, batches.Count);
+        Assert.False(result.TrippedGuard);
+        Assert.Equal(1, fakeLock.Released);
+    }
+
+    [Fact]
+    [Trait("TestType", "Unit")]
+    public async Task GrowingSelection_LimitsEachBatchToRemainingBudget()
+    {
+        var options = new RetentionOptions { DryRun = false, MaxDeletionsPerRun = 10, BatchSize = 6 };
+        var requested = new List<int>();
+        var remaining = 17;
+        var fakeLock = new FakeLock();
+        await using var db = NewDbContext();
+
+        var result = await RetentionExecutor.RunAsync(
+            "p", db, fakeLock, Ctx(options),
+            _ => Task.FromResult(8),
+            (size, _) =>
+            {
+                requested.Add(size);
+                var deleted = Math.Min(size, remaining);
+                remaining -= deleted;
+                return Task.FromResult(deleted);
+            },
+            NullLogger.Instance, CancellationToken.None);
+
+        Assert.Equal(new[] { 6, 4 }, requested);
+        Assert.Equal(8, result.Scanned);
+        Assert.Equal(10, result.Deleted);
+        Assert.Equal(7, remaining);
+        Assert.Equal(1, fakeLock.Released);
+    }
+
+    [Fact]
+    [Trait("TestType", "Unit")]
+    public async Task BrokenBatchContract_StopsAndReleasesLock()
+    {
+        await using var db = NewDbContext();
+        var fakeLock = new FakeLock();
+        var options = new RetentionOptions { DryRun = false, MaxDeletionsPerRun = 3, BatchSize = 10 };
+        var sizes = new List<int>();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RetentionExecutor.RunAsync(
+            "p", db, fakeLock, Ctx(options),
+            _ => Task.FromResult(2),
+            (size, _) =>
+            {
+                sizes.Add(size);
+                return Task.FromResult(4);
+            },
+            NullLogger.Instance, CancellationToken.None));
+
+        Assert.Equal(new[] { 3 }, sizes);
+        Assert.Equal(1, fakeLock.Released);
+    }
+
+    [Fact]
+    [Trait("TestType", "Unit")]
+    public async Task CancellationBetweenBatches_ReleasesLockAndReportsCompletedBatch()
+    {
+        using var cancel = new CancellationTokenSource();
+        var fakeLock = new FakeLock();
+        await using var db = NewDbContext();
+        var options = new RetentionOptions { DryRun = false, MaxDeletionsPerRun = 10, BatchSize = 3 };
+        var result = await RetentionExecutor.RunAsync(
+            "p", db, fakeLock, Ctx(options),
+            _ => Task.FromResult(6),
+            (size, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                cancel.Cancel();
+                return Task.FromResult(size);
+            },
+            NullLogger.Instance, cancel.Token);
+
+        Assert.Equal(3, result.Deleted);
+        Assert.Equal(1, fakeLock.Released);
+    }
+
+    [Fact]
+    [Trait("TestType", "Unit")]
     public async Task NothingEligible_ReturnsZeroWithoutDeleting()
     {
         var options = new RetentionOptions { DryRun = false, MaxDeletionsPerRun = 100 };

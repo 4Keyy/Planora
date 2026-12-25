@@ -56,6 +56,7 @@ namespace Planora.BuildingBlocks.Infrastructure.Retention
         /// <summary>
         /// Tripwire: if a policy finds more than this many eligible rows in one pass it aborts without
         /// deleting and raises an alert metric — defends against a bug that mass-marks rows deletable.
+        /// Also caps the primary rows processed by one executor pass if eligibility grows mid-run.
         /// </summary>
         public int MaxDeletionsPerRun { get; set; } = 50_000;
 

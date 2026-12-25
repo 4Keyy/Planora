@@ -14,7 +14,8 @@ namespace Planora.BuildingBlocks.Infrastructure.Retention
         /// <summary>
         /// Runs one guarded pass. <paramref name="countAsync"/> returns how many rows are eligible;
         /// <paramref name="deleteBatchAsync"/> deletes up to <c>batchSize</c> rows and returns how many it
-        /// actually removed (0 ⇒ drained). The loop repeats until a batch removes nothing.
+        /// actually removed (0 ⇒ drained). The loop stops at the per-pass cap even when concurrent
+        /// writes make more rows eligible after the initial count.
         /// </summary>
         public static async Task<RetentionResult> RunAsync(
             string policyName,
@@ -27,6 +28,7 @@ namespace Planora.BuildingBlocks.Infrastructure.Retention
             CancellationToken cancellationToken)
         {
             var options = context.Options;
+            var limit = options.MaxDeletionsPerRun;
             var lockKey = PostgresAdvisoryLock.KeyFor(policyName);
 
             if (!await lockProvider.TryAcquireAsync(db, lockKey, cancellationToken))
@@ -45,11 +47,11 @@ namespace Planora.BuildingBlocks.Infrastructure.Retention
                     return new RetentionResult { PolicyName = policyName, Scanned = 0, Deleted = 0, DryRun = options.DryRun };
                 }
 
-                if (eligible > options.MaxDeletionsPerRun)
+                if (eligible > limit)
                 {
                     logger.LogError(
                         "Retention[{Policy}] TRIPWIRE tripped: {Eligible} eligible rows exceed MaxDeletionsPerRun {Max} — aborting pass without deleting",
-                        policyName, eligible, options.MaxDeletionsPerRun);
+                        policyName, eligible, limit);
                     PlanoraMetrics.RetentionTripwire.Add(1, new KeyValuePair<string, object?>("policy", policyName));
                     return new RetentionResult
                     {
@@ -68,17 +70,22 @@ namespace Planora.BuildingBlocks.Infrastructure.Retention
                     return new RetentionResult { PolicyName = policyName, Scanned = eligible, Deleted = 0, DryRun = true };
                 }
 
+                // The lock serialises retention passes, not normal writers. Never issue an extra
+                // destructive query to check whether the selection is empty once the budget is spent.
                 var total = 0;
-                int deleted;
-                do
+                while (total < limit && !cancellationToken.IsCancellationRequested)
                 {
-                    deleted = await deleteBatchAsync(options.BatchSize, cancellationToken);
+                    var batch = Math.Min(options.BatchSize, limit - total);
+                    var deleted = await deleteBatchAsync(batch, cancellationToken);
+                    if (deleted == 0) break;
+                    if (deleted < 0 || deleted > batch)
+                        throw new InvalidOperationException("Retention batch returned an invalid affected row count.");
                     total += deleted;
                 }
-                while (deleted > 0 && !cancellationToken.IsCancellationRequested);
 
                 logger.LogInformation(
-                    "Retention[{Policy}] purged {Total} row(s) (found {Eligible})", policyName, total, eligible);
+                    "Retention[{Policy}] processed {Total} row(s) (initially found {Eligible}, pass limit {Limit})",
+                    policyName, total, eligible, limit);
                 PlanoraMetrics.RetentionRowsDeleted.Add(total, new KeyValuePair<string, object?>("policy", policyName));
 
                 return new RetentionResult { PolicyName = policyName, Scanned = eligible, Deleted = total };
