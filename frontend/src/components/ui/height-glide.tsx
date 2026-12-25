@@ -16,7 +16,10 @@ export function HeightGlide({ shape, children, ...rest }: HTMLAttributes<HTMLDiv
   const outer = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   const reduce = useReducedMotion()
-  useHeightTransition(outer, { content: inner, shape, spring: SPRING_LAYOUT, disabled: !!reduce, clipBelow: true, maxFrameDisplacement: 40 })
+  useHeightTransition(outer, {
+    content: inner, shape, spring: SPRING_LAYOUT, disabled: !!reduce,
+    clipBelow: true, followChildGlides: true, maxFrameDisplacement: 40,
+  })
   return (
     <div {...rest} ref={outer}>
       <div ref={inner}>{children}</div>

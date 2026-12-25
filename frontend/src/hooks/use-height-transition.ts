@@ -147,9 +147,13 @@ export interface HeightTransitionOptions {
    * taller than the height it is still gliding from would otherwise draw over the pager.
    */
   clipBelow?: boolean
+  /** Follow an already animated child directly instead of starting a second spring. */
+  followChildGlides?: boolean
   /** Maximum height change in one drawn frame, in CSS pixels. */
   maxFrameDisplacement?: number
 }
+
+const HEIGHT_ANIMATION = "planora-height"
 
 interface Flight {
   animation: Animation
@@ -199,7 +203,7 @@ interface Flight {
  */
 export function useHeightTransition(
   ref: RefObject<HTMLElement | null>,
-  { content, spring, shape, disabled = false, keepInView = false, clipBelow = false, maxFrameDisplacement }: HeightTransitionOptions,
+  { content, spring, shape, disabled = false, keepInView = false, clipBelow = false, maxFrameDisplacement, followChildGlides }: HeightTransitionOptions,
 ): void {
   const measured = useRef<{ height: number; width: number } | null>(null)
   const flight = useRef<Flight | null>(null)
@@ -249,7 +253,9 @@ export function useHeightTransition(
     // The capped grid glide sets its height with the same spring at each draw.
     // Two explicit heights avoid inverting the curve or relying on CSS easing support.
     const manualHeight = maxPixels !== undefined && typeof requestAnimationFrame === "function"
-    const animation = element.animate([frame(from), frame(to)], { duration: curve.duration, easing: manualHeight ? "linear" : curve.easing })
+    const animation = element.animate([frame(from), frame(to)], {
+      id: HEIGHT_ANIMATION, duration: curve.duration, easing: manualHeight ? "linear" : curve.easing,
+    })
     const current: Flight = { animation, from, to, curve, release, rendered: manualHeight ? { height: from, speed } : undefined }
     flight.current = current
     previous?.animation.cancel()
@@ -329,6 +335,9 @@ export function useHeightTransition(
     if (Math.abs(natural - previous.height) < 0.5) return
     // Laid out at a new width — a window resizing, columns re-dealt — or never laid out at all.
     if (!reshaped && (previous.width === 0 || Math.abs(width - previous.width) > 0.5)) return
+    // A React commit can land between a child's height update and its ResizeObserver.
+    // Its intermediate height is already animated. Keep the pager in the same flow.
+    if (followChildGlides && !reshaped && child.getAnimations?.({ subtree: true }).some(a => a.id === HEIGHT_ANIMATION)) return
     glide(element, previous.height, natural, 0)
   })
 

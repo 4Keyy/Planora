@@ -32,7 +32,7 @@ describe("HeightGlide", () => {
     // The content is the one in-flow child the glide measures.
     expect(outer.children).toHaveLength(1)
     const { options } = glide.calls.at(-1)!
-    expect(options).toMatchObject({ shape: 2, spring: SPRING_LAYOUT, disabled: false, clipBelow: true })
+    expect(options).toMatchObject({ shape: 2, spring: SPRING_LAYOUT, disabled: false, clipBelow: true, followChildGlides: true })
     expect((options.content as { current: Element }).current).toBe(outer.firstElementChild)
   })
 

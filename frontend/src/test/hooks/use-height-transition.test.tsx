@@ -156,6 +156,31 @@ describe("springCurve", () => {
 })
 
 describe("useHeightTransition", () => {
+  it("follows a moving card directly while still gliding a replacement page", () => {
+    const { rerender, getByTestId } = render(<Box revision={0} shape={1} followChildGlides />)
+    const child = getByTestId("outer").firstElementChild as HTMLElement
+    const getAnimations = vi.fn(() => [{ id: "planora-height" } as Animation])
+    child.getAnimations = getAnimations
+    contentHeight = 91
+    rerender(<Box revision={1} shape={1} followChildGlides />)
+    expect(animations).toHaveLength(0)
+    expect(getAnimations).toHaveBeenCalledWith({ subtree: true })
+    contentHeight = 320
+    rerender(<Box revision={2} shape={2} followChildGlides />)
+    expect(animations).toHaveLength(1)
+    expect(animations[0].options.id).toBe("planora-height")
+    expect(animations[0].keyframes[0].height).toBe("93px")
+  })
+
+  it("still glides for a same-page change with only unrelated child animations", () => {
+    const { rerender, getByTestId } = render(<Box revision={0} shape={1} followChildGlides />)
+    const child = getByTestId("outer").firstElementChild as HTMLElement
+    child.getAnimations = () => [{ id: "opacity" } as Animation]
+    contentHeight = 150
+    rerender(<Box revision={1} shape={1} followChildGlides />)
+    expect(animations).toHaveLength(1)
+  })
+
   it("does nothing on the first paint", () => {
     render(<Box revision={0} />)
     expect(animations).toHaveLength(0)
