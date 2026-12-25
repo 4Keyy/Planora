@@ -57,21 +57,42 @@ namespace Planora.Realtime.Api.Controllers
         }
 
         /// <summary>
-        /// A page of the caller's notifications, newest first (the bell dropdown). <paramref name="before"/>
-        /// is a keyset cursor (the OccurredOn of the last row seen) for "load older".
+        /// A page of the caller's notifications, newest first. Pass X-Next-Cursor as
+        /// <paramref name="cursor"/> for older rows. Legacy before excludes the entire timestamp.
         /// </summary>
         [HttpGet]
         [ProducesResponseType(typeof(IReadOnlyList<NotificationPayload>), StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
         public async Task<IActionResult> GetList(
             [FromQuery] int take = DefaultPageSize,
             [FromQuery] DateTime? before = null,
+            [FromQuery] string? cursor = null,
             CancellationToken cancellationToken = default)
         {
             if (!TryGetUserId(out var userId))
                 return Unauthorized(new { error = "USER_NOT_AUTHENTICATED" });
 
-            var items = await _readStore.GetListAsync(userId, take, before, cancellationToken);
-            return Ok(items);
+            Guid? beforeId = null;
+            if (cursor is not null || Request.Query.ContainsKey("cursor"))
+            {
+                if (before.HasValue || Request.Query.ContainsKey("before") || Request.Query["cursor"].Count > 1 ||
+                    !NotificationCursor.TryDecode(cursor, out var time, out var id))
+                    return BadRequest(new { error = "INVALID_NOTIFICATION_CURSOR" });
+                before = time;
+                beforeId = id;
+            }
+            else if (before is { Kind: DateTimeKind.Unspecified } legacy)
+            {
+                before = DateTime.SpecifyKind(legacy, DateTimeKind.Utc);
+            }
+
+            var page = await _readStore.GetPageAsync(userId, take, before, beforeId, cancellationToken);
+            if (page.HasMore && page.Items.Count > 0)
+            {
+                var last = page.Items[^1];
+                Response.Headers[NotificationCursor.Header] = NotificationCursor.Encode(last.OccurredOnUtc, last.Id);
+            }
+            return Ok(page.Items);
         }
 
         /// <summary>

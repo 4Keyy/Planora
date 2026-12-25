@@ -13,6 +13,61 @@ namespace Planora.UnitTests.Services.RealtimeApi.Controllers;
 public class NotificationsControllerTests
 {
     [Fact]
+    public async Task GetList_PassesTheLastReturnedKeyToTheNextReadAndKeepsTheArrayResponse()
+    {
+        var recipient = Guid.NewGuid();
+        var stamp = new DateTime(2026, 12, 25, 16, 0, 0, DateTimeKind.Utc).AddTicks(1234560);
+        var last = new NotificationPayload(Guid.NewGuid(), recipient, Guid.NewGuid(), Guid.NewGuid(),
+            "task.shared", "Title", "Message", stamp, false);
+        var readStore = new Mock<INotificationReadStore>(MockBehavior.Strict);
+        using var cts = new CancellationTokenSource();
+        readStore.Setup(s => s.GetPageAsync(recipient, 1, null, null, cts.Token))
+            .ReturnsAsync(new NotificationPage([last], true));
+        readStore.Setup(s => s.GetPageAsync(recipient, 1, stamp, last.Id, cts.Token))
+            .ReturnsAsync(new NotificationPage([], false));
+        var first = CreateController(new Mock<INotificationService>(), recipient.ToString(), readStore);
+        var response = Assert.IsType<OkObjectResult>(await first.GetList(1, cancellationToken: cts.Token));
+        Assert.Equal(last, Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<NotificationPayload>>(response.Value)));
+        var cursor = Assert.Single(first.Response.Headers["X-Next-Cursor"]);
+        Assert.Matches("^[a-zA-Z0-9_-]+$", cursor!);
+        var next = CreateController(new Mock<INotificationService>(), recipient.ToString(), readStore);
+        Assert.IsType<OkObjectResult>(await next.GetList(1, cursor: cursor, cancellationToken: cts.Token));
+        Assert.False(next.Response.Headers.ContainsKey("X-Next-Cursor"));
+        readStore.VerifyAll();
+    }
+
+    [Fact]
+    public async Task GetList_RejectsMalformedOrAmbiguousCursorWithoutEchoingTheValue()
+    {
+        var readStore = new Mock<INotificationReadStore>(MockBehavior.Strict);
+        var controller = CreateController(new Mock<INotificationService>(), Guid.NewGuid().ToString(), readStore);
+        var id = Guid.NewGuid();
+        static string Encode(object value) => Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(value));
+        const string stamp = "2026-12-25T10:00:00.0000000Z";
+        string[] invalid = ["", "invalid!", "A", "bm90LWpzb24", new string('a', 257),
+            Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(
+                """{"v":1,"occurredOnUtc":"\ud800","id":"11111111-1111-4111-8111-111111111111"}"""u8.ToArray()),
+            Encode(new { v = 2, occurredOnUtc = stamp, id }),
+            Encode(new { v = 1, occurredOnUtc = stamp, id = Guid.Empty }),
+            Encode(new { v = 1, occurredOnUtc = stamp, id = 42 }),
+            Encode(new { v = 1, occurredOnUtc = "2026-12-25T10:00:00.0000000", id }),
+            Encode(new { v = 1, occurredOnUtc = stamp, id, extra = true })];
+        foreach (var cursor in invalid)
+        {
+            var result = Assert.IsType<BadRequestObjectResult>(await controller.GetList(cursor: cursor));
+            Assert.Equal("""{"error":"INVALID_NOTIFICATION_CURSOR"}""", System.Text.Json.JsonSerializer.Serialize(result.Value));
+        }
+        var valid = Encode(new { v = 1, occurredOnUtc = stamp, id });
+        Assert.IsType<BadRequestObjectResult>(await controller.GetList(before: DateTime.UtcNow, cursor: valid));
+        controller.Request.QueryString = new QueryString("?cursor=a&cursor=b");
+        Assert.IsType<BadRequestObjectResult>(await controller.GetList(cursor: valid));
+        controller.Request.QueryString = new QueryString("?cursor=");
+        Assert.IsType<BadRequestObjectResult>(await controller.GetList());
+        readStore.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     [Trait("TestType", "Functional")]
     [Trait("TestType", "Regression")]
     public async Task SendNotification_UsesSubjectClaimAndReturnsSuccess()

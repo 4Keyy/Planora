@@ -4,11 +4,50 @@ using Planora.BuildingBlocks.Application.Messaging;
 using Planora.Realtime.Domain.Entities;
 using Planora.Realtime.Infrastructure.Persistence;
 using Planora.Realtime.Infrastructure.Services;
+using Planora.UnitTests.BuildingBlocks.Retention.Postgres;
 
 namespace Planora.UnitTests.Services.RealtimeApi.Infrastructure;
 
 public sealed class NotificationReadStoreTests
 {
+    [PostgresFact]
+    public async Task GetList_PagesTiedTimesWithoutSkippingRowsAcrossConcurrentChanges()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = new RealtimeDbContext(database.Options<RealtimeDbContext>(), Mock.Of<IDomainEventDispatcher>());
+        await db.Database.EnsureCreatedAsync();
+        var recipient = Guid.NewGuid();
+        var task = Guid.NewGuid();
+        var stamp = new DateTime(2026, 12, 25, 12, 0, 0, DateTimeKind.Utc).AddTicks(1234560);
+        var tied = Enumerable.Range(0, 5).Select(_ => Note(recipient, task, "task.shared", stamp)).ToArray();
+        var older = Note(recipient, task, "task.shared", stamp.AddSeconds(-1));
+        db.Notifications.AddRange(tied);
+        db.Notifications.AddRange(older, Note(Guid.NewGuid(), task, "task.shared", stamp));
+        await db.SaveChangesAsync();
+
+        var store = new NotificationReadStore(db);
+        var firstPage = await store.GetPageAsync(recipient, 2, null, null);
+        Assert.True(firstPage.HasMore);
+        var first = firstPage.Items;
+        Assert.Equal(2, first.Count);
+        var boundary = first[^1];
+        db.Notifications.Add(Note(recipient, task, "task.shared", stamp.AddSeconds(1)));
+        await db.SaveChangesAsync();
+        await store.MarkReadAsync(recipient, false, task, null);
+        var secondPage = await store.GetPageAsync(recipient, 2, boundary.OccurredOnUtc, boundary.Id);
+        Assert.True(secondPage.HasMore);
+        var second = secondPage.Items;
+        Assert.Equal(2, second.Count);
+        Assert.All(second, row => Assert.True(row.IsRead));
+        var thirdPage = await store.GetPageAsync(recipient, 2, second[^1].OccurredOnUtc, second[^1].Id);
+        Assert.False(thirdPage.HasMore);
+        var third = thirdPage.Items;
+        var all = first.Concat(second).Concat(third).ToArray();
+        Assert.Equal(tied.Select(n => n.Id).OrderDescending().Append(older.Id), all.Select(n => n.Id));
+        Assert.All(all, row => Assert.Equal(recipient, row.UserId));
+        Assert.Equal(older.Id, Assert.Single(await store.GetListAsync(recipient, 2, stamp)).Id);
+    }
+
     [Fact]
     [Trait("TestType", "Module")]
     [Trait("TestType", "Regression")]

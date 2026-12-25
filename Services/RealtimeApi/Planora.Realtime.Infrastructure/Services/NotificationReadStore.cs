@@ -35,6 +35,7 @@ public sealed class NotificationReadStore : INotificationReadStore
         var unread = await _db.Notifications.AsNoTracking()
             .Where(n => n.UserId == userId && !n.IsRead && n.TaskId != Guid.Empty)
             .OrderByDescending(n => n.OccurredOnUtc)
+            .ThenByDescending(n => n.Id)
             .Select(n => new { n.TaskId, n.Type, n.OccurredOnUtc })
             .Take(SummaryScanCap)
             .ToListAsync(cancellationToken);
@@ -59,19 +60,31 @@ public sealed class NotificationReadStore : INotificationReadStore
 
     public async Task<IReadOnlyList<NotificationPayload>> GetListAsync(
         Guid userId, int take, DateTime? before, CancellationToken cancellationToken = default)
+        => (await GetPageAsync(userId, take, before, null, cancellationToken)).Items;
+
+    public async Task<NotificationPage> GetPageAsync(Guid userId, int take, DateTime? before, Guid? beforeId,
+        CancellationToken cancellationToken = default)
     {
         take = Math.Clamp(take, 1, MaxPageSize);
 
         var query = _db.Notifications.AsNoTracking().Where(n => n.UserId == userId);
-        if (before.HasValue)
-            query = query.Where(n => n.OccurredOnUtc < before.Value);
+        if (before is { } time)
+        {
+            query = beforeId is { } id
+                ? query.Where(n => n.OccurredOnUtc < time || (n.OccurredOnUtc == time && n.Id.CompareTo(id) < 0))
+                : query.Where(n => n.OccurredOnUtc < time);
+        }
 
-        return await query
+        var rows = await query
             .OrderByDescending(n => n.OccurredOnUtc)
-            .Take(take)
+            .ThenByDescending(n => n.Id)
+            .Take(take + 1)
             .Select(n => new NotificationPayload(
                 n.Id, n.UserId, n.TaskId, n.ActorId, n.Type, n.Title, n.Message, n.OccurredOnUtc, n.IsRead))
             .ToListAsync(cancellationToken);
+        var more = rows.Count > take;
+        if (more) rows.RemoveAt(take);
+        return new NotificationPage(rows, more);
     }
 
     public async Task<NotificationSummary> MarkReadAsync(
@@ -123,6 +136,10 @@ public sealed class NullNotificationReadStore : INotificationReadStore
     public Task<IReadOnlyList<NotificationPayload>> GetListAsync(
         Guid userId, int take, DateTime? before, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<NotificationPayload>>(System.Array.Empty<NotificationPayload>());
+
+    public Task<NotificationPage> GetPageAsync(Guid userId, int take, DateTime? before, Guid? beforeId,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(new NotificationPage([], false));
 
     public Task<NotificationSummary> MarkReadAsync(
         Guid userId, bool all, Guid? taskId, IReadOnlyList<Guid>? ids, CancellationToken cancellationToken = default)

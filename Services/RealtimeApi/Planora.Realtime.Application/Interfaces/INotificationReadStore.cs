@@ -2,6 +2,8 @@ using Planora.Realtime.Application.Response;
 
 namespace Planora.Realtime.Application.Interfaces;
 
+public sealed record NotificationPage(IReadOnlyList<NotificationPayload> Items, bool HasMore);
+
 /// <summary>
 /// Read side of the durable notification log. Every method is scoped to a single recipient — the
 /// caller passes the authenticated user id from the JWT, never a client-supplied one, so a user can
@@ -18,6 +20,10 @@ public interface INotificationReadStore
     /// </summary>
     Task<IReadOnlyList<NotificationPayload>> GetListAsync(
         Guid userId, int take, DateTime? before, CancellationToken cancellationToken = default);
+
+    /// <summary>With an ID, continue within rows sharing the boundary timestamp.</summary>
+    Task<NotificationPage> GetPageAsync(Guid userId, int take, DateTime? before, Guid? beforeId,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Marks the user's matching unread notifications read and returns the fresh summary.

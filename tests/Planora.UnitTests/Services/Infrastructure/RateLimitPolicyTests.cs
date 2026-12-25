@@ -66,7 +66,10 @@ public sealed class RateLimitPolicyTests
             .Select(part => part.Split(");", 2, StringSplitOptions.None)[0])
             .Where(part => part.Contains(".AllowCredentials()", StringComparison.Ordinal)).ToArray();
         Assert.NotEmpty(policies);
-        Assert.All(policies, policy => Assert.Contains(".WithExposedHeaders(\"Retry-After\")", policy, StringComparison.Ordinal));
+        var exposed = program.Contains("Planora.ApiGateway", StringComparison.Ordinal)
+            ? ".WithExposedHeaders(\"Retry-After\", \"X-Next-Cursor\")"
+            : ".WithExposedHeaders(\"Retry-After\")";
+        Assert.All(policies, policy => Assert.Contains(exposed, policy, StringComparison.Ordinal));
     }
 
     public static TheoryData<string> Programs()
