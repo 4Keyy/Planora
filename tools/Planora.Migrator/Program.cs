@@ -126,11 +126,13 @@ internal static class Program
             {
                 try
                 {
-                    await CollaborationBackfill.RunAsync(todoConn, collabConn, logger);
+                    anyFailure |= !await CollaborationBackfill.RunAsync(todoConn, collabConn, logger);
                 }
                 catch (Exception ex)
                 {
-                    logger.LogError(ex, "Collaboration backfill failed.");
+                    // Provider diagnostics can contain the failing row or connection details.
+                    logger.LogError("Collaboration backfill failed ({ErrorType}, SQL state {SqlState}).",
+                        ex.GetType().Name, (ex as PostgresException)?.SqlState);
                     anyFailure = true;
                 }
             }
@@ -327,8 +329,9 @@ internal static class Program
 
             BACKFILL
               --backfill-collaboration copies todo.todo_item_comments ->
-              collaboration.comments (idempotent). Needs ConnectionStrings__TodoDatabase
-              and ConnectionStrings__CollaborationDatabase.
+              collaboration.comments in verified batches. Stop both writers for final cutover.
+              Existing differences and deleted branches stop the copy without overwriting rows.
+              Needs ConnectionStrings__TodoDatabase and ConnectionStrings__CollaborationDatabase.
 
             UPGRADES
               --upgrade-collaboration-replies selects the guarded Collaboration migration chain.

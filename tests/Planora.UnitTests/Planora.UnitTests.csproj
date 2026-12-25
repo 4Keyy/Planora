@@ -25,6 +25,8 @@
     <Using Include="Xunit" />
     <!-- A Gateway project reference also copies its appsettings into the shared test output. -->
     <Compile Include="..\..\Planora.ApiGateway\Middleware\CorrelationIdMiddleware.cs" Link="Gateway\CorrelationIdMiddleware.cs" />
+    <!-- Exercise the exact copy routine without referencing the operational CLI entry point. -->
+    <Compile Include="..\..\tools\Planora.Migrator\CollaborationBackfill.cs" Link="Migrator\CollaborationBackfill.cs" />
   </ItemGroup>
 
   <ItemGroup>
