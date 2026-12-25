@@ -107,6 +107,47 @@ describe("TodoCard — about to be opened", () => {
     expect(onToggleHidden).toHaveBeenCalledTimes(1)
   })
 
+  it("does not steal focus from a draft when a slow reveal finishes", async () => {
+    const request = Promise.withResolvers<void>()
+    const onToggleHidden = vi.fn(() => request.promise)
+    const card = (collapsed: boolean) => (
+      <>
+        <TodoCard todo={{ ...hidden, hidden: collapsed }} onComplete={vi.fn()} onDelete={vi.fn()}
+          onEdit={vi.fn()} onToggleHidden={onToggleHidden} />
+        <input aria-label="Draft" />
+      </>
+    )
+    const { rerender } = render(card(true))
+    const toggle = screen.getByRole("button", { name: "Expand task card" })
+    act(() => toggle.focus())
+    fireEvent.click(toggle)
+    expect(onToggleHidden).toHaveBeenCalledOnce()
+    const draft = screen.getByRole("textbox", { name: "Draft" })
+    act(() => draft.focus())
+    await act(async () => request.resolve())
+    rerender(card(false))
+    await act(() => vi.advanceTimersByTimeAsync(50))
+    expect(screen.getByRole("button", { name: "Collapse task card" })).toHaveAttribute("aria-expanded", "true")
+    expect(draft).toHaveFocus()
+  })
+
+  it.each([false, true])("hands grid focus to the next toggle unless the user moved on (%s)", async moved => {
+    render(
+      <div data-masonry-card="">
+        <TodoCard todo={{ ...hidden, hidden: false }} onComplete={vi.fn()} onDelete={vi.fn()}
+          onEdit={vi.fn()} onToggleHidden={vi.fn(async () => {})} />
+        <input aria-label="Draft" />
+      </div>,
+    )
+    const collapse = screen.getByRole("button", { name: "Collapse task card" })
+    const draft = screen.getByRole("textbox", { name: "Draft" })
+    act(() => collapse.focus())
+    fireEvent.click(collapse)
+    if (moved) act(() => draft.focus())
+    await act(() => vi.advanceTimersByTimeAsync(32))
+    expect(moved ? draft : screen.getByRole("button", { name: "Expand task card" })).toHaveFocus()
+  })
+
   it("shows a page-side opening as pending and refuses another press meanwhile", () => {
     const { onToggleHidden } = renderCard({ visibilityPending: true })
     const expand = screen.getByRole("button", { name: "Expand task card" })

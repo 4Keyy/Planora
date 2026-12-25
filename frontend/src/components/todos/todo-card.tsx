@@ -220,26 +220,30 @@ function TodoCardComponent({
 
   const allowCollapse = !isCompleted
   const isCollapsed = allowCollapse && (optimisticCollapsed ?? (todo.hidden ?? false))
-  // Callback refs rather than an effect: the counterpart toggle is focused the moment it exists.
-  // Without moving the page: the toggle mounts at the card's new shape before the card has glided
-  // there, and a focus that scrolls to it jumped the page in the glide's first frame. The glide's
-  // hold brings it into view instead (`useHeightTransition`, `keepInView`). Reduced motion has no
-  // glide and no hold, so there the browser scrolls to it as it always did.
-  const focusAfterToggle = useRef<"expand" | "collapse" | null>(null)
+  // The replacement toggle may arrive after a network read. Hand focus over
+  // only from the fading control or the document after that control left.
+  const focusAfterToggle = useRef<{ target: "expand" | "collapse"; source: HTMLButtonElement } | null>(null)
   const reduceMotionRef = useRef(shouldReduceMotion)
   reduceMotionRef.current = shouldReduceMotion
-  const expandButtonRef = useCallback((node: HTMLButtonElement | null) => {
-    if (node && focusAfterToggle.current === "expand") {
-      focusAfterToggle.current = null
-      node.focus({ preventScroll: !reduceMotionRef.current })
+  const transferFocus = useCallback((node: HTMLButtonElement | null, target: "expand" | "collapse") => {
+    const pending = focusAfterToggle.current
+    if (!node || pending?.target !== target) return
+    focusAfterToggle.current = null
+    const doc = node.ownerDocument
+    const stillHere = () => doc.activeElement === doc.body || doc.activeElement === pending.source
+    if (!stillHere()) return
+    const focus = () => {
+      if (node.isConnected && stillHere()) {
+        node.focus({ preventScroll: !reduceMotionRef.current })
+      }
     }
+    // Let the grid finish measuring before focus forces layout. With reduced
+    // motion there is no scroll hold, so the browser scrolls to the control now.
+    if (!reduceMotionRef.current && node.closest("[data-masonry-card]")) requestAnimationFrame(focus)
+    else focus()
   }, [])
-  const collapseButtonRef = useCallback((node: HTMLButtonElement | null) => {
-    if (node && focusAfterToggle.current === "collapse") {
-      focusAfterToggle.current = null
-      node.focus({ preventScroll: !reduceMotionRef.current })
-    }
-  }, [])
+  const expandButtonRef = useCallback((node: HTMLButtonElement | null) => transferFocus(node, "expand"), [transferFocus])
+  const collapseButtonRef = useCallback((node: HTMLButtonElement | null) => transferFocus(node, "collapse"), [transferFocus])
 
   const cardRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -311,11 +315,11 @@ function TodoCardComponent({
     setShowCompletionCelebration(false)
   }, [todo.id, isCompleted, todo.status, isWorkingOnThis])
 
-  const handleVisibilityToggle = async (nextCollapsed: boolean, fromToggle = false) => {
+  const handleVisibilityToggle = async (nextCollapsed: boolean, source?: HTMLButtonElement) => {
     if (!onToggleHidden || isVisibilityPending || isCompletionPending) return
     // The pressed toggle unmounts when the card changes shape; hand focus to its
     // counterpart once it exists, or it falls to <body> and the next Tab starts over.
-    if (fromToggle) focusAfterToggle.current = nextCollapsed ? "expand" : "collapse"
+    focusAfterToggle.current = source ? { source, target: nextCollapsed ? "expand" : "collapse" } : null
 
     if (nextCollapsed) {
       setOptimisticCollapsed(true)
@@ -325,6 +329,7 @@ function TodoCardComponent({
     try {
       await onToggleHidden()
     } catch {
+      focusAfterToggle.current = null
       setOptimisticCollapsed(null)
     } finally {
       setIsVisibilityPending(false)
@@ -771,7 +776,7 @@ function TodoCardComponent({
                     whileTap={isVisibilityPending || isCompletionPending ? undefined : TAP_PRESS}
                     onClick={(e) => {
                       e.stopPropagation()
-                      void handleVisibilityToggle(false, true)
+                      void handleVisibilityToggle(false, e.currentTarget)
                     }}
                     className={cn(
                       "touch-target flex h-7 w-7 items-center justify-center rounded-full border border-line-strong text-ink-muted transition-colors duration-fast hover:border-ink hover:text-ink",
@@ -984,7 +989,7 @@ function TodoCardComponent({
                       onMouseLeave={() => setIsControlHover(false)}
                       onClick={(e) => {
                         e.stopPropagation()
-                        void handleVisibilityToggle(true, true)
+                        void handleVisibilityToggle(true, e.currentTarget)
                       }}
                       aria-disabled={isVisibilityPending || isCompletionPending}
                       aria-busy={isVisibilityPending || isCompletionPending}
