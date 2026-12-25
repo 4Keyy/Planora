@@ -326,6 +326,25 @@ describe("notifications store", () => {
       headers: cursor ? { "x-next-cursor": cursor } : {},
     })
 
+    it("supersedes a stale first read on reconnect but never replaces a navigation or history page", async () => {
+      const stale = deferred()
+      const older = deferred()
+      const get = vi.spyOn(api, "get").mockReturnValueOnce(stale.promise as never)
+        .mockResolvedValueOnce(page("caught-up", "AAA")).mockReturnValueOnce(older.promise as never)
+      const initial = notices().loadList()
+      await notices().loadList("resync")
+      stale.resolve(page("stale"))
+      await initial
+      expect(notices().items[0].id).toBe("caught-up")
+      const history = notices().loadList("older")
+      await notices().loadList("resync")
+      older.resolve(page("history"))
+      await history
+      await notices().loadList("resync")
+      expect(notices().items[0].id).toBe("history")
+      expect(get).toHaveBeenCalledTimes(3)
+    })
+
     it("uses the opaque server cursor, keeps ties and returns to the latest page", async () => {
       const get = vi.spyOn(api, "get").mockResolvedValueOnce(page("a", "AAA"))
         .mockResolvedValueOnce(page("b", "BBB")).mockResolvedValueOnce(page("c"))

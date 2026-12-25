@@ -93,8 +93,7 @@ export function NotificationBell({
     if (!open || !viewer) return
     void loadList()
     return realtime.onResync(() => {
-      const state = useNotificationStore.getState()
-      if (epoch === sessionEpoch() && !state.hasNewer && state.listStatus !== "loading") void loadList()
+      if (epoch === sessionEpoch()) void loadList("resync")
     })
   }, [open, viewer, epoch, loadList])
 

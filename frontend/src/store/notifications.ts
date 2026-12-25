@@ -73,7 +73,7 @@ interface NotificationsState {
   seen: Set<string>
 
   hydrate: () => Promise<void>
-  loadList: (direction?: "older" | "newer" | "retry") => Promise<void>
+  loadList: (direction?: "older" | "newer" | "retry" | "resync") => Promise<void>
   ingest: (payload: NotificationPayload) => boolean
   markTaskRead: (taskId: string) => Promise<void>
   markRead: (ids: string[]) => Promise<void>
@@ -229,8 +229,11 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   loadList: async (direction) => {
     const scope = owner
     if (!current(scope)) return
-    // Reopening the bell refreshes the latest page and supersedes any older read.
-    if (direction && scope.listReads) return
+    // A reconnect invalidates even a pending latest-page response. Preserve the
+    // target of a history navigation (including a failed read awaiting Retry).
+    if (direction === "resync") {
+      if (scope.requestedTrail.length || (scope.trail.length && !scope.listReads)) return
+    } else if (direction && scope.listReads) return
     let trail: string[] = []
     if (direction === "older") {
       if (!scope.nextCursor) return

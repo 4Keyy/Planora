@@ -72,7 +72,7 @@ describe("NotificationBell", () => {
     expect(loadList).toHaveBeenCalledOnce()
   })
 
-  it("refreshes the open latest page on reconnect without navigating away from history", () => {
+  it("requests reconciliation even when the first response is still in flight", () => {
     const unsubscribe = vi.fn()
     const resync = vi.spyOn(realtime, "onResync").mockReturnValue(unsubscribe)
     render(<NotificationBell />)
@@ -81,11 +81,10 @@ describe("NotificationBell", () => {
     fireEvent.click(bell)
     expect(resync).toHaveBeenCalledOnce()
     const reconnect = resync.mock.calls[0][0]
+    act(() => useNotificationStore.setState({ listStatus: "loading" }))
     act(reconnect)
     expect(loadList).toHaveBeenCalledTimes(2)
-    act(() => useNotificationStore.setState({ hasNewer: true }))
-    act(reconnect)
-    expect(loadList).toHaveBeenCalledTimes(2)
+    expect(loadList).toHaveBeenLastCalledWith("resync")
     fireEvent.click(bell)
     expect(unsubscribe).toHaveBeenCalledOnce()
   })
