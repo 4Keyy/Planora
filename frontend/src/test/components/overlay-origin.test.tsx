@@ -141,6 +141,16 @@ describe("Overlay opening from a card", () => {
     expect(takeOrigin()).toBeNull()
   })
 
+  it("reverses an interrupted exit from its current pose without the closing velocity", () => {
+    motion.holdExits = true
+    const sheet = (open: boolean) => <Overlay open={open} animateFromOrigin onClose={vi.fn()} title="Edit">body</Overlay>
+    const view = render(sheet(true))
+    view.rerender(sheet(false))
+    act(() => exits()[0].value.setWithVelocity(0.6, 0.5, 10))
+    view.rerender(sheet(true))
+    expect(opens()[1]).toMatchObject({ from: 0.5, transition: { ...SPRING_LAYOUT, velocity: 0 } })
+  })
+
   it("measures the untransformed panel when reopening before motion has flushed the previous frame", async () => {
     vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
       if (this.getAttribute("role") !== "dialog") return new DOMRect()

@@ -394,6 +394,7 @@ function SessionPalette() {
 
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
   const originRef = useRef<OriginRect | null>(null)
   const originElement = useRef<HTMLElement | null>(null)
   const pendingRead = useRef<TaskRead | null>(null)
@@ -414,8 +415,12 @@ function SessionPalette() {
    * task read must be fresh too: its hidden preference may have changed elsewhere.
    */
   const show = useCallback((origin: OriginRect | null, from: HTMLElement | null = null) => {
-    originRef.current = origin
-    originElement.current = from
+    // Ctrl+K during a fold reverses the same surface. Once detached, a
+    // keyboard opening starts a fresh drop with no button to return to.
+    if (origin || !panelRef.current) {
+      originRef.current = origin
+      originElement.current = from
+    }
     const ready = takePrepared(viewerId)
     pendingRead.current = ready
     setRetry(undefined)
@@ -678,8 +683,6 @@ function SessionPalette() {
     }
   }
 
-  const panelRef = useRef<HTMLDivElement | null>(null)
-
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
@@ -807,6 +810,7 @@ function SessionPalette() {
       if (!reduce) {
         const control = originElement.current?.isConnected ? originElement.current : null
         const origin = rectOf(control) ?? morph.get().origin
+        originRef.current = origin
         const { rect, radius } = measureAtRest(panel)
         if (origin && rect) morph.set(morphFrom(origin, rect, controlRadius(control, origin), radius))
       }
@@ -822,7 +826,6 @@ function SessionPalette() {
     const entranceRun = ++animationRun.current
     stop()
     const origin = originRef.current
-    originRef.current = null
     // A keyboard drop scales the content with the panel. Give it a stable raster
     // layer before the first frame. The button morph already counter-scales its content.
     panel.style.willChange = origin || reduce ? "" : "transform, opacity"

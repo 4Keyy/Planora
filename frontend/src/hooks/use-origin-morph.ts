@@ -121,7 +121,10 @@ export function useOriginMorph(initial: Morph) {
   /** Runs the progress to 1 (open) or 0 (closed) from wherever it is. */
   const play = useCallback((to: 0 | 1, transition: ValueAnimationTransition<number>) => {
     running.current?.stop()
-    running.current = animate(progress, to, transition)
+    // A spring inherits the last exit's negative velocity, even just after it
+    // lands. Reverse from the current pose without travelling farther away.
+    const options = transition.type === "spring" ? { velocity: 0, ...transition } : transition
+    running.current = animate(progress, to, options)
     return running.current
   }, [progress])
 

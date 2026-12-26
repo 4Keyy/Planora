@@ -11,6 +11,7 @@ const { chromium, expect } = require('@playwright/test')
 const { values } = parseArgs({ options: {
   base: { type: 'string', default: 'http://127.0.0.1:3200' },
   channel: { type: 'string' },
+  interrupt: { type: 'boolean', default: false },
 } })
 const base = new URL(values.base)
 assert.equal(base.protocol, 'http:')
@@ -44,6 +45,53 @@ function watchExit(panel, button) {
   tick()
 }
 
+// Send Ctrl+K on an actual intermediate pose, independent of the refresh rate.
+// For a button morph the width tracks progress. For a keyboard drop use opacity.
+function watchReopen(panel, fromButton) {
+  const rows = window.reopenSamples = []
+  const width = panel.getBoundingClientRect().width
+  const observer = new MutationObserver(() => {
+    const progress = fromButton ? panel.getBoundingClientRect().width / width : Number(panel.style.opacity)
+    if (!rows.length) {
+      if (progress >= 0.8 || progress <= 0) return
+      rows.push(progress)
+      window.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'k', code: 'KeyK', ctrlKey: true, cancelable: true, bubbles: true,
+      }))
+    } else {
+      rows.push(progress)
+      if (progress === 1) observer.disconnect()
+    }
+  })
+  observer.observe(panel, { attributes: true, attributeFilter: ['style'] })
+}
+
+async function checkReopen(page, panel, button, width, reduce, fromButton) {
+  if (fromButton) await button.click()
+  else await page.keyboard.press('Control+k')
+  const input = panel.getByRole('combobox')
+  await expect(input).toBeFocused()
+  await expect(panel).toHaveCSS('opacity', '1')
+  await expect(panel).toHaveCSS('transform', 'none')
+  const measureWidth = fromButton && !reduce
+  await panel.evaluate(watchReopen, measureWidth)
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => window.reopenSamples.at(-1) === 1)
+  await expect(input).toBeFocused()
+  await expect(panel).toHaveCSS('transform', 'none')
+  const samples = await page.evaluate(() => window.reopenSamples)
+  const reverse = samples[0] - Math.min(...samples)
+  await panel.evaluate(watchExit, await button.elementHandle())
+  await page.keyboard.press('Escape')
+  await panel.waitFor({ state: 'detached' })
+  const last = await page.evaluate(() => window.exitSamples.at(-1))
+  console.log(JSON.stringify({ width, reduce, fromButton, interrupt: samples[0], reverse, last }))
+  assert.ok(reverse < 0.001, 'Continued closing after Ctrl+K')
+  if (fromButton) await expect(button).toBeFocused()
+  if (measureWidth) assert.ok(last.center < 1 && last.size < 1, 'Forgot the control on reopen')
+  if (!fromButton) assert.ok(last.size > 1, 'A fresh keyboard drop inherited the previous button')
+}
+
 async function check(browser, width, height, reduce) {
   const context = await browser.newContext({
     viewport: { width, height }, deviceScaleFactor: 1, serviceWorkers: 'block',
@@ -63,6 +111,14 @@ async function check(browser, width, height, reduce) {
     await expect(button).toBeEnabled({ timeout: 10000 })
     const overflow = () => page.evaluate(() => document.documentElement.style.overflow)
     const initial = await overflow()
+    if (values.interrupt) {
+      for (const fromButton of [true, false]) {
+        await checkReopen(page, panel, button, width, reduce, fromButton)
+        await expect.poll(overflow).toBe(initial)
+      }
+      assert.deepEqual(errors, [])
+      return
+    }
     for (const moved of [false, true]) {
       await button.click()
       await expect(panel.getByRole('combobox')).toBeFocused()
