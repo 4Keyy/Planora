@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, type ReactNode } from "react"
+import { memo, useEffect, useLayoutEffect, useRef, type ReactNode } from "react"
 import { EyeOff, Folder, Search } from "lucide-react"
 import { Avatar } from "@/components/ui/avatar"
 import { Kbd } from "@/components/ui/shortcuts-overlay"
@@ -71,7 +71,7 @@ function dueSentence(task: PaletteTask, now: Date): ReactNode {
 const TaskPreview = memo(function TaskPreview({ task, now, names }: { task: PaletteTask; now: Date; names: Map<string, string> }) {
   const workers = task.workers.map((w) => w.name).filter(Boolean)
   return (
-    <div className="relative flex h-full flex-col">
+    <div className="relative flex flex-auto flex-col">
       <Glow color={task.completed ? null : task.categoryColor} />
       <div className="relative flex min-w-0 items-center gap-2">
         <TaskGlyph task={task} className="h-7 w-7" />
@@ -115,7 +115,7 @@ const TaskPreview = memo(function TaskPreview({ task, now, names }: { task: Pale
  */
 function HiddenPreview({ task }: { task: PaletteTask }) {
   return (
-    <div className="relative flex h-full flex-col">
+    <div className="relative flex flex-auto flex-col">
       <div className="relative flex items-center gap-2">
         <span aria-hidden="true" className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md border border-line bg-paper text-ink-muted">
           <EyeOff className="h-3.5 w-3.5" />
@@ -190,7 +190,7 @@ function ScopePreview({ scope, description, email, tasks, now, openNotice }: {
 }) {
   const open = tasks.filter((t) => !t.completed && inScope(t, scope, now)).sort(byUrgency)
   return (
-    <div className="relative flex h-full flex-col">
+    <div className="relative flex flex-auto flex-col">
       <Glow color={scope.kind === "category" ? scope.color : null} />
       <div className="relative">
         <ScopeGlyph scope={scope} email={email} />
@@ -208,7 +208,7 @@ function ScopePreview({ scope, description, email, tasks, now, openNotice }: {
   )
 }
 
-export function Preview({ item, scope, tasks, now, names, revealed = false, openNotice }: {
+interface PreviewProps {
   item: PaletteItem | null
   openNotice?: string
   /** What the search is narrowed to: described when nothing in it is highlighted. */
@@ -218,11 +218,56 @@ export function Preview({ item, scope, tasks, now, names, revealed = false, open
   names: Map<string, string>
   /** The highlighted row was reached for — a hidden task's details may show. */
   revealed?: boolean
-}) {
+}
+
+/** The result list sets the height. Long details scroll within that space. */
+export function PreviewPane(props: PreviewProps) {
+  const pane = useRef<HTMLElement>(null)
+  const scrolled = useRef(false)
+
+  // Keep the colour transition mounted and the scroll position while typing
+  // more of the same match. A different result starts at its heading.
+  useLayoutEffect(() => {
+    if (!scrolled.current) return
+    scrolled.current = false
+    if (pane.current) pane.current.scrollTop = 0
+  }, [props.item?.key, props.scope])
+
+  // The dialog's focus trap needs an explicit stop for scrollable content.
+  // Measure after layout, including changes to the text and the viewport.
+  useEffect(() => {
+    const node = pane.current
+    if (!node || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => {
+      if (node.clientHeight && node.scrollHeight > node.clientHeight) node.tabIndex = 0
+      else node.removeAttribute("tabindex")
+    })
+    observer.observe(node)
+    if (node.firstElementChild) observer.observe(node.firstElementChild)
+    return () => observer.disconnect()
+  }, [])
+
+  return (
+    <div className="relative hidden w-72 flex-shrink-0 border-l border-line bg-paper-sunken md:block">
+      <aside
+        ref={pane}
+        aria-label="Details"
+        onScroll={() => { scrolled.current = true }}
+        className="absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-contain p-5 [overflow-wrap:anywhere] focus-visible:-outline-offset-2"
+      >
+        <div className="flex min-h-full flex-col">
+          <Preview {...props} />
+        </div>
+      </aside>
+    </div>
+  )
+}
+
+export function Preview({ item, scope, tasks, now, names, revealed = false, openNotice }: PreviewProps) {
   if (!item) {
     if (scope) return <ScopePreview scope={scope} tasks={tasks} now={now} openNotice={openNotice} />
     return (
-      <div className="flex h-full flex-col items-center justify-center text-center">
+      <div className="flex flex-auto flex-col items-center justify-center text-center">
         <Search className="h-6 w-6 text-ink-subtle" aria-hidden="true" />
         <p className="mt-2 text-caption font-medium text-ink-muted">Nothing highlighted</p>
       </div>
@@ -249,7 +294,7 @@ export function Preview({ item, scope, tasks, now, names, revealed = false, open
 
   const Icon = item.icon
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex flex-auto flex-col">
       {Icon ? (
         <span aria-hidden="true" className={cn("flex h-11 w-11 items-center justify-center rounded-lg", item.kind === "create" ? "bg-ink text-paper" : "border border-line bg-paper text-ink")}>
           <Icon className="h-5 w-5" />

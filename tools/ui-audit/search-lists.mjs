@@ -199,8 +199,83 @@ async function checkHide(browser, pending) {
   }
 }
 
+async function checkPreview(browser, width, height) {
+  const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block' })
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context)
+    const page = await context.newPage()
+    page.setDefaultTimeout(10000)
+    const workers = Array.from({ length: 8 }, (_, i) => ({
+      userId: '22222222-2222-4222-8222-22222222222' + i, name: 'W'.repeat(65) + i,
+    }))
+    const task = {
+      id: MOCK_TASK_ID, userId: MOCK_USER.userId, status: 'Todo', isCompleted: false, priority: 'High',
+      createdAt: '2026-03-01T10:00:00Z', tags: [], title: 'Release ' + 'T'.repeat(120),
+      description: 'https://example.test/' + 'a'.repeat(220), workers, openSubtaskCount: 3,
+    }
+    const other = {
+      ...task, id: task.id.slice(0, -1) + '8', title: 'Second choice',
+      description: null, workers: [], openSubtaskCount: 0,
+    }
+    await page.route('**/todos?**', route => {
+      const params = new URL(route.request().url()).searchParams
+      if (params.get('revealHidden') !== 'true') return route.fallback()
+      const items = params.get('isCompleted') === 'true' ? [] : [task, other]
+      return route.fulfill({ json: { items, totalCount: items.length } })
+    })
+    await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('button', { name: 'Search', exact: true })).toBeEnabled()
+    await page.keyboard.press('Control+k')
+    const panel = page.locator('[data-command-palette]')
+    const input = panel.getByRole('combobox')
+    const preview = panel.getByRole('complementary', { name: 'Details' })
+    await input.fill('release')
+    await expect(preview.getByRole('heading', { name: /Release/ })).toBeVisible()
+    await expect(preview.getByText('Steps')).toBeVisible()
+    const before = await preview.evaluate(node => ({
+      // The decorative glow deliberately bleeds past the right edge.
+      horizontal: Math.max(...Array.from(node.querySelectorAll('dd'), cell => cell.scrollWidth - cell.clientWidth)),
+      vertical: node.scrollHeight - node.clientHeight,
+      title: node.querySelector('h3').offsetHeight,
+      description: node.querySelector('p').offsetHeight,
+      overflow: getComputedStyle(node).overflowY,
+    }))
+    console.log('PREVIEW', JSON.stringify({ width, height, ...before }))
+    assert.ok(before.horizontal <= 1, 'Preview clips a long name')
+    assert.ok(before.title > 0 && before.description > 0, 'Facts collapsed the task summary')
+    assert.ok(before.vertical > 0 && before.overflow === 'auto', 'All workers must be reachable')
+    await preview.hover()
+    await page.mouse.wheel(0, 1800)
+    await expect(preview.getByText('Steps')).toBeInViewport({ ratio: 0.95 })
+    await input.fill('release t')
+    await expect(preview.getByText('Steps')).toBeInViewport({ ratio: 0.95 })
+    await input.fill('second')
+    await expect(preview.getByRole('heading', { name: 'Second choice' })).toBeInViewport({ ratio: 0.95 })
+    await expect.poll(() => preview.evaluate(node => node.scrollTop)).toBe(0)
+    await expect(preview).not.toHaveAttribute('tabindex', '0')
+    await expect(input).toBeFocused()
+    // The trap must allow a keyboard user to read the same facts.
+    await input.fill('release')
+    await expect(preview.getByRole('heading', { name: /Release/ })).toBeVisible()
+    for (let i = 0; i < 16; i++) {
+      await page.keyboard.press('Shift+Tab')
+      if (await preview.evaluate(node => node === document.activeElement)) break
+      if (await input.evaluate(node => node === document.activeElement)) break
+    }
+    await expect(preview).toBeFocused({ timeout: 1000 })
+    await page.keyboard.press('End')
+    await expect(preview.getByText('Steps')).toBeInViewport({ ratio: 0.95 })
+    console.log('PASS search preview', width, height)
+  } finally {
+    await context.close()
+  }
+}
+
 const browser = await chromium.launch({ channel: values.channel })
 try {
+  for (const [width, height] of [[1440, 900], [800, 540]]) await checkPreview(browser, width, height)
   for (const pending of [false, true]) await checkHide(browser, pending)
   for (const width of [390, 1440]) {
     for (const method of ['pointer', 'keyboard']) await check(browser, width, method)

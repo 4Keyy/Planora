@@ -42,7 +42,7 @@ import type { FriendDto } from "@/types/auth"
 import { ensureCategories, useCategories } from "@/hooks/use-categories"
 import type { PagedTodosResponse, Todo } from "@/types/todo"
 import { EmptyState, Footer, RollingHint, ScopeBar, ScopeChip, SkeletonRows, TabBar, ViewChips } from "./chrome"
-import { Preview } from "./preview"
+import { PreviewPane } from "./preview"
 import { listenForPalette, rectOf } from "./request"
 import { readRecent, rememberRecent, type RecentEntry } from "./recent"
 import { RowContent } from "./rows"
@@ -1143,12 +1143,7 @@ function SessionPalette() {
                   </div>
                 </motion.div>
 
-                <aside
-                  aria-label="Details"
-                  className="relative hidden w-72 flex-shrink-0 flex-col overflow-hidden border-l border-line bg-paper-sunken p-5 md:flex"
-                >
-                  <Preview item={activeItem} scope={scope} tasks={tasks} openNotice={openNotice} now={now} names={names} revealed={revealed} />
-                </aside>
+                <PreviewPane item={activeItem} scope={scope} tasks={tasks} openNotice={openNotice} now={now} names={names} revealed={revealed} />
               </div>
 
               <Footer

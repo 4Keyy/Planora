@@ -15,7 +15,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `notification-pages.mjs` | Delayed login, older notifications, 503 retry and keyboard focus | Local frontend on 127.0.0.1, Playwright browser |
 | `session-tabs.mjs` | Concurrent session restore, rotating HttpOnly test cookie, 429 and logout | Local frontend on 127.0.0.1, Chromium with Web Locks |
 | `search-timing.mjs` | First and repeated search openings | Local frontend on 127.0.0.1, Chromium |
-| `search-lists.mjs` | Delayed pages, early Enter, retry, selection and hidden duplicates | Local frontend on 127.0.0.1, Chromium |
+| `search-lists.mjs` | Delayed pages, early Enter, 429/503 retry, hidden and deleted rows, preview scrolling by mouse and keyboard | Local frontend on 127.0.0.1, Chromium |
 | `search-motion.mjs` | Exit geometry, focus and scroll restoration with a stationary or moved trigger | Local frontend on 127.0.0.1, Chromium |
 | `search-compare.mjs` | Compare complete paired search timing samples | Node.js and two JSONL datasets |
 | `focus-scan.mjs` | Reached focus indicators | Running frontend, Playwright browser |
