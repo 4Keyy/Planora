@@ -4,11 +4,11 @@ import Link from "next/link"
 import { useEffect, useState, useCallback, useMemo, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { ArrowLeft, CheckCircle2, History, CalendarSearch, AlertTriangle } from "lucide-react"
-import { api } from "@/lib/api"
+import { readTaskPage } from "@/lib/task-pages"
 import { describeError } from "@/lib/errors"
 import { useAuthStore } from "@/store/auth"
 import { Button } from "@/components/ui/button"
-import { Todo, PagedTodosResponse, type UpdateTodoPayload, isTodoOwner } from "@/types/todo"
+import { Todo, type UpdateTodoPayload, isTodoOwner } from "@/types/todo"
 import { TodoCard } from "@/components/todos/todo-card"
 import { TaskDeletionBadge } from "@/components/todos/task-deletion-badge"
 import { MasonryColumns } from "@/components/ui/masonry-columns"
@@ -212,9 +212,9 @@ export default function CompletedTasksPage() {
 
       if (ids.length === 1) params.categoryId = ids[0]
       if (ids.length > 1) params.categoryIds = ids
-      const res = await api.get<PagedTodosResponse>("/todos/api/v1/todos", {
+      const res = await readTaskPage({
         params, paramsSerializer: { indexes: null }, signal: controller.signal,
-      })
+      }, isCurrent)
       if (!isCurrent()) return
 
       const items = res.data.items ?? []

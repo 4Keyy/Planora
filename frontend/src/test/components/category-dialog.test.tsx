@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CategoryDialog } from "@/components/categories/category-dialog"
 import { api } from "@/lib/api"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
 import { useAuthStore } from "@/store/auth"
 import { readFilter } from "@/utils/category-filter"
 import type { Category } from "@/types/category"
@@ -41,6 +42,9 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // The fake clock can end ahead of wall time. End that viewer's quota
+  // window with its session before returning to the real clock.
+  advanceSessionEpoch()
   vi.useRealTimers()
 })
 
@@ -258,6 +262,22 @@ describe("the existing-category sheet", () => {
     renderEdit()
     expect(await screen.findByText("Nothing in this category yet")).toBeInTheDocument()
     expect(screen.queryByRole("list", { name: "Tasks in Home" })).toBeNull()
+  })
+
+  it("waits for the longest task-page deadline before retrying a category", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    vi.mocked(api.get)
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 429, headers: { "retry-after": "3" } } })
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 429, data: { retryAfter: 1 } } })
+    renderEdit()
+    await act(async () => vi.advanceTimersByTimeAsync(0))
+    serveTasks([todo("after")])
+    fireEvent.click(screen.getByRole("button", { name: /Try again/ }))
+    await act(async () => vi.advanceTimersByTimeAsync(2999))
+    expect(api.get).toHaveBeenCalledTimes(2)
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    expect(api.get).toHaveBeenCalledTimes(4)
+    expect(screen.getByText("Task after")).toBeInTheDocument()
   })
 
   it("offers to try again when the tasks cannot be read", async () => {

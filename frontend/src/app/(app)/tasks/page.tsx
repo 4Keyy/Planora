@@ -10,10 +10,11 @@ import { CheckCircle2, ChevronRight, History, FolderOpen, Trash2 } from "lucide-
 import { cn } from "@/lib/utils"
 import axios from "axios"
 import { api, fetchTaskById, parseApiResponse, type ApiResponse } from "@/lib/api"
+import { readTaskPage } from "@/lib/task-pages"
 import { describeError, getResponseStatus } from "@/lib/errors"
 import { useAuthStore } from "@/store/auth"
 import { Button } from "@/components/ui/button"
-import { Todo, PagedTodosResponse, type CreateTodoPayload, type UpdateTodoPayload, isCompletedTodoStatus, isTodoOwner, sameUserId } from "@/types/todo"
+import { Todo, type CreateTodoPayload, type UpdateTodoPayload, isCompletedTodoStatus, isTodoOwner, sameUserId } from "@/types/todo"
 import { TodoCard } from "@/components/todos/todo-card"
 import { MasonryColumns } from "@/components/ui/masonry-columns"
 import { TASK_GRID_BREAKPOINTS, TASK_GRID_COLUMNS } from "@/lib/task-grid"
@@ -276,10 +277,10 @@ function ViewerTasks() {
 
       while (page <= ACTIVE_PAGE_LIMIT) {
         if (!current()) return
-        const res = await api.get<PagedTodosResponse>("/todos/api/v1/todos", {
+        const res = await readTaskPage({
           params: { pageNumber: page, pageSize: ACTIVE_PAGE_SIZE, isCompleted: false },
           signal,
-        })
+        }, current)
         const items = res.data.items ?? []
         for (const item of items) {
           if (!byId.has(item.id)) byId.set(item.id, item)
@@ -322,10 +323,10 @@ function ViewerTasks() {
     const current = () => completedRead.current === changed && !signal?.aborted
     setCompletedLoading(true)
     try {
-      const res = await api.get<PagedTodosResponse>("/todos/api/v1/todos", {
+      const res = await readTaskPage({
         params: { pageNumber: 1, pageSize: COMPLETED_PREVIEW_SIZE, isCompleted: true },
         signal,
-      })
+      }, current)
       if (!current()) return
       const items = res.data.items ?? []
       const enriched = await enrichTodosWithAuthorNames(items)

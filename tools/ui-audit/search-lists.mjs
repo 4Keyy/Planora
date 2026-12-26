@@ -273,8 +273,53 @@ async function checkPreview(browser, width, height) {
   }
 }
 
+// A 429 on the Tasks archive preview also applies to the same endpoint
+// when opened from Ctrl+K. Keep both pending until the server permits them.
+async function checkSharedLimit(browser) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context)
+    const page = await context.newPage()
+    page.setDefaultTimeout(10000)
+    let start
+    const sent = []
+    await page.route('**/todos?**', route => {
+      const params = new URL(route.request().url()).searchParams
+      const search = params.get('revealHidden') === 'true'
+      const archive = params.get('isCompleted') === 'true'
+      if (!search && archive && start === undefined) {
+        start = performance.now()
+        return route.fulfill({ status: 429, headers: { 'Retry-After': '3' }, json: { error: 'fixture' } })
+      }
+      if (start !== undefined && (search || archive)) {
+        sent.push({ search, archive, after: performance.now() - start })
+      }
+      return route.fallback()
+    })
+    await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: 'Retry completed tasks' }).click()
+    await page.keyboard.press('Control+k')
+    const panel = page.locator('[data-command-palette]')
+    await expect(panel.getByRole('combobox')).toBeFocused()
+    await panel.getByRole('combobox').fill('flights')
+    assert.ok(performance.now() - start < 3000, 'Did not exercise the server wait')
+    await expect.poll(() => sent.length, { timeout: 6000 }).toBe(3)
+    assert.deepEqual(sent.map(row => Number(row.search) * 2 + Number(row.archive)).sort(), [1, 2, 3])
+    const delays = sent.map(row => row.after)
+    assert.ok(delays.every(ms => ms >= 3000), `Tasks/search sent early: ${delays}`)
+    await expect(panel.getByRole('option', { name: /Book the flights/ }).first()).toBeVisible()
+    await expect(panel.getByRole('combobox')).toHaveValue('flights')
+    console.log('PASS search shared limit', delays.map(Math.round))
+  } finally {
+    await context.close()
+  }
+}
+
 const browser = await chromium.launch({ channel: values.channel })
 try {
+  await checkSharedLimit(browser)
   for (const [width, height] of [[1440, 900], [800, 540]]) await checkPreview(browser, width, height)
   for (const pending of [false, true]) await checkHide(browser, pending)
   for (const width of [390, 1440]) {

@@ -7,6 +7,7 @@ import { AnimatePresence, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { Plus, CheckCircle2, AlertTriangle, CalendarClock, Users, ArrowRight } from "lucide-react"
 import { api, parseApiResponse, type ApiResponse } from "@/lib/api"
+import { readTaskPage } from "@/lib/task-pages"
 import { useAuthStore } from "@/store/auth"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -195,11 +196,11 @@ export default function DashboardPage() {
     const today = localDay()
     const range = buildCompletionWindow(addDays(today, -6), today)
     const pageSize = STATS_COMPLETED_PREVIEW_SIZE
-    const read = (pageNumber: number) => api.get<{ items: Todo[]; totalCount: number }>("/todos/api/v1/todos", {
+    const read = (pageNumber: number) => readTaskPage({
       params: { pageNumber, pageSize, isCompleted: true, includeSubtasks: true, ...range },
       signal,
       timeout: STATS_REQUEST_TIMEOUT_MS,
-    })
+    }, latest)
     try {
       const { data: { items, totalCount } } = await read(1)
       if (!latest()) return
@@ -240,7 +241,7 @@ export default function DashboardPage() {
         state.shown = 0
         setLoading(true)
       }
-      const res = await api.get<{ items: Todo[]; totalCount: number }>("/todos/api/v1/todos", {
+      const res = await readTaskPage({
         params: {
           pageNumber: page,
           pageSize,
@@ -248,7 +249,7 @@ export default function DashboardPage() {
           isCompleted: false, // Explicitly request active tasks (backend now handles per-viewer completion)
         },
         signal,
-      })
+      }, latest)
       if (!latest()) return
       const items = await enrichTodosWithAuthorNames(res.data.items ?? [])
       if (!latest()) return

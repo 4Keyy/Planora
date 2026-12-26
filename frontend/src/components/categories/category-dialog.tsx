@@ -16,14 +16,14 @@ import type { PaletteItem } from "@/components/command-palette/sections"
 import { SkeletonRows } from "@/components/command-palette/skeleton-rows"
 import { useAutosave } from "@/hooks/use-autosave"
 import { useFriends } from "@/hooks/use-friends"
-import { api } from "@/lib/api"
+import { readTaskPage } from "@/lib/task-pages"
 import { mergeTaskPages, pendingHides } from "@/lib/task-list-visibility"
 import { DURATION_FAST, DURATION_UI, EASE_OUT_EXPO, SPRING_STANDARD, TAP_PRESS } from "@/lib/animations"
 import { ICON_MAP } from "@/lib/icon-map"
 import { isTextEntry } from "@/lib/text-entry"
 import { useAuthStore } from "@/store/auth"
 import type { Category } from "@/types/category"
-import type { PagedTodosResponse, Todo } from "@/types/todo"
+import type { Todo } from "@/types/todo"
 import { writeFilter } from "@/utils/category-filter"
 import { cn } from "@/lib/utils"
 
@@ -519,7 +519,7 @@ function CategoryTasks({
     setReached(null)
     const hiding = pendingHides()
     const read = (isCompleted: boolean, pageSize: number) =>
-      api.get<PagedTodosResponse>("/todos/api/v1/todos", {
+      readTaskPage({
         params: { categoryId: category.id, pageNumber: 1, pageSize, isCompleted, revealHidden: true },
         signal: controller.signal,
       })

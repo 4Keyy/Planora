@@ -27,7 +27,7 @@ import { useFocusTrap } from "@/hooks/use-focus-trap"
 import { useFriendList } from "@/hooks/use-friends"
 import { cornerRadius, dropMorph, measureAtRest, morphFrom, useOriginMorph } from "@/hooks/use-origin-morph"
 import { useScrollLock } from "@/hooks/use-scroll-lock"
-import { api } from "@/lib/api"
+import { readTaskPage, taskPagesLimited } from "@/lib/task-pages"
 import { DURATION_FAST, DURATION_UI, EASE_STANDARD, SPRING_LAYOUT, SPRING_STANDARD } from "@/lib/animations"
 import { tokens } from "@/lib/design-tokens"
 import type { OriginRect } from "@/lib/shared-origin"
@@ -35,12 +35,10 @@ import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/store/auth"
 import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
 import { realtime } from "@/lib/realtime/client"
-import { createListRetryPolicy } from "@/lib/list-retry"
-import { waitForRetry } from "@/lib/retry-delay"
 import { mergeTaskPages, pendingHides, visibilitySignal } from "@/lib/task-list-visibility"
 import type { FriendDto } from "@/types/auth"
 import { ensureCategories, useCategories } from "@/hooks/use-categories"
-import type { PagedTodosResponse, Todo } from "@/types/todo"
+import type { Todo } from "@/types/todo"
 import { EmptyState, Footer, RollingHint, ScopeBar, ScopeChip, SkeletonRows, TabBar, ViewChips } from "./chrome"
 import { PreviewPane } from "./preview"
 import { listenForPalette, rectOf } from "./request"
@@ -130,7 +128,7 @@ export function preparePalette(): void {
   if (document.querySelector("[data-command-palette]")) return
   if (prepared?.viewer === viewer && performance.now() - prepared.at < PREPARED_MAX_AGE_MS) return
   prepared?.discard()
-  if (taskRetryPolicy().isWaiting()) return
+  if (taskPagesLimited()) return
   const session = sessionSignal()
   const visibility = visibilitySignal()
   // The feed may announce a changed audience, or a reconnect after missed
@@ -171,24 +169,6 @@ function takePrepared(viewer: string | null | undefined) {
 
 // ─── Data ───────────────────────────────────────────────────────────────────
 
-const TODOS_URL = "/todos/api/v1/todos"
-// Open and completed pages share a quota. Keep its deadline across a retry,
-// hover and reopen, but never make a new session wait for the previous one.
-const taskRetries = new WeakMap<AbortSignal, {
-  viewer: string | undefined
-  policy: ReturnType<typeof createListRetryPolicy>
-}>()
-
-function taskRetryPolicy() {
-  const session = sessionSignal()
-  const viewer = useAuthStore.getState().user?.userId
-  const current = taskRetries.get(session)
-  if (current && current.viewer === viewer) return current.policy
-  const policy = createListRetryPolicy()
-  taskRetries.set(session, { viewer, policy })
-  return policy
-}
-
 /** The screens that mount New task; anywhere else the request waits for Tasks. */
 const CREATE_ROUTES = new Set(["/dashboard", "/tasks"])
 
@@ -214,8 +194,6 @@ const TASK_ERRORS = {
   both: "Your tasks didn’t load. Screens and shortcuts still work.",
 }
 
-type QuietConfig = NonNullable<Parameters<typeof api.get>[1]> & { suppressErrorLog?: boolean }
-
 /**
  * Settle the two task reads independently so the other list survives a failure.
  * Categories and friends update from their own caches. A retry in either cache
@@ -228,7 +206,6 @@ type QuietConfig = NonNullable<Parameters<typeof api.get>[1]> & { suppressErrorL
  * A server without the flag ignores it and the rows simply stay redacted.
  */
 function readSnapshot(previous?: Snapshot): TaskRead {
-  const retry = taskRetryPolicy()
   const controller = new AbortController()
   const { signal } = controller
   const read: TaskRead = {
@@ -243,21 +220,14 @@ function readSnapshot(previous?: Snapshot): TaskRead {
   }
   async function load(page: "open" | "done") {
     const isCompleted = page === "done"
-    const config: QuietConfig = {
-      params: { pageNumber: 1, pageSize: isCompleted ? 30 : 100, isCompleted, revealHidden: true },
-      signal, suppressErrorLog: true,
-    }
     let rows: Todo[] | null
     try {
-      const wait = retry.remainingMs()
-      if (wait) await waitForRetry(wait, signal)
-      signal.throwIfAborted()
-      const { data } = await api.get<PagedTodosResponse>(TODOS_URL, config)
+      const { data } = await readTaskPage({
+        params: { pageNumber: 1, pageSize: isCompleted ? 30 : 100, isCompleted, revealHidden: true },
+        signal, suppressErrorLog: true,
+      })
       rows = data?.items ?? []
-    } catch (error) {
-      // Remember a 429 without starting a background retry. Only a new
-      // request from the user should re-read a failed page.
-      if (!signal.aborted) retry.delay(error, 0)
+    } catch {
       rows = null
     }
     if (signal.aborted) return
