@@ -235,6 +235,15 @@ describe("CommandPalette — opening and closing", () => {
     await waitFor(() => expect(dialog()).toBeNull())
   })
 
+  it("releases the keyboard entrance layer once the palette is at rest", async () => {
+    const user = await openPalette()
+    const panel = screen.getByRole("dialog", { name: "Command palette" })
+    await waitFor(() => expect(panel.style.willChange).toBe(""), { timeout: 2000 })
+    expect(field()).toHaveFocus()
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(dialog()).toBeNull())
+  })
+
   it("leaves Ctrl+K to the input method while composing a query", async () => {
     await openPalette()
     fireEvent.change(field(), { target: { value: "travel" } })

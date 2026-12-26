@@ -786,7 +786,7 @@ function SessionPalette() {
     }
     if (wasOpen.current) return
     wasOpen.current = true
-    ++animationRun.current
+    const entranceRun = ++animationRun.current
     stop()
     const origin = originRef.current
     originRef.current = null
@@ -801,7 +801,13 @@ function SessionPalette() {
           ? morphFrom(origin, rect, controlRadius(originElement.current, origin), radius)
           : dropMorph(radius, -12, 0.97),
     )
-    void play(1, reduce ? { duration: DURATION_FAST, ease: EASE_STANDARD } : { ...SPRING_LAYOUT, restDelta: 0.0005, restSpeed: 0.005 })
+    void play(1, reduce ? { duration: DURATION_FAST, ease: EASE_STANDARD } : {
+      ...SPRING_LAYOUT, restDelta: 0.0005, restSpeed: 0.005,
+    }).then(() => {
+      // Retire the temporary keyboard layer at rest. A late completion must
+      // leave the layer of a newer run (including an interrupted exit) alone.
+      if (animationRun.current === entranceRun && wasOpen.current) panel.style.willChange = ""
+    })
   }, [panel, open, reduce, finishExit, morph, play, stop])
 
   useLayoutEffect(() => () => {
