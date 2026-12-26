@@ -7,6 +7,7 @@ using Npgsql;
 using Planora.BuildingBlocks.Application.Messaging;
 using Planora.Realtime.Domain.Entities;
 using Planora.Realtime.Infrastructure.Persistence;
+using Planora.Realtime.Infrastructure.Services;
 using Planora.UnitTests.BuildingBlocks.Retention.Postgres;
 
 namespace Planora.UnitTests.Services.RealtimeApi.Infrastructure;
@@ -133,6 +134,55 @@ public sealed class RealtimeDatabaseStartupTests
         Assert.Equal(1, await db.Notifications.CountAsync());
         Assert.False(await RelationExists(database, "NotificationDeliveries"));
         Assert.False(await RelationExists(database, "__EFMigrationsHistory"));
+    }
+
+    [PostgresFact]
+    public async Task UnmanagedReadDefaultDrift_RejectsSilentlyReadNotificationsBeforeStartup()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = NewContext(database);
+        await db.Database.EnsureCreatedAsync();
+        var store = new NotificationStore(db, NullLogger<NotificationStore>.Instance);
+        var reads = new NotificationReadStore(db);
+        var unread = Arrived();
+        Assert.NotNull(await store.PreparePushAsync(unread));
+        Assert.Equal(1, (await reads.GetSummaryAsync(unread.UserId)).TotalUnread);
+
+        await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "Notifications" ALTER COLUMN "IsRead" SET DEFAULT true""");
+        // Exercise the real write path directly to demonstrate why the startup gate is needed.
+        var affected = Arrived();
+        Assert.NotNull(await store.PreparePushAsync(affected));
+        Assert.True((await db.Notifications.AsNoTracking().SingleAsync(n => n.Id == affected.Id)).IsRead);
+        Assert.Equal(0, (await reads.GetSummaryAsync(affected.UserId)).TotalUnread);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Start(db));
+        Assert.Contains("Notifications.IsRead", error.Message);
+        Assert.Contains("default", error.Message);
+        Assert.False(await RelationExists(database, "__EFMigrationsHistory"));
+        Assert.Equal(2, await db.Notifications.CountAsync());
+        Assert.Equal(1, (await reads.GetSummaryAsync(unread.UserId)).TotalUnread);
+    }
+
+    [PostgresFact]
+    public async Task ManagedMissingAndUnexpectedDefaults_RejectDriftWithoutRewritingHistory()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = NewContext(database);
+        await Start(db);
+        var migrations = (await db.Database.GetAppliedMigrationsAsync()).ToArray();
+        await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "NotificationDeliveries" ALTER COLUMN "AttemptCount" DROP DEFAULT""");
+        var missing = await Assert.ThrowsAsync<InvalidOperationException>(() => Start(db));
+        Assert.Contains("NotificationDeliveries.AttemptCount", missing.Message);
+        await db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE "NotificationDeliveries" ALTER COLUMN "AttemptCount" SET DEFAULT 0;
+            ALTER TABLE "Notifications" ALTER COLUMN "Title" SET DEFAULT 'unexpected'
+            """);
+        var extra = await Assert.ThrowsAsync<InvalidOperationException>(() => Start(db));
+        Assert.Contains("Notifications.Title", extra.Message);
+        Assert.DoesNotContain("unexpected", extra.Message);
+        Assert.Equal(migrations, await db.Database.GetAppliedMigrationsAsync());
+        await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "Notifications" ALTER COLUMN "Title" DROP DEFAULT""");
+        await Start(db);
     }
 
     [PostgresFact]

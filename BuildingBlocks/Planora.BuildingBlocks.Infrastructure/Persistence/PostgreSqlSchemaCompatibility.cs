@@ -221,11 +221,17 @@ public static class PostgreSqlSchemaCompatibility
             !string.IsNullOrEmpty(actual.Identity) || !string.IsNullOrEmpty(actual.Generated) || expected.ComputedColumnSql is not null ||
             !MatchesCollation(expected.Collation, actual.CollationSchema, actual.Collation))
             throw Incompatible($"column {table.Name}.{expected.Name} has an unreviewed type, nullability or generation/collation setting");
+        if (!MatchesColumnDefault(expected, actual.Default))
+            throw Incompatible($"column {table.Name}.{expected.Name} has an unreviewed database default");
+    }
+
+    /// <summary>Compare the mapped SQL or literal to pg_get_expr output without running the default.</summary>
+    public static bool MatchesColumnDefault(IColumn expected, string? actual)
+    {
         var expectedDefault = expected.DefaultValueSql;
         if (expectedDefault is null && expected.DefaultValue is not null)
             expectedDefault = expected.StoreTypeMapping.GenerateProviderValueSqlLiteral(expected.DefaultValue);
-        if (!EquivalentExpression(expectedDefault, actual.Default))
-            throw Incompatible($"column {table.Name}.{expected.Name} has an unreviewed database default");
+        return EquivalentExpression(expectedDefault, actual);
     }
 
     private static bool MatchesCollation(string? expected, string? schema, string? name)

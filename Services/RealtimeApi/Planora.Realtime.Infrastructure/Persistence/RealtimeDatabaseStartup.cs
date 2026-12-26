@@ -100,15 +100,17 @@ public static class RealtimeDatabaseStartup
             foreach (var table in tables)
             {
                 var schema = table.Schema ?? "public";
-                var actualColumns = new Dictionary<string, (string Type, bool Nullable, bool DatabaseSupplied)>(StringComparer.Ordinal);
+                var actualColumns = new Dictionary<string, (string Type, bool Nullable, bool Generated, string? Default)>(StringComparer.Ordinal);
                 await using (var query = connection.CreateCommand())
                 {
                     query.CommandText = """
                         SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), NOT a.attnotnull,
-                               a.atthasdef OR a.attgenerated <> '' OR a.attidentity <> ''
+                               a.attgenerated <> '' OR a.attidentity <> '',
+                               pg_catalog.pg_get_expr(d.adbin, d.adrelid)
                         FROM pg_catalog.pg_attribute a
                         JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
                         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                        LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
                         WHERE n.nspname = @schema AND c.relname = @table AND c.relkind IN ('r', 'p')
                           AND a.attnum > 0 AND NOT a.attisdropped
                         """;
@@ -118,7 +120,8 @@ public static class RealtimeDatabaseStartup
                     while (await reader.ReadAsync(cancellationToken))
                     {
                         actualColumns.Add(reader.GetString(0),
-                            (reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3)));
+                            (reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3),
+                             reader.IsDBNull(4) ? null : reader.GetString(4)));
                     }
                 }
 
@@ -142,6 +145,12 @@ public static class RealtimeDatabaseStartup
                     {
                         throw IncompatibleSchema($"column {name} has incompatible nullability");
                     }
+                    // Realtime maps no generated or identity columns. EF omits values such
+                    // as IsRead=false on insert and relies on the database default.
+                    if (actual.Generated || !PostgreSqlSchemaCompatibility.MatchesColumnDefault(column, actual.Default))
+                    {
+                        throw IncompatibleSchema($"column {name} has incompatible generation or database default");
+                    }
                 }
 
                 // Extra nullable or database-generated columns are compatible, but an unmapped
@@ -149,7 +158,7 @@ public static class RealtimeDatabaseStartup
                 var mappedColumns = table.Columns.Select(column => column.Name).ToHashSet(StringComparer.Ordinal);
                 foreach (var column in actualColumns.Where(column => !mappedColumns.Contains(column.Key)))
                 {
-                    if (!column.Value.Nullable && !column.Value.DatabaseSupplied)
+                    if (!column.Value.Nullable && !column.Value.Generated && column.Value.Default is null)
                     {
                         throw IncompatibleSchema(
                             $"unmapped required column {table.Name}.{column.Key} has no default, generated value or identity");

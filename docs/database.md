@@ -443,9 +443,12 @@ Docker explicitly includes the reviewed migration files for all six stores. Real
 retain the current-model fallback.
 `Planora.Migrator --service realtime` remains available for a deliberate migration rollout.
 
-An existing model-created database with no applied history is verified against the current mapped
-tables, column types/nullability, primary keys and unique keys. Compatible data is preserved without
-creating or stamping migration history; a future upgrade still needs an explicit migration plan.
+Startup checks the mapped tables, column types, nullability, database defaults, generation,
+primary keys and unique keys for both managed and model-created databases. For example, inserts
+rely on the database to set `Notifications.IsRead` to false. Startup compares catalog expressions
+without executing them. It allows optional or database-supplied extra columns.
+A compatible database with no applied history keeps its data and remains without migration
+history. A future upgrade still needs an explicit migration plan.
 Missing tables/columns, incompatible definitions or unknown applied migration IDs fail startup
 instead of recreating tables or adopting history. Transient PostgreSQL failures are retried with
 cancellation support. `Testing` hosts skip external startup; an unconfigured durable log remains
