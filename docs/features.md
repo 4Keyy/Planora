@@ -1539,6 +1539,10 @@ an in-app toast, and (for high-signal events) a native OS notification.
   recovers the notification list and counts. Reconnect does not replay missed toasts.
   Broker redelivery can retry a pending push with the same ID and current read state.
   The client refreshes counts on `isReplay`. Completed deliveries skip another push.
+  When the unread summary returns 429, focus, reconnect and replay share one
+  deadline per session. For delays of up to a minute the client schedules one
+  recovery read. Another 429 delays future refreshes without starting a polling
+  loop. Signing out clears the timer and deadline.
   Without the database, push is ephemeral and the read API is empty.
 - **Visual language:** the header dropdown is an **opaque** `bg-white` panel (no translucency), and the
   chrome stays in the app's grayscale (the "Mark all read" action and the bell's unread-count bubble are

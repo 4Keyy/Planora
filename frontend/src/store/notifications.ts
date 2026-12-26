@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import { api } from "@/lib/api"
+import { createListRetryPolicy } from "@/lib/list-retry"
 import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
@@ -146,6 +147,8 @@ function newOwner() {
     pendingReads: new Set<ReadTarget>(),
     checkedTasks: new Set<string>(),
     hydrating: false,
+    summaryRetry: createListRetryPolicy(),
+    summaryTimer: undefined as ReturnType<typeof setTimeout> | undefined,
     reconcile: false,
     toastIds: new Set<string>(),
   }
@@ -218,11 +221,15 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   /** Load the compact unread summary (total + per-task). Called on login and after reconnects. */
   hydrate: async () => {
     const scope = owner
-    if (!current(scope)) return
+    if (!current(scope) || scope.summaryRetry.isWaiting()) return
     if (scope.hydrating || scope.pendingReads.size) {
       scope.reconcile = true
       return
     }
+    // A focus or reconnect at the deadline can take the scheduled read.
+    const recovering = scope.summaryTimer !== undefined
+    clearTimeout(scope.summaryTimer)
+    scope.summaryTimer = undefined
     scope.hydrating = true
     try {
       do {
@@ -233,8 +240,21 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
           if (!current(scope)) return
           if (revision === scope.revision) publishSummary(res.data)
           else scope.reconcile = true
-        } catch {
-          /* best-effort — keep the last known indicators */
+        } catch (error) {
+          if (!current(scope)) return
+          const delay = scope.summaryRetry.delay(error, 0)
+          if (scope.summaryRetry.isWaiting()) {
+            // Fold pending refreshes into a single recovery. A second 429
+            // still blocks early requests, but never starts a polling loop.
+            scope.reconcile = false
+            if (!recovering && delay !== null) {
+              scope.summaryTimer = setTimeout(() => {
+                if (current(scope)) void get().hydrate()
+              }, delay)
+            }
+            return
+          }
+          // Other failures keep the last known indicators.
         }
       } while (current(scope) && scope.reconcile && !scope.pendingReads.size)
     } finally {
@@ -435,6 +455,7 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
 
   reset: () => {
     const previous = owner
+    clearTimeout(previous.summaryTimer)
     owner = newOwner()
     set({ items: [], perTask: {}, perTaskTruncated: false, totalUnread: 0, listLoaded: false, listStatus: "idle",
       hasOlder: false, hasNewer: false, seen: new Set<string>() })

@@ -82,8 +82,46 @@ async function check(browser, width) {
   }
 }
 
+// A returning tab can fire visibilitychange and focus together. Neither may
+// bypass a gateway deadline or cause a second recovery read.
+async function checkSummary(browser, width) {
+  const context = await browser.newContext({
+    viewport: { width, height: 844 }, hasTouch: width < 768, serviceWorkers: 'block',
+  })
+  const requests = []
+  const errors = []
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context)
+    const page = await context.newPage()
+    page.on('pageerror', error => errors.push(error.message))
+    await page.route('**/realtime/api/v1/notifications/summary', async route => {
+      requests.push(performance.now())
+      if (requests.length === 1) return route.fulfill({ status: 429, json: { retryAfter: 2 } })
+      await route.fulfill({ json: { totalUnread: 4, perTask: [] } })
+    })
+    await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
+    await expect.poll(() => requests.length).toBeGreaterThan(0)
+    await page.waitForTimeout(100)
+    await page.evaluate(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      window.dispatchEvent(new Event('focus'))
+    })
+    await expect(page.getByRole('button', { name: 'Notifications, 4 unread' }).filter({ visible: true }).first()).toBeVisible()
+    const elapsed = requests[1] - requests[0]
+    assert.ok(elapsed >= 2000, 'Summary retried early after ' + Math.round(elapsed) + ' ms')
+    assert.equal(requests.length, 2)
+    assert.deepEqual(errors, [])
+    console.log('PASS', width, 'summary after focus and 429', Math.round(elapsed), 'ms')
+  } finally {
+    await context.close()
+  }
+}
+
 const browser = await chromium.launch({ channel: values.channel })
 try {
+  for (const width of [390, 1440]) await checkSummary(browser, width)
   for (const width of [320, 390, 1440]) await check(browser, width)
 } finally {
   await browser.close()

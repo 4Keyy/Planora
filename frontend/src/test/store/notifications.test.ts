@@ -246,6 +246,78 @@ describe("notifications store", () => {
   })
 
   describe("hydrate", () => {
+    describe("summary rate limits", () => {
+      const limited = (seconds: number) => ({
+        isAxiosError: true, response: { status: 429, data: { retryAfter: seconds } },
+      })
+
+      beforeEach(() => { vi.useFakeTimers() })
+      afterEach(() => { vi.useRealTimers() })
+
+      it("coalesces overlapping refreshes and replay into one read after Retry-After", async () => {
+        const get = vi.spyOn(api, "get").mockRejectedValueOnce(limited(2)).mockResolvedValue(summary(4))
+        notices().ingest(payload({ id: "live" }))
+        await Promise.all([notices().hydrate(), notices().hydrate()])
+        notices().ingest(payload({ id: "replayed", isReplay: true }))
+        await vi.advanceTimersByTimeAsync(1999)
+        expect(get).toHaveBeenCalledTimes(1)
+        expect(notices().totalUnread).toBe(1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(get).toHaveBeenCalledTimes(2)
+        expect(notices().totalUnread).toBe(4)
+      })
+
+      it("does not poll indefinitely or ignore the next deadline when recovery is limited", async () => {
+        const get = vi.spyOn(api, "get")
+          .mockRejectedValueOnce(limited(1))
+          .mockRejectedValueOnce({ isAxiosError: true, response: { status: 429, headers: { "retry-after": "5" } } })
+          .mockResolvedValue(summary(3))
+        await notices().hydrate()
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(get).toHaveBeenCalledTimes(2)
+        await vi.advanceTimersByTimeAsync(4999)
+        await notices().hydrate()
+        expect(get).toHaveBeenCalledTimes(2)
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(get).toHaveBeenCalledTimes(2)
+        await notices().hydrate()
+        expect(notices().totalUnread).toBe(3)
+      })
+
+      it("honors a long deadline without scheduling a background read", async () => {
+        const get = vi.spyOn(api, "get").mockRejectedValueOnce(limited(120)).mockResolvedValue(summary(5))
+        await notices().hydrate()
+        await vi.advanceTimersByTimeAsync(119_999)
+        await notices().hydrate()
+        expect(get).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(get).toHaveBeenCalledTimes(1)
+        await notices().hydrate()
+        expect(notices().totalUnread).toBe(5)
+      })
+
+      it("does not apply an old viewer's late limit to the new account", async () => {
+        const get = vi.spyOn(api, "get").mockRejectedValueOnce(limited(2)).mockResolvedValue(summary(5))
+        const previous = notices().hydrate()
+        login("u2")
+        await previous
+        await notices().hydrate()
+        expect(notices().totalUnread).toBe(5)
+        await vi.advanceTimersByTimeAsync(3000)
+        expect(get).toHaveBeenCalledTimes(2)
+      })
+
+      it("drops the timer and the deadline when the same viewer signs in again", async () => {
+        const get = vi.spyOn(api, "get").mockRejectedValueOnce(limited(2)).mockResolvedValue(summary(3))
+        await notices().hydrate()
+        login("u1")
+        await notices().hydrate()
+        expect(notices().totalUnread).toBe(3)
+        await vi.advanceTimersByTimeAsync(3000)
+        expect(get).toHaveBeenCalledTimes(2)
+      })
+    })
+
     it("loads the summary and drops empty-guid tasks", async () => {
       vi.spyOn(api, "get").mockResolvedValue({
         data: {
