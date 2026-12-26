@@ -169,6 +169,24 @@ describe("scope controls", () => {
     expect(onSelect).toHaveBeenCalledWith("people")
   })
 
+  it("updates the count, selection and click handler independently", () => {
+    const first = vi.fn()
+    const next = vi.fn()
+    const { rerender } = render(<TabBar tab="all" counts={null} onSelect={first} />)
+    const tasks = screen.getByRole("button", { name: "Tasks" })
+    rerender(<TabBar tab="all" counts={{ tasks: 0 }} onSelect={first} />)
+    expect(tasks).toHaveAccessibleName("Tasks, 0 results")
+    rerender(<TabBar tab="tasks" counts={{ tasks: 0 }} onSelect={first} />)
+    expect(tasks).toHaveAttribute("aria-pressed", "true")
+    rerender(<TabBar tab="tasks" counts={{ tasks: 0 }} onSelect={next} />)
+    fireEvent.click(tasks)
+    expect(next).toHaveBeenCalledExactlyOnceWith("tasks")
+    expect(first).not.toHaveBeenCalled()
+    rerender(<TabBar tab="tasks" counts={{ people: 1 }} onSelect={next} />)
+    expect(tasks).toHaveAccessibleName("Tasks")
+    expect(screen.getByRole("button", { name: "People, 1 result" })).toBeVisible()
+  })
+
   it("shows only the views that have an answer, and none at all when none do", () => {
     const onPick = vi.fn()
     const views = SMART_VIEWS.map((v, i) => ({ ...v, count: i === 0 ? 3 : 0 }))

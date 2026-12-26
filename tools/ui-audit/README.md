@@ -16,6 +16,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `session-tabs.mjs` | Concurrent session restore, rotating HttpOnly test cookie, 429 and logout | Local frontend on 127.0.0.1, Chromium with Web Locks |
 | `search-timing.mjs` | First and repeated search openings | Local frontend on 127.0.0.1, Chromium |
 | `search-lists.mjs` | Delayed pages, early Enter, retry, selection and hidden duplicates | Local frontend on 127.0.0.1, Chromium |
+| `search-motion.mjs` | Exit geometry, focus and scroll restoration with a stationary or moved trigger | Local frontend on 127.0.0.1, Chromium |
 | `search-compare.mjs` | Compare complete paired search timing samples | Node.js and two JSONL datasets |
 | `focus-scan.mjs` | Reached focus indicators | Running frontend, Playwright browser |
 | `lcp-probe.mjs` | Repeated page-load measurements | Running frontend, Playwright browser |
@@ -78,9 +79,15 @@ on both revisions. Keep heavy jobs out of the measurement window. For example,
 node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel chrome --width 1440
 node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel chrome --width 390
 node tools/ui-audit/search-lists.mjs --base http://127.0.0.1:23000 --channel chrome
+node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome
 ```
 
-Each run emits 40 JSON lines. Each scenario and input method starts in a fresh
+`search-motion.mjs` samples both the panel and Search on animation frames and inline style
+changes. It checks the exit direction and final rectangle with a tolerance below one CSS
+pixel at three widths. Reduced motion should fade in place. The last visible sample can
+differ from the transparent endpoint. Geometry reads force layout, so run this separately.
+
+Each timing run emits 40 JSON lines. Each scenario and input method starts in a fresh
 browser context. Iteration 0 is cold for that context. Iterations 1–3 reuse it.
 By default the browser process and server are shared. Add `--fresh-browser`
 to launch a separate Chromium process per scenario and input method. This
@@ -120,11 +127,17 @@ launch mode, settling time and input tracing. It checks request counts and
 reports p95 increases over the greater of 16 ms and 10% of baseline. Exit 1
 indicates an increase above that threshold or invalid input. The first and
 repeat groups have five and fifteen observations respectively, so their p95s
-are maxima. A passing run alone cannot establish sustained improvement.
+are maxima. For larger samples, append another four arguments per pair of runs.
+Each run is checked separately before pooling its raw times. Two pairs give
+10 first and 30 repeat observations per width and input method for each build.
+Use independent runs of the same builds. The tool rejects repeated series and
+reports sample sizes, medians and p95s for groups over the limit. A passing run
+alone cannot establish sustained improvement.
 
 ```powershell
 node --test tools/ui-audit/search-compare.test.mjs
 node tools/ui-audit/search-compare.mjs baseline.jsonl - candidate.jsonl -
+node tools/ui-audit/search-compare.mjs base1.jsonl A next.jsonl L1 base2.jsonl A next.jsonl L2
 ```
 
 The focus scan exits with code 1 for a missing indicator or incomplete traversal. A redirect,

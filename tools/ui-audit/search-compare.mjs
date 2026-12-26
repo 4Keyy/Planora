@@ -32,23 +32,51 @@ function collect(rows) {
   return { groups, longTasks }
 }
 
-function p95(rows, metric) {
+function stats(rows, metric) {
   const values = rows.map(r => r[metric]).sort((a, b) => a - b)
-  return values[Math.ceil(values.length * 0.95) - 1]
+  const middle = Math.floor(values.length / 2)
+  const median = values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2
+  return { median, p95: values[Math.ceil(values.length * 0.95) - 1] }
+}
+
+function pool(series) {
+  const groups = new Map()
+  const signatures = new Set()
+  let longTasks = 0
+  for (const rows of series) {
+    const run = collect(rows)
+    // Relabelling or reordering the same measurements must not double the sample size.
+    const signature = JSON.stringify(rows.map(r => [r.width, r.method, r.scenario, r.iteration,
+      r.start, ...metrics.map(name => r[name]), r.frames]).sort())
+    assert.ok(!signatures.has(signature), 'Repeated series')
+    signatures.add(signature)
+    longTasks += run.longTasks
+    for (const [group, samples] of run.groups) {
+      if (!groups.has(group)) groups.set(group, [])
+      groups.get(group).push(...samples)
+    }
+  }
+  return { groups, longTasks }
 }
 
 export function compareSearch(before, after) {
-  const settings = new Set([...before, ...after].map(r =>
+  return compareRuns([[before, after]])
+}
+
+export function compareRuns(pairs) {
+  assert.ok(pairs.length && pairs.every(pair => pair.length === 2), 'Expected pairs of complete runs')
+  const settings = new Set(pairs.flat(2).map(r =>
     JSON.stringify([r.chrome, r.freshBrowser, r.settleMs, 'keystrokes' in r])))
   assert.equal(settings.size, 1, 'Browser, launch options or input tracing differ')
-  const baseline = collect(before)
-  const candidate = collect(after)
+  const baseline = pool(pairs.map(([rows]) => rows))
+  const candidate = pool(pairs.map(([, rows]) => rows))
   const comparisons = []
   for (const [group, rows] of baseline.groups) {
     for (const metric of metrics) {
-      const from = p95(rows, metric)
-      const to = p95(candidate.groups.get(group), metric)
-      comparisons.push({ group, metric, from, to, over: to - from > Math.max(16, 0.1 * from) })
+      const { median: medianFrom, p95: from } = stats(rows, metric)
+      const { median: medianTo, p95: to } = stats(candidate.groups.get(group), metric)
+      comparisons.push({ group, metric, samples: rows.length, medianFrom, medianTo, from, to,
+        over: to - from > Math.max(16, 0.1 * from) })
     }
   }
   return { comparisons, longTasks: [baseline.longTasks, candidate.longTasks] }
@@ -60,10 +88,14 @@ function read(file, label) {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const [base, from, file, to] = process.argv.slice(2)
-  assert.ok(base && from && file && to, 'Usage: node search-compare.mjs base.jsonl A candidate.jsonl K')
-  const { comparisons, longTasks } = compareSearch(read(base, from), read(file, to))
+  const args = process.argv.slice(2)
+  assert.ok(args.length && args.length % 4 === 0, 'Usage: node search-compare.mjs base.jsonl A candidate.jsonl K [base2.jsonl A candidate2.jsonl K2 ...]')
+  const pairs = []
+  for (let i = 0; i < args.length; i += 4) {
+    pairs.push([read(args[i], args[i + 1]), read(args[i + 2], args[i + 3])])
+  }
+  const { comparisons, longTasks } = compareRuns(pairs)
   const misses = comparisons.filter(c => c.over)
-  console.log(JSON.stringify({ total: comparisons.length, longTasks, misses }, null, 2))
+  console.log(JSON.stringify({ runs: pairs.length, total: comparisons.length, longTasks, misses }, null, 2))
   if (misses.length) process.exitCode = 1
 }

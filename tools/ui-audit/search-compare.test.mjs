@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { compareSearch } from './search-compare.mjs'
+import { compareSearch, compareRuns } from './search-compare.mjs'
 
 function series() {
   const rows = []
@@ -29,7 +29,7 @@ test('uses nearest ranks separately for first and repeat with strict absolute an
   after[1].typed += 20
   const { comparisons } = compareSearch(series(), after.reverse())
   assert.equal(comparisons.length, 48)
-  assert.deepEqual(comparisons.filter(c => c.over), [
+  assert.deepEqual(comparisons.filter(c => c.over).map(({ group, metric, from, to, over }) => ({ group, metric, from, to, over })), [
     { group: '390/keyboard/first', metric: 'typed', from: 200, to: 221, over: true },
     { group: '390/keyboard/repeat', metric: 'input', from: 50, to: 67, over: true },
   ])
@@ -45,4 +45,25 @@ test('rejects incomparable, incomplete or duplicated samples and extra network r
   const after = series()
   after[0].requests.done++
   assert.throws(() => compareSearch(before, after), /390\/empty\/keyboard\/0/)
+})
+
+test('pools raw samples only after checking each run and reports per-method sample sizes', () => {
+  const first = series()
+  const second = series()
+  second[0].typed = 250
+  second[1].typed = 250
+  const changed = series()
+  changed[0].typed = 280
+  changed[1].typed = 280
+  const runs = [[first, first], [second, changed]]
+  const { comparisons } = compareRuns(runs)
+  const typed = comparisons.filter(c => c.group.startsWith('390/keyboard/') && c.metric === 'typed')
+  assert.deepEqual(typed.map(c => [c.samples, c.medianFrom, c.medianTo, c.from, c.to]), [
+    [10, 200, 200, 250, 280],
+    [30, 200, 200, 200, 200],
+  ])
+  assert.throws(() => compareRuns([runs[0], runs[0]]), /Repeated series/)
+  assert.throws(() => compareRuns([runs[0], [second, changed.slice(1)]]), /Expected both/)
+  const traced = second.map(r => ({ ...r, keystrokes: [] }))
+  assert.throws(() => compareRuns([runs[0], [traced, traced]]), /differ/)
 })

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react"
+import { memo, useEffect, useState, type MouseEvent, type ReactNode } from "react"
 import { useReducedMotion } from "framer-motion"
 import { ArrowLeft, Folder, SearchX, X } from "lucide-react"
 import { motion } from "@/components/ui/motion"
@@ -162,7 +162,7 @@ export function ScopeChip({ scope, onRemove }: { scope: Scope; onRemove: () => v
  * reader sees where the matches are before switching; typing `#`, `@` or `>`
  * moves the drop on its own.
  */
-export function TabBar({ tab, counts, onSelect }: { tab: Tab; counts: Partial<MatchCounts> | null; onSelect: (tab: Tab) => void }) {
+export const TabBar = memo(function TabBar({ tab, counts, onSelect }: { tab: Tab; counts: Partial<MatchCounts> | null; onSelect: (tab: Tab) => void }) {
   const reduce = useReducedMotion() ?? false
   return (
     // Full row height, so the tabs' 44px hit areas fit inside the strip and it never
@@ -202,7 +202,11 @@ export function TabBar({ tab, counts, onSelect }: { tab: Tab; counts: Partial<Ma
       })}
     </div>
   )
-}
+}, (before, after) =>
+  before.tab === after.tab && before.onSelect === after.onSelect &&
+  // Each query produces a new counts object even when the displayed totals stay the same.
+  TABS.every(({ id }) => id === "all" || before.counts?.[id] === after.counts?.[id]),
+)
 
 /** Replaces the tabs while narrowed: what the scope holds, and the way back. */
 export function ScopeBar({ scope, open, done, openNotice, onBack }: { scope: Scope; open: number; done: number; openNotice?: string; onBack: () => void }) {
@@ -306,7 +310,7 @@ export interface FooterProps {
  * row it can narrow into, and Escape says whether it will clear, step back or
  * close. Decorative for assistive tech — the shortcut map says all of it in words.
  */
-export function Footer({ pressed, isApple, primary, newTab, narrow, filters, escape }: FooterProps) {
+export const Footer = memo(function Footer({ pressed, isApple, primary, newTab, narrow, filters, escape }: FooterProps) {
   const down = (key: string) => pressed.includes(key)
   return (
     <div aria-hidden="true" className="hidden h-10 flex-shrink-0 items-center gap-4 border-t border-line bg-paper-sunken px-4 text-caption font-medium text-ink-muted sm:flex">
@@ -351,4 +355,4 @@ export function Footer({ pressed, isApple, primary, newTab, narrow, filters, esc
       </span>
     </div>
   )
-}
+})
