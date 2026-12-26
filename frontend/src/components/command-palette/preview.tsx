@@ -1,6 +1,6 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { memo, type ReactNode } from "react"
 import { EyeOff, Folder, Search } from "lucide-react"
 import { Avatar } from "@/components/ui/avatar"
 import { Kbd } from "@/components/ui/shortcuts-overlay"
@@ -66,7 +66,9 @@ function dueSentence(task: PaletteTask, now: Date): ReactNode {
   )
 }
 
-function TaskPreview({ task, now, names }: { task: PaletteTask; now: Date; names: Map<string, string> }) {
+// A query changes the matching letters, often without changing the selected task.
+// Keep the reveal check in Preview so a hidden task still unmounts immediately.
+const TaskPreview = memo(function TaskPreview({ task, now, names }: { task: PaletteTask; now: Date; names: Map<string, string> }) {
   const workers = task.workers.map((w) => w.name).filter(Boolean)
   return (
     <div className="relative flex h-full flex-col">
@@ -104,7 +106,7 @@ function TaskPreview({ task, now, names }: { task: PaletteTask; now: Date; names
       </dl>
     </div>
   )
-}
+})
 
 /**
  * A hidden task, highlighted but not yet reached for: a fresh search can land on it

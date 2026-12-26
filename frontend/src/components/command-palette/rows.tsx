@@ -1,6 +1,6 @@
 "use client"
 
-import type { CSSProperties, ReactNode } from "react"
+import { memo, type CSSProperties, type ReactNode } from "react"
 import {
   AlarmClock,
   CalendarClock,
@@ -78,7 +78,7 @@ export const DUE_TONE: Record<DueTone, string> = {
 
 const SQUIRCLE = "flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md"
 
-export function TaskGlyph({ task, className }: { task: PaletteTask; className?: string }) {
+export const TaskGlyph = memo(function TaskGlyph({ task, className }: { task: PaletteTask; className?: string }) {
   if (task.completed) {
     return (
       <span aria-hidden="true" className={cn(SQUIRCLE, "bg-positive-surface text-positive", className)}>
@@ -99,7 +99,7 @@ export function TaskGlyph({ task, className }: { task: PaletteTask; className?: 
       <Circle className="h-4 w-4" strokeWidth={2.25} />
     </span>
   )
-}
+})
 
 function ItemGlyph({ item }: { item: PaletteItem }) {
   if (item.kind === "task" && item.task) return <TaskGlyph task={item.task} />
