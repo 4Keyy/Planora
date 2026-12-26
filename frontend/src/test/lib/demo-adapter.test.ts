@@ -120,6 +120,17 @@ describe("landing client with the demo transport", () => {
     expect(page.items.find(c => c.id === "dcm-3")).toMatchObject({ replyToId: "dcm-2" })
   })
 
+  it("keeps complete emoji on both sides of the reply preview boundary", async () => {
+    const first = "a".repeat(298)
+    const target = await addComment("dt-1", first + "😀x")
+    const reply = await addComment("dt-1", "Agreed", { type: "comment", id: target.id })
+    expect(reply.replyToPreview).toBe(first + "…")
+    const edited = "b".repeat(297) + "😀"
+    await updateComment("dt-1", target.id, edited + "xy")
+    const page = await fetchComments("dt-1")
+    expect(page.items.find(c => c.id === reply.id)?.replyToPreview).toBe(edited + "…")
+  })
+
   it("refreshes edited comment quotes and falls back to the capped snapshot on deletion", async () => {
     const target = await addComment("dt-1", "  One\r\n\n Two  \n" + "x".repeat(300))
     const reply = await addComment("dt-1", "Agreed", { type: "comment", id: target.id })

@@ -129,9 +129,14 @@ namespace Planora.Collaboration.Domain.Entities
             var flat = string.Join(' ',
                 preview.Split('\n', '\r').Select(s => s.Trim()).Where(s => s.Length > 0));
 
-            return flat.Length <= ReplyPreviewMaxLength
-                ? flat
-                : flat[..(ReplyPreviewMaxLength - 1)].TrimEnd() + "…";
+            if (flat.Length <= ReplyPreviewMaxLength)
+                return flat;
+
+            // Reserve one UTF-16 code unit for the ellipsis. Never persist half a scalar.
+            var end = ReplyPreviewMaxLength - 1;
+            if (char.IsSurrogatePair(flat, end - 1))
+                end--;
+            return string.Concat(flat.AsSpan(0, end).TrimEnd(), "…");
         }
 
         /// <summary>

@@ -204,7 +204,10 @@ let nextCategoryId = 1
 // Mirrors Comment.TruncatePreview in Collaboration.
 function quotePreview(text: string) {
   const flat = text.split(/[\r\n]/).map(line => line.trim()).filter(Boolean).join(" ")
-  return flat.length > 300 ? flat.slice(0, 299).trimEnd() + "…" : flat || null
+  if (flat.length <= 300) return flat || null
+  // The ellipsis takes the final unit. Keep both halves of a surrogate pair together.
+  const end = (flat.codePointAt(298) ?? 0) > 0xffff ? 298 : 299
+  return flat.slice(0, end).trimEnd() + "…"
 }
 
 function replyQuote(todoId: string, type: ReplyTargetType, id: string) {

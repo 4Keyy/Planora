@@ -168,6 +168,20 @@ public class CommentTests
                 ReplyTargetType.Comment, Guid.Empty, Guid.NewGuid(), "Bob", "q"));
     }
 
+    [Theory]
+    [InlineData(297, "😀xyz", "😀…")]
+    [InlineData(298, "😀x", "…")]
+    [InlineData(298, "😀", "😀")]
+    [InlineData(299, "😀", "…")]
+    [InlineData(297, " 😀x", "…")]
+    public void TruncatePreview_KeepsCompleteUnicodeScalarsAtTheLimit(int prefixLength, string tail, string expected)
+    {
+        var prefix = new string('a', prefixLength);
+        var preview = Comment.TruncatePreview(prefix + tail);
+        Assert.Equal(prefix + expected, preview);
+        Assert.Equal(preview, Comment.TruncatePreview(preview));
+    }
+
     [Fact]
     public void TruncatePreview_ShouldFlattenNewlinesAndCapLength()
     {

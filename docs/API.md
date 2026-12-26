@@ -1494,7 +1494,9 @@ with this ID; display text and current subtask titles do not establish identity.
 
 **Reply block** (`replyTo*` — all `null`/`false` on a plain comment): when the comment is a reply,
 `replyToType` is `"comment"` (a user comment or another reply) or `"subtask"`, `replyToId` is the
-quoted target's id and `replyToPreview` is a one-line excerpt (≤ 300 chars) of the quoted text.
+quoted target's id and `replyToPreview` is a one-line excerpt of the quoted text. The 300 UTF-16
+code unit limit includes the ellipsis. Truncation keeps complete Unicode scalar values in both
+the stored snapshot and the live preview of an edited comment.
 The quoted author (`replyToAuthorId` / `replyToAuthorName` / `replyToAuthorAvatarUrl`) is resolved
 **live** from Auth on every read — the stored name is only a fallback. For **comment** targets the
 preview is refreshed from the live target on read (edits propagate) and `replyToDeleted` flips to
