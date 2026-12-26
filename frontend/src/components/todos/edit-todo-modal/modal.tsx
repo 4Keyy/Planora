@@ -513,13 +513,13 @@ export function TodoEditor({
   // right, and a header row carrying the Task Branch label + the editable title + the pill.
   if (isPage) {
     return (
-      <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+      <div className="flex h-full min-h-0 flex-col max-lg:overflow-y-auto">
         {/* Header — mirrors the body's two columns so the editable title lines up with the BRANCH
             (right column), not its settings. The "Task Branch" back-link sits over the settings
             sidebar (left); the title + pill align with the branch content via the same lg:pl-6. */}
         <div
           style={{ padding: "16px 26px 0" }}
-          className="flex flex-col gap-2 lg:flex-row lg:items-start lg:gap-0"
+          className="flex shrink-0 flex-col gap-2 lg:flex-row lg:items-start lg:gap-0"
         >
           {/* Left — spans the settings sidebar (389px) + the 1px divider */}
           <div className="flex-shrink-0 lg:w-[390px]">
@@ -538,8 +538,8 @@ export function TodoEditor({
           </div>
 
           {/* Right — aligned with the branch content (same lg:pl-6 as the body's branch column) */}
-          <div className="flex min-w-0 flex-1 items-start gap-3 lg:pl-6">
-            <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="flex min-w-0 flex-col items-start gap-1 sm:flex-row sm:gap-3 lg:flex-1 lg:pl-6">
+            <div className="w-full min-w-0 sm:flex-1">
               {renderTitle(20, 12, 6)}
             </div>
             {pillNode && <div style={{ marginTop: 6, flexShrink: 0 }}>{pillNode}</div>}
@@ -553,14 +553,14 @@ export function TodoEditor({
              was 13% of it) and widens on lg. `.calendar-bleed` cancels exactly
              this value to run the month grid edge to edge, so the two must stay
              in step — hence the shared custom property rather than two numbers. */
-          style={{ flex: 1, minHeight: 0, paddingInline: "var(--pl-editor-gutter)" }}
-          className="flex flex-col gap-4 pb-6 pt-3.5 lg:flex-row lg:gap-0 lg:px-6"
+          style={{ paddingInline: "var(--pl-editor-gutter)" }}
+          className="flex shrink-0 flex-col gap-4 pb-6 pt-3.5 lg:min-h-0 lg:flex-1 lg:flex-row lg:gap-0 lg:px-6"
         >
           <div className="branch-scroll w-full flex-shrink-0 lg:w-[389px] lg:overflow-y-auto lg:pr-6">
             <PageMetaPanel {...metaProps} />
           </div>
           <div style={{ background: "var(--pl-gray-100)" }} className="hidden w-px flex-shrink-0 lg:block" />
-          <div className="flex min-w-0 flex-1 flex-col lg:pl-6">
+          <div className="flex min-w-0 flex-col max-lg:h-[clamp(420px,70dvh,760px)] lg:flex-1 lg:pl-6">
             {branchNode}
           </div>
         </div>

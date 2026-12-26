@@ -10,6 +10,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `class-audit.mjs` | Classes without emitted CSS | Production build |
 | `live-scan.mjs` | Routes, viewports and fixture datasets | Running frontend, Playwright browser |
 | `branch-touch.mjs` | Branch hit targets and touch interactions | Local frontend on 127.0.0.1, Playwright browser |
+| `branch-layout.mjs` | Full author names, phone scrolling, reply drafts and quote navigation at 320, 390 and 1440 px | Local frontend on 127.0.0.1, Playwright browser |
 | `new-task-recovery.mjs` | First-open categories and sharing after a failed read | Local frontend on 127.0.0.1, Playwright browser |
 | `notification-pages.mjs` | Delayed login, older notifications, 503 retry and keyboard focus | Local frontend on 127.0.0.1, Playwright browser |
 | `session-tabs.mjs` | Concurrent session restore, rotating HttpOnly test cookie, 429 and logout | Local frontend on 127.0.0.1, Chromium with Web Locks |
@@ -44,6 +45,7 @@ node tools/ui-audit/new-task-recovery.mjs --base http://127.0.0.1:23000 --channe
 node tools/ui-audit/notification-pages.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/session-tabs.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/branch-touch.mjs --base http://127.0.0.1:23000 --channel msedge
+node tools/ui-audit/branch-layout.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/focus-scan.mjs --base http://127.0.0.1:23000 --channel msedge
 ```
 

@@ -1176,6 +1176,8 @@ function BranchTimeline({
           onKeyDownCapture={releasePin}
           style={{
             position: "relative",
+            // Keyboard focus and quote navigation should land below the pinned author's note.
+            scrollPaddingTop: genesis && genesisOutOfView && !editingGenesis ? 72 : undefined,
             paddingLeft: 6,
             paddingRight: 4,
             paddingTop: 4,
@@ -1204,7 +1206,7 @@ function BranchTimeline({
         >
           {/* Header row */}
           <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 10 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
               <FriendAvatar
                 friend={{
                   id: genesis.authorId,
@@ -1214,12 +1216,12 @@ function BranchTimeline({
                 }}
                 size={32}
               />
-              <div>
+              <div className="min-w-0">
                 <div style={{ fontSize: 12, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase", color: "var(--pl-ink-muted)", lineHeight: 1.2 }}>
                   Author&apos;s Note
                 </div>
                 <div style={{ display: "flex", alignItems: "baseline", gap: 6, marginTop: 2 }}>
-                  <span style={{ fontSize: 14, fontWeight: 700, letterSpacing: "-0.015em", color: "var(--pl-ink)" }}>
+                  <span className="truncate" title={genesis.authorName} style={{ fontSize: 14, fontWeight: 700, letterSpacing: "-0.015em", color: "var(--pl-ink)" }}>
                     {genesis.authorName}
                   </span>
                   <span style={{ fontSize: 12, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase", color: "var(--pl-ink-muted)" }}>
@@ -2878,10 +2880,10 @@ function ReplyQuote({
         <ListTree size={10} color={deleted ? "var(--pl-ink-subtle)" : "var(--pl-warn)"} strokeWidth={2.4} style={{ flexShrink: 0 }} />
       )}
       {c.replyToAuthorName && (
-        <span style={{
+        <span title={c.replyToAuthorName} style={{
           fontSize: 12, fontWeight: 700, letterSpacing: "-0.01em",
           color: deleted ? "var(--pl-ink-subtle)" : "var(--pl-ink-muted)",
-          whiteSpace: "nowrap", flexShrink: 0, lineHeight: 1.3,
+          whiteSpace: "nowrap", maxWidth: "40%", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", lineHeight: 1.3,
         }}>
           {c.replyToAuthorName}
         </span>
@@ -3180,7 +3182,7 @@ function MessageItem({
 
       {/* Header row */}
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 7, marginBottom: 3 }}>
-        <span style={{ fontSize: 14, fontWeight: 700, letterSpacing: "-0.01em", color: "var(--pl-ink)", overflowWrap: "anywhere" }}>
+        <span className="max-w-full truncate" title={c.authorName} style={{ fontSize: 14, fontWeight: 700, letterSpacing: "-0.01em", color: "var(--pl-ink)" }}>
           {c.authorName}
         </span>
         {c.isOwn && (
