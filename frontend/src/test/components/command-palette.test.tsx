@@ -381,6 +381,21 @@ describe("CommandPalette — opening and closing", () => {
     expect(document.documentElement.style.overflow).toBe("")
   })
 
+  it("keeps a Tab choice made before the first frame", async () => {
+    const user = userEvent.setup()
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => frames.push(callback))
+    render(<CommandPalette />)
+    act(() => requestPalette())
+    expect(field()).toHaveFocus()
+    await user.tab()
+    const firstTab = within(screen.getByRole("group", { name: "Show" })).getAllByRole("button")[0]
+    expect(firstTab).toHaveFocus()
+    expect(frames.length).toBeGreaterThan(0)
+    act(() => frames.splice(0).forEach(frame => frame(performance.now())))
+    expect(firstTab).toHaveFocus()
+  })
+
   it("discards the prepared snapshot when the same user signs in again", async () => {
     render(<CommandPalette />)
     await act(async () => preparePalette())

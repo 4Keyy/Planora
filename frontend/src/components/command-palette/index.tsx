@@ -404,7 +404,7 @@ function SessionPalette() {
   const pressTimer = useRef<number | undefined>(undefined)
 
   useScrollLock(open)
-  const trapRef = useFocusTrap<HTMLDivElement>(open)
+  const trapRef = useFocusTrap<HTMLDivElement>(open, undefined, '[role="combobox"]')
   const { mounted, finishExit, presenceProps } = useExitPresence(open, DURATION_UI * 1000)
 
   // ── open / close ──────────────────────────────────────────────────────────
@@ -783,13 +783,20 @@ function SessionPalette() {
    * The geometry is `useOriginMorph`'s, shared with the category sheets. Opened from the keyboard
    * it drops in from just above instead.
    */
-  const { morph, play, stop, surfaceStyle, contentStyle } = useOriginMorph(DROP)
+  const { morph, play, stop, reset, surfaceStyle, contentStyle } = useOriginMorph(DROP)
   const [panel, setPanel] = useState<HTMLDivElement | null>(null)
   const attachPanel = useCallback((node: HTMLDivElement | null) => {
     trapRef(node)
     panelRef.current = node
+    // The fallback can remove the panel while animation frames are suspended.
+    // Reset only after detach so a live, interrupted fold can still reverse.
+    if (!node && !openRef.current) {
+      reset()
+      originRef.current = null
+      originElement.current = null
+    }
     setPanel(node)
-  }, [trapRef])
+  }, [reset, trapRef])
 
   // The trap has saved the return target by now. Don't leave the first keystroke
   // on Search while a cold render delays the trap's animation frame.

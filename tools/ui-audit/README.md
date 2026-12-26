@@ -80,12 +80,20 @@ node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel ch
 node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel chrome --width 390
 node tools/ui-audit/search-lists.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome
+node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --interrupt
+node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --stall
 ```
 
 `search-motion.mjs` samples both the panel and Search on animation frames and inline style
 changes. It checks the exit direction and final rectangle with a tolerance below one CSS
 pixel at three widths. Reduced motion should fade in place. The last visible sample can
 differ from the transparent endpoint. Geometry reads force layout, so run this separately.
+
+Use `--interrupt` for Ctrl+K during a fold. The panel should reverse from its
+current position and remember the trigger for its next exit. Use `--stall` in a
+separate run to hold animation callbacks across the exit timeout. A fresh keyboard
+opening must start transparent, accept Tab before the first frame and keep that
+focus when frames resume. Both modes also verify focus restoration and scroll unlocking.
 
 Each timing run emits 40 JSON lines. Each scenario and input method starts in a fresh
 browser context. Iteration 0 is cold for that context. Iterations 1–3 reuse it.

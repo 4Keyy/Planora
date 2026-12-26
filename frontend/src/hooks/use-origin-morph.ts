@@ -132,10 +132,17 @@ export function useOriginMorph(initial: Morph) {
     running.current?.stop()
   }, [])
 
+  const reset = useCallback(() => {
+    running.current?.stop()
+    running.current = null
+    progress.jump(0)
+  }, [progress])
+
   return {
     morph,
     play,
     stop,
+    reset,
     surfaceStyle: { x, y, scaleX, scaleY, borderRadius, opacity },
     contentStyle: { scaleX: contentScaleX, scaleY: contentScaleY, opacity: contentOpacity },
   }

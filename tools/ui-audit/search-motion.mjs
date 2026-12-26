@@ -12,10 +12,12 @@ const { values } = parseArgs({ options: {
   base: { type: 'string', default: 'http://127.0.0.1:3200' },
   channel: { type: 'string' },
   interrupt: { type: 'boolean', default: false },
+  stall: { type: 'boolean', default: false },
 } })
 const base = new URL(values.base)
 assert.equal(base.protocol, 'http:')
 assert.equal(base.hostname, '127.0.0.1')
+assert.ok(!(values.interrupt && values.stall), 'Run --interrupt and --stall separately')
 
 function watchExit(panel, button) {
   const rows = window.exitSamples = []
@@ -92,6 +94,71 @@ async function checkReopen(page, panel, button, width, reduce, fromButton) {
   if (!fromButton) assert.ok(last.size > 1, 'A fresh keyboard drop inherited the previous button')
 }
 
+function installFrameGate() {
+  // Simulate a throttled tab. Keep browser timers, input and the exit fallback
+  // running while holding only the animation callbacks, including Motion's.
+  const nativeFrame = window.requestAnimationFrame.bind(window)
+  const nativeCancel = window.cancelAnimationFrame.bind(window)
+  const held = new Map()
+  window.requestAnimationFrame = callback => {
+    const id = nativeFrame(time => {
+      if (window.holdFrames) held.set(id, callback)
+      else callback(time)
+    })
+    return id
+  }
+  window.cancelAnimationFrame = id => {
+    held.delete(id)
+    nativeCancel(id)
+  }
+  window.resumeFrames = () => {
+    window.holdFrames = false
+    for (const callback of held.values()) nativeFrame(callback)
+    held.clear()
+  }
+}
+
+async function checkStalledExit(page, panel, button, width, reduce) {
+  await button.click()
+  await expect(panel.getByRole('combobox')).toBeFocused()
+  await expect(panel).toHaveCSS('opacity', '1')
+  await expect(panel).toHaveCSS('transform', 'none')
+  await page.evaluate(() => { window.holdFrames = true })
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('[data-command-palette]'), null, { polling: 20 })
+  // Read the first committed pose. Motion can advance on input even without
+  // requestAnimationFrame, so waiting until focus settles misses the start.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const node = document.querySelector('[data-command-palette]')
+      if (!node) return
+      window.reopenedOpacity = Number(getComputedStyle(node).opacity)
+      observer.disconnect()
+    })
+    observer.observe(document, { childList: true, subtree: true })
+  })
+  await page.keyboard.press('Control+k')
+  await page.waitForFunction(() => document.activeElement?.matches('[data-command-palette] input'), null, { polling: 20 })
+  const opacity = await page.evaluate(() => window.reopenedOpacity)
+  await page.keyboard.press('Tab')
+  const firstTab = panel.getByRole('group', { name: 'Show' }).getByRole('button').first()
+  await expect(firstTab).toBeFocused()
+  await page.evaluate(() => window.resumeFrames())
+  await expect(panel).toHaveCSS('opacity', '1')
+  await expect(panel).toHaveCSS('transform', 'none')
+  const keptTab = await firstTab.evaluate(button => button === document.activeElement)
+  if (keptTab) await page.keyboard.press('Shift+Tab')
+  await page.keyboard.type('flights')
+  await expect(panel.getByRole('combobox')).toHaveValue('flights')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await panel.waitFor({ state: 'detached' })
+  await expect(button).toBeFocused()
+  console.log(JSON.stringify({ width, reduce, opacity, keptTab }))
+  assert.ok(keptTab, 'The first frame stole focus back from the selected tab')
+  assert.equal(opacity, 0, 'Reopened at the last pose of a stalled exit')
+}
+
 async function check(browser, width, height, reduce) {
   const context = await browser.newContext({
     viewport: { width, height }, deviceScaleFactor: 1, serviceWorkers: 'block',
@@ -105,12 +172,19 @@ async function check(browser, width, height, reduce) {
     page.setDefaultTimeout(10000)
     const errors = []
     page.on('pageerror', e => errors.push(e.name))
+    if (values.stall) await page.addInitScript(installFrameGate)
     await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
     const button = page.getByRole('button', { name: 'Search', exact: true })
     const panel = page.locator('[data-command-palette]')
     await expect(button).toBeEnabled({ timeout: 10000 })
     const overflow = () => page.evaluate(() => document.documentElement.style.overflow)
     const initial = await overflow()
+    if (values.stall) {
+      await checkStalledExit(page, panel, button, width, reduce)
+      await expect.poll(overflow).toBe(initial)
+      assert.deepEqual(errors, [])
+      return
+    }
     if (values.interrupt) {
       for (const fromButton of [true, false]) {
         await checkReopen(page, panel, button, width, reduce, fromButton)
