@@ -15,6 +15,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `notification-pages.mjs` | Delayed login, older notifications, 503 retry and keyboard focus | Local frontend on 127.0.0.1, Playwright browser |
 | `session-tabs.mjs` | Concurrent session restore, rotating HttpOnly test cookie, 429 and logout | Local frontend on 127.0.0.1, Chromium with Web Locks |
 | `search-timing.mjs` | First and repeated search openings | Local frontend on 127.0.0.1, Chromium |
+| `search-cold-input.mjs` | Immediate typing during a delayed search script and delayed results, stable field and backdrop | Local production build on 127.0.0.1, Chromium |
 | `search-lists.mjs` | Delayed pages, early Enter, 429/503 retry, shared Retry-After from Tasks to search, hidden and deleted rows, preview scrolling by mouse and keyboard | Local frontend on 127.0.0.1, Chromium |
 | `profile-friends.mjs` | Profile to search during a 429, failed lists and manual recovery at 390 and 1440 px | Local frontend on 127.0.0.1, Chromium |
 | `search-motion.mjs` | Exit geometry, focus and scroll restoration with a stationary or moved trigger | Local frontend on 127.0.0.1, Chromium |
@@ -79,12 +80,18 @@ on both revisions. Keep heavy jobs out of the measurement window. For example,
 ```powershell
 node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel chrome --width 1440
 node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel chrome --width 390
+node tools/ui-audit/search-cold-input.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/search-lists.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/profile-friends.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --interrupt
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --stall
 ```
+
+`search-cold-input.mjs` holds the search chunk by matching the dialog and input labels
+in the production JavaScript. The test starts typing without waiting for focus. It releases
+the script first, then the two task responses. Keep this separate from timing samples
+because it intercepts script downloads.
 
 `search-motion.mjs` samples both the panel and Search on animation frames and inline style
 changes. It checks the exit direction and final rectangle with a tolerance below one CSS

@@ -102,8 +102,8 @@ export function morphAt(p: number, m: Morph) {
   }
 }
 
-export function useOriginMorph(initial: Morph) {
-  const progress = useMotionValue(0)
+export function useOriginMorph(initial: Morph, initiallyOpen = false) {
+  const progress = useMotionValue(initiallyOpen ? 1 : 0)
   const morph = useMotionValue<Morph>(initial)
   const running = useRef<AnimationPlaybackControls | null>(null)
 

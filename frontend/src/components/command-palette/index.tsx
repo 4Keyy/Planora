@@ -13,6 +13,7 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type RefObject,
 } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import { LayoutGroup, useReducedMotion } from "framer-motion"
@@ -42,6 +43,7 @@ import type { Todo } from "@/types/todo"
 import { EmptyState, Footer, RollingHint, ScopeBar, ScopeChip, SkeletonRows, TabBar, ViewChips } from "./chrome"
 import { PreviewPane } from "./preview"
 import { listenForPalette, rectOf } from "./request"
+import type { PendingSearch } from "./host"
 import { readRecent, rememberRecent, type RecentEntry } from "./recent"
 import { RowContent } from "./rows"
 import { parseQuery, toPaletteTask, type SmartView } from "./search"
@@ -345,15 +347,17 @@ const Option = memo(function Option({ item, index, id, active, revealed, now, na
 
 // ─── The palette ────────────────────────────────────────────────────────────
 
-export function CommandPalette() {
+type HostProps = { pending?: RefObject<PendingSearch | null> }
+
+export function CommandPalette({ pending }: HostProps) {
   const epoch = useAuthStore(() => sessionEpoch())
   const viewer = useAuthStore(s => s.isAuthenticated ? s.user?.userId : undefined)
   // An open palette can contain unredacted search results. Retire the entire
   // instance before the next account can render, even on a same-user login.
-  return <SessionPalette key={`${epoch}:${viewer ?? ""}`} />
+  return <SessionPalette key={`${epoch}:${viewer ?? ""}`} pending={pending} />
 }
 
-function SessionPalette() {
+function SessionPalette({ pending }: HostProps) {
   const router = useRouter()
   const pathname = usePathname()
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
@@ -374,6 +378,7 @@ function SessionPalette() {
   const optionId = (index: number) => `cmd-${uid}-${index}`
 
   const [open, setOpen] = useState(false)
+  const [handoff, setHandoff] = useState(false)
   const [query, setQuery] = useState("")
   const [tab, setTab] = useState<Tab>("all")
   const [scope, setScope] = useState<Scope | null>(null)
@@ -393,6 +398,7 @@ function SessionPalette() {
   const [pressed, setPressed] = useState<readonly string[]>([])
 
   const inputRef = useRef<HTMLInputElement>(null)
+  const caret = useRef<[number, number] | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
   const originRef = useRef<OriginRect | null>(null)
@@ -414,7 +420,7 @@ function SessionPalette() {
    * user delete their previous search before they can start the next one. The
    * task read must be fresh too: its hidden preference may have changed elsewhere.
    */
-  const show = useCallback((origin: OriginRect | null, from: HTMLElement | null = null) => {
+  const show = useCallback((origin: OriginRect | null, from: HTMLElement | null = null, field?: HTMLInputElement) => {
     // Ctrl+K during a fold reverses the same surface. Once detached, a
     // keyboard opening starts a fresh drop with no button to return to.
     if (origin || !panelRef.current) {
@@ -425,7 +431,9 @@ function SessionPalette() {
     pendingRead.current = ready
     setDeleted(null)
     setRetry(undefined)
-    setQuery("")
+    setHandoff(!!field)
+    caret.current = field ? [field.selectionStart ?? 0, field.selectionEnd ?? 0] : null
+    setQuery(field?.value ?? "")
     setTab("all")
     setScope(null)
     setHighlight(TOP)
@@ -442,11 +450,16 @@ function SessionPalette() {
       setOpen(false)
       return
     }
+    if (pending?.current) {
+      const { origin, from, field } = pending.current
+      pending.current = null
+      show(origin ?? null, from, field)
+    }
     return listenForPalette((request, toggle) => {
       if (!openRef.current) show(request.origin ?? null, request.from ?? null)
       else if (toggle) setOpen(false)
     }, preparePalette)
-  }, [isAuthenticated, show])
+  }, [isAuthenticated, show, pending])
 
   // ── data ──────────────────────────────────────────────────────────────────
 
@@ -798,7 +811,9 @@ function SessionPalette() {
    * The geometry is `useOriginMorph`'s, shared with the category sheets. Opened from the keyboard
    * it drops in from just above instead.
    */
-  const { morph, play, stop, reset, surfaceStyle, contentStyle } = useOriginMorph(DROP)
+  // A slow chunk can arrive after the search field is already on screen.
+  // Keep it at rest on handoff. Detach resets the next entrance to zero.
+  const { morph, play, stop, reset, surfaceStyle, contentStyle } = useOriginMorph(DROP, !!pending)
   const [panel, setPanel] = useState<HTMLDivElement | null>(null)
   const attachPanel = useCallback((node: HTMLDivElement | null) => {
     trapRef(node)
@@ -816,7 +831,10 @@ function SessionPalette() {
   // The trap has saved the return target by now. Don't leave the first keystroke
   // on Search while a cold render delays the trap's animation frame.
   useEffect(() => {
-    if (open && panel) inputRef.current?.focus({ preventScroll: true })
+    if (!open || !panel) return
+    inputRef.current?.focus({ preventScroll: true })
+    if (caret.current) inputRef.current?.setSelectionRange(...caret.current)
+    caret.current = null
   }, [open, panel])
 
   const wasOpen = useRef(false)
@@ -921,7 +939,7 @@ function SessionPalette() {
           )}
         >
           <div
-            data-state={presenceProps["data-state"]}
+            data-state={handoff && open ? undefined : presenceProps["data-state"]}
             onClick={close}
             aria-hidden="true"
             className="backdrop-surface absolute inset-0 bg-ink/40 backdrop-blur-[3.6px]"

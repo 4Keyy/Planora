@@ -41,10 +41,16 @@ export function requestPreparation() {
   window.dispatchEvent(new Event(PREPARE_EVENT))
 }
 
-export function listenForPalette(open: (request: PaletteRequest, toggle: boolean) => void, prepare?: () => void) {
+export function listenForPalette(
+  open: (request: PaletteRequest, toggle: boolean) => void,
+  prepare?: () => void,
+  pendingKey?: (event: KeyboardEvent) => void,
+) {
   const onKey = (event: KeyboardEvent) => {
     if (event.isComposing) return
-    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || !isPaletteKey(event)) return
+    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || !isPaletteKey(event)) {
+      return pendingKey?.(event)
+    }
     event.preventDefault()
     if (!event.repeat) open({}, true)
   }

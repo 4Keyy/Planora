@@ -181,6 +181,33 @@ function openOverDraft(initialTitle = "Original draft", initialDetails = "Origin
 // ─── Opening and closing ────────────────────────────────────────────────────
 
 describe("PaletteHost", () => {
+  it("keeps text and selection entered while the signed-in module is loading", async () => {
+    render(<PaletteHost />)
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+    const draft = screen.getByRole("searchbox") as HTMLInputElement
+    expect(draft).toHaveFocus()
+    fireEvent.change(draft, { target: { value: "План работы" } })
+    draft.setSelectionRange(2, 4)
+    await act(async () => { await vi.dynamicImportSettled() })
+    const input = screen.getByRole("combobox") as HTMLInputElement
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue("План работы")
+    expect([input.selectionStart, input.selectionEnd]).toEqual([2, 4])
+    expect(screen.queryByRole("searchbox")).toBeNull()
+  })
+
+  it("lets IME composition finish before handing off to search", async () => {
+    render(<PaletteHost />)
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+    const draft = screen.getByRole("searchbox")
+    fireEvent.compositionStart(draft)
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(draft).toHaveFocus()
+    fireEvent.change(draft, { target: { value: "予定" } })
+    fireEvent.compositionEnd(draft)
+    expect(await screen.findByRole("combobox")).toHaveValue("予定")
+  })
+
   it("keeps a request made before the signed-in module is ready and returns focus", async () => {
     render(<><button onClick={e => requestPalette(e.currentTarget)}>Search</button><PaletteHost /></>)
     const button = screen.getByRole("button", { name: "Search" })
@@ -208,12 +235,29 @@ describe("PaletteHost", () => {
     render(<PaletteHost />)
     const toggle = () => fireEvent.keyDown(window, { key: "k", ctrlKey: true })
     expect(toggle()).toBe(false)
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "private draft" } })
     if (cancel === "toggle") toggle()
     if (cancel === "Escape") fireEvent.keyDown(window, { key: "Escape" })
     if (cancel === "sign out") act(() => useAuthStore.setState({ isAuthenticated: false, user: undefined }))
     await act(async () => { await vi.dynamicImportSettled() })
     expect(dialog()).toBeNull()
+    expect(screen.queryByRole("searchbox")).toBeNull()
+    expect(document.documentElement.style.overflow).toBe("")
     expect(get).not.toHaveBeenCalled()
+  })
+
+  it("discards a draft on account switch even during composition", async () => {
+    render(<PaletteHost />)
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+    const draft = screen.getByRole("searchbox")
+    fireEvent.compositionStart(draft)
+    fireEvent.change(draft, { target: { value: "private draft" } })
+    act(() => useAuthStore.setState({ user: { userId: "another", email: "new@example.test", firstName: "Jo", lastName: "Lee" } }))
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(screen.queryByRole("searchbox")).toBeNull()
+    expect(dialog()).toBeNull()
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+    expect(await screen.findByRole("combobox")).toHaveValue("")
   })
 
   it("leaves shortcuts and preparation inactive before sign-in", () => {
