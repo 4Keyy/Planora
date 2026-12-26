@@ -1,7 +1,6 @@
 using Grpc.Core;
 using Planora.GrpcContracts;
 using Planora.Realtime.Application.Interfaces;
-using MediatR;
 
 namespace Planora.Realtime.Api.Grpc;
 
@@ -18,9 +17,8 @@ public class RealtimeGrpcService : RealtimeService.RealtimeServiceBase
 
     public override async Task<SendNotificationResponse> SendNotification(SendNotificationRequest request, ServerCallContext context)
     {
-        _logger.LogInformation("Sending notification to user {UserId}: {Message}", request.UserId, request.Message);
-
-        await _notificationService.SendNotificationAsync(request.UserId, request.Message, request.Type, context.CancellationToken);
+        await DeliverAsync(nameof(SendNotification), () => _notificationService.SendNotificationAsync(
+            request.UserId, request.Message, request.Type, context.CancellationToken), context.CancellationToken);
 
         return new SendNotificationResponse
         {
@@ -30,13 +28,32 @@ public class RealtimeGrpcService : RealtimeService.RealtimeServiceBase
 
     public override async Task<BroadcastNotificationResponse> BroadcastNotification(BroadcastNotificationRequest request, ServerCallContext context)
     {
-        _logger.LogInformation("Broadcasting notification: {Message}", request.Message);
-
-        await _notificationService.SendToAllAsync(request.Message, request.Type, context.CancellationToken);
+        await DeliverAsync(nameof(BroadcastNotification), () => _notificationService.SendToAllAsync(
+            request.Message, request.Type, context.CancellationToken), context.CancellationToken);
 
         return new BroadcastNotificationResponse
         {
             Success = true
         };
+    }
+
+    private async Task DeliverAsync(string operation, Func<Task> send, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await send();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogDebug("Notification RPC {Operation} cancelled", operation);
+            throw;
+        }
+        catch (Exception failure)
+        {
+            // A transport error may quote the submitted message. Keep the error class only.
+            _logger.LogError("Notification RPC {Operation} failed with {ErrorType}", operation, failure.GetType().Name);
+            throw;
+        }
+        _logger.LogInformation("Notification RPC {Operation} completed", operation);
     }
 }
