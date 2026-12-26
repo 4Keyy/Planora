@@ -78,6 +78,9 @@ the draft intact and just one list read and one write.
 On the same routes a confirmed deletion must remove the selected tile and
 clear the selection even when the subsequent refresh is limited. The check
 keeps another tile and the title visible, and counts the DELETE and both reads.
+At 390 and 1440 px the check also holds a category rename across navigation
+from Categories to Tasks. It releases the save while the picker is open and
+checks the new label, selection and draft without a second list read.
 
 The branch check uses mock data and touch input at 320, 390, 768 and 1440 CSS pixels.
 It checks the centre and edges of controls, edits and cancels, then replies to a message

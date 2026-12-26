@@ -50,7 +50,9 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
   const loading = status === "loading"
   const mounted = useRef(false)
   const session = sessionSignal()
-  const isCurrentViewer = () => mounted.current && !session.aborted && useAuthStore.getState().user?.userId === viewerId
+  // The shared list outlives this page, but never the session that sent the write.
+  const isCurrentSession = () => !session.aborted && useAuthStore.getState().user?.userId === viewerId
+  const isActivePage = () => mounted.current && isCurrentSession()
 
   // UI state
   const [isCreateOpen, setIsCreateOpen] = useState(false)
@@ -135,13 +137,13 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
       })
       await onCategoryCreated(parseApiResponse<Category>(res.data))
     } catch (error) {
-      if (!isCurrentViewer()) return
+      if (!isActivePage()) return
       console.error("Failed to create category:", describeError(error))
       addToast({ type: "error", title: "Couldn't create category" })
       // The sheet stays open with what was typed, and says so.
       throw error
     }
-    if (isCurrentViewer()) addToast({ type: "success", title: "Category created" })
+    if (isActivePage()) addToast({ type: "success", title: "Category created" })
   }
 
   /**
@@ -152,7 +154,7 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
    */
   const handleEdit = async (data: CategoryFormData) => {
     // A final write can wait behind a previous PUT, even past navigation or logout.
-    if (!editingCategory || session.aborted || useAuthStore.getState().user?.userId !== viewerId) return
+    if (!editingCategory || !isCurrentSession()) return
     const id = editingCategory.id
 
     try {
@@ -166,7 +168,7 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
           icon: data.icon,
         }
       )
-      if (!isCurrentViewer()) return
+      if (!isCurrentSession()) return
       const saved = parseApiResponse<Category>(response.data)
       const descriptionChanged = data.description !== (editingCategory.description ?? "")
       if ((descriptionChanged || saved?.id) && (saved?.id !== id || saved.description !== data.description)) {
@@ -180,7 +182,7 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
         )
       )
     } catch (error) {
-      if (!isCurrentViewer()) return
+      if (!isActivePage()) return
       console.error("Failed to update category:", describeError(error))
       addToast({ type: "error", title: "Couldn't save category" })
       throw error
@@ -191,16 +193,17 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
    * Delete category
    */
   const confirmDelete = async () => {
-    if (!deletingCategory) return
+    if (!deletingCategory || !isCurrentSession()) return
 
     try {
       await api.delete(
         `/categories/api/v1/categories/${deletingCategory.id}`
       )
-      if (!isCurrentViewer()) return
+      if (!isCurrentSession()) return
       setCachedCategories((prev) =>
         prev.filter((c) => c.id !== deletingCategory.id)
       )
+      if (!mounted.current) return
       // Deleted from its own sheet: the sheet has nothing left to show.
       if (editingCategory?.id === deletingCategory.id) setEditingCategory(null)
       addToast({ type: "success", title: "Category deleted" })
@@ -208,11 +211,11 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
       // Force reload to update todo items (since they might have lost their category)
       router.refresh()
     } catch (error) {
-      if (!isCurrentViewer()) return
+      if (!isActivePage()) return
       console.error("Failed to delete category:", describeError(error))
       addToast({ type: "error", title: "Couldn't delete category" })
     } finally {
-      setDeletingCategory(null)
+      if (isActivePage()) setDeletingCategory(null)
     }
   }
 

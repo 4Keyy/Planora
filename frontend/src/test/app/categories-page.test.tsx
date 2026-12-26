@@ -5,6 +5,7 @@ import CategoriesPage from "@/app/(app)/categories/page"
 import { EntranceTimeline } from "@/components/animated/entrance"
 import { tokens } from "@/lib/design-tokens"
 import { api } from "@/lib/api"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
 import { forgetOrigin, rememberOrigin, takeOrigin } from "@/lib/shared-origin"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
@@ -274,6 +275,46 @@ describe("Category deletion", () => {
     expect(screen.getByRole("button", { name: "Edit category Home" })).toBeInTheDocument()
     expect(useToastStore.getState().toasts).toHaveLength(0)
     expect(router.refresh).not.toHaveBeenCalled()
+  })
+})
+
+describe("Category writes after navigation", () => {
+  it.each([
+    ["rename", "same session"], ["rename", "new login"],
+    ["delete", "same session"], ["delete", "new login"],
+  ])("applies a late %s only to the original session (%s)", async (operation, session) => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<{ data: Category | null }>()
+    const { unmount } = render(<CategoriesPage />)
+    const renamed = { ...category, name: "Studio" }
+    if (operation === "rename") {
+      vi.mocked(api.put).mockReturnValueOnce(pending.promise)
+      await user.click(await screen.findByRole("button", { name: "Edit category Work" }))
+      fireEvent.change(screen.getByRole("textbox", { name: /Name/ }), { target: { value: renamed.name } })
+      await user.click(screen.getByRole("button", { name: "Done" }))
+      await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+    } else {
+      vi.mocked(api.delete).mockReturnValueOnce(pending.promise)
+      const [remove] = await screen.findAllByRole("button", { name: "Delete category Work" })
+      await user.click(remove)
+      const prompt = await screen.findByRole("dialog", { name: "Delete Category?" })
+      await user.click(within(prompt).getByRole("button", { name: "Delete Category" }))
+      expect(api.delete).toHaveBeenCalledTimes(1)
+    }
+    unmount()
+    await expect(getCachedCategories()).resolves.toEqual([category])
+    const signedInAgain = session === "new login"
+    if (signedInAgain) {
+      advanceSessionEpoch()
+      useAuthStore.setState({ accessToken: "new-session" })
+      await expect(getCachedCategories()).resolves.toEqual([category])
+    }
+    await act(async () => pending.resolve({ data: operation === "rename" ? renamed : null }))
+    const updated = operation === "rename" ? [renamed] : []
+    await expect(getCachedCategories()).resolves.toEqual(signedInAgain ? [category] : updated)
+    expect(useToastStore.getState().toasts).toHaveLength(0)
+    expect(router.refresh).not.toHaveBeenCalled()
+    expect(vi.mocked(api.get).mock.calls.filter(([url]) => url.endsWith("/api/v1/categories"))).toHaveLength(signedInAgain ? 2 : 1)
   })
 })
 

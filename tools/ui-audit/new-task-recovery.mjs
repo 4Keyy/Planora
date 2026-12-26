@@ -155,9 +155,68 @@ async function createCategory(page, button, pending) {
   await expect(button('Groceries')).toHaveAttribute('aria-pressed', 'true')
 }
 
+// A confirmed autosave belongs to the session, even after the category page unmounts.
+async function checkLateRename(browser, width) {
+  const context = await browser.newContext({
+    viewport: { width, height: 844 }, hasTouch: width < 768, serviceWorkers: 'block',
+  })
+  const save = Promise.withResolvers()
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context)
+    const page = await context.newPage()
+    const button = name => page.getByRole('button', { name, exact: true })
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    const id = '20000000-0000-4000-8000-000000000003'
+    let reads = 0
+    let writes = 0
+    await page.route('**/categories/api/v1/categories', route => {
+      reads++
+      return route.fallback()
+    })
+    await page.route('**/categories/api/v1/categories/' + id, async route => {
+      assert.equal(route.request().method(), 'PUT')
+      const data = route.request().postDataJSON()
+      assert.equal(data.name, 'Studio')
+      writes++
+      await save.promise
+      await route.fulfill({ json: { value: { ...data, id } } })
+    })
+    await page.goto(base.origin + '/categories', { waitUntil: 'domcontentloaded' })
+    await button('Edit category Work').click()
+    await page.getByRole('textbox', { name: /Name/ }).fill('Studio')
+    await button('Done').click()
+    await expect.poll(() => writes).toBe(1)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    if (width < 768) await button('Open menu').click()
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Tasks', exact: true }).click()
+    await page.waitForURL(base.origin + '/tasks')
+    await button('Open create task panel').click()
+    const title = page.getByPlaceholder('What needs to be done?')
+    await title.fill('Keep this draft')
+    await button('Category').click()
+    await expect(button('Work')).toBeVisible()
+    save.resolve()
+    await expect(button('Studio')).toBeVisible()
+    await expect(button('Work')).toHaveCount(0)
+    await button('Studio').click()
+    await expect(button('Category')).toContainText('Studio')
+    await expect(title).toHaveValue('Keep this draft')
+    assert.deepEqual({ reads, writes }, { reads: 1, writes: 1 })
+    assert.deepEqual(errors, [])
+    console.log('PASS', width, 'late rename', { reads, writes })
+  } finally {
+    save.resolve()
+    await context.close()
+  }
+}
+
 const browser = await chromium.launch({ channel: values.channel })
 try {
   for (const width of [390, 1440]) {
+    await checkLateRename(browser, width)
     for (const scenario of ['deleted', 'created-pending', 'created']) await checkWrite(browser, width, scenario)
   }
   for (const width of [320, 390, 1440]) {
