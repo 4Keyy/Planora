@@ -98,9 +98,8 @@ public class Program
             // Redis is read from the unified ConnectionStrings:Redis key (ConnectionStrings__Redis
             // env var) like every other service; REDIS_CONNECTION and Redis:Configuration are kept
             // as backward-compatible fallbacks so existing local/compose overrides keep working.
-            var signalrRedisConnection = builder.Configuration.GetConnectionString("Redis")
-                ?? Environment.GetEnvironmentVariable("REDIS_CONNECTION")
-                ?? builder.Configuration["Redis:Configuration"]
+            var signalrRedisConnection = builder.Configuration.GetConfiguredRedis(
+                Environment.GetEnvironmentVariable("REDIS_CONNECTION"))
                 ?? "localhost:6379";
             builder.Services.AddSignalR()
                 .AddStackExchangeRedis(signalrRedisConnection, options =>
@@ -142,12 +141,7 @@ public class Program
 
                 // Wait for Redis
                 await DependencyWaiter.WaitForRedisAsync(
-                    async () =>
-                    {
-                        var redisConnection = builder.Configuration.GetConnectionString("Redis") ?? Environment.GetEnvironmentVariable("REDIS_CONNECTION") ?? builder.Configuration["Redis:Configuration"] ?? "redis:6379";
-                        var redis = await ConnectionMultiplexer.ConnectAsync(redisConnection);
-                        await redis.GetDatabase().PingAsync();
-                    },
+                    scope.ServiceProvider.GetRequiredService<IConnectionMultiplexer>(),
                     logger,
                     app.Lifetime.ApplicationStopping);
 

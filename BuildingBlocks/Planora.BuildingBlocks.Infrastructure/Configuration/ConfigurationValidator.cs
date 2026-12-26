@@ -39,12 +39,11 @@ public static class ConfigurationValidator
     /// </summary>
     public static void ValidateRedisConfiguration(IConfiguration configuration)
     {
-        var redisConfig = configuration.GetSection("Redis:Configuration").Value;
+        var redisConfig = configuration.GetConfiguredRedis();
         if (string.IsNullOrWhiteSpace(redisConfig))
         {
             throw new InvalidOperationException(
-                "CRITICAL: Redis:Configuration must be configured. " +
-                "Set via appsettings.json or REDIS_CONNECTION environment variable");
+                "Configure ConnectionStrings:Redis or Redis:Configuration.");
         }
     }
 

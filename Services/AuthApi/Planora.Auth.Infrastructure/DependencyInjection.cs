@@ -58,7 +58,7 @@ public static class DependencyInjection
         // SECURITY: persist the Data Protection key ring to Redis. Without a shared
         // store the key ring is container-ephemeral, so every restart would make
         // existing encrypted TOTP secrets undecryptable and lock 2FA users out.
-        var redisForKeys = configuration.GetConnectionString("Redis");
+        var redisForKeys = configuration.GetConfiguredRedis();
         if (!string.IsNullOrWhiteSpace(redisForKeys))
         {
             var keyRingOptions = ConfigurationOptions.Parse(redisForKeys);
@@ -149,7 +149,7 @@ public static class DependencyInjection
 
     private static void AddRedisForTokenBlacklist(IServiceCollection services, IConfiguration configuration)
     {
-        var redisConnectionString = configuration.GetConnectionString("Redis");
+        var redisConnectionString = configuration.GetConfiguredRedis();
 
         services.AddSingleton<IConnectionMultiplexer>(sp =>
         {
@@ -242,7 +242,7 @@ public static class DependencyInjection
             .AddDbContextCheck<Persistence.AuthDbContext>(
                 "auth-dbcontext", tags: new[] { HealthCheckExtensions.ReadyTag })
             .AddRedis(
-                configuration.GetConnectionString("Redis")!,
+                configuration.GetConfiguredRedis()!,
                 name: "redis-blacklist",
                 failureStatus: HealthStatus.Degraded,
                 tags: new[] { "cache", "ready" });

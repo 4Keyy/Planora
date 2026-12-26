@@ -165,6 +165,21 @@ Use it as a checklist, not as a committed source of real values. See [`secrets-m
 | `Security__RequireHttps` | optional | Overrides the auth cookie `Secure` flag (config key `Security:RequireHttps`, read by `AuthenticationController`). Unset (default) keeps the secure default — `Secure` cookies in every non-Development environment. The `-Prod` local launcher sets it to `false` so a plain-HTTP LAN run still accepts the refresh/XSRF cookies; real deployments leave it unset and terminate TLS at the front door. |
 | `CORS_ALLOWED_ORIGINS` | documented but no direct parser found | Services read `Cors:AllowedOrigins` from appsettings/configuration. For env override use ASP.NET nested configuration keys such as `Cors__AllowedOrigins__0`. |
 
+## Redis startup
+
+Set `ConnectionStrings__Redis` for all six APIs. It takes precedence over
+`Redis__Configuration`. Realtime alone also accepts `REDIS_CONNECTION`
+between those two settings. Auth uses the selected endpoint for the blacklist,
+its health probe and the existing `Planora:Auth:DataProtection-Keys` key ring.
+Before changing endpoints, verify that the intended store has the existing keys.
+Choosing a different Redis instance does not migrate them.
+
+Startup waits for a successful ping on the service's own Redis connection.
+A disconnected client can reconnect during the wait. There are up to 30 attempts
+with one second between attempts, plus connection and command timeouts.
+Auth retains its warning and continuation policy after exhaustion. The other
+five services fail startup. Cancellation interrupts the wait.
+
 ## Rate Limiting
 
 `AddConfiguredRateLimiting` reads `RateLimiting:Backend` at startup. `Redis` (case-insensitive)

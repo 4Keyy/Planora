@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Npgsql;
+using StackExchange.Redis;
 
 namespace Planora.BuildingBlocks.Infrastructure.Resilience
 {
@@ -115,16 +116,19 @@ namespace Planora.BuildingBlocks.Infrastructure.Resilience
             return "\"" + identifier.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
         }
 
-        public static async Task WaitForRedisAsync(
-            Func<Task> testConnection,
+        public static Task WaitForRedisAsync(
+            IConnectionMultiplexer connection,
             ILogger logger,
             CancellationToken cancellationToken)
         {
-            await WaitForDependencyAsync(
-                testConnection,
-                "Redis",
-                logger,
-                cancellationToken);
+            // The service owns this reconnecting multiplexer. Construction can succeed
+            // offline, so require a reply on its configured database before declaring readiness.
+            return WaitForDependencyAsync(async () =>
+            {
+                if (!connection.IsConnected)
+                    throw new InvalidOperationException("Redis is disconnected.");
+                await connection.GetDatabase().PingAsync().WaitAsync(cancellationToken);
+            }, "Redis", logger, cancellationToken);
         }
 
         public static async Task WaitForRabbitMqAsync(
@@ -150,6 +154,7 @@ namespace Planora.BuildingBlocks.Infrastructure.Resilience
 
             while (attempt < MaxRetries)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
                     logger.LogInformation($"⏳ Attempt {attempt + 1}/{MaxRetries}: Checking {dependencyName}...");
@@ -157,6 +162,10 @@ namespace Planora.BuildingBlocks.Infrastructure.Resilience
                     stopwatch.Stop();
                     logger.LogInformation($"✅ {dependencyName} is ready! Connected in {stopwatch.ElapsedMilliseconds}ms");
                     return;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {

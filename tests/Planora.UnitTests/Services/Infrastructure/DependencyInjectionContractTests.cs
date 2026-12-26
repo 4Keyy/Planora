@@ -73,11 +73,13 @@ namespace Planora.UnitTests.Services.Infrastructure;
 
 public class DependencyInjectionContractTests
 {
-    [Fact]
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     [Trait("TestType", "Integration")]
     [Trait("TestType", "Module")]
     [Trait("TestType", "Security")]
-    public void AddAuthInfrastructure_ShouldRegisterSecurityPersistenceMessagingAndHealthServices()
+    public void AddAuthInfrastructure_ShouldRegisterSecurityPersistenceMessagingAndHealthServices(bool named)
     {
         const string redisEndpoint = "127.0.0.1:1,abortConnect=false,connectRetry=0,connectTimeout=100,syncTimeout=100";
         var services = new ServiceCollection();
@@ -87,7 +89,8 @@ public class DependencyInjectionContractTests
         services.AddAuthInfrastructure(CreateConfiguration(new Dictionary<string, string?>
         {
             ["ConnectionStrings:AuthDatabase"] = "Host=postgres;Port=5432;Database=auth;Username=postgres;Password=secret",
-            ["ConnectionStrings:Redis"] = redisEndpoint,
+            ["ConnectionStrings:Redis"] = named ? redisEndpoint : null,
+            ["Redis:Configuration"] = named ? "127.0.0.1:2,connectRetry=0,connectTimeout=100" : redisEndpoint,
             ["JwtSettings:Secret"] = new string('a', 48),
             ["JwtSettings:Issuer"] = "Planora.Auth",
             ["JwtSettings:Audience"] = "Planora.Clients",

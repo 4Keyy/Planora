@@ -114,12 +114,11 @@ namespace Planora.Auth.Api
                     try
                     {
                         await DependencyWaiter.WaitForRedisAsync(
-                            async () => await ConnectionMultiplexer.ConnectAsync(
-                                builder.Configuration.GetConnectionString("Redis") ?? "localhost:6379"),
+                            provider.GetRequiredService<IConnectionMultiplexer>(),
                             logger,
                             app.Lifetime.ApplicationStopping);
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (!app.Lifetime.ApplicationStopping.IsCancellationRequested)
                     {
                         logger.LogWarning(ex, "⚠️ Redis not available, continuing without Redis");
                     }

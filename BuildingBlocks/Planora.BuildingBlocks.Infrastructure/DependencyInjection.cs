@@ -1,4 +1,5 @@
 using Planora.BuildingBlocks.Infrastructure.Caching;
+using Planora.BuildingBlocks.Infrastructure.Configuration;
 using Planora.BuildingBlocks.Application.Context;
 using Planora.BuildingBlocks.Application.Messaging;
 using Planora.BuildingBlocks.Infrastructure.Messaging;
@@ -39,9 +40,8 @@ namespace Planora.BuildingBlocks.Infrastructure
                 Planora.BuildingBlocks.Infrastructure.Persistence.CurrentUserService>();
 
             // Redis
-            var redisConnection = configuration.GetConnectionString("Redis") 
-                ?? configuration.GetSection("Redis:Configuration").Value 
-                ?? "localhost:6379";
+            var redisConn = configuration.GetConfiguredRedis();
+            var redisConnection = redisConn ?? "localhost:6379";
             
             services.AddStackExchangeRedisCache(options =>
             {
@@ -84,9 +84,6 @@ namespace Planora.BuildingBlocks.Infrastructure
             // Deep Health Checks
             var dbConn = configuration.GetConnectionString(dbConnectionStringName ?? "DefaultConnection") 
                 ?? configuration.GetConnectionString("DefaultConnection");
-
-            var redisConn = configuration.GetConnectionString("Redis")
-                ?? configuration.GetSection("Redis:Configuration").Value;
 
             var hcBuilder = services.AddHealthChecks();
 

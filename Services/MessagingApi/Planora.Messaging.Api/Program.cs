@@ -147,8 +147,7 @@ namespace Planora.Messaging.Api
                     // Wait for Redis
                     logger.LogInformation("🔄 Waiting for Redis...");
                     await DependencyWaiter.WaitForRedisAsync(
-                        async () => await ConnectionMultiplexer.ConnectAsync(
-                            builder.Configuration.GetConnectionString("Redis") ?? "localhost:6379"),
+                        provider.GetRequiredService<IConnectionMultiplexer>(),
                         logger,
                         app.Lifetime.ApplicationStopping);
 
