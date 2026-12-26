@@ -11,8 +11,8 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Repositories
         public override async Task<Comment> AddAsync(Comment entity, CancellationToken cancellationToken = default)
         {
             await base.AddAsync(entity, cancellationToken);
-            if (entity.ReplyToType == ReplyTargetType.Comment)
-                Context.RequireLiveTarget(entity);
+            if (entity.AuthorId != Guid.Empty)
+                Context.RequireLiveAccounts(entity);
             return entity;
         }
 
@@ -78,6 +78,8 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Repositories
                 await using var transaction = await Context.Database.BeginTransactionAsync(
                     System.Data.IsolationLevel.ReadCommitted, token);
 
+                await AccountErasure.RecordAsync(Context, authorId, token);
+
                 // Acquire the locks BEFORE selecting replies. A writer already holding FOR SHARE
                 // can still commit a new quote while we wait. The next statement needs a fresh snapshot.
                 await Context.Database.ExecuteSqlInterpolatedAsync($"""
@@ -119,7 +121,8 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Repositories
                     comment.RemoveQuoteForDeletedAccount();
             }
 
-            if (comments.Count != 0)
+            // PostgreSQL also commits the erasure receipt when no message has arrived yet.
+            if (comments.Count != 0 || Context.Database.IsNpgsql())
                 await Context.SaveChangesAsync(ct);
             return comments.Count;
         }

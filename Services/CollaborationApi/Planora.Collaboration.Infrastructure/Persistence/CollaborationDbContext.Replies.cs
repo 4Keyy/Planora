@@ -1,38 +1,39 @@
 using System.Data;
 using Planora.BuildingBlocks.Domain.Exceptions;
+using Planora.Collaboration.Domain.Enums;
 
 namespace Planora.Collaboration.Infrastructure.Persistence;
 
 public sealed partial class CollaborationDbContext
 {
-    // Only new replies staged via the repository need a live source. Historical snapshots
+    // Validate new user messages staged via the repository. Historical snapshots
     // can legitimately outlive their targets and must remain loadable during backfill.
-    private List<Comment>? _pendingReplies;
+    private List<Comment>? _pendingMessages;
 
-    internal void RequireLiveTarget(Comment reply) => (_pendingReplies ??= []).Add(reply);
+    internal void RequireLiveAccounts(Comment message) => (_pendingMessages ??= []).Add(message);
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
-        if (_pendingReplies is null || !Database.IsNpgsql())
+        if (_pendingMessages is null || !Database.IsNpgsql())
             return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
 
-        var replies = _pendingReplies;
-        replies.RemoveAll(reply => Entry(reply).State != EntityState.Added);
-        if (replies.Count == 0)
+        var messages = _pendingMessages;
+        messages.RemoveAll(message => Entry(message).State != EntityState.Added);
+        if (messages.Count == 0)
             return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
 
         if (Database.CurrentTransaction is not null)
         {
             // The outer execution strategy may retry the entire transaction with the same IDs.
-            await LockTargetsAsync(replies, cancellationToken);
+            await ValidateWritesAsync(messages, cancellationToken);
             return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         }
 
-        var ids = replies.Select(reply => reply.Id).ToArray();
+        var ids = messages.Select(message => message.Id).ToArray();
         var count = await Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
             async token =>
             {
-                await LockTargetsAsync(replies, token);
+                await ValidateWritesAsync(messages, token);
                 return await base.SaveChangesAsync(acceptAllChangesOnSuccess: false, token);
             },
             async token => await Comments.IgnoreQueryFilters().CountAsync(c => ids.Contains(c.Id), token) == ids.Length,
@@ -43,10 +44,13 @@ public sealed partial class CollaborationDbContext
         return count;
     }
 
-    private async Task LockTargetsAsync(List<Comment> replies, CancellationToken cancellationToken)
+    private async Task ValidateWritesAsync(List<Comment> messages, CancellationToken cancellationToken)
     {
-        foreach (var reply in replies)
+        await AccountErasure.CheckWritesAsync(this, messages, cancellationToken);
+        foreach (var reply in messages)
         {
+            if (reply.ReplyToType != ReplyTargetType.Comment)
+                continue;
             var targetId = reply.ReplyToId ?? throw new InvalidOperationException("Missing reply target.");
             // Never hold a row lock during profile or task RPCs. Keep it through the outbox commit.
             var live = await Database.SqlQuery<bool>($"""
