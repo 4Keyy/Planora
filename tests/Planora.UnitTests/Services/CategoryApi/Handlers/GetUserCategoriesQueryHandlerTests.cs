@@ -1,11 +1,14 @@
-using System.Linq.Expressions;
 using AutoMapper;
-using Planora.BuildingBlocks.Domain.Interfaces;
-using Planora.BuildingBlocks.Application.Context;
-using Planora.Category.Application.DTOs;
-using Planora.Category.Application.Features.Categories.Queries.GetUserCategories;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Moq;
+using Planora.BuildingBlocks.Application.Context;
+using Planora.BuildingBlocks.Application.Messaging;
+using Planora.Category.Application.DTOs;
+using Planora.Category.Application.Features.Categories.Queries.GetUserCategories;
+using Planora.Category.Domain.Repositories;
+using Planora.Category.Infrastructure.Persistence.Repositories;
+using Planora.Category.Infrastructure.Persistence;
 using CategoryEntity = Planora.Category.Domain.Entities.Category;
 
 namespace Planora.UnitTests.Services.CategoryApi.Handlers;
@@ -25,16 +28,14 @@ public sealed class GetUserCategoriesQueryHandlerTests
         deleted.MarkAsDeleted(requestedUserId);
         var foreign = CategoryEntity.Create(Guid.NewGuid(), "Foreign", null, "#444444", "foreign", 2);
         var fixture = new Fixture(currentUserId);
-        fixture.Repository
-            .Setup(x => x.FindAsync(
-                It.IsAny<Expression<Func<CategoryEntity, bool>>>(),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync((Expression<Func<CategoryEntity, bool>> predicate, CancellationToken _) =>
-                new[] { ownedLate, deleted, foreign, ownedFirst }
-                    .Where(predicate.Compile())
-                    .ToList());
+        var options = new DbContextOptionsBuilder<CategoryDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N")).Options;
+        await using var db = new CategoryDbContext(options, Mock.Of<IDomainEventDispatcher>());
+        db.Categories.AddRange(ownedLate, deleted, foreign, ownedFirst);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
 
-        var result = await fixture.CreateHandler().Handle(
+        var result = await fixture.CreateHandler(new CategoryRepository(db)).Handle(
             new GetUserCategoriesQuery(requestedUserId),
             CancellationToken.None);
 
@@ -52,11 +53,8 @@ public sealed class GetUserCategoriesQueryHandlerTests
         var category = CategoryEntity.Create(currentUserId, "Inbox", null, "#123456", "inbox", 0);
         var fixture = new Fixture(currentUserId);
         fixture.Repository
-            .Setup(x => x.FindAsync(
-                It.IsAny<Expression<Func<CategoryEntity, bool>>>(),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync((Expression<Func<CategoryEntity, bool>> predicate, CancellationToken _) =>
-                new[] { category }.Where(predicate.Compile()).ToList());
+            .Setup(x => x.GetByUserIdAsync(currentUserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { category });
 
         var success = await fixture.CreateHandler().Handle(new GetUserCategoriesQuery(), CancellationToken.None);
 
@@ -69,7 +67,7 @@ public sealed class GetUserCategoriesQueryHandlerTests
         Assert.True(authRequired.IsFailure);
         Assert.Equal("AUTH_REQUIRED", authRequired.Error!.Code);
         missingUser.Repository.Verify(
-            x => x.FindAsync(It.IsAny<Expression<Func<CategoryEntity, bool>>>(), It.IsAny<CancellationToken>()),
+            x => x.GetByUserIdAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
 
@@ -80,9 +78,7 @@ public sealed class GetUserCategoriesQueryHandlerTests
     {
         var fixture = new Fixture(Guid.NewGuid());
         fixture.Repository
-            .Setup(x => x.FindAsync(
-                It.IsAny<Expression<Func<CategoryEntity, bool>>>(),
-                It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetByUserIdAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("database unavailable"));
 
         var result = await fixture.CreateHandler().Handle(new GetUserCategoriesQuery(), CancellationToken.None);
@@ -103,7 +99,7 @@ public sealed class GetUserCategoriesQueryHandlerTests
         using var caller = new CancellationTokenSource();
         var fixture = new Fixture(Guid.NewGuid());
         fixture.Repository
-            .Setup(x => x.FindAsync(It.IsAny<Expression<Func<CategoryEntity, bool>>>(), caller.Token))
+            .Setup(x => x.GetByUserIdAsync(It.IsAny<Guid>(), caller.Token))
             .Callback(() => { if (callerCancelled) caller.Cancel(); })
             .ThrowsAsync(new OperationCanceledException("internal detail", caller.Token));
 
@@ -143,13 +139,13 @@ public sealed class GetUserCategoriesQueryHandlerTests
                 });
         }
 
-        public Mock<IRepository<CategoryEntity>> Repository { get; } = new();
+        public Mock<ICategoryRepository> Repository { get; } = new();
         public Mock<IMapper> Mapper { get; } = new();
         public Mock<ICurrentUserContext> CurrentUserContext { get; } = new();
 
-        public GetUserCategoriesQueryHandler CreateHandler()
+        public GetUserCategoriesQueryHandler CreateHandler(ICategoryRepository? repository = null)
             => new(
-                Repository.Object,
+                repository ?? Repository.Object,
                 Mapper.Object,
                 Mock.Of<ILogger<GetUserCategoriesQueryHandler>>(),
                 CurrentUserContext.Object);

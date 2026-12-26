@@ -1,17 +1,18 @@
 using Planora.BuildingBlocks.Application.Context;
 using Planora.Category.Application.DTOs;
+using Planora.Category.Domain.Repositories;
 
 namespace Planora.Category.Application.Features.Categories.Queries.GetUserCategories
 {
     public sealed class GetUserCategoriesQueryHandler : IRequestHandler<GetUserCategoriesQuery, Result<IReadOnlyList<CategoryDto>>>
     {
-        private readonly IRepository<Domain.Entities.Category> _repository;
+        private readonly ICategoryRepository _repository;
         private readonly IMapper _mapper;
         private readonly ILogger<GetUserCategoriesQueryHandler> _logger;
         private readonly ICurrentUserContext _currentUserContext;
 
         public GetUserCategoriesQueryHandler(
-            IRepository<Domain.Entities.Category> repository,
+            ICategoryRepository repository,
             IMapper mapper,
             ILogger<GetUserCategoriesQueryHandler> logger,
             ICurrentUserContext currentUserContext)
@@ -30,12 +31,8 @@ namespace Planora.Category.Application.Features.Categories.Queries.GetUserCatego
 
             try
             {
-                var categories = await _repository.FindAsync(
-                    c => c.UserId == userId && !c.IsDeleted,
-                    cancellationToken);
-
+                var categories = await _repository.GetByUserIdAsync(userId, cancellationToken);
                 var dtos = categories
-                    .OrderBy(c => c.Order)
                     .Select(c => _mapper.Map<CategoryDto>(c))
                     .ToList();
 

@@ -97,11 +97,14 @@ namespace Planora.Category.Infrastructure.Persistence.Repositories
 
         public async Task<IReadOnlyList<Domain.Entities.Category>> GetByUserIdAsync(Guid userId, CancellationToken cancellationToken = default)
         {
-            return await _context.Categories
+            var categories = await _context.Categories
                 .AsNoTracking()
                 .Where(c => c.UserId == userId && !c.IsDeleted)
-                .OrderBy(c => c.Order)
                 .ToListAsync(cancellationToken);
+
+            // Match the list's stable sort. PostgreSQL ORDER BY alone can
+            // shuffle categories that share the same display order.
+            return categories.OrderBy(c => c.Order).ToArray();
         }
 
         public async Task<int> SoftDeleteByUserIdAsync(Guid userId, Guid deletedBy, CancellationToken cancellationToken = default)
