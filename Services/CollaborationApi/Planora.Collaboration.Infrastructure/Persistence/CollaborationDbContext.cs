@@ -2,7 +2,7 @@ using Planora.BuildingBlocks.Application.Outbox;
 
 namespace Planora.Collaboration.Infrastructure.Persistence
 {
-    public sealed class CollaborationDbContext : DbContext
+    public sealed partial class CollaborationDbContext : DbContext
     {
         public CollaborationDbContext(DbContextOptions<CollaborationDbContext> options) : base(options) { }
 

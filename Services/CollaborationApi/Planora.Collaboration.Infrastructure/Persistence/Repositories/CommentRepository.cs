@@ -8,6 +8,14 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Repositories
     {
         public CommentRepository(CollaborationDbContext context) : base(context) { }
 
+        public override async Task<Comment> AddAsync(Comment entity, CancellationToken cancellationToken = default)
+        {
+            await base.AddAsync(entity, cancellationToken);
+            if (entity.ReplyToType == ReplyTargetType.Comment)
+                Context.RequireLiveTarget(entity);
+            return entity;
+        }
+
         // GetByIdAsync intentionally inherits the tracking base implementation. The Comment
         // aggregate uses PostgreSQL's `xmin` as an optimistic-concurrency token, which is a
         // shadow property captured only on a *tracked* read. An AsNoTracking load drops it,
@@ -53,14 +61,42 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Repositories
                 comment.MarkAsDeleted(deletedBy);
         }
 
-        public async Task<int> SoftDeleteByAuthorAsync(Guid authorId, Guid deletedBy, CancellationToken ct = default)
+        public async Task<int> EraseAccountCommentsAsync(Guid authorId, CancellationToken ct = default)
         {
             if (authorId == Guid.Empty)
                 return 0;
 
+            if (!Context.Database.IsNpgsql())
+                return await ApplyErasureAsync(authorId, ct);
+
+            var retry = false;
+            return await Context.Database.CreateExecutionStrategy().ExecuteAsync(async token =>
+            {
+                if (retry)
+                    Context.ChangeTracker.Clear();
+                retry = true;
+                await using var transaction = await Context.Database.BeginTransactionAsync(
+                    System.Data.IsolationLevel.ReadCommitted, token);
+
+                // Acquire the locks BEFORE selecting replies. A writer already holding FOR SHARE
+                // can still commit a new quote while we wait. The next statement needs a fresh snapshot.
+                await Context.Database.ExecuteSqlInterpolatedAsync($"""
+                    SELECT count(*) FROM (
+                        SELECT 1 FROM collaboration.comments
+                        WHERE "AuthorId" = {authorId} AND NOT "IsDeleted" ORDER BY "Id" FOR UPDATE
+                    ) AS locked
+                    """, token);
+                var count = await ApplyErasureAsync(authorId, token);
+                await transaction.CommitAsync(token);
+                return count;
+            }, ct);
+        }
+
+        private async Task<int> ApplyErasureAsync(Guid authorId, CancellationToken ct)
+        {
             // Include retained replies and originals. A snapshot can outlive its target.
             // For a missing author ID require an exact comment match in the same branch.
-            // Keep xmin on all affected rows for the caller's single transactional save.
+            // Keep xmin on all affected rows for the single transactional save.
             var all = DbSet.IgnoreQueryFilters();
             var comments = await all
                 .Select(c => new
@@ -78,11 +114,13 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Repositories
             {
                 var comment = row.Comment;
                 if (comment.AuthorId == authorId && !comment.IsDeleted)
-                    comment.MarkAsDeleted(deletedBy);
+                    comment.MarkAsDeleted(authorId);
                 if (row.RemoveQuote)
                     comment.RemoveQuoteForDeletedAccount();
             }
 
+            if (comments.Count != 0)
+                await Context.SaveChangesAsync(ct);
             return comments.Count;
         }
 

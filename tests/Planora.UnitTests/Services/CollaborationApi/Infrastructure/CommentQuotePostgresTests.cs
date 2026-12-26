@@ -23,6 +23,7 @@ using Planora.Collaboration.Domain.Entities;
 using Planora.Collaboration.Domain.Enums;
 using Planora.Collaboration.Infrastructure;
 using Planora.Collaboration.Infrastructure.Persistence;
+using Planora.Collaboration.Infrastructure.Persistence.Repositories;
 using Planora.UnitTests.BuildingBlocks.Retention.Postgres;
 
 namespace Planora.UnitTests.Services.CollaborationApi.Infrastructure;
@@ -30,6 +31,96 @@ namespace Planora.UnitTests.Services.CollaborationApi.Infrastructure;
 [Trait("TestType", "Integration")]
 public sealed class CommentQuotePostgresTests
 {
+    [PostgresFact]
+    public async Task Reply_AccountDeletionAfterTargetLookup_RejectsStaleQuoteAndItsEvents()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = new CollaborationDbContext(database.Options<CollaborationDbContext>());
+        var task = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        var erased = Guid.NewGuid();
+        await using var app = await StartAsync(db, task, user);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        var original = Comment.Create(task, erased, "Former author", "Erased text");
+        db.Comments.Add(original);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        // The handler has read the live target and is waiting for its author's profile.
+        var profiles = Mock.Get(app.Services.GetRequiredService<IUserService>());
+        profiles.Setup(s => s.GetUserProfilesAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .Returns(async (IEnumerable<Guid> ids, CancellationToken _) =>
+            {
+                Assert.Equal(erased, Assert.Single(ids));
+                await DeliverAsync(app, erased);
+                return new Dictionary<Guid, UserProfile>();
+            });
+
+        using var response = await client.PostAsJsonAsync($"/api/v1/comments/{task}", new
+        {
+            content = "In flight",
+            replyTo = new { type = "comment", id = original.Id }
+        });
+
+        Assert.True(await db.Comments.IgnoreQueryFilters().AnyAsync(c => c.Id == original.Id && c.IsDeleted));
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.DoesNotContain("Erased text", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(original.Id, Assert.Single(await db.Comments.IgnoreQueryFilters().ToListAsync()).Id);
+        Assert.Empty(await db.OutboxMessages.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task AccountDeletion_WaitsForInFlightReplyAndDetachesItsQuote()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var observer = new CollaborationDbContext(database.Options<CollaborationDbContext>());
+        var task = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        var erased = Guid.NewGuid();
+        await using var app = await StartAsync(observer, task, user);
+        var original = Comment.Create(task, erased, "Former author", "Erased text");
+        observer.Comments.Add(original);
+        await observer.SaveChangesAsync();
+        observer.ChangeTracker.Clear();
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = timeout.Token;
+        await using var writer = new CollaborationDbContext(new DbContextOptionsBuilder<CollaborationDbContext>()
+            .UseNpgsql(database.ConnectionString).Options);
+        var reply = Comment.CreateReply(task, user, "Editor", "Keep my reply", ReplyTargetType.Comment,
+            original.Id, erased, original.AuthorName, original.Content);
+        await using var transaction = await writer.Database.BeginTransactionAsync(token);
+        await new CommentRepository(writer).AddAsync(reply, token);
+        await writer.SaveChangesAsync(token);
+        var pid = await writer.Database.SqlQueryRaw<int>("""SELECT pg_backend_pid() AS "Value" """).SingleAsync(token);
+        var cleanup = DeliverAsync(app, erased, token);
+        try
+        {
+            while (!await observer.Database.SqlQuery<bool>($"""
+                SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity
+                    WHERE datname = current_database() AND {pid} = ANY(pg_catalog.pg_blocking_pids(pid))) AS "Value"
+                """).SingleAsync(token))
+            {
+                Assert.False(cleanup.IsCompleted);
+                await Task.Delay(25, token);
+            }
+            await transaction.CommitAsync(token);
+        }
+        finally
+        {
+            if (writer.Database.CurrentTransaction is not null)
+                await transaction.RollbackAsync(CancellationToken.None);
+            await cleanup;
+        }
+
+        var saved = await observer.Comments.AsNoTracking().SingleAsync(c => c.Id == reply.Id, token);
+        Assert.Equal("Keep my reply", saved.Content);
+        Assert.False(saved.IsDeleted);
+        Assert.False(saved.IsReply);
+        Assert.Null(saved.ReplyToPreview);
+        Assert.True(await observer.Comments.IgnoreQueryFilters().AnyAsync(c => c.Id == original.Id && c.IsDeleted, token));
+    }
+
     [PostgresFact]
     public async Task AccountDeletion_DetachesQuotesAtomicallyWithoutEditingOtherPeoplesMessages()
     {
@@ -124,11 +215,11 @@ public sealed class CommentQuotePostgresTests
         Assert.Equal("Survives", row.Content);
     }
 
-    private static async Task DeliverAsync(WebApplication app, Guid erased)
+    private static async Task DeliverAsync(WebApplication app, Guid erased, CancellationToken token = default)
     {
         await using var scope = app.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<UserDeletedEventConsumer>()
-            .HandleAsync(new UserDeletedIntegrationEvent(erased, "synthetic@example.test"), CancellationToken.None);
+            .HandleAsync(new UserDeletedIntegrationEvent(erased, "synthetic@example.test"), token);
     }
 
     [PostgresFact]

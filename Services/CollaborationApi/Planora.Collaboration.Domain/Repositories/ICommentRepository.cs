@@ -16,9 +16,9 @@ namespace Planora.Collaboration.Domain.Repositories
         /// <summary>
         /// Account deletion only. Soft-deletes authored comments and clears quotes of the
         /// account in surviving and retained replies. Returns the number of distinct rows
-        /// changed. The caller saves all tracked changes together.
+        /// changed. Owns the transaction so concurrent replies cannot escape cleanup.
         /// </summary>
-        Task<int> SoftDeleteByAuthorAsync(Guid authorId, Guid deletedBy, CancellationToken ct = default);
+        Task<int> EraseAccountCommentsAsync(Guid authorId, CancellationToken ct = default);
 
         /// <summary>
         /// Soft-deletes identity-backed subtask activity within its parent branch. Legacy entries

@@ -161,40 +161,20 @@ public sealed class IntegrationEventConsumerTests
 
     // ─── UserDeleted ────────────────────────────────────────────────────────────
 
-    [Fact]
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
     [Trait("TestType", "Integration")]
-    public async Task UserDeleted_SoftDeletesAuthoredComments()
+    public async Task UserDeleted_RunsAccountCleanupOnce(int affected)
     {
         var userId = Guid.NewGuid();
-        var comments = new Mock<ICommentRepository>();
-        // Tracked soft-delete (xmin-safe) reports how many comments it removed.
-        comments.Setup(x => x.SoftDeleteByAuthorAsync(userId, userId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(2);
-        var uow = new Mock<IUnitOfWork>();
+        using var cancellation = new CancellationTokenSource();
+        var comments = new Mock<ICommentRepository>(MockBehavior.Strict);
+        comments.Setup(x => x.EraseAccountCommentsAsync(userId, cancellation.Token)).ReturnsAsync(affected);
+        var consumer = new UserDeletedEventConsumer(comments.Object, Mock.Of<ILogger<UserDeletedEventConsumer>>());
 
-        var consumer = new UserDeletedEventConsumer(comments.Object, uow.Object,
-            Mock.Of<ILogger<UserDeletedEventConsumer>>());
+        await consumer.HandleAsync(new UserDeletedIntegrationEvent(userId, "u@planora.dev"), cancellation.Token);
 
-        await consumer.HandleAsync(new UserDeletedIntegrationEvent(userId, "u@planora.dev"), CancellationToken.None);
-
-        comments.Verify(x => x.SoftDeleteByAuthorAsync(userId, userId, It.IsAny<CancellationToken>()), Times.Once);
-        uow.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    [Trait("TestType", "Functional")]
-    public async Task UserDeleted_NoComments_IsNoOp()
-    {
-        var comments = new Mock<ICommentRepository>();
-        comments.Setup(x => x.SoftDeleteByAuthorAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(0);
-        var uow = new Mock<IUnitOfWork>();
-
-        var consumer = new UserDeletedEventConsumer(comments.Object, uow.Object,
-            Mock.Of<ILogger<UserDeletedEventConsumer>>());
-
-        await consumer.HandleAsync(new UserDeletedIntegrationEvent(Guid.NewGuid(), "u@planora.dev"), CancellationToken.None);
-
-        uow.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+        comments.Verify(x => x.EraseAccountCommentsAsync(userId, cancellation.Token), Times.Once);
     }
 }

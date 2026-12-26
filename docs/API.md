@@ -1562,6 +1562,11 @@ accepted. Comment targets must live in the same task branch and may not be syste
 genesis note; subtask targets are verified live via the `TodoService.GetSubtaskBrief` gRPC call
 (exists, not deleted, child of this exact task).
 
+For comment targets, the write transaction checks the original again after profile lookup.
+If the original has disappeared, the request returns `404` without creating a reply or
+queuing notifications. If the reply commits first, subsequent account cleanup detaches
+the quote and preserves the respondent's message.
+
 Success `201 Created`: `CommentDto` (with the populated reply block). On success a
 `NotificationEvent` is fanned out (via outbox → RabbitMQ → Realtime/SignalR) to every other
 participant; the quoted author receives a dedicated `comment.reply` notification ("… replied to your
