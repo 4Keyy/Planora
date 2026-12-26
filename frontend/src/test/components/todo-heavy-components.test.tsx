@@ -1180,7 +1180,10 @@ describe("EditTodoModal", () => {
     expect(onSaveViewerPreference).not.toHaveBeenCalled()
   })
 
-  it("autosaves the owner payload after creating a category inline", async () => {
+  it.each([
+    ["Medium", 3],
+    ["Unknown", undefined],
+  ] as const)("autosaves a new inline category without rewriting %s priority", async (priority, expectedPriority) => {
     const user = userEvent.setup()
     const onSave = vi.fn().mockResolvedValue(undefined)
     const onCreateCategory = vi.fn().mockResolvedValue(undefined)
@@ -1194,7 +1197,7 @@ describe("EditTodoModal", () => {
     render(
       <EditTodoModal
         todo={baseTodo({
-          priority: "Unknown",
+          priority,
           dueDate: null,
           categoryId: null,
           description: "",
@@ -1237,7 +1240,7 @@ describe("EditTodoModal", () => {
     expect(onSave).toHaveBeenLastCalledWith({
       title: "Write coverage tests",
       description: null,
-      priority: 3,
+      priority: expectedPriority,
       dueDate: null,
       dueDateStart: null,
       clearDueDate: true,
@@ -1247,6 +1250,10 @@ describe("EditTodoModal", () => {
       requiredWorkers: null,
       clearRequiredWorkers: true,
     })
+    const sent = JSON.parse(JSON.stringify(onSave.mock.lastCall?.[0]))
+    expect(sent.categoryId).toBe("cat-new")
+    if (expectedPriority === undefined) expect(sent).not.toHaveProperty("priority")
+    else expect(sent.priority).toBe(expectedPriority)
   })
 })
 
