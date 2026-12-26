@@ -274,11 +274,29 @@ describe("useScrollLock", () => {
     // pushed every centred element 5px to the left for as long as a task was open.
     vi.stubGlobal("CSS", { supports: () => true })
     vi.spyOn(window, "innerWidth", "get").mockReturnValue(1440)
-    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1430)
+    const measure = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1430)
     const view = render(<Harness active />)
+    expect(measure).not.toHaveBeenCalled()
     expect(document.documentElement.style.paddingRight).toBe("")
     expect(document.body.style.paddingRight).toBe("")
     view.unmount()
+  })
+
+  it.each([true, false])("restores existing root styles when the outer holder closes first (stable %s)", stable => {
+    vi.stubGlobal("CSS", { supports: () => stable })
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(1015)
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1000)
+    const style = document.documentElement.style
+    style.overflow = "auto"
+    style.paddingRight = "3px"
+    const outer = render(<Harness active />)
+    const inner = render(<Harness active />)
+    outer.unmount()
+    expect(style.overflow).toBe("hidden")
+    expect(style.paddingRight).toBe(stable ? "3px" : "15px")
+    inner.unmount()
+    expect(style.overflow).toBe("auto")
+    expect(style.paddingRight).toBe("3px")
   })
 
   it("replaces the scrollbar's width where the lane cannot be reserved", () => {

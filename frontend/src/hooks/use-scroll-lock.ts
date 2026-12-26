@@ -35,6 +35,7 @@ import { useEffect } from "react"
  */
 
 let lockCount = 0
+let restoreRoot: (() => void) | undefined
 
 function reservesScrollbarLane(): boolean {
   return typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("scrollbar-gutter", "stable")
@@ -46,18 +47,25 @@ export function useScrollLock(active: boolean): void {
 
     if (lockCount === 0) {
       const root = document.documentElement
-      const scrollbarWidth = window.innerWidth - root.clientWidth
+      const { overflow, paddingRight } = root.style
+      // Reading clientWidth after mounting a dialog forces layout of the entire
+      // underlying page. Only the fallback needs to measure the scrollbar.
+      const scrollbarWidth = reservesScrollbarLane() ? 0 : window.innerWidth - root.clientWidth
       root.style.overflow = "hidden"
-      if (scrollbarWidth > 0 && !reservesScrollbarLane()) root.style.paddingRight = `${scrollbarWidth}px`
+      if (scrollbarWidth > 0) root.style.paddingRight = `${scrollbarWidth}px`
+      // The first holder can unmount first. Keep its snapshot until the last release.
+      restoreRoot = () => {
+        root.style.overflow = overflow
+        if (scrollbarWidth > 0) root.style.paddingRight = paddingRight
+      }
     }
     lockCount++
 
     return () => {
       lockCount--
       if (lockCount === 0) {
-        const root = document.documentElement
-        root.style.overflow = ""
-        root.style.paddingRight = ""
+        restoreRoot?.()
+        restoreRoot = undefined
       }
     }
   }, [active])
