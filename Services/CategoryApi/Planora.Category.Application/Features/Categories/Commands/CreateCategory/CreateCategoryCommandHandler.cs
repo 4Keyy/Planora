@@ -69,6 +69,10 @@ namespace Planora.Category.Application.Features.Categories.Commands.CreateCatego
                 _logger.LogInformation("Category created: {CategoryId}", category.Id);
                 return Result.Success(dto);
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to create category");

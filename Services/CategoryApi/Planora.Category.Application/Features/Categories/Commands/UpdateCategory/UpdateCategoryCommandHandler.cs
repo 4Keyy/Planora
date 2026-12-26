@@ -66,6 +66,10 @@ namespace Planora.Category.Application.Features.Categories.Commands.UpdateCatego
                 var dto = _mapper.Map<CategoryDto>(category);
                 return Result.Success(dto);
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to update category {CategoryId}", request.CategoryId);

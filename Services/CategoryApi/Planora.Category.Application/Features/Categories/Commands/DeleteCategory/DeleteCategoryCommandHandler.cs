@@ -42,6 +42,10 @@ namespace Planora.Category.Application.Features.Categories.Commands.DeleteCatego
 
                 return Result.Success();
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to delete category {CategoryId}", request.CategoryId);
