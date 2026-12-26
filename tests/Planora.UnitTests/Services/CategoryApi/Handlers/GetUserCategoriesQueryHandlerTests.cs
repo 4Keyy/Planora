@@ -94,6 +94,34 @@ public sealed class GetUserCategoriesQueryHandlerTests
         Assert.DoesNotContain("database unavailable", result.Error.Message);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("TestType", "Resilience")]
+    public async Task Handle_PropagatesOnlyCallerCancellation(bool callerCancelled)
+    {
+        using var caller = new CancellationTokenSource();
+        var fixture = new Fixture(Guid.NewGuid());
+        fixture.Repository
+            .Setup(x => x.FindAsync(It.IsAny<Expression<Func<CategoryEntity, bool>>>(), caller.Token))
+            .Callback(() => { if (callerCancelled) caller.Cancel(); })
+            .ThrowsAsync(new OperationCanceledException("internal detail", caller.Token));
+
+        var handler = fixture.CreateHandler();
+        if (callerCancelled)
+        {
+            var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => handler.Handle(new GetUserCategoriesQuery(), caller.Token));
+            Assert.Equal(caller.Token, cancelled.CancellationToken);
+        }
+        else
+        {
+            var result = await handler.Handle(new GetUserCategoriesQuery(), caller.Token);
+            Assert.Equal("QUERY_FAILED", result.Error!.Code);
+            Assert.DoesNotContain("internal detail", result.Error.Message);
+        }
+    }
+
     private sealed class Fixture
     {
         public Fixture(Guid currentUserId)

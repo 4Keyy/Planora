@@ -41,6 +41,10 @@ namespace Planora.Category.Application.Features.Categories.Queries.GetUserCatego
 
                 return Result.Success<IReadOnlyList<CategoryDto>>(dtos);
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to get user categories");
