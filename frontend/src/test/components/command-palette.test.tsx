@@ -768,6 +768,36 @@ describe("CommandPalette — searching", () => {
     expect(get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")).toHaveLength(2)
   })
 
+  it.each(["keyboard", "pointer", "first", "displaced"])("keeps Enter tied to a chosen result during a late read (%s)", async mode => {
+    serve({ done: [...doneTasks(), todo({ id: "d2", title: "Buy eggs", status: "Done", isCompleted: true })] })
+    const finish = holdTasks()
+    render(<CommandPalette />)
+    act(() => requestPalette())
+    fireEvent.change(field(), { target: { value: "buy" } })
+    const title = mode === "first" ? "Buy milk" : "Buy eggs"
+    const chosen = await screen.findByRole("option", { name: new RegExp(title) })
+    if (mode === "pointer" || mode === "first") fireEvent.pointerMove(chosen)
+    else fireEvent.keyDown(field(), { key: "ArrowDown" })
+    expect(activeOption()).toBe(chosen)
+
+    const count = mode === "displaced" ? 7 : 1
+    await act(async () => finish(Array.from({ length: count }, (_, i) => todo({ id: `tea${i}`, title: `Buy tea ${i}` }))))
+    expect(options()[0]).toHaveTextContent("Buy tea")
+    if (mode === "displaced") {
+      expect(screen.queryByRole("option", { name: /Buy eggs/ })).toBeNull()
+      fireEvent.keyDown(field(), { key: "Enter" })
+      expect(push).not.toHaveBeenCalled()
+      expect(activeOption()).toBeNull()
+      fireEvent.keyDown(field(), { key: "ArrowDown" })
+      expect(activeOption()).toHaveTextContent("Buy tea 0")
+    } else {
+      expect(activeOption()).toHaveTextContent(title)
+    }
+    fireEvent.keyDown(field(), { key: "Enter" })
+    const id = mode === "displaced" ? "tea0" : mode === "first" ? "d1" : "d2"
+    expect(push).toHaveBeenCalledExactlyOnceWith(`/branch/${id}`)
+  })
+
   it("makes completed tasks searchable while the open list is pending", async () => {
     const finish = holdTasks()
     render(<CommandPalette />)
@@ -947,6 +977,25 @@ describe("CommandPalette — hidden tasks", () => {
 })
 
 describe("CommandPalette — hidden task privacy", () => {
+  it.each([false, true])("veils a duplicate marked hidden by a late page until a new gesture (archive %s)", async archive => {
+    const task = todo({ id: "gift", title: "Gift for Ada" })
+    const done = todo({ ...task, status: "Done", isCompleted: true, completedAt: instant(-1) })
+    serve({ open: [task], done: [done] })
+    const finish = holdTasks(archive)
+    render(<CommandPalette />)
+    act(() => requestPalette())
+    fireEvent.change(field(), { target: { value: "gift" } })
+    const visible = await screen.findByRole("option", { name: /Gift for Ada/ })
+    fireEvent.pointerMove(visible)
+    await act(async () => finish([{ ...(archive ? done : task), hidden: true }]))
+    expect(screen.queryByRole("option", { name: /Gift for Ada/ })).toBeNull()
+    const veiled = screen.getByRole("option", { name: "Hidden task. Use the arrow keys to reveal." })
+    fireEvent.keyDown(field(), { key: "Enter" })
+    expect(push).not.toHaveBeenCalled()
+    fireEvent.pointerMove(veiled)
+    expect(activeOption()).toHaveAccessibleName(/Gift for Ada/)
+  })
+
   it("announces only a generic hidden option until the reader reveals its title and details", async () => {
     const title = "Surprise party for Ada"
     serve({ open: [todo({ id: "secret", title, categoryName: "Private plans", hidden: true, dueDate: day(-5) })], done: [] })

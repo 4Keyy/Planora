@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { parseArgs } from 'node:util'
-import { installMockApi } from './mock-api.mjs'
+import { installMockApi, MOCK_TASK_ID, MOCK_USER } from './mock-api.mjs'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
 const { chromium, expect } = require('@playwright/test')
@@ -18,6 +18,7 @@ assert.equal(base.hostname, '127.0.0.1')
 async function check(browser, width, method) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' })
   const archive = Promise.withResolvers()
+  const pendingOpen = Promise.withResolvers()
   try {
     await context.route('**/*', route =>
       new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
@@ -69,10 +70,50 @@ async function check(browser, width, method) {
     await expect(match).toBeVisible()
     await expect(input).toHaveValue('flights')
     assert.deepEqual(requests, { open: 1, done: 2 })
+    await input.press('Escape')
+    await input.press('Escape')
+    await expect(panel).toHaveCount(0)
+
+    // Reverse the response order. A task inserted ahead of the chosen row must
+    // not redirect Enter to a different branch.
+    const task = (id, title, done) => ({
+      id, title, userId: MOCK_USER.userId, status: done ? 'Done' : 'Todo',
+      isCompleted: done, priority: 'Medium', createdAt: '2026-03-01T10:00:00Z', tags: [],
+    })
+    const target = MOCK_TASK_ID.slice(0, -1) + '3'
+    const duplicate = MOCK_TASK_ID.slice(0, -1) + '5'
+    await page.route('**/todos?**', async route => {
+      const params = new URL(route.request().url()).searchParams
+      if (params.get('revealHidden') !== 'true') return route.fallback()
+      const done = params.get('isCompleted') === 'true'
+      const items = done
+        ? [task(MOCK_TASK_ID.slice(0, -1) + '7', 'Buy milk', true), task(target, 'Buy eggs', true)]
+        : [task(MOCK_TASK_ID, 'Buy tea', false)]
+      items.push({ ...task(duplicate, 'Buy gift', done), hidden: done === (method === 'pointer') })
+      if (!done) await pendingOpen.promise
+      return route.fulfill({ json: { items, totalCount: items.length } })
+    })
+    if (method === 'pointer') await button.click()
+    else await page.keyboard.press('Control+k')
+    await expect(input).toBeFocused()
+    await input.fill('buy')
+    const chosen = panel.getByRole('option', { name: /Buy eggs/ })
+    await expect(chosen).toBeVisible()
+    if (method === 'pointer') await chosen.hover()
+    else await input.press('ArrowDown')
+    await expect(chosen).toHaveAttribute('aria-selected', 'true')
+    pendingOpen.resolve()
+    await expect(panel.getByRole('option').first()).toHaveText(/Buy tea/)
+    await expect(chosen).toHaveAttribute('aria-selected', 'true')
+    await expect(panel.getByRole('option', { name: /Buy gift/ })).toHaveCount(0)
+    await expect(panel.getByRole('option', { name: /Hidden task/ })).toHaveCount(1)
+    await input.press('Enter')
+    await expect(page).toHaveURL(base.origin + '/branch/' + target)
     assert.deepEqual(errors, [])
     console.log('PASS search', width, method, requests)
   } finally {
     archive.resolve()
+    pendingOpen.resolve()
     await context.close()
   }
 }

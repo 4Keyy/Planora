@@ -230,17 +230,19 @@ function readSnapshot(previous?: Snapshot): TaskRead {
 function mergeTasks({ open, done }: Snapshot): Todo[] {
   // Deduplicated by id, open first: a task shared with the viewer can arrive both as
   // their own row and as the owner's, and two identical rows make a search untrustworthy.
-  const todos: Todo[] = []
-  const seen = new Set<string>()
+  const byId = new Map<string, Todo>()
   for (const page of [open, done]) {
     for (const todo of page ?? []) {
-      if (!todo?.id || typeof todo.title !== "string" || seen.has(todo.id)) continue
-      seen.add(todo.id)
-      todos.push(todo)
+      if (!todo?.id || typeof todo.title !== "string") continue
+      const previous = byId.get(todo.id)
+      if (!previous) byId.set(todo.id, todo)
+      // The two pages may straddle a visibility change. Preserve open-first ordering
+      // and fields, but a visible copy must never unmask a hidden one.
+      else if (todo.hidden && !previous.hidden) byId.set(todo.id, { ...previous, hidden: true })
     }
   }
 
-  return todos
+  return Array.from(byId.values())
 }
 
 function personName(friend: FriendDto): string {
@@ -257,6 +259,9 @@ interface Highlighted {
 }
 
 const TOP: Highlighted = { index: 0, reached: null }
+
+// A gesture on a visible copy is not a request to reveal a later hidden copy.
+const selectionKey = (item: PaletteItem) => item.task?.hidden ? `hidden:${item.key}` : item.key
 
 // ─── A row ──────────────────────────────────────────────────────────────────
 
@@ -306,7 +311,7 @@ const Option = memo(function Option({ item, index, id, active, revealed, now, na
       aria-selected={active}
       data-index={index}
       onPointerMove={() => {
-        if (!active || (veiled && !revealed)) onPoint(index, item.key)
+        if (!revealed) onPoint(index, selectionKey(item))
       }}
       onMouseDown={keepFocus}
       onClick={(event) => onRun(item, { newTab: event.metaKey || event.ctrlKey })}
@@ -547,8 +552,11 @@ function SessionPalette() {
     return { open: openCount, done: doneCount }
   }, [scope, tasks, now])
 
-  // The selection survives the list changing under it, clamped to what is there.
-  const current = Math.min(active, Math.max(items.length - 1, 0))
+  // A late list can insert rows above an explicit choice or push it past the result limit.
+  // Keep the chosen destination. If it vanished, wait for a new gesture before accepting Enter.
+  const current = highlight.reached !== null && (!items[active] || selectionKey(items[active]) !== highlight.reached)
+    ? items.findIndex(item => selectionKey(item) === highlight.reached)
+    : active
   const loading = snapshot.open === undefined || snapshot.done === undefined
   const missingTasks = loading ? null : snapshot.open === null
     ? snapshot.done === null ? "both" : "open"
@@ -573,7 +581,7 @@ function SessionPalette() {
     && highlight.reached !== candidate.key
   const activeItem = provisional ? null : candidate ?? null
   // Reached for, and still the row the highlight is on.
-  const revealed = activeItem !== null && highlight.reached === activeItem.key
+  const revealed = activeItem !== null && highlight.reached === selectionKey(activeItem)
 
   // ── keys ──────────────────────────────────────────────────────────────────
 
@@ -690,7 +698,7 @@ function SessionPalette() {
   const onInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return
     const count = items.length
-    const moveTo = (index: number) => move(index, items[index]?.key)
+    const moveTo = (index: number) => move(index, selectionKey(items[index]))
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault()
@@ -700,7 +708,7 @@ function SessionPalette() {
       case "ArrowUp":
         event.preventDefault()
         press("up")
-        if (count) moveTo((current - 1 + count) % count)
+        if (count) moveTo(current <= 0 ? count - 1 : current - 1)
         return
       case "PageDown":
         event.preventDefault()

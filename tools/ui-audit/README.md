@@ -15,7 +15,8 @@ Run from the repository root using the frontend's installed dependencies.
 | `notification-pages.mjs` | Delayed login, older notifications, 503 retry and keyboard focus | Local frontend on 127.0.0.1, Playwright browser |
 | `session-tabs.mjs` | Concurrent session restore, rotating HttpOnly test cookie, 429 and logout | Local frontend on 127.0.0.1, Chromium with Web Locks |
 | `search-timing.mjs` | First and repeated search openings | Local frontend on 127.0.0.1, Chromium |
-| `search-lists.mjs` | Search with a delayed archive, early Enter and a single-page retry | Local frontend on 127.0.0.1, Chromium |
+| `search-lists.mjs` | Delayed pages, early Enter, retry, selection and hidden duplicates | Local frontend on 127.0.0.1, Chromium |
+| `search-compare.mjs` | Compare complete paired search timing samples | Node.js and two JSONL datasets |
 | `focus-scan.mjs` | Reached focus indicators | Running frontend, Playwright browser |
 | `lcp-probe.mjs` | Repeated page-load measurements | Running frontend, Playwright browser |
 | `mock-api.mjs` | Deterministic browser fixtures | Imported by browser tools |
@@ -111,6 +112,20 @@ second only. `long` records main-thread long task starts and durations. `frames`
 records animation frame callbacks and `maxGap` includes the first frame.
 Request counts are cumulative per context. Use the same scenarios, iteration
 groups and nearest-rank percentiles when comparing builds.
+
+For T11.3, concatenate the 390 and 1440 samples for each build. Pass a build
+label after each filename, or `-` for output without a `build` field. The
+comparison requires all 80 openings in each group and the same Chrome version,
+launch mode, settling time and input tracing. It checks request counts and
+reports p95 increases over the greater of 16 ms and 10% of baseline. Exit 1
+indicates an increase above that threshold or invalid input. The first and
+repeat groups have five and fifteen observations respectively, so their p95s
+are maxima. A passing run alone cannot establish sustained improvement.
+
+```powershell
+node --test tools/ui-audit/search-compare.test.mjs
+node tools/ui-audit/search-compare.mjs baseline.jsonl - candidate.jsonl -
+```
 
 The focus scan exits with code 1 for a missing indicator or incomplete traversal. A redirect,
 missing fixture content, zero stops, a repeated control or the 500-stop limit makes a route
