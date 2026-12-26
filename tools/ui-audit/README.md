@@ -73,6 +73,9 @@ At 390 px on Tasks and 1440 px on Dashboard, it also creates a mock category
 both before and after the first list arrives. Further reads receive a 30-second
 429. The label and selected tile must reflect the creation immediately, with
 the draft intact and just one list read and one write.
+On the same routes a confirmed deletion must remove the selected tile and
+clear the selection even when the subsequent refresh is limited. The check
+keeps another tile and the title visible, and counts the DELETE and both reads.
 
 The branch check uses mock data and touch input at 320, 390, 768 and 1440 CSS pixels.
 It checks the centre and edges of controls, edits and cancels, then replies to a message

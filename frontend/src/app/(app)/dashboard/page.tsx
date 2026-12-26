@@ -16,6 +16,7 @@ import { useFeedSync, useRealtimeResync } from "@/lib/realtime/hooks"
 import { TodoCard } from "@/components/todos/todo-card"
 import { useToastStore } from "@/store/toast"
 import { useCategories } from "@/hooks/use-categories"
+import { deleteTaskCategory } from "@/components/todos/delete-category"
 import dynamic from "next/dynamic"
 // The editing surface loads on first use, from the one import `useWarmEditor` warms ahead of it
 // (`components/todos/edit-todo-modal/lazy.tsx`). Cuts dashboard First Load JS without touching UX.
@@ -185,7 +186,7 @@ export default function DashboardPage() {
   useWarmEditor()
 
   // Shared with every screen and read as soon as the session is restored (`use-categories.ts`).
-  const { categories, status: categoryStatus, reload: fetchCategories, onCategoryCreated } = useCategories(isAuthenticated && hasHydrated && mounted)
+  const { categories, status: categoryStatus, onCategoryCreated } = useCategories(isAuthenticated && hasHydrated && mounted)
 
   const fetchStats = useCallback(async () => {
     const state = view.current
@@ -608,8 +609,7 @@ export default function DashboardPage() {
   }, [])
 
   const handleDeleteCategory = async (categoryId: string) => {
-    await api.delete(`/categories/api/v1/categories/${categoryId}`)
-    void Promise.all([fetchCategories(), fetchTodos(), fetchStats()])
+    if (await deleteTaskCategory(categoryId)) void Promise.all([fetchTodos(), fetchStats()])
   }
 
   // ── The keyboard ───────────────────────────────────────────────────────────

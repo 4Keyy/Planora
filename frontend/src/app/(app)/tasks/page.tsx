@@ -21,6 +21,7 @@ import { TASK_GRID_BREAKPOINTS, TASK_GRID_COLUMNS } from "@/lib/task-grid"
 import { CreatePlatePlaceholder } from "@/components/todos/plate-placeholder"
 import { useToastStore } from "@/store/toast"
 import { useCategories } from "@/hooks/use-categories"
+import { deleteTaskCategory } from "@/components/todos/delete-category"
 import dynamic from "next/dynamic"
 // Heavy task-editing components are lazy-loaded: they only mount when the user
 // opens the create panel or clicks edit on a card, so deferring their JS
@@ -852,8 +853,9 @@ function ViewerTasks() {
           onSubmit={handleCreate}
           onCreateCategory={onCategoryCreated}
           onDeleteCategory={async (id) => {
-            await api.delete(`/categories/api/v1/categories/${id}`)
-            void Promise.all([fetchCategories(), fetchActiveTodos({ silent: true }), fetchCompletedPreview()])
+            if (await deleteTaskCategory(id)) {
+              void Promise.all([fetchActiveTodos({ silent: true }), fetchCompletedPreview()])
+            }
           }}
         />
       </Enter>

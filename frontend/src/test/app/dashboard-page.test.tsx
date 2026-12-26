@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import DashboardPage from "@/app/(app)/dashboard/page"
 import { api, duplicateTodo, fetchTaskById, joinTodo, leaveTodo, setTaskHidden, setViewerPreference } from "@/lib/api"
 import { REVEAL_WAIT_MS } from "@/hooks/use-task-visibility"
+import { getCachedCategories, setCachedCategories } from "@/hooks/use-categories"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
+import type { Category } from "@/types/category"
 import { localDay } from "@/lib/calendar-date"
 import { useAuthStore } from "@/store/auth"
 import { PRIORITY_SETTLE_MS } from "@/hooks/use-priority-writer"
@@ -58,9 +61,15 @@ vi.mock("@/components/todos/todo-card", () => ({
 }))
 
 // `CreateTodoPanel` is the page's one `next/dynamic` import.
-const panel = vi.hoisted(() => ({ props: undefined as undefined | { isOpen: boolean; onDeleteCategory: (id: string) => Promise<void>; onSubmit: (payload: CreateTodoPayload) => Promise<void> } }))
+type PanelProps = {
+  isOpen: boolean
+  categories: Category[]
+  onDeleteCategory: (id: string) => Promise<void>
+  onSubmit: (payload: CreateTodoPayload) => Promise<void>
+}
+const panel = vi.hoisted(() => ({ props: undefined as PanelProps | undefined }))
 vi.mock("next/dynamic", () => ({
-  default: () => function CreatePanel(props: { isOpen: boolean; onDeleteCategory: (id: string) => Promise<void>; onSubmit: (payload: CreateTodoPayload) => Promise<void> }) {
+  default: () => function CreatePanel(props: PanelProps) {
     panel.props = props
     return <div data-testid="create-panel" data-open={String(props.isOpen)} />
   },
@@ -588,6 +597,42 @@ describe("Dashboard", () => {
     await screen.findByRole("article", { name: "Write the report" })
     vi.mocked(api.delete).mockRejectedValueOnce(new Error("offline"))
     await expect(panel.props!.onDeleteCategory("cat-1")).rejects.toThrow("offline")
+  })
+
+  it("removes a confirmed deletion even when the category refresh fails", async () => {
+    active = [task()]
+    render(<DashboardPage />)
+    await screen.findByRole("article", { name: "Write the report" })
+    const keep = { id: "cat-2", name: "Keep" }
+    act(() => setCachedCategories([{ id: "cat-1", name: "Work" }, keep]))
+    vi.mocked(api.get).mockRejectedValueOnce({ response: { status: 400 } })
+    await act(() => panel.props!.onDeleteCategory("cat-1"))
+    expect(panel.props!.categories).toEqual([keep])
+  })
+
+  it("ignores a deletion confirmed after the same account signs back in", async () => {
+    active = [task()]
+    render(<DashboardPage />)
+    await screen.findByRole("article", { name: "Write the report" })
+    let confirm!: () => void
+    vi.mocked(api.delete).mockImplementationOnce(() => new Promise(resolve => {
+      confirm = () => resolve({ data: null })
+    }))
+    const pending = panel.props!.onDeleteCategory("cat-1")
+    const current = [{ id: "cat-1", name: "Current" }]
+    await act(async () => {
+      advanceSessionEpoch()
+      useAuthStore.setState({ accessToken: "new-token" })
+      await getCachedCategories()
+      setCachedCategories(current)
+    })
+    const reads = vi.mocked(api.get).mock.calls.length
+    await act(async () => {
+      confirm()
+      await pending
+    })
+    expect(api.get).toHaveBeenCalledTimes(reads)
+    await expect(getCachedCategories()).resolves.toEqual(current)
   })
 
   it("deletes a category from the editor and reads everything again", async () => {

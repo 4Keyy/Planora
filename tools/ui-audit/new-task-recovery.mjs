@@ -80,56 +80,85 @@ async function check(browser, width, scenario) {
   }
 }
 
-// The create response is authoritative even when another list read would fail.
-async function checkCreated(browser, width, pending) {
-  const context = await browser.newContext({ viewport: { width, height: 844 }, serviceWorkers: 'block' })
+// Confirmed writes must survive a 429 while the picker remains open.
+async function checkWrite(browser, width, scenario) {
+  const pending = scenario === 'created-pending'
+  const deleting = scenario === 'deleted'
+  const context = await browser.newContext({
+    viewport: { width, height: 844 }, hasTouch: width < 768, serviceWorkers: 'block',
+  })
   try {
     await context.route('**/*', route =>
       new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
     await installMockApi(context)
     const page = await context.newPage()
     const button = name => page.getByRole('button', { name, exact: true })
-    let posts = 0
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    let writes = 0
     let reads = 0
-    await page.route('**/categories/api/v1/categories', route => {
+    await page.route('**/categories/api/v1/categories**', route => {
+      if (route.request().method() === 'DELETE') {
+        assert.ok(deleting && route.request().url().endsWith('/20000000-0000-4000-8000-000000000003'))
+        writes++
+        return route.fulfill({ status: 204 })
+      }
       if (route.request().method() === 'POST') {
-        posts++
+        assert.ok(!deleting)
+        writes++
         return route.fulfill({ status: 201, json: { value: {
           ...route.request().postDataJSON(), id: '55000000-0000-4000-8000-000000000001',
         } } })
       }
       reads++
-      return pending || posts ? route.fulfill({ status: 429, json: { retryAfter: 30 } }) : route.fallback()
+      return pending || writes ? route.fulfill({ status: 429, json: { retryAfter: 30 } }) : route.fallback()
     })
     await page.goto(base.origin + (width === 1440 ? '/dashboard' : '/tasks'), { waitUntil: 'domcontentloaded' })
     await button('Open create task panel').click()
     const title = page.getByPlaceholder('What needs to be done?')
     await title.fill('Keep this draft')
     await button('Category').click()
-    if (pending) {
-      await expect(page.getByText('Loading categories…')).toBeVisible()
-      await button('Create new category').click()
-      await page.getByRole('textbox', { name: 'Category name' }).fill('Groceries')
+    if (deleting) {
+      await button('Work').click()
+      await expect(button('Category')).toContainText('Work')
+      await button('Category').click()
+      if (width === 1440) await button('Work').hover()
+      await button('Delete Work').click()
+      await expect(button('Work')).toHaveCount(0)
+      await expect(button('Travel')).toBeVisible()
+      await expect(button('Category')).toContainText('None')
+      await expect.poll(() => reads).toBe(2)
     } else {
-      await page.getByRole('searchbox', { name: 'Find a category' }).fill('Groceries')
-      await button('Create “Groceries”').click()
+      await createCategory(page, button, pending)
     }
-    await button('Create').click()
-    await expect(button('Category')).toContainText('Groceries')
     await expect(title).toHaveValue('Keep this draft')
-    await button('Category').click()
-    await expect(button('Groceries')).toHaveAttribute('aria-pressed', 'true')
-    assert.deepEqual({ posts, reads }, { posts: 1, reads: 1 })
-    console.log('PASS', width, pending ? 'created-pending' : 'created', { posts, reads })
+    assert.deepEqual({ writes, reads }, { writes: 1, reads: deleting ? 2 : 1 })
+    assert.deepEqual(errors, [])
+    console.log('PASS', width, scenario, { writes, reads })
   } finally {
     await context.close()
   }
 }
 
+async function createCategory(page, button, pending) {
+  if (pending) {
+    await expect(page.getByText('Loading categories…')).toBeVisible()
+    await button('Create new category').click()
+    await page.getByRole('textbox', { name: 'Category name' }).fill('Groceries')
+  } else {
+    await page.getByRole('searchbox', { name: 'Find a category' }).fill('Groceries')
+    await button('Create “Groceries”').click()
+  }
+  await button('Create').click()
+  await expect(button('Category')).toContainText('Groceries')
+  await button('Category').click()
+  await expect(button('Groceries')).toHaveAttribute('aria-pressed', 'true')
+}
+
 const browser = await chromium.launch({ channel: values.channel })
 try {
   for (const width of [390, 1440]) {
-    for (const pending of [true, false]) await checkCreated(browser, width, pending)
+    for (const scenario of ['deleted', 'created-pending', 'created']) await checkWrite(browser, width, scenario)
   }
   for (const width of [320, 390, 1440]) {
     for (const scenario of ['categories-exhausted', 'categories', 'friends', 'manual']) await check(browser, width, scenario)
