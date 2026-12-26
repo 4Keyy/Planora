@@ -16,6 +16,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `session-tabs.mjs` | Concurrent session restore, rotating HttpOnly test cookie, 429 and logout | Local frontend on 127.0.0.1, Chromium with Web Locks |
 | `search-timing.mjs` | First and repeated search openings | Local frontend on 127.0.0.1, Chromium |
 | `search-lists.mjs` | Delayed pages, early Enter, 429/503 retry, shared Retry-After from Tasks to search, hidden and deleted rows, preview scrolling by mouse and keyboard | Local frontend on 127.0.0.1, Chromium |
+| `profile-friends.mjs` | Profile to search during a 429, failed lists and manual recovery at 390 and 1440 px | Local frontend on 127.0.0.1, Chromium |
 | `search-motion.mjs` | Exit geometry, focus and scroll restoration with a stationary or moved trigger | Local frontend on 127.0.0.1, Chromium |
 | `search-compare.mjs` | Compare complete paired search timing samples | Node.js and two JSONL datasets |
 | `focus-scan.mjs` | Reached focus indicators | Running frontend, Playwright browser |
@@ -79,6 +80,7 @@ on both revisions. Keep heavy jobs out of the measurement window. For example,
 node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel chrome --width 1440
 node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel chrome --width 390
 node tools/ui-audit/search-lists.mjs --base http://127.0.0.1:23000 --channel chrome
+node tools/ui-audit/profile-friends.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --interrupt
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --stall

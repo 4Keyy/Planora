@@ -1059,6 +1059,33 @@ describe("Profile account actions", () => {
 })
 
 describe("Profile friendship actions", () => {
+  it("distinguishes an unavailable friends list from an empty one and retries without a reload", async () => {
+    const read = vi.mocked(api.get).getMockImplementation()!
+    let offline = true
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === "/friendships" && offline) throw new Error("offline")
+      return read(url, config)
+    })
+    await renderProfile()
+    await waitFor(() => expect(toastTitles()).toContain("Couldn't load friends"))
+    expect(screen.queryAllByText(/^No (friends yet|incoming requests|outgoing requests)$/)).toHaveLength(0)
+    offline = false
+    fireEvent.click(screen.getByRole("button", { name: "Retry friends" }))
+    expect(await screen.findByRole("button", { name: "Remove Grace Hopper" })).toBeVisible()
+    expect(screen.getByRole("button", { name: "Accept request from Ada Lovelace" })).toBeEnabled()
+    expect(screen.queryByRole("button", { name: "Retry friends" })).toBeNull()
+  })
+
+  it("retains a loaded list when the first request for invitations fails", async () => {
+    readIncoming.mockRejectedValueOnce(new Error("offline"))
+    await renderProfile()
+    await waitFor(() => expect(toastTitles()).toContain("Couldn't load friends"))
+    expect(screen.getByRole("button", { name: "Remove Grace Hopper" })).toBeVisible()
+    expect(screen.queryByText("No incoming requests")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Retry friends" }))
+    expect(await screen.findByRole("button", { name: "Accept request from Ada Lovelace" })).toBeEnabled()
+  })
+
   it.each([
     ["friend@planora.app", "ada@example.com", "Send"],
     ["00000000-0000-0000-0000-000000000000", "00000000-0000-4000-8000-000000000001", "Add"],

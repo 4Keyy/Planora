@@ -46,14 +46,33 @@ const PAGE_SIZE = 100
 /** A backstop against a server that never says it is done: 5,000 friends. */
 const PAGE_LIMIT = 50
 
+/** Profile pagination and the picker share a deadline, not rows or retry budgets. */
+export async function readProfileConnections(
+  query: { pageNumber: number; pageSize: number } | { incoming: boolean },
+  signal: AbortSignal,
+) {
+  const generation = sessionEpoch()
+  const viewer = viewerId()
+  const current = () => !signal.aborted && generation === sessionEpoch() && viewer === viewerId()
+  while (retry.isWaiting()) await waitForRetry(retry.remainingMs(), signal)
+  if (!current()) throw new DOMException("Profile read superseded", "AbortError")
+  try {
+    if ("incoming" in query) return await api.get("/friendships/requests", { params: query, signal })
+    return await api.get("/friendships", { params: query, signal })
+  } catch (error) {
+    if (current()) retry.delay(error, 0)
+    throw error
+  }
+}
+
 async function fetchAllFriends(signal: AbortSignal): Promise<FriendDto[]> {
-  const remaining = retry.remainingMs()
-  if (remaining) await waitForRetry(remaining, signal)
   const byId = new Map<string, FriendDto>()
   let page = 1
   let retries = 0
 
   while (true) {
+    // A profile request may extend the wait during pagination or a retry.
+    while (retry.isWaiting()) await waitForRetry(retry.remainingMs(), signal)
     signal.throwIfAborted()
     let data: PagedResult<FriendDto>
     try {

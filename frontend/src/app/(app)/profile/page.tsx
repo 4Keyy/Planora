@@ -48,7 +48,7 @@ import { getApiBaseUrl } from "@/lib/config"
 import { clearCsrfToken } from "@/lib/csrf"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
-import { invalidateFriends } from "@/hooks/use-friends"
+import { invalidateFriends, readProfileConnections } from "@/hooks/use-friends"
 import { Button } from "@/components/ui/button"
 import { ChangePasswordForm } from "@/components/profile/change-password-form"
 import { ChangeEmailForm } from "@/components/profile/change-email-form"
@@ -682,8 +682,9 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
   const [sessions, setSessions] = useState<SessionDto[] | null>(null)
   const [history, setHistory] = useState<PagedResult<LoginHistoryPagedDto> | null>(null)
   const [friends, setFriends] = useState<PagedResult<FriendDto> | null>(null)
-  const [incoming, setIncoming] = useState<FriendRequestDto[]>([])
-  const [outgoingRequests, setOutgoingRequests] = useState<FriendRequestDto[]>([])
+  const [incoming, setIncoming] = useState<FriendRequestDto[] | null>(null)
+  const [outgoingRequests, setOutgoingRequests] = useState<FriendRequestDto[] | null>(null)
+  const [friendsFailed, setFriendsFailed] = useState(false)
   const [adminUsers, setAdminUsers] = useState<PagedResult<UserListDto> | null>(null)
   const [adminStats, setAdminStats] = useState<UserStatisticsDto | null>(null)
   const [selectedUser, setSelectedUser] = useState<UserDetailDto | null>(null)
@@ -719,7 +720,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
   const [revokingAll, setRevokingAll] = useState(false)
   const [deletePassword, setDeletePassword] = useState("")
 
-  const friendsRead = useRef({ page: 1 })
+  const friendsRead = useRef<{ page: number; controller?: AbortController }>({ page: 1 })
   const [adminSearch, setAdminSearch] = useState("")
   const [adminStatus, setAdminStatus] = useState("")
   const [adminCreatedFrom, setAdminCreatedFrom] = useState("")
@@ -754,7 +755,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
   const decisions = useRef(new Map<string, FriendRequestState>())
   const [requestStates, setRequestStates] = useState<ReadonlyMap<string, FriendRequestState>>(() => new Map())
   const incomingRequests = useMemo(
-    () => incoming.filter((request) => requestStates.get(request.friendshipId) !== "resolved"),
+    () => incoming?.filter((request) => requestStates.get(request.friendshipId) !== "resolved"),
     [incoming, requestStates],
   )
   const [avatarDragOver, setAvatarDragOver] = useState(false)
@@ -967,28 +968,31 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
   const loadFriends = async (page = friendsRead.current.page): Promise<void> => {
     // A decision may finish while another refresh or page turn is in flight.
     // Start a fresh read of the latest requested page and ignore superseded results.
-    const read = { page }
+    friendsRead.current.controller?.abort()
+    const read = { page, controller: new AbortController() }
     friendsRead.current = read
+    const { signal } = read.controller
     const session = sessionSignal()
-    const current = () => friendsRead.current === read && !session.aborted
+    const current = () => !signal.aborted && !session.aborted
     setLoadingFriends(true)
     try {
-      const res = await api.get("/friendships", {
-        params: { pageNumber: page, pageSize: 10 },
-      })
+      const res = await readProfileConnections({ pageNumber: page, pageSize: 10 }, signal)
       if (!current()) return
       setFriends(parseApiResponse<PagedResult<FriendDto>>(res.data))
 
-      const received = await api.get("/friendships/requests", { params: { incoming: true } })
-      if (!current()) return
-      const outgoing = await api.get("/friendships/requests", { params: { incoming: false } })
+      const received = await readProfileConnections({ incoming: true }, signal)
       if (!current()) return
       setIncoming(parseApiResponse<FriendRequestDto[]>(received.data))
+      const outgoing = await readProfileConnections({ incoming: false }, signal)
+      if (!current()) return
       setOutgoingRequests(parseApiResponse<FriendRequestDto[]>(outgoing.data))
+      setFriendsFailed(false)
     } catch {
-      if (current()) addToast({ type: "error", title: "Couldn't load friends" })
+      if (!current()) return
+      setFriendsFailed(true)
+      addToast({ type: "error", title: "Couldn't load friends" })
     } finally {
-      if (friendsRead.current === read) {
+      if (current()) {
         setLoadingFriends(false)
         markLoaded("friends")
       }
@@ -1072,6 +1076,13 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
   }, [hasHydrated, isAuthenticated, isAdmin])
 
   const loadedSections = useRef<Set<SectionId>>(new Set())
+  useEffect(() => {
+    const loaded = loadedSections.current
+    return () => {
+      friendsRead.current.controller?.abort()
+      loaded.delete("friends")
+    }
+  }, [])
   useEffect(() => {
     if (!hasHydrated || !isAuthenticated) return
     for (const id of [activeSection, ...nearSections]) {
@@ -2145,6 +2156,14 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                 </Enter>
               </SectionCard>
 
+              {friendsFailed && (
+                <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-4">
+                  <p className="text-caption font-semibold text-ink-muted">Couldn’t refresh all friends and requests.</p>
+                  <Button size="sm" variant="secondary" loading={loadingFriends} onClick={() => void loadFriends()}>
+                    Retry friends
+                  </Button>
+                </div>
+              )}
               <div className="grid items-start gap-4 md:grid-cols-2">
                 <SectionCard
                   icon={ArrowLeft}
@@ -2160,12 +2179,14 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                       ready={friendsReady}
                       className="rounded-full bg-gray-100 px-2.5 py-1 text-caption font-bold text-ink-muted"
                     >
-                      {incomingRequests.length}
+                      {incomingRequests?.length ?? "—"}
                     </Enter>
                   }
                 >
                   <SkeletonSwap loading={!friendsReady} skeleton={<LoadingRows count={1} />}>
-                    {incomingRequests.length ? (
+                    {!incomingRequests ? (
+                      <EmptyState icon={ArrowLeft} title="Incoming requests unavailable" />
+                    ) : incomingRequests.length ? (
                       <EnterEach as="ul" tier="row" at={CARD_BODY_AT} className="space-y-2.5">
                         {incomingRequests.map((request) => (
                           <li
@@ -2228,12 +2249,14 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                       ready={friendsReady}
                       className="rounded-full bg-gray-100 px-2.5 py-1 text-caption font-bold text-ink-muted"
                     >
-                      {outgoingRequests.length}
+                      {outgoingRequests?.length ?? "—"}
                     </Enter>
                   }
                 >
                   <SkeletonSwap loading={!friendsReady} skeleton={<LoadingRows count={1} />}>
-                    {outgoingRequests.length ? (
+                    {!outgoingRequests ? (
+                      <EmptyState icon={Send} title="Outgoing requests unavailable" />
+                    ) : outgoingRequests.length ? (
                       <EnterEach as="ul" tier="row" at={CARD_BODY_AT} className="space-y-2.5">
                         {outgoingRequests.map((request) => (
                           <li
@@ -2280,12 +2303,14 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                     ready={friendsReady}
                     className="rounded-full bg-gray-100 px-2.5 py-1 text-caption font-bold text-ink-muted"
                   >
-                    {friends?.totalCount ?? 0}
+                    {friends?.totalCount ?? "—"}
                   </Enter>
                 }
               >
                 <SkeletonSwap loading={loadingFriends || !friendsReady} skeleton={<LoadingRows count={3} />}>
-                  {friends?.items.length ? (
+                  {!friends ? (
+                    <EmptyState icon={UsersIcon} title="Friends unavailable" />
+                  ) : friends.items.length ? (
                     <>
                       <EnterEach as="ul" tier="row" at={CARD_BODY_AT} className="grid gap-2.5 sm:grid-cols-2">
                         {friends.items.map((friend) => (

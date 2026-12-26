@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react"
 import { AxiosError, AxiosHeaders } from "axios"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { useFriends, invalidateFriends, getCachedFriends } from "@/hooks/use-friends"
+import { useFriends, invalidateFriends, getCachedFriends, readProfileConnections } from "@/hooks/use-friends"
 import { useAuthStore } from "@/store/auth"
 import { advanceSessionEpoch } from "@/lib/session-epoch"
 import { api } from "@/lib/api"
@@ -102,6 +102,40 @@ describe("useFriends", () => {
     expect(get.mock.calls.map(([, config]) => config?.params)).toEqual(
       [1, 2, 2].map(pageNumber => ({ pageNumber, pageSize: 100 })),
     )
+  })
+
+  it("delays the next picker page if the profile was limited during the first page", async () => {
+    vi.useFakeTimers()
+    const first = Promise.withResolvers<{ data: PagedResult<FriendDto> }>()
+    const error = limited()
+    const get = vi.spyOn(api, "get").mockReturnValueOnce(first.promise)
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce({ data: page([friend("two")]) })
+    const list = getCachedFriends()
+    await expect(readProfileConnections({ incoming: true }, new AbortController().signal)).rejects.toBe(error)
+    first.resolve({ data: page([friend("one")], true, 1) })
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(get).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(list).resolves.toEqual([friend("one"), friend("two")])
+    expect(get.mock.calls[2][1]?.params).toEqual({ pageNumber: 2, pageSize: 100 })
+  })
+
+  it("cancels a profile read queued during picker backoff when leaving the page", async () => {
+    vi.useFakeTimers()
+    const get = vi.spyOn(api, "get").mockRejectedValueOnce(limited())
+      .mockResolvedValueOnce({ data: page([friend("one")]) })
+    const list = getCachedFriends()
+    await vi.advanceTimersByTimeAsync(1)
+    const controller = new AbortController()
+    const pending = readProfileConnections({ pageNumber: 3, pageSize: 10 }, controller.signal)
+    const cancelled = expect(pending).rejects.toMatchObject({ name: "AbortError" })
+    controller.abort()
+    await cancelled
+    await vi.advanceTimersByTimeAsync(2000)
+    await expect(list).resolves.toEqual([friend("one")])
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it("keeps Retry-After across an invalidation within the same session", async () => {
