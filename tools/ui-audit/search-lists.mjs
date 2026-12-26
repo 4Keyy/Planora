@@ -317,8 +317,65 @@ async function checkSharedLimit(browser) {
   }
 }
 
+// Operators change the selected tab without moving focus out of the input.
+// Counts can then change the width of earlier buttons even with the same operator.
+async function checkTabs(browser, width, reduce) {
+  const context = await browser.newContext({
+    viewport: { width, height: 844 }, serviceWorkers: 'block',
+    reducedMotion: reduce ? 'reduce' : 'no-preference',
+  })
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context, { dataset: 'extreme' })
+    const page = await context.newPage()
+    page.setDefaultTimeout(10000)
+    await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
+    const panel = page.locator('[data-command-palette]')
+    const input = panel.getByRole('combobox')
+    const strip = panel.getByRole('group', { name: 'Show', exact: true })
+    await expect(input).toBeFocused()
+    await expect(panel).toHaveCSS('transform', 'none')
+    const top = await page.evaluate(() => window.scrollY)
+    async function visible(label) {
+      const current = strip.getByRole('button', { pressed: true })
+      await expect(current).toHaveText(new RegExp('^' + label))
+      await expect.poll(() => current.evaluate(button => {
+        const tab = button.getBoundingClientRect()
+        const bar = button.parentElement.getBoundingClientRect()
+        return Math.max(bar.left - tab.left, tab.right - bar.right)
+      }), { message: label + ' clipped at ' + width }).toBeLessThan(1)
+      await expect(input).toBeFocused()
+      assert.equal(await page.evaluate(() => window.scrollY), top)
+    }
+    await input.fill('>')
+    await visible('Shortcuts')
+    await input.fill('>new')
+    await visible('Shortcuts')
+    if (width === 1440) {
+      await page.setViewportSize({ width: 320, height: 844 })
+      await visible('Shortcuts')
+    }
+    await input.fill('@friend')
+    await visible('People')
+    await input.fill('#work')
+    await visible('Categories')
+    await input.fill('>add')
+    await visible('Shortcuts')
+    await input.fill('flights')
+    await visible('All')
+    console.log(JSON.stringify({ width, reduce, tabs: 'pass' }))
+  } finally {
+    await context.close()
+  }
+}
+
 const browser = await chromium.launch({ channel: values.channel })
 try {
+  for (const width of [320, 390, 1440]) {
+    for (const reduce of [false, true]) await checkTabs(browser, width, reduce)
+  }
   await checkSharedLimit(browser)
   for (const [width, height] of [[1440, 900], [800, 540]]) await checkPreview(browser, width, height)
   for (const pending of [false, true]) await checkHide(browser, pending)

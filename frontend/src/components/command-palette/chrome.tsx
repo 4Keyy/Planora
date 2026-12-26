@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useEffect, useState, type MouseEvent, type ReactNode } from "react"
+import { memo, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { useReducedMotion } from "framer-motion"
 import { ArrowLeft, Folder, SearchX, X } from "lucide-react"
 import { motion } from "@/components/ui/motion"
@@ -164,11 +164,41 @@ export function ScopeChip({ scope, onRemove }: { scope: Scope; onRemove: () => v
  */
 export const TabBar = memo(function TabBar({ tab, counts, onSelect }: { tab: Tab; counts: Partial<MatchCounts> | null; onSelect: (tab: Tab) => void }) {
   const reduce = useReducedMotion() ?? false
+  const strip = useRef<HTMLDivElement>(null)
+  const previous = useRef(tab)
+
+  // A typed operator selects a tab without focusing it. The counts before
+  // that tab can still grow as results arrive. Move only this strip, never
+  // the input, results or page. A manual swipe alone does not resize anything.
+  useEffect(() => {
+    const bar = strip.current
+    if (!bar) return
+    const before = previous.current
+    previous.current = tab
+    if (tab === "all") {
+      if (before !== tab) bar.scrollLeft = 0
+      return
+    }
+    const selected = bar.querySelector<HTMLElement>('[aria-pressed="true"]')
+    if (!selected) return
+    const reveal = () => {
+      const left = selected.offsetLeft
+      const right = left + selected.offsetWidth
+      if (left < bar.scrollLeft) bar.scrollLeft = left
+      else if (right > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = right - bar.clientWidth
+    }
+    if (typeof ResizeObserver === "undefined") return reveal()
+    const observer = new ResizeObserver(reveal)
+    observer.observe(bar)
+    for (const button of bar.children) observer.observe(button)
+    return () => observer.disconnect()
+  }, [tab])
+
   return (
     // Full row height, so the tabs' 44px hit areas fit inside the strip and it never
     // grows a vertical scrollbar; the horizontal one (a phone) is hidden — the strip
     // is swiped, and a 4px bar under five words is noise.
-    <div role="group" aria-label="Show" className="flex h-full min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div ref={strip} role="group" aria-label="Show" className="relative flex h-full min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {TABS.map((t) => {
         const selected = tab === t.id
         const count = t.id === "all" ? null : counts?.[t.id] ?? null
