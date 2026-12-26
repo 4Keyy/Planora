@@ -20,6 +20,107 @@ namespace Planora.UnitTests.Services.TodoApi.Infrastructure;
 
 public sealed class UpdateTodoOutboxPostgresTests
 {
+    private static readonly DateTime Actual = new(2026, 8, 23, 12, 0, 0, DateTimeKind.Utc);
+
+    [PostgresFact]
+    public Task ActualDate_OwnerCompletionMatchesExplicitDone() => CheckDateCompletionAsync(Mode.OwnerComplete, null);
+
+    [PostgresFact]
+    public Task ActualDate_ChildCreatorCompletionMatchesExplicitDone() => CheckDateCompletionAsync(Mode.SubtaskComplete, null);
+
+    [PostgresFact]
+    public Task ActualDate_WithDoneCompletesRootOnlyOnce() => CheckDateCompletionAsync(Mode.OwnerComplete, "Done");
+
+    [PostgresFact]
+    public Task ActualDate_WithDoneCompletesChildOnlyOnce() => CheckDateCompletionAsync(Mode.SubtaskComplete, "Done");
+
+    private static async Task CheckDateCompletionAsync(Mode mode, string? status)
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        var seed = await SeedAsync(database, mode, token, collaboratorCreatedChild: true);
+        var command = Command(seed, mode) with { ActualDate = Actual, Status = status };
+        await using var observer = new TodoDbContext(database.Options<TodoDbContext>());
+        await using (var context = new TodoDbContext(database.Options<TodoDbContext>()))
+        {
+            var handler = CreateHandler(context, seed, mode, new OutboxRepository(context));
+            Assert.True((await handler.Handle(command, token)).IsSuccess);
+        }
+        await AssertDataAsync(observer, seed, mode, committed: true, token);
+        await AssertEventsAsync(observer, seed, mode, token);
+        var saved = await observer.TodoItems.AsNoTracking().SingleAsync(t => t.Id == command.TodoId, token);
+        Assert.Equal(Actual, saved.ActualDate);
+        var ids = await observer.OutboxMessages.Select(m => m.Id).ToArrayAsync(token);
+
+        // Correcting the date of an already completed task updates the live view only.
+        await using (var context = new TodoDbContext(database.Options<TodoDbContext>()))
+        {
+            var handler = CreateHandler(context, seed, mode, new OutboxRepository(context));
+            Assert.True((await handler.Handle(command with { ActualDate = Actual.AddDays(1) }, token)).IsSuccess);
+        }
+        var updated = await observer.TodoItems.AsNoTracking().SingleAsync(t => t.Id == command.TodoId, token);
+        Assert.Equal(saved.CompletedAt, updated.CompletedAt);
+        Assert.Equal(Actual.AddDays(1), updated.ActualDate);
+        var added = await observer.OutboxMessages.AsNoTracking().SingleAsync(m => !ids.Contains(m.Id), token);
+        Assert.Equal(typeof(RealtimeSyncIntegrationEvent).AssemblyQualifiedName, added.Type);
+        var sync = JsonSerializer.Deserialize<RealtimeSyncIntegrationEvent>(added.Content)!;
+        Assert.Equal(mode == Mode.OwnerComplete ? RealtimeSyncAction.TaskUpdated : RealtimeSyncAction.SubtaskChanged, sync.Action);
+        Assert.Equal(seed.Root.Id, sync.BranchTaskId);
+        Assert.Equal(command.TodoId, sync.EntityId);
+    }
+
+    [PostgresFact]
+    public async Task ActualDate_WithExplicitTodoKeepsDateWithoutAFalseCompletionOrDeparture()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        var seed = await SeedAsync(database, Mode.OwnerComplete, token);
+        await using var context = new TodoDbContext(database.Options<TodoDbContext>());
+        var handler = CreateHandler(context, seed, Mode.OwnerComplete, new OutboxRepository(context));
+        var command = new UpdateTodoCommand(seed.Root.Id, ActualDate: Actual, Status: "Todo");
+        Assert.True((await handler.Handle(command, token)).IsSuccess);
+        await using var observer = new TodoDbContext(database.Options<TodoDbContext>());
+        var saved = await observer.TodoItems.AsNoTracking().SingleAsync(t => t.Id == command.TodoId, token);
+        Assert.Equal(TodoStatus.Todo, saved.Status);
+        Assert.Equal(Actual, saved.ActualDate);
+        Assert.Null(saved.CompletedAt);
+        var only = Assert.Single(await observer.OutboxMessages.AsNoTracking().ToListAsync(token));
+        Assert.Equal(typeof(RealtimeSyncIntegrationEvent).AssemblyQualifiedName, only.Type);
+        Assert.Equal(RealtimeSyncAction.TaskUpdated, JsonSerializer.Deserialize<RealtimeSyncIntegrationEvent>(only.Content)!.Action);
+    }
+
+    [PostgresFact]
+    public async Task ActualDate_RejectedEventRollsBackDateStatusAndWholeFanout()
+    {
+        foreach (var mode in new[] { Mode.OwnerComplete, Mode.SubtaskComplete })
+        {
+            await using var database = await TemporaryDatabase.CreateAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var token = timeout.Token;
+            var seed = await SeedAsync(database, mode, token, collaboratorCreatedChild: true);
+            await using var observer = new TodoDbContext(database.Options<TodoDbContext>());
+            foreach (var constraint in new[]
+            {
+                """ALTER TABLE todo."OutboxMessages" ADD CONSTRAINT reject_event CHECK ("Type" NOT LIKE '%TaskActivityIntegrationEvent%')""",
+                """ALTER TABLE todo."OutboxMessages" ADD CONSTRAINT reject_event CHECK ("Type" NOT LIKE '%NotificationEvent%')""",
+                """ALTER TABLE todo."OutboxMessages" ADD CONSTRAINT reject_event CHECK ("Type" NOT LIKE '%RealtimeSyncIntegrationEvent%')""",
+            })
+            {
+                await observer.Database.ExecuteSqlRawAsync(constraint, token);
+                await using var context = new TodoDbContext(database.Options<TodoDbContext>());
+                var handler = CreateHandler(context, seed, mode, new OutboxRepository(context));
+                var command = Command(seed, mode) with { ActualDate = Actual, Status = null };
+                var error = await Assert.ThrowsAsync<DbUpdateException>(() => handler.Handle(command, token));
+                Assert.Equal("reject_event", Assert.IsType<Npgsql.PostgresException>(error.InnerException).ConstraintName);
+                await AssertDataAsync(observer, seed, mode, committed: false, token);
+                Assert.False(await observer.OutboxMessages.AnyAsync(token));
+                await observer.Database.ExecuteSqlRawAsync("""ALTER TABLE todo."OutboxMessages" DROP CONSTRAINT reject_event""", token);
+            }
+        }
+    }
+
     [PostgresFact]
     public Task OwnerCompletionAsync_LastNotificationFailureRollsBackTaskAndAllEvents() =>
         AssertWriteFailureAsync(Mode.OwnerComplete, failAt: 4);
@@ -176,7 +277,8 @@ public sealed class UpdateTodoOutboxPostgresTests
             friendships.Object, new UserTodoViewPreferenceRepository(context), outbox, new ViewerWriteScope(context));
     }
 
-    private static async Task<Seed> SeedAsync(TemporaryDatabase database, Mode mode, CancellationToken token)
+    private static async Task<Seed> SeedAsync(TemporaryDatabase database, Mode mode, CancellationToken token,
+        bool collaboratorCreatedChild = false)
     {
         await using var context = new TodoDbContext(database.Options<TodoDbContext>());
         await TodoDatabaseStartup.EnsureReadyAsync(context, NullLogger.Instance, token);
@@ -193,7 +295,8 @@ public sealed class UpdateTodoOutboxPostgresTests
         root.AddTag("root", ownerId);
         root.AddWorker(collaboratorId);
         root.AddWorker(otherFriendId);
-        var subtask = TodoItem.CreateSubtask(root, otherFriendId, "Atomic update step", "Synthetic subtask description");
+        var subtask = TodoItem.CreateSubtask(root, collaboratorCreatedChild ? collaboratorId : otherFriendId,
+            "Atomic update step", "Synthetic subtask description");
         subtask.AddTag("subtask", ownerId);
         subtask.AddWorker(ownerId);
         subtask.AddWorker(collaboratorId);

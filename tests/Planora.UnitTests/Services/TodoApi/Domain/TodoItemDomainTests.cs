@@ -88,6 +88,19 @@ public class TodoItemDomainTests
     }
 
     [Fact]
+    public void MarkAsTodo_CorrectsTheDateWithoutRaisingATransientCompletion()
+    {
+        var owner = Guid.NewGuid();
+        var todo = TodoItem.Create(owner, "Task");
+        var date = DateTime.UtcNow.AddDays(-1);
+        todo.MarkAsTodo(owner, date);
+        Assert.Equal(date, todo.ActualDate);
+        Assert.Null(todo.CompletedAt);
+        Assert.False(todo.IsCompleted);
+        Assert.DoesNotContain(todo.DomainEvents, e => e is Planora.Todo.Domain.Events.TodoItemCompletedDomainEvent);
+    }
+
+    [Fact]
     public void Delay_ShouldBeReturnedOnlyWhenActualDateIsAfterExpectedDate()
     {
         var ownerId = Guid.NewGuid();

@@ -1159,6 +1159,14 @@ not rejected — the task keeps its status and the call still returns `200`. **R
 the display form: `"Todo"`, `"In Progress"` (with a space) or `"Done"`. A client that round-trips
 `status` gets `"In Progress"` back, which parses correctly on the way in again.
 
+On an owner edit (including a subtask edited by its creator), a non-null
+`actualDate` completes the item even without a status. Supplying `Done` as
+well produces a single completion. The activity, participant notifications
+and live update are saved together with the task. Correcting a completed
+item's date keeps its completion timestamp and sends only a live update.
+An explicit `Todo` retains the supplied date and leaves the item open.
+Other viewers cannot set `actualDate`.
+
 `TodoItemDto` worker fields: `requiredWorkers`, `workerCount`, `isWorking`,
 `workerUserIds` and `workers`. The complete response example is below.
 

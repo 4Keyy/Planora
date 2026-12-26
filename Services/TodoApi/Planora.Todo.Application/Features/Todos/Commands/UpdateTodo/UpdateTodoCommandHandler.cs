@@ -223,6 +223,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
             // Snapshot the pre-change visibility so the live feed push can also reach users who are
             // about to LOSE access (un-publish or un-share): they must be told to drop the card.
             var wasPublic = todoItem.IsPublic;
+            var previousStatus = todoItem.Status;
             var wasCompleted = todoItem.IsCompleted;
             var previousSharedWith = todoItem.SharedWith.Select(s => s.SharedWithUserId).ToList();
             var previousSnapshotAt = todoItem.AllFriendsSnapshotAt;
@@ -285,9 +286,6 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
             if (request.ExpectedDate != null)
                 todoItem.UpdateExpectedDate(request.ExpectedDate, userId);
 
-            if (request.ActualDate != null)
-                todoItem.UpdateActualDate(request.ActualDate, userId);
-
             if (request.Priority.HasValue)
                 todoItem.UpdatePriority(request.Priority.Value, userId);
 
@@ -336,32 +334,27 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
                 }
             }
 
-            bool ownerJustCompleted = false;
-            bool ownerStartedWorking = false;
-            bool ownerStoppedWorking = false;
-            if (!string.IsNullOrEmpty(request.Status))
+            var status = TodoStatusExtensions.FromString(request.Status);
+            if (status == TodoStatus.Todo)
             {
-                var status = TodoStatusExtensions.FromString(request.Status);
-                if (status.HasValue)
-                {
-                    if (status == TodoStatus.Done && !todoItem.IsCompleted)
-                    {
-                        todoItem.MarkAsDone(userId);
-                        ownerJustCompleted = true;
-                    }
-                    else if (status == TodoStatus.InProgress && todoItem.Status != TodoStatus.InProgress)
-                    {
-                        todoItem.MarkAsInProgress(userId);
-                        ownerStartedWorking = true;
-                    }
-                    else if (status == TodoStatus.Todo && todoItem.Status != TodoStatus.Todo)
-                    {
-                        todoItem.MarkAsTodo(userId);
-                        ownerStoppedWorking = true;
-                    }
-                }
+                // An explicit reopen keeps the supplied date without briefly completing the task.
+                if (previousStatus != TodoStatus.Todo || request.ActualDate.HasValue)
+                    todoItem.MarkAsTodo(userId, request.ActualDate);
+            }
+            else
+            {
+                if (request.ActualDate.HasValue)
+                    todoItem.UpdateActualDate(request.ActualDate, userId);
+                if (status == TodoStatus.Done && !todoItem.IsCompleted)
+                    todoItem.MarkAsDone(userId);
+                else if (status == TodoStatus.InProgress && todoItem.Status != TodoStatus.InProgress)
+                    todoItem.MarkAsInProgress(userId);
             }
 
+            // ActualDate can itself complete a task. Publish only the net transition.
+            var ownerJustCompleted = !wasCompleted && todoItem.IsCompleted;
+            var ownerStartedWorking = previousStatus != TodoStatus.InProgress && todoItem.Status == TodoStatus.InProgress;
+            var ownerStoppedWorking = previousStatus != TodoStatus.Todo && todoItem.Status == TodoStatus.Todo;
             _repository.Update(todoItem);
 
             // Author reopen of an audience task: when the owner returns a completed public/shared task

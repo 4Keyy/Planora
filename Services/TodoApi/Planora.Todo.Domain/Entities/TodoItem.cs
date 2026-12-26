@@ -380,10 +380,12 @@ namespace Planora.Todo.Domain.Entities
             MarkAsModified(userId);
         }
 
-        public void MarkAsTodo(Guid userId)
+        public void MarkAsTodo(Guid userId, DateTime? actualDate = null)
         {
             Status = TodoStatus.Todo;
             CompletedAt = null;
+            // Reopening retains the historical date unless the same edit corrects it.
+            ActualDate = actualDate ?? ActualDate;
             MarkAsModified(userId);
         }
 
