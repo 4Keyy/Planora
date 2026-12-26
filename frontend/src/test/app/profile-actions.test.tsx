@@ -550,6 +550,8 @@ describe("Two-factor recovery", () => {
     expect(screen.queryByText(codes[0])).toBeNull()
     switchSession(me.id)
     expect(screen.queryByText(codes[0])).toBeNull()
+    await waitFor(() => expect(screen.getByLabelText("First name")).toHaveValue("Alex"))
+    expect(screen.queryByText(codes[0])).toBeNull()
   })
 
   it("ignores a late confirmation from the previous session", async () => {
@@ -918,6 +920,8 @@ describe("Profile account actions", () => {
     act(() => useAuthStore.getState().applyRefresh({ accessToken: "refreshed" }))
     expect(screen.getByLabelText(field)).toHaveValue("private-draft")
     act(() => useAuthStore.getState().setAuth({ userId: me.id, accessToken: "another-login" }))
+    expect(screen.getByLabelText(field)).toHaveValue("")
+    await waitFor(() => expect(screen.getByLabelText("First name")).toHaveValue("Alex"))
     expect(screen.getByLabelText(field)).toHaveValue("")
   })
 

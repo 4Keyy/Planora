@@ -459,6 +459,9 @@ describe("CommandPalette — opening and closing", () => {
     await openPalette()
     act(() => useAuthStore.getState().setAuth({ userId: "other", accessToken: "other" }))
     expect(dialog()).toBeNull()
+    // Let the new viewer's list reads settle. They must not reopen the old dialog.
+    await act(async () => { await Promise.all(get.mock.results.map(result => result.value)) })
+    expect(dialog()).toBeNull()
   })
 
   it("reads afresh when the palette is opened again, past the read it was handed", async () => {

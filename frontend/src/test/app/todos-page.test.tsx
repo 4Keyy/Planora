@@ -417,7 +417,7 @@ describe("TodosPage active list paging", () => {
       expect(screen.getAllByRole("article")).toHaveLength(25)
     } finally {
       writeFilter("viewer-1", [])
-      resetCategoriesCache()
+      act(() => resetCategoriesCache())
     }
   })
 
