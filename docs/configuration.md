@@ -449,7 +449,12 @@ Both route files expose canonical friendship routes under `/auth/api/v1/friendsh
 
 Startup code waits for PostgreSQL and initializes schemas for Auth, Todo, Category, Collaboration and Messaging. The tracked Todo migration chain is incomplete; a clean database requires a corrected baseline. If user-owned EF migrations exist, startup applies pending migrations. If no migrations exist in the assembly, startup creates the schema from the current EF model through `DatabaseStartup.EnsureReadyAsync`.
 
-The Realtime service is wired conditionally: when `ConnectionStrings:RealtimeDatabase` is set it persists notifications (mapped `Notifications` / `NotificationDeliveries` / `OutboxMessages` tables; delivery rows are currently scaffolding, not an active delivery audit) and serves the read API; when it is absent the service falls back to ephemeral SignalR pushes only. Realtime prepares its configured durable store at startup through `RealtimeDatabaseStartup`, before subscriptions consume events. Validate schema compatibility and migration history before upgrading existing data; see [Database](database.md).
+With `ConnectionStrings:RealtimeDatabase` set, Realtime persists notifications,
+tracks pending and completed SignalR sends in `NotificationDeliveries` and serves
+the read API. Without the connection string, only ephemeral SignalR pushes are
+available. Realtime prepares its configured durable store through `RealtimeDatabaseStartup`
+before subscriptions consume events. Check [schema compatibility and migration history](database.md)
+before upgrading existing data.
 
 ## Known Configuration Inconsistencies To Keep Visible
 

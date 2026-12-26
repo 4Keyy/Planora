@@ -1712,12 +1712,12 @@ SignalR:
 - Gateway path: `/realtime/hubs/notifications`
 - Downstream Realtime accepts `access_token` only on `/hubs` paths. Gateway extraction is broader (`/realtime`), but normal Realtime REST still requires the header at the service. Avoid logging query strings containing credentials.
 - Client hub methods: `Subscribe(topic)`, `Unsubscribe(topic)`, `JoinTask(taskId)`, `LeaveTask(taskId)`, `StartTyping(taskId)`, `StopTyping(taskId)`. Topics are allowlisted; branch joins ask Todo for access and fail closed on RPC failure. Start/stop typing require local joined-room membership.
-- Access is checked on connection/join, not continuously on each push. Current code does not evict joined rooms on subsequent share/friendship revocation or configure `CloseOnAuthenticationExpiration`.
+- Branch and typing sends resolve the current task audience and address only eligible per-user groups. A revoked user may still be registered until another invocation or disconnect. A stale membership alone cannot receive new sends. An unavailable authorization check suppresses delivery.
+- SignalR closes connections on authentication expiry. The [session monitor](../Services/RealtimeApi/Planora.Realtime.Infrastructure/Services/RealtimeSessionMonitor.cs) also rechecks idle sessions every 15 seconds plus scheduling and lookup time. Expiry, revocation or failure to verify the security stamp ends the connection.
 - The hub multiplexes three streams over one socket: `ReceiveNotification` (per-user notifications),
   `TaskFeedChanged` / `BranchChanged` (live data-sync), and `UserTyping` / `UserStoppedTyping`.
 
-`ReceiveNotification` payload (`NotificationPayload`, also used for REST-list items — the client renders the toast, lights the
-right card/branch indicator and decides on an OS notification without a follow-up fetch):
+Example of a SignalR `ReceiveNotification` payload
 
 ```json
 {
@@ -1727,9 +1727,14 @@ right card/branch indicator and decides on an OS notification without a follow-u
   "actorId": "44444444-4444-4444-4444-444444444444",
   "type": "task.review", "title": "Ready for review",
   "message": "Everyone finished \"Launch plan\" — it's ready for your review",
-  "occurredOnUtc": "2026-06-16T09:00:00Z", "isRead": false
+  "occurredOnUtc": "2026-06-16T09:00:00Z", "isRead": false, "isReplay": false
 }
 ```
+
+Only SignalR sends `isReplay`. The [REST list](../Services/RealtimeApi/Planora.Realtime.Application/Response/NotificationPayload.cs)
+omits it. A retry of a pending delivery carries `isReplay: true`, the stored ID
+and current read state. The client refreshes durable counts without adding another
+unread item to the counter. Older pushes without this flag remain supported.
 
 Every push has exactly these fields, built in one place (`NotificationService.Wire`). A notification
 that is neither stored nor about a task — the admin `POST /realtime/api/v1/notifications/send` and the

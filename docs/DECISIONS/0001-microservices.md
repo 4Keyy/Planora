@@ -28,7 +28,7 @@ Services communicate through HTTP via the gateway, gRPC for synchronous boundary
 The implemented system now has six domain services plus the gateway. Collaboration owns
 stored user/system/reply comments and obtains the live task description/access rules from
 Todo over gRPC. Realtime conditionally owns the durable notification read-model in
-`planora_realtime`; its delivery-state table remains a scaffold without a runtime writer.
+`planora_realtime`. It also tracks pending and completed SignalR sends in that database.
 These additions extend the database-per-service decision above.
 
 The migration runner is an explicit administrative exception: its Collaboration backfill

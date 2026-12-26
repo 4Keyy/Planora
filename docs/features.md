@@ -1536,9 +1536,10 @@ an in-app toast, and (for high-signal events) a native OS notification.
   user already has the toast). Permission is requested from a user gesture (first bell open).
 - **Durable read recovery:** when `RealtimeDatabase` is configured, the event is persisted before
   push and unique `SourceEventId` prevents duplicate rows. Frontend hydrate on reconnect/focus
-  recovers the notification list/counts; the server does not replay missed toasts. A push failure
-  after insertion is not retried by redelivery because the existing event skips push. Without
-  the database, push is ephemeral and the read API is empty.
+  recovers the notification list and counts. Reconnect does not replay missed toasts.
+  Broker redelivery can retry a pending push with the same ID and current read state.
+  The client refreshes counts on `isReplay`. Completed deliveries skip another push.
+  Without the database, push is ephemeral and the read API is empty.
 - **Visual language:** the header dropdown is an **opaque** `bg-white` panel (no translucency), and the
   chrome stays in the app's grayscale (the "Mark all read" action and the bell's unread-count bubble are
   neutral `gray-500`/`gray-900`, the unread-row highlight is `gray-50`, not indigo). Per-kind icon tints
@@ -1571,8 +1572,9 @@ typing presence.
 - **Feed audience** = task owner + stored shared-with users; accepted friends are added only
   for legacy public rows with a null snapshot. An un-share/un-publish also reaches the users who just lost access, so
   they drop the card. Resolution happens in the producing service; RealtimeApi only routes.
-- **Branch rooms** (`task:{id}`) require authorization via TodoApi's `CheckTaskCommentAccess` gRPC;
-  joins fail closed. Membership is reference-counted client-side and re-joined on reconnect.
+- **Branch rooms** (`task:{id}:user:{userId}`) require authorization through TodoApi.
+  Joins fail closed. Branch and typing sends select the current audience again.
+  Membership is reference-counted client-side and re-joined on reconnect.
 - **Typing** is ephemeral (never persisted), relayed only to rooms the caller joined, throttled on
   send, idle-cleared, and TTL-swept; the indicator reads "&lt;First Last&gt; is typing…" (multi-user aware).
 - **Signals carry no content** — only ids + an action string. The client refetches through the
