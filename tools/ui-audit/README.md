@@ -19,6 +19,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `search-lists.mjs` | Delayed pages, early Enter, 429/503 retry, shared Retry-After from Tasks to search, hidden and deleted rows, preview scrolling by mouse and keyboard | Local frontend on 127.0.0.1, Chromium |
 | `profile-friends.mjs` | Profile to search during a 429, failed lists and manual recovery at 390 and 1440 px | Local frontend on 127.0.0.1, Chromium |
 | `search-motion.mjs` | Exit geometry, focus and scroll restoration with a stationary or moved trigger | Local frontend on 127.0.0.1, Chromium |
+| `category-motion.mjs` | Category editor exit after grid reflow or wheel input | Local frontend on 127.0.0.1, Chromium |
 | `search-render.mjs` | Compare the settled dialog with and without motion on the same display | Local production build on 127.0.0.1, Chromium |
 | `search-compare.mjs` | Compare complete paired search timing samples | Node.js and two JSONL datasets |
 | `focus-scan.mjs` | Reached focus indicators | Running frontend, Playwright browser |
@@ -95,6 +96,7 @@ node tools/ui-audit/profile-friends.mjs --base http://127.0.0.1:23000 --channel 
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --interrupt
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --stall
+node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome
 ```
 
 `search-cold-input.mjs` holds the search chunk by matching the dialog and input labels
@@ -121,6 +123,12 @@ current position and remember the trigger for its next exit. Use `--stall` in a
 separate run to hold animation callbacks across the exit timeout. A fresh keyboard
 opening must start transparent, accept Tab before the first frame and keep that
 focus when frames resume. Both modes also verify focus restoration and scroll unlocking.
+
+`category-motion.mjs` opens the second of 48 fixture cards at three widths. It measures
+the editor and the source card together while closing normally, after a viewport resize
+and during a wheel event. The final rectangle must match the current card within one CSS
+pixel. Reduced motion must fade in place. It also checks focus and scroll restoration.
+Run separately from timing measurements because the geometry reads force layout.
 
 Each timing run emits 40 JSON lines. Each scenario and input method starts in a fresh
 browser context. Iteration 0 is cold for that context. Iterations 1–3 reuse it.

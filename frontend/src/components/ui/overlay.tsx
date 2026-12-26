@@ -9,7 +9,7 @@ import { useFocusTrap } from "@/hooks/use-focus-trap"
 import { useScrollLock } from "@/hooks/use-scroll-lock"
 import { DURATION_FAST, DURATION_UI, EASE_STANDARD, SPRING_LAYOUT, TWEEN_FAST } from "@/lib/animations"
 import { takeOriginShape } from "@/lib/shared-origin"
-import { dropMorph, measureAtRest, morphFrom, useOriginMorph } from "@/hooks/use-origin-morph"
+import { cornerRadius, dropMorph, measureAtRest, morphFrom, useOriginMorph } from "@/hooks/use-origin-morph"
 import { cn } from "@/lib/utils"
 
 /**
@@ -108,6 +108,7 @@ function OriginDialog({
   const { morph, play, stop, surfaceStyle, contentStyle } = useOriginMorph(dropMorph(0, 20, 0.95))
   const [node, setNode] = useState<HTMLDivElement | null>(null)
   const wasOpen = useRef(false)
+  const source = useRef<HTMLElement | undefined>(undefined)
   const animationRun = useRef(0)
   const attachRef = useCallback((element: HTMLDivElement | null) => {
     dialogRef(element)
@@ -121,7 +122,18 @@ function OriginDialog({
       wasOpen.current = false
       stop()
       const run = ++animationRun.current
-      const grow = !reduce && morph.get().grow
+      const start = morph.get()
+      const grow = !reduce && start.grow
+      // The grid may have reflowed or the sheet changed height while open.
+      // Use the last known rectangle when the original control went away.
+      if (grow && start.origin) {
+        const control = source.current
+        const live = control?.isConnected ? control.getBoundingClientRect() : null
+        const origin = live && live.width > 0 && live.height > 0 ? live : start.origin
+        const { rect, radius } = measureAtRest(node)
+        const corners = cornerRadius(control)
+        if (rect) morph.set(morphFrom(origin, rect, Number.isFinite(corners) ? corners : start.radius, radius))
+      }
       const duration = grow ? DURATION_UI : DURATION_FAST
       onExitDurationChange(duration * 1000)
       // From wherever it is: a close during the entrance turns round without a jump.
@@ -140,6 +152,7 @@ function OriginDialog({
     // panel before the first visible frame, once per opening edge. Only card editors own the
     // shared origin. Filters and confirmations must leave it intact.
     const origin = fromOrigin ? takeOriginShape() : null
+    source.current = origin?.source
     const { rect, radius } = measureAtRest(node)
     const next = reduce
       ? dropMorph(radius, 0, 1)
@@ -182,7 +195,8 @@ export function Overlay({
   const [originExitMs, setOriginExitMs] = useState(DURATION_FAST * 1000)
   const { mounted, presenceProps, finishExit } = useExitPresence(open, originExitMs)
 
-  useScrollLock(open)
+  // Keep the destination card in place while the sheet folds back into it.
+  useScrollLock(open || (animateFromOrigin && mounted))
 
   const backdropProps = {
     "data-state": presenceProps["data-state"],

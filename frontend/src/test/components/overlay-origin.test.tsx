@@ -231,9 +231,35 @@ describe("Overlay opening from a card", () => {
     expect(dialog()).toHaveAttribute("data-state", "closed")
     expect(dialog().style.animation).toBe("none")
     expect(dialog().parentElement).toHaveClass("pointer-events-none")
+    expect(document.documentElement.style.overflow).toBe("hidden")
 
     await act(async () => motion.exitResolvers.at(-1)!())
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(document.documentElement.style.overflow).toBe("")
+  })
+
+  it("uses the current card and panel after a responsive layout change", async () => {
+    const card = document.createElement("button")
+    document.body.append(card)
+    try {
+      card.getBoundingClientRect = () => new DOMRect(40, 120, 350, 120)
+      rememberOrigin(card)
+      const onClose = vi.fn()
+      const view = render(<Overlay open animateFromOrigin onClose={onClose} title="Edit">body</Overlay>)
+      act(() => opens()[0].value.set(1))
+      const panel = dialog()
+      await waitFor(() => expect(panel.style.transform).toBe("none"))
+      card.getBoundingClientRect = () => new DOMRect(100, 200, 200, 100)
+      panel.getBoundingClientRect = () => new DOMRect(50, 80, 400, 400)
+      motion.holdExits = true
+      view.rerender(<Overlay open={false} animateFromOrigin onClose={onClose} title="Edit">body</Overlay>)
+      act(() => exits()[0].value.set(0))
+      await waitFor(() => expect(panel.style.transform).toContain("translateX(-50px) translateY(-30px)"))
+      expect(panel.style.transform).toContain("scaleX(0.5) scaleY(0.25)")
+      await act(async () => motion.exitResolvers.at(-1)!())
+    } finally {
+      card.remove()
+    }
   })
 
   it("turns round from its current pose when closed during the entrance", async () => {
@@ -253,7 +279,7 @@ describe("Overlay opening from a card", () => {
     expect(dialog()).toHaveAttribute("data-state", "closed")
   })
 
-  it.each([false, true])("opens its backdrop with the task editor's TWEEN_FAST (reduced motion: %s)", (reduce) => {
+  it.each([false, true])("opens its backdrop with the task editor's TWEEN_FAST (reduced motion: %s)", async (reduce) => {
     motion.reduce = reduce
     recordCard()
     const onClose = vi.fn()
@@ -267,14 +293,16 @@ describe("Overlay opening from a card", () => {
     expect(backdrop.style.animation).toBe("none")
     expect(backdrop).toHaveAttribute("data-state", "closed")
     expect(motion.backdropStarts).toContainEqual([{ opacity: 0 }, TWEEN_FAST])
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   })
 
-  it.each([false, true])("uses the short exit without a card (reduced motion: %s)", (reduce) => {
+  it.each([false, true])("uses the short exit without a card (reduced motion: %s)", async (reduce) => {
     motion.reduce = reduce
     const onClose = vi.fn()
     const view = render(<Overlay open animateFromOrigin onClose={onClose} title="New category">body</Overlay>)
     view.rerender(<Overlay open={false} animateFromOrigin onClose={onClose} title="New category">body</Overlay>)
     expect(exits()[0]).toMatchObject({ to: 0, transition: { duration: DURATION_FAST, ease: EASE_STANDARD } })
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   })
 
   it("keeps focus trapped and restores it to the category trigger on close", async () => {
@@ -290,6 +318,7 @@ describe("Overlay opening from a card", () => {
     expect(screen.getByRole("button", { name: "first" })).toHaveFocus()
     view.rerender(<Overlay open={false} animateFromOrigin onClose={onClose} title="Edit">body</Overlay>)
     expect(trigger).toHaveFocus()
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
     trigger.remove()
   })
 })

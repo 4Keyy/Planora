@@ -187,11 +187,12 @@ describe("Overlay", () => {
     expect(screen.getByRole("button", { name: "first" })).toHaveFocus()
   })
 
-  it("locks page scroll while open and releases it on close", () => {
+  it("locks page scroll while open and releases it on close", async () => {
     const { rerender } = render(<Overlay open onClose={vi.fn()} title="Edit">body</Overlay>)
     expect(document.documentElement.style.overflow).toBe("hidden")
     rerender(<Overlay open={false} onClose={vi.fn()} title="Edit">body</Overlay>)
     expect(document.documentElement.style.overflow).toBe("")
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   })
 })
 
@@ -219,7 +220,7 @@ describe("Overlay's exit", () => {
 })
 
 describe("CategoryFilterModal", () => {
-  it("is an Overlay: named, scroll-locked on the root, and folding away on close", () => {
+  it("is an Overlay: named, scroll-locked on the root, and folding away on close", async () => {
     const props = { onClose: vi.fn(), categories: [], selected: [], onChange: vi.fn() }
     const { rerender } = render(<CategoryFilterModal isOpen {...props} />)
 
@@ -230,6 +231,7 @@ describe("CategoryFilterModal", () => {
     rerender(<CategoryFilterModal isOpen={false} {...props} />)
     expect(screen.getByRole("dialog")).toHaveAttribute("data-state", "closed")
     expect(document.documentElement.style.overflow).toBe("")
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   })
 })
 

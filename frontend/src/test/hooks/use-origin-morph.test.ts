@@ -97,7 +97,7 @@ describe("takeOriginShape", () => {
     button.getBoundingClientRect = () => new DOMRect(1068, 154, 191, 44)
     rememberOrigin(button)
 
-    expect(takeOriginShape()).toEqual({ rect: { top: 154, left: 1068, width: 191, height: 44 }, radius: 22 })
+    expect(takeOriginShape()).toEqual({ rect: { top: 154, left: 1068, width: 191, height: 44 }, radius: 22, source: button })
     expect(takeOriginShape()).toBeNull()
     button.remove()
   })
