@@ -23,6 +23,12 @@ public static class VersionedDatabaseStartup
         if (db.Database.HasPendingModelChanges()) throw Incompatible("the model differs from the compiled migration snapshot");
         RejectApplicationTransaction(db);
 
+        // EF checks the snapshot independently of the designer used to verify a subsequent startup.
+        var latest = TargetModel(db, known[^1]);
+        var current = db.GetService<IDesignTimeModel>().Model;
+        if (db.GetService<IMigrationsModelDiffer>().HasDifferences(latest.GetRelationalModel(), current.GetRelationalModel()))
+            throw Incompatible("the latest migration target differs from the current model");
+
         await db.Database.CreateExecutionStrategy().ExecuteAsync(_ => WithPreparationSessionAsync(db, async () =>
         {
             var adoptedCount = 0;
@@ -56,7 +62,8 @@ public static class VersionedDatabaseStartup
                 }
                 else if (applied.Length > 0)
                 {
-                    await PostgreSqlSchemaCompatibility.VerifyAsync(db, TargetModel(db, applied[^1]), cancellationToken);
+                    var expected = applied.Length == known.Length ? latest : TargetModel(db, applied[^1]);
+                    await PostgreSqlSchemaCompatibility.VerifyAsync(db, expected, cancellationToken);
                 }
                 await transaction.CommitAsync(cancellationToken);
             }
@@ -68,7 +75,7 @@ public static class VersionedDatabaseStartup
             var finalHistory = await ReadAppliedHistory(db, cancellationToken);
             VerifyHistory(known, finalHistory);
             if (!finalHistory.SequenceEqual(known)) throw Incompatible("not all reviewed migrations were applied");
-            await PostgreSqlSchemaCompatibility.VerifyAsync(db, db.GetService<IDesignTimeModel>().Model, cancellationToken);
+            await PostgreSqlSchemaCompatibility.VerifyAsync(db, current, cancellationToken);
         }, cancellationToken), cancellationToken);
         logger.LogInformation("Database {DbContext} is ready with {Count} reviewed migrations", db.GetType().Name, known.Length);
     }
