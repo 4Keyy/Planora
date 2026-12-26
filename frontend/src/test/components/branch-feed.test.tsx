@@ -934,6 +934,79 @@ describe("BranchFeed", () => {
     expect(screen.queryByRole("button", { name: /Load .*messages/ })).toBeNull()
   })
 
+  it("refreshes a live quote and removes its detached snapshot without an edit to the reply", async () => {
+    const reply = message({
+      replyToType: "comment", replyToId: "target", replyToAuthorId: "author",
+      replyToAuthorName: "Original author", replyToPreview: "Original quote",
+    })
+    serve([reply])
+    renderFeed()
+    await screen.findByText("Original quote")
+    serve([{ ...reply, replyToPreview: "Edited quote" }])
+    await notifyBranch()
+    expect(screen.getByText("Edited quote")).toBeInTheDocument()
+    serve([message()])
+    await notifyBranch()
+    expect(screen.queryByText("Edited quote")).toBeNull()
+    expect(screen.queryByText("Original author")).toBeNull()
+    expect(screen.getByText(reply.content)).toBeInTheDocument()
+  })
+
+  it.each(["initial", "room", "page"])("ignores an older %s read arriving after a quote has been cleared", async source => {
+    const reply = message({
+      replyToType: "comment", replyToId: "target", replyToPreview: "Former quote", replyToDeleted: true,
+    })
+    const prefix = source === "page" ? activities(50) : []
+    const totalCount = prefix.length + 1
+    const delayed = Promise.withResolvers<{ items: TodoComment[]; totalCount: number }>()
+    if (source === "initial") api.fetchComments.mockReturnValueOnce(delayed.promise)
+    else servePages([...prefix, reply])
+    renderFeed()
+    if (source === "room") {
+      await screen.findByText("Former quote")
+      api.fetchComments.mockReturnValueOnce(delayed.promise)
+      await notifyBranch()
+    } else if (source === "page") {
+      const more = await screen.findByRole("button", { name: "Load more messages" })
+      api.fetchComments.mockReturnValueOnce(delayed.promise)
+      await userEvent.click(more)
+    }
+    servePages([...prefix, message()])
+    await notifyBranch()
+    expect(await screen.findByText(reply.content)).toBeInTheDocument()
+    expect(screen.queryByText("Former quote")).toBeNull()
+    await act(async () => delayed.resolve({ items: [reply], totalCount }))
+    expect(screen.queryByText("Former quote")).toBeNull()
+    expect(screen.getByText(reply.content)).toBeInTheDocument()
+  })
+
+  it("still applies a pending room update when the next request fails", async () => {
+    serve([message()])
+    renderFeed()
+    await screen.findByText("The draft is ready")
+    const pending = Promise.withResolvers<{ items: TodoComment[]; totalCount: number }>()
+    api.fetchComments.mockReturnValueOnce(pending.promise).mockRejectedValueOnce(new Error("Offline"))
+    await notifyBranch()
+    await notifyBranch()
+    await act(async () => pending.resolve({ items: [message({ content: "Latest edit" })], totalCount: 1 }))
+    expect(screen.getByText("Latest edit")).toBeInTheDocument()
+  })
+
+  it("refreshes the prefix after a deletion between the two pages of a room update", async () => {
+    const rows = activities(50)
+    servePages(rows)
+    renderFeed()
+    await screen.findByText("Activity 49")
+    const after = activities(51).slice(1)
+    api.fetchComments.mockResolvedValueOnce({ items: rows, totalCount: 51 })
+      .mockResolvedValueOnce({ items: [], totalCount: 50 })
+    servePages(after)
+    await notifyBranch()
+    expect(api.fetchComments.mock.calls.map(call => call[1])).toEqual([1, 1, 2, 1])
+    await waitFor(() => expect(screen.queryByText("Activity 0")).toBeNull())
+    expect(activityTexts()).toEqual(after.map(row => row.content))
+  })
+
   it("reads a newly started last page on the realtime notification that announces it", async () => {
     const rows = activities(50)
     servePages(rows)

@@ -5,6 +5,10 @@ import type { TodoComment } from "@/types/todo"
 const COMMENT_PAGE_SIZE = 50
 
 type CommentPage = Awaited<ReturnType<typeof fetchComments>>
+interface PageReads {
+  pending: number
+  latest?: { order: number; page: CommentPage }
+}
 interface Timeline extends CommentPage {
   // An empty response is a successful read. Local posts alone don't establish the history.
   firstPage: "loading" | "failed" | "ready"
@@ -34,9 +38,27 @@ export function useCommentPages(todoId: string, silent = false) {
   useLayoutEffect(() => { knownTotal.current = timeline.totalCount }, [timeline.totalCount])
   useEffect(() => () => { generation.current++ }, [])
 
-  const readPage = useCallback((page: number) => silent
-    ? fetchComments(todoId, page, COMMENT_PAGE_SIZE, { silent: true })
-    : fetchComments(todoId, page, COMMENT_PAGE_SIZE), [todoId, silent])
+  // A page click or initial load can overlap a room refresh of the same page. Reuse
+  // the newest successful response for both callers so pagination still advances.
+  // Retain results only while requests overlap, never across generations.
+  const reads = useRef(new Map<string, PageReads>())
+  const sequence = useRef(0)
+  const latestTail = useRef(0)
+  const readPage = useCallback(async (page: number, order: number) => {
+    const key = `${generation.current}:${page}`
+    const group: PageReads = reads.current.get(key) ?? { pending: 0 }
+    reads.current.set(key, group)
+    group.pending++
+    try {
+      const result = await (silent
+        ? fetchComments(todoId, page, COMMENT_PAGE_SIZE, { silent: true })
+        : fetchComments(todoId, page, COMMENT_PAGE_SIZE))
+      if (!group.latest || order > group.latest.order) group.latest = { order, page: result }
+      return group.latest.page
+    } finally {
+      if (--group.pending === 0) reads.current.delete(key)
+    }
+  }, [todoId, silent])
 
   const load = useCallback(async function loadPage(page: number, replace: boolean, onLoaded?: () => void): Promise<void> {
     if (replace) generation.current++
@@ -44,7 +66,7 @@ export function useCommentPages(todoId: string, silent = false) {
     const totalAtStart = knownTotal.current
     setPending(true)
     try {
-      const { items = [], totalCount = 0 } = await readPage(page)
+      const { items = [], totalCount = 0 } = await readPage(page, ++sequence.current)
       if (current !== generation.current) return
       // An unseen deletion moved the boundary. The missing row can now be on a
       // previously read page, so establish a fresh prefix before continuing.
@@ -68,10 +90,11 @@ export function useCommentPages(todoId: string, silent = false) {
 
   const readLatest = useCallback(async (): Promise<CommentPage | undefined> => {
     const current = generation.current
+    const order = ++sequence.current
     const lastPage = (count: number) => Math.max(1, Math.ceil(count / COMMENT_PAGE_SIZE))
     const requested = lastPage(knownTotal.current)
-    const first = await readPage(requested)
-    if (current !== generation.current) return
+    const first = await readPage(requested, order)
+    if (current !== generation.current || order < latestTail.current) return
     if (first.totalCount < knownTotal.current) {
       await reload()
       return
@@ -83,9 +106,17 @@ export function useCommentPages(todoId: string, silent = false) {
     }
     // A burst can fill the previous tail and start a new page in the same notification.
     const last = lastPage(first.totalCount)
-    if (requested === last) return first
-    const tail = await readPage(last)
-    if (current !== generation.current) return
+    if (requested === last) {
+      latestTail.current = order
+      return first
+    }
+    const tail = await readPage(last, order)
+    if (current !== generation.current || order < latestTail.current) return
+    if (tail.totalCount < first.totalCount) {
+      await reload()
+      return
+    }
+    latestTail.current = order
     return { items: [...first.items, ...tail.items], totalCount: tail.totalCount }
   }, [readPage, reload])
 

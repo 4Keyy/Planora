@@ -307,6 +307,18 @@ function isSubtaskSystemComment(c: TodoComment): boolean {
   return !!c.isSystemComment && /(?:added|completed) a subtask:/i.test(c.content)
 }
 
+// Author profiles and quotes are enriched on read, independently of the reply's edit time.
+function sameBranchComment(a: TodoComment, b: TodoComment): boolean {
+  return a.content === b.content && a.updatedAt === b.updatedAt && a.isEdited === b.isEdited &&
+    a.authorName === b.authorName && (a.authorAvatarUrl ?? null) === (b.authorAvatarUrl ?? null) &&
+    (a.sourceSubtaskId ?? null) === (b.sourceSubtaskId ?? null) &&
+    (a.replyToType ?? null) === (b.replyToType ?? null) && (a.replyToId ?? null) === (b.replyToId ?? null) &&
+    (a.replyToAuthorId ?? null) === (b.replyToAuthorId ?? null) &&
+    (a.replyToAuthorName ?? null) === (b.replyToAuthorName ?? null) &&
+    (a.replyToAuthorAvatarUrl ?? null) === (b.replyToAuthorAvatarUrl ?? null) &&
+    (a.replyToPreview ?? null) === (b.replyToPreview ?? null) && !!a.replyToDeleted === !!b.replyToDeleted
+}
+
 function compareBranchComments(a: TodoComment, b: TodoComment): number {
   const pinned = Number(!!b.isGenesisComment) - Number(!!a.isGenesisComment)
   if (pinned) return pinned
@@ -591,10 +603,7 @@ function BranchTimeline({
         let changed = false
         for (const c of tail.items) {
           const existing = byId.get(c.id)
-          if (!existing) { byId.set(c.id, c); changed = true }
-          else if (existing.content !== c.content || existing.updatedAt !== c.updatedAt ||
-            !!existing.replyToDeleted !== !!c.replyToDeleted ||
-            (existing.sourceSubtaskId ?? null) !== (c.sourceSubtaskId ?? null)) {
+          if (!existing || !sameBranchComment(existing, c)) {
             byId.set(c.id, c); changed = true
           }
         }

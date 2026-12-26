@@ -45,7 +45,8 @@ async function check(browser, width) {
     const page = await context.newPage()
     page.setDefaultTimeout(9000)
     page.on('pageerror', error => errors.push(error.name))
-    await page.route('**/comments/**', route => route.fulfill({ json: { items, totalCount: items.length } }))
+    let rows = items
+    await page.route('**/comments/**', route => route.fulfill({ json: { items: rows, totalCount: rows.length } }))
     await page.goto(base.origin + '/branch/' + id, { waitUntil: 'domcontentloaded' })
     await page.getByText('Last reply', { exact: true }).waitFor()
     await page.evaluate(() => document.fonts.ready)
@@ -80,8 +81,22 @@ async function check(browser, width) {
     await expect.poll(() => quote.evaluate(canHit)).toBe(true)
     await quote.click()
     await expect(composer).toHaveValue('Keep this reply')
+
+    // Let the regular 9s poll reconcile a changed quote without touching the reply's
+    // content or edit timestamp. Then serve the reply as a standalone message.
+    const updated = 'Review updated'
+    rows = items.map(row => row.id === 'b' ? { ...row, content: updated }
+      : row.id === 'nested' ? { ...row, replyToPreview: updated } : row)
+    await expect(quote.getByText(updated, { exact: true })).toBeVisible({ timeout: 16000 })
+    rows = rows.map(row => row.id === 'nested' ? {
+      ...row, replyToId: null, replyToType: null, replyToAuthorId: null,
+      replyToAuthorName: null, replyToPreview: null,
+    } : row)
+    await expect(quote).toHaveCount(0, { timeout: 16000 })
+    await expect(page.getByText('Last reply', { exact: true })).toBeVisible()
+    await expect(composer).toHaveValue('Keep this reply')
     assert.deepEqual(errors, [])
-    console.log('PASS branch', width, 'title, names, nested quote, composer and draft')
+    console.log('PASS branch', width, 'title, names, nested quote, live edits, detachment and draft')
   } finally {
     await context.close()
   }
