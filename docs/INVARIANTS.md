@@ -69,9 +69,10 @@ is owned by Auth.
 
 **INV-COMM-3a.** `OutboxMessage` owns its retry / dead-letter state machine. The processor never sets `Status` directly — it calls `MarkAsFailed` (for transient errors) or `MarkAsDeadLettered` (for shape errors that cannot recover on replay, such as `Type.GetType` returning null or `JsonSerializer.Deserialize` returning null). `MarkAsFailed` increments `RetryCount`; while retries remain it schedules `NextRetryUtc` and leaves the row in `Pending`; once the budget is exhausted it auto-transitions to the terminal `OutboxMessageStatus.DeadLettered` and clears `NextRetryUtc` so the polling WHERE clause cannot re-pick the row.
 
-- **Current-code gap:** Pending rows are selected without checking `NextRetryUtc`; scheduled backoff is therefore not honored for rows returned to Pending. The three-failure budget still bounds retry attempts.
-
-- Evidence: `BuildingBlocks/Planora.BuildingBlocks.Application/Outbox/OutboxMessage.cs`, `OutboxMessageStatus.cs`, `tests/Planora.UnitTests/Services/Infrastructure/OutboxMessageStateMachineTests.cs`.
+- Both the [processor](../BuildingBlocks/Planora.BuildingBlocks.Infrastructure/Outbox/OutboxProcessor.cs) and the [repository](../BuildingBlocks/Planora.BuildingBlocks.Infrastructure/Persistence/OutboxRepository.cs) select `Pending` rows only when `NextRetryUtc` is null or due. A legacy `Failed` row requires a non-null due timestamp. Each query compares against one UTC instant, orders by occurrence time and limits the batch.
+- [Transient failures](../BuildingBlocks/Planora.BuildingBlocks.Application/Outbox/OutboxMessage.cs) schedule the first retry after one minute and the second after five minutes. A third failure dead-letters the row. Reclaiming a stuck processing lease also consumes the budget and makes an eligible row immediately available.
+- The polling query does not claim rows. Run one active processor per service. Delivery is at least once, so consumers must tolerate duplicate publications.
+- [State machine tests](../tests/Planora.UnitTests/Services/Infrastructure/OutboxMessageStateMachineTests.cs) and [repository tests](../tests/Planora.UnitTests/Services/Infrastructure/CanonicalOutboxRepositoryTests.cs) cover the retry budget and scheduled polling, including `GetPendingMessagesAsync_RespectsScheduledBackoffForPendingRetries`.
 - Rationale: a previous implementation re-failed exhausted messages on every cycle forever because `Status == Failed && NextRetryUtc <= now` stayed true with a stale timestamp. The terminal `DeadLettered` state — never picked by the polling predicate — eliminates the cycle. Replay after a fix is an operator action (manual SQL update from `DeadLettered` back to `Pending` after the root cause is corrected); the processor never resurrects dead-lettered rows on its own.
 
 **INV-COMM-4.** Consumers must tolerate replay. The bus's optional Inbox is keyed per
@@ -83,7 +84,7 @@ rows instead have a unique `SourceEventId`.
 
 - Evidence: `BuildingBlocks/Planora.BuildingBlocks.Infrastructure/Messaging/RabbitMqEventBus.cs`, Collaboration `DependencyInjection.cs`, and Realtime `NotificationStore.cs`. The separate `IdempotentMessageHandler<T>` primitive is not the registered bus processing path.
 
-**INV-COMM-5.** Every service that holds an `OutboxMessages` table indexes the canonical polling predicate (`Status = 'Pending' OR (Status = 'Failed' AND NextRetryUtc <= NOW)`) with a partial composite index `(Status, NextRetryUtc, OccurredOnUtc) WHERE Status IN ('Pending', 'Failed')` named `ix_outbox_messages_active`. Excluding the terminal `Processed` and `DeadLettered` rows keeps the index small even when the table accumulates ahead of the cleanup sweep. Auth, Category, Messaging, and Realtime services all carry this index; the configurations live under each service's `Persistence/Configurations/OutboxMessageConfiguration.cs`.
+**INV-COMM-5.** The partial index `ix_outbox_messages_active` covers `(Status, NextRetryUtc, OccurredOnUtc) WHERE Status IN ('Pending', 'Failed')`. It includes future retries. The polling query applies the due-time check from INV-COMM-3a. The index excludes terminal `Processed` and `DeadLettered` rows while they await cleanup.
 
 - **Coverage:** the partial index exists in the Auth, Category, Messaging and Realtime EF models. Todo and Collaboration currently use `(Status, OccurredOnUtc)`/processed-time indexes instead. Realtime does not currently register an outbox drainer.
 
@@ -206,9 +207,11 @@ exists. Once task or recipient cleanup commits, the deletion guard prevents subs
 inserts and their push calls. Without that connection string, the null store performs
 ephemeral push and has no persistence, deduplication or deletion guards.
 
-- **Delivery gap:** `NotificationDelivery` has domain transitions/schema but no runtime writer.
-  Hub reconnect does not replay stored events. A push failure after a successful insert leaves
-  durable read state, but a broker redelivery skips the push for that already-stored event.
+- The [store](../Services/RealtimeApi/Planora.Realtime.Infrastructure/Services/NotificationStore.cs)
+  persists a pending delivery with each new notification. Broker redelivery can retry
+  the same notification while its delivery remains pending. SignalR acceptance marks
+  the delivery complete. Clients must tolerate duplicate sends and refresh the
+  authorized read model after a reconnect. The hub does not replay stored events.
 
 ---
 

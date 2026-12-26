@@ -66,7 +66,7 @@ public sealed class OutboxMessage : BaseEntity
 
         if (RetryCount < MaxRetries)
         {
-            // Exponential backoff: 1 min, 5 min, 15 min  (Math.Pow(5, n-1)).
+            // Retry after one minute and then five minutes. The third failure is terminal.
             var delayMinutes = Math.Pow(5, RetryCount - 1);
             NextRetryUtc = DateTime.UtcNow.AddMinutes(delayMinutes);
             Status = OutboxMessageStatus.Pending;

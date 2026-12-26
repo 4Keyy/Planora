@@ -409,11 +409,15 @@ logged and processing continues without deduplication. Effects and inbox recordi
 separate commits, so concurrent deliveries and crashes can repeat side effects; this is
 not an exactly-once guarantee. Handler replay safety remains necessary.
 
-Realtime `NotificationStore` enforces unique `SourceEventId` and persists before pushing.
-A duplicate skips the push. This prevents duplicate notification rows, but a failed push
-after persistence is not retried by a redelivery of that same event. `NotificationDeliveries`
-is a domain/schema scaffold with no current writer; hub reconnect does not replay stored
-notifications. Clients recover durable state through the authorized notification read API.
+With persistence enabled, [NotificationStore](../Services/RealtimeApi/Planora.Realtime.Infrastructure/Services/NotificationStore.cs)
+saves a unique `SourceEventId` and a pending delivery together. The
+[consumer](../Services/RealtimeApi/Planora.Realtime.Application/Handlers/NotificationEventHandler.cs)
+then sends outside the transaction and marks the pending delivery complete after
+SignalR accepts it. This records server acceptance, not receipt by a device.
+On broker redelivery a matching pending entry retries with the stored notification
+ID, current read state and `isReplay`. A completed entry or a legacy notification
+without a pending entry skips the push. A lost acknowledgement can cause duplicate
+delivery. On reconnect clients refresh durable state through the authorized read API.
 
 `OutboxMessage.MarkAsFailed` budgets three failures. The first two set retry timestamps
 one/five minutes ahead and return the row to Pending. The shared processor and canonical repository

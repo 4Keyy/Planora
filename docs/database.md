@@ -430,7 +430,7 @@ UI can query unread counts.
 | Table | Purpose | Notable columns / constraints |
 |---|---|---|
 | `Notifications` | Persisted notification log | PK `Id`; required user UUID/title ≤200/message ≤2000/type ≤64/occurred time/source UUID; `TaskId` and `ActorId` are **non-null UUIDs**, `Guid.Empty` is the absence sentinel; required read flag default false/read time nullable; unique `SourceEventId`; user/read/task/time indexes; global soft-delete filter; no cross-service FKs. |
-| `NotificationDeliveries` | Delivery-state scaffold | PK `Id`; required notification/user UUIDs and string status ≤32; attempt count default 0; nullable delivery time/error ≤2000; unique `(NotificationId, UserId)`; **no notification FK**; no runtime writer. |
+| `NotificationDeliveries` | SignalR dispatch state | PK `Id`; required notification/user UUIDs and string status ≤32; attempt count default 0; nullable delivery time/error ≤2000; unique `(NotificationId, UserId)`; **no notification FK**. Cleanup deletes the related rows explicitly. |
 | `NotificationDeletions` | Prevents late notification writes after task or recipient cleanup | PK `(Scope, ScopeId)`. Scope `1` is recipient, `2` is task. Contains only the scope and its UUID. |
 | `OutboxMessages` | Shared outbox schema, currently unused as a producer | PK `Id`; shared contract and active partial polling index. |
 
@@ -464,10 +464,12 @@ migration history and cannot protect against late events. Keep the guards if a r
 needed, and plan schema and consumer rollback together. Dropping the guard table discards
 the protection for deletions already processed by the new version.
 
-`NotificationDelivery` is a schema/domain scaffold: the current notification consumer and
-SignalR service do not create or update delivery records. There is no server-side replay on
-hub reconnect. Persisted notifications remain available through the read API; this does not
-guarantee delivery of every missed toast.
+A new notification and its pending delivery are committed together before dispatch.
+On broker redelivery a matching pending row increments its attempt counter and the
+sender reuses the saved notification. SignalR acceptance marks the row delivered.
+A missing or completed delivery prevents replay of an existing notification.
+A lost acknowledgement can lead to another dispatch. Reconnecting clients query
+durable state through the read API. There is no guarantee of replaying every toast.
 
 Code:
 
