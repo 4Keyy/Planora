@@ -1,10 +1,10 @@
 # READ-031-F1, F2 и READ-032-F1 · Профиль и список пользователей
 
-24.12.2026 · F:/Projects/Planora · main · **PASS_LOCAL** для перечисленных клиентских сценариев. Основание — [READ-031](read-031-review.md#L47) и [READ-032](read-032-review.md#L54). Отдельная проверка [READ-032 на сервере](read-032-admin-fixes.md) оставляла F1 открытым из-за исключения страницы из области работ.
+24.12.2026 · F:/Projects/Planora · main · **PASS_LOCAL** для перечисленных клиентских сценариев. Основание — [READ-031](read-031-review.md#read-031-f1--p2--удаление-аватара-заодно-сохраняет-черновик-имени) и [READ-032](read-032-review.md#read-032-f1--p2--после-ошибки-next-администратор-пропускает-страницу). Отдельная проверка [READ-032 на сервере](read-032-admin-fixes.md) оставляла F1 открытым из-за исключения страницы из области работ.
 
 ## Контракт удаления
 
-[API.md:414–415,429,464–491,524](../../../../API.md#L414), `Services/AuthApi/Planora.Auth.Api/Controllers/UsersController.cs:41–89,126–140`. GET и PUT `/auth/api/v1/users/me`, POST `/auth/api/v1/users/me/avatar` возвращают UserDto. Текущий PUT заменяет имя, фамилию и ссылку за одну операцию. Для Remove клиент отправляет подтверждённые имена и явный `profilePictureUrl: null`. Оба имени обязательны. Пропущенная ссылка в команде тоже получает null, так что пропуск при сохранении имени не сохранит картинку.
+[API.md:414–415,429,464–491,524](../../../../API.md#users), `Services/AuthApi/Planora.Auth.Api/Controllers/UsersController.cs:41–89,126–140`. GET и PUT `/auth/api/v1/users/me`, POST `/auth/api/v1/users/me/avatar` возвращают UserDto. Текущий PUT заменяет имя, фамилию и ссылку за одну операцию. Для Remove клиент отправляет подтверждённые имена и явный `profilePictureUrl: null`. Оба имени обязательны. Пропущенная ссылка в команде тоже получает null, так что пропуск при сохранении имени не сохранит картинку.
 
 Проверены файлы под `Services/AuthApi/Planora.Auth.Application/Features/Users/` — Commands/UpdateUser/UpdateUserCommand.cs:3–8, Validators/UpdateUser/UpdateUserCommandValidator.cs:10–38, Handlers/UpdateUser/UpdateUserCommandHandler.cs:34–57 и Handlers/UploadAvatar/UploadAvatarCommandHandler.cs:49–51,81–101. Присваивание — `Services/AuthApi/Planora.Auth.Domain/Entities/User.cs:282–295`. При замене фотографии загрузчик отдельно вызывает PruneOldRevisions после записи. Снятие фотографии через PUT очищает ссылку. Физическое удаление вариантов при таком PUT контракт не обещает. Новый endpoint или DTO для исправленных сценариев не понадобился.
 
