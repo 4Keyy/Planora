@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- Exercise the exact middleware with Kestrel and SignalR, without booting external services. -->
+  <ItemGroup>
+    <Compile Include="../../BuildingBlocks/Planora.BuildingBlocks.Infrastructure/Logging/HttpLoggingMiddleware.cs" Link="HttpLoggingMiddleware.cs" />
+    <Compile Include="../../BuildingBlocks/Planora.BuildingBlocks.Infrastructure/Logging/LogSanitizer.cs" Link="LogSanitizer.cs" />
+  </ItemGroup>
+</Project>
