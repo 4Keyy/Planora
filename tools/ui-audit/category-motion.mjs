@@ -47,6 +47,7 @@ async function check(browser, width, height, reduce) {
     viewport: { width, height }, serviceWorkers: 'block',
     reducedMotion: reduce ? 'reduce' : 'no-preference',
   })
+  const counts = Promise.withResolvers()
   try {
     await context.route('**/*', route =>
       new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
@@ -59,14 +60,36 @@ async function check(browser, width, height, reduce) {
       value: Array.from({ length: 48 }, (_, i) => ({
         id: '20000000-0000-4000-8000-' + String(i + 1).padStart(12, '0'),
         name: 'Group ' + (i + 1), color: '#0ea5e9', icon: 'Home', displayOrder: i + 1,
+        description: i % 2 ? null : 'Description',
       })),
     } }))
+    let requested = false
+    await page.route('**/todos/api/v1/todos/category-counts', async route => {
+      requested = true
+      await counts.promise
+      await route.fulfill({ json: [{ categoryId: '20000000-0000-4000-8000-000000000002', openCount: 3 }] })
+    })
     await page.goto(base.origin + '/categories', { waitUntil: 'domcontentloaded' })
     const trigger = page.getByRole('button', { name: 'Edit category Group 2', exact: true })
     const card = page.locator('[data-category-card]').filter({ has: trigger })
     const dialog = page.getByRole('dialog')
-    await expect(trigger).toBeVisible()
+    await expect.poll(() => requested).toBe(true)
+    await expect(trigger).toBeVisible({ timeout: 2000 })
     await page.waitForTimeout(800)
+    await expect(trigger).not.toHaveAttribute('aria-describedby', /./)
+    const grid = () => page.locator('[data-category-card]').evaluateAll(cards => cards.slice(0, 4).flatMap(el => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return [x, y, width, height]
+    }))
+    const before = await grid()
+    assert.equal(before.length, 16)
+    counts.resolve()
+    await expect(trigger).toHaveAccessibleDescription('3 open tasks')
+    await expect(page.getByRole('button', { name: 'Edit category Group 1', exact: true })).toHaveAccessibleDescription('0 open tasks')
+    const after = await grid()
+    assert.equal(after.length, before.length)
+    const shift = Math.max(...after.map((value, i) => Math.abs(value - before[i])))
+    assert.ok(shift < 1, 'Grid moved when optional counts arrived')
     for (const mode of ['still', 'resize', 'wheel']) {
       await trigger.click()
       await expect(dialog).toHaveCSS('opacity', '1')
@@ -85,7 +108,7 @@ async function check(browser, width, height, reduce) {
       const last = rows.at(-1)
       const drift = Math.max(...rows.map(r => r.drift))
       const scrolled = Math.max(...rows.map(r => r.scroll))
-      console.log(JSON.stringify({ width, reduce, mode, samples: rows.length, last, drift, scrolled }))
+      console.log(JSON.stringify({ width, reduce, mode, shift, samples: rows.length, last, drift, scrolled }))
       assert.equal(last.opacity, 0)
       assert.ok(rows.some(r => r.opacity > 0 && r.opacity < 1))
       assert.equal(scrolled, 0, 'Scrolled behind the closing editor')
@@ -100,6 +123,7 @@ async function check(browser, width, height, reduce) {
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
     assert.deepEqual(errors, [])
   } finally {
+    counts.resolve()
     await context.close()
   }
 }

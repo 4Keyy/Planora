@@ -287,6 +287,35 @@ describe("Category task counts", () => {
       return { data: [category, { ...category, id: "home", name: "Home", description: null }] }
     })
 
+  it("lets the viewer edit a loaded category before optional counts arrive", async () => {
+    const counts = Promise.withResolvers<{ data: { categoryId: string; openCount: number }[] }>()
+    vi.mocked(api.get).mockImplementation(async (url: string) => {
+      if (url.endsWith("/category-counts")) return counts.promise
+      if (url.endsWith("/categories")) return { data: [category, { ...category, id: "home", name: "Home" }] }
+      return { data: { items: [], totalCount: 4 } }
+    })
+    render(<CategoriesPage />)
+    const edit = await screen.findByRole("button", { name: "Edit category Work" })
+    const home = screen.getByRole("button", { name: "Edit category Home" })
+    expect(edit).not.toHaveAttribute("aria-describedby")
+    expect(screen.queryByRole("img", { name: /open task/ })).toBeNull()
+    await userEvent.click(edit)
+    const dialog = await screen.findByRole("dialog")
+    expect(await within(dialog).findByText(/^4 open/)).toBeInTheDocument()
+    expect(home).not.toHaveAttribute("aria-describedby")
+    await act(async () => counts.resolve({ data: [{ categoryId: "work", openCount: 2 }] }))
+    expect(dialog).toBeInTheDocument()
+    expect(edit).toHaveAccessibleDescription("4 open tasks")
+    expect(home).toHaveAccessibleDescription("0 open tasks")
+  })
+
+  it("offers the first category before the count request finishes", async () => {
+    vi.mocked(api.get).mockImplementation(async (url: string) =>
+      url.endsWith("/category-counts") ? new Promise(() => {}) : { data: [] })
+    render(<CategoriesPage />)
+    expect(await screen.findByText("No categories yet")).toBeInTheDocument()
+  })
+
   it("draws each card with its open-task count, and a category with none as having none", async () => {
     serve([{ categoryId: "work", openCount: 3 }])
     render(<CategoriesPage />)

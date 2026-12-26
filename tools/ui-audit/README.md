@@ -124,7 +124,10 @@ separate run to hold animation callbacks across the exit timeout. A fresh keyboa
 opening must start transparent, accept Tab before the first frame and keep that
 focus when frames resume. Both modes also verify focus restoration and scroll unlocking.
 
-`category-motion.mjs` opens the second of 48 fixture cards at three widths. It measures
+`category-motion.mjs` holds the task counts while 48 fixture cards load at three widths.
+It checks that the editor button appears before the response, that the count descriptions
+arrive with the response and that the first four cards stay within one CSS pixel of their
+original size and position. It then opens the second card and measures
 the editor and the source card together while closing normally, after a viewport resize
 and during a wheel event. The final rectangle must match the current card within one CSS
 pixel. Reduced motion must fade in place. It also checks focus and scroll restoration.

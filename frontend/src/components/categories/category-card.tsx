@@ -156,7 +156,7 @@ export const CategoryCard = forwardRef<HTMLDivElement, {
             {description && (
               <span className="mt-0.5 line-clamp-1 text-body-sm text-ink-muted">{description}</span>
             )}
-            {taskCount !== undefined && (
+            {taskCount !== undefined ? (
               <span className="mt-auto flex pt-3">
                 <span
                   role="img"
@@ -168,6 +168,9 @@ export const CategoryCard = forwardRef<HTMLDivElement, {
                 </span>
                 <span id={taskCountId} className="sr-only">{taskCount} open {taskCount === 1 ? "task" : "tasks"}</span>
               </span>
+            ) : (
+              // Reserve the chip and its padding without announcing an unknown count as zero.
+              <span aria-hidden="true" className="mt-auto h-9 shrink-0" />
             )}
           </span>
         </button>

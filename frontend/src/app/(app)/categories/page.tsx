@@ -46,10 +46,8 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
   const hasHydrated = useAuthStore(s => s.hasHydrated)
 
   const { categories, status, reload, onCategoryCreated } = useCategories(Boolean(viewerId) && isAuthenticated && hasHydrated)
-  /** Open tasks per category; null until read, or when the count could not be read. */
-  const [openCounts, setOpenCounts] = useState<Map<string, number> | null>(null)
-  const [countsPending, setCountsPending] = useState(true)
-  const loading = status === "loading" || (status === "ready" && countsPending)
+  const [counts, setCounts] = useState(() => ({ ready: false, byId: new Map<string, number>() }))
+  const loading = status === "loading"
   const mounted = useRef(false)
   const session = sessionSignal()
   const isCurrentViewer = () => mounted.current && !session.aborted && useAuthStore.getState().user?.userId === viewerId
@@ -108,13 +106,18 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
     }
 
     const controller = new AbortController()
-    // Keep the first grid layout stable while its optional count chips load.
+    // Counts are optional. A slow or failed request must not block editing.
     void api.get<CategoryTaskCount[]>("/todos/api/v1/todos/category-counts", { signal: controller.signal })
       .then(({ data }) => {
-        if (!controller.signal.aborted) setOpenCounts(new Map(data.map(c => [c.categoryId, c.openCount])))
+        if (controller.signal.aborted) return
+        const snapshot = new Map(data.map(c => [c.categoryId, c.openCount]))
+        // The editor can finish a newer read while this initial snapshot is in flight.
+        setCounts(prev => ({
+          ready: true,
+          byId: !prev.ready && prev.byId.size ? new Map([...snapshot, ...prev.byId]) : snapshot,
+        }))
       })
       .catch(() => {})
-      .finally(() => { if (!controller.signal.aborted) setCountsPending(false) })
     return () => controller.abort()
   }, [isAuthenticated, hasHydrated, router, clearAuth])
 
@@ -274,7 +277,7 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
                 <CategoryCard
                   key={category.id}
                   category={category}
-                  taskCount={openCounts ? openCounts.get(category.id) ?? 0 : undefined}
+                  taskCount={counts.ready ? counts.byId.get(category.id) ?? 0 : undefined}
                   onEdit={() => setEditingCategory(category)}
                   onDelete={() => setDeletingCategory(category)}
                   entrance={{ at: CATEGORIES_AT.cards, index: hasLoadedGrid.current ? 0 : index }}
@@ -301,13 +304,9 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
         onSave={handleEdit}
         onDelete={() => editingCategory && setDeletingCategory(editingCategory)}
         onOpenCount={(id, openCount) =>
-          setOpenCounts((prev) => {
-            // Without the page's counts no card shows one; a single fresh count would make
-            // every other card read "No tasks".
-            if (!prev || prev.get(id) === openCount) return prev
-            const next = new Map(prev)
-            next.set(id, openCount)
-            return next
+          setCounts(prev => {
+            if (prev.byId.get(id) === openCount) return prev
+            return { ...prev, byId: new Map(prev.byId).set(id, openCount) }
           })
         }
       />
