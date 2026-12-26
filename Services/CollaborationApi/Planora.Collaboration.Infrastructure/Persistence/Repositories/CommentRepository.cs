@@ -55,16 +55,33 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Repositories
 
         public async Task<int> SoftDeleteByAuthorAsync(Guid authorId, Guid deletedBy, CancellationToken ct = default)
         {
-            // Tracked load (NOT AsNoTracking) so the xmin concurrency token is captured — otherwise
-            // the UPDATE issues `WHERE xmin = 0`, matches no rows, and the cleanup fails with a
-            // spurious DbUpdateConcurrencyException. Mirrors SoftDeleteByTaskIdAsync; the caller's
-            // UnitOfWork.SaveChangesAsync flushes the changes.
-            var comments = await DbSet
-                .Where(c => c.AuthorId == authorId && !c.IsDeleted)
+            if (authorId == Guid.Empty)
+                return 0;
+
+            // Include retained replies and originals. A snapshot can outlive its target.
+            // For a missing author ID require an exact comment match in the same branch.
+            // Keep xmin on all affected rows for the caller's single transactional save.
+            var all = DbSet.IgnoreQueryFilters();
+            var comments = await all
+                .Select(c => new
+                {
+                    Comment = c,
+                    RemoveQuote = c.ReplyToAuthorId == authorId ||
+                        (c.ReplyToAuthorId == null && c.ReplyToType == ReplyTargetType.Comment &&
+                         all.Any(target => target.Id == c.ReplyToId && target.TaskId == c.TaskId &&
+                                           target.AuthorId == authorId))
+                })
+                .Where(row => (row.Comment.AuthorId == authorId && !row.Comment.IsDeleted) || row.RemoveQuote)
                 .ToListAsync(ct);
 
-            foreach (var comment in comments)
-                comment.MarkAsDeleted(deletedBy);
+            foreach (var row in comments)
+            {
+                var comment = row.Comment;
+                if (comment.AuthorId == authorId && !comment.IsDeleted)
+                    comment.MarkAsDeleted(deletedBy);
+                if (row.RemoveQuote)
+                    comment.RemoveQuoteForDeletedAccount();
+            }
 
             return comments.Count;
         }

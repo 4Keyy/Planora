@@ -1523,6 +1523,11 @@ targets the preview is the title snapshot taken at reply time and `replyToDelete
 the `SubtaskDeletedIntegrationEvent` consumer. Reply chains are just replies whose target is itself
 a reply — there is no nesting limit and no extra endpoint.
 
+Account deletion has a separate rule. When Collaboration handles `UserDeletedIntegrationEvent`,
+it soft-deletes the account's comments and detaches matching comment and subtask quotes.
+The respondent's message stays intact and returns the plain comment fields above. This does
+not change the respondent's edit time. Ordinary comment deletion still preserves the quote.
+
 `isOwn` is `true` for a regular comment by the caller. The synthesised genesis is the exception: it is a system comment but reports `isOwn=true` to its task owner. `isEdited` is
 `true` when `updatedAt > createdAt + 5 seconds` for a regular user comment; system comments
 (including the synthesised genesis) never report `isEdited`.

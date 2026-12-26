@@ -5,10 +5,8 @@ using Planora.Collaboration.Domain.Repositories;
 namespace Planora.Collaboration.Application.Features.IntegrationEvents
 {
     /// <summary>
-    /// Soft-deletes every comment authored by a user when that user is permanently deleted in
-    /// AuthApi, mirroring TodoApi's UserDeleted cleanup. Prevents orphaned authored content from
-    /// lingering in timelines after account deletion. Idempotent — already-deleted rows are
-    /// filtered out by the repository's soft-delete query filter.
+    /// Soft-deletes authored comments and removes copies of the deleted account's quotes in
+    /// one save. A repeat delivery skips already deleted comments and detached replies.
     /// </summary>
     public sealed class UserDeletedEventConsumer : IIntegrationEventHandler<UserDeletedIntegrationEvent>
     {
@@ -38,7 +36,7 @@ namespace Planora.Collaboration.Application.Features.IntegrationEvents
             if (affected == 0)
             {
                 _logger.LogInformation(
-                    "No comments authored by deleted user {UserId} — nothing to clean up",
+                    "No comments or quotes to clean up for deleted user {UserId}",
                     @event.UserId);
                 return;
             }
@@ -46,7 +44,7 @@ namespace Planora.Collaboration.Application.Features.IntegrationEvents
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
             _logger.LogInformation(
-                "Soft-deleted {Count} comments authored by deleted user {UserId}",
+                "Updated {Count} comment rows for deleted user {UserId}",
                 affected, @event.UserId);
         }
     }

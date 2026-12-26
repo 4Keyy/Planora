@@ -13,11 +13,14 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Planora.BuildingBlocks.Application.Context;
+using Planora.BuildingBlocks.Application.Messaging.Events;
 using Planora.BuildingBlocks.Infrastructure.Middleware;
 using Planora.Collaboration.Api.Controllers;
 using Planora.Collaboration.Application;
+using Planora.Collaboration.Application.Features.IntegrationEvents;
 using Planora.Collaboration.Application.Services;
 using Planora.Collaboration.Domain.Entities;
+using Planora.Collaboration.Domain.Enums;
 using Planora.Collaboration.Infrastructure;
 using Planora.Collaboration.Infrastructure.Persistence;
 using Planora.UnitTests.BuildingBlocks.Retention.Postgres;
@@ -27,6 +30,107 @@ namespace Planora.UnitTests.Services.CollaborationApi.Infrastructure;
 [Trait("TestType", "Integration")]
 public sealed class CommentQuotePostgresTests
 {
+    [PostgresFact]
+    public async Task AccountDeletion_DetachesQuotesAtomicallyWithoutEditingOtherPeoplesMessages()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = new CollaborationDbContext(database.Options<CollaborationDbContext>());
+        var task = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        var erased = Guid.NewGuid();
+        await using var app = await StartAsync(db, task, user);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        var target = Comment.Create(task, erased, "Same name", "Original text");
+        var old = Comment.Create(task, erased, "Same name", "Old text");
+        old.MarkAsDeleted(erased);
+        var other = Comment.Create(task, user, "Same name", "Keep this quote");
+        other.MarkAsDeleted(user);
+        var reply = Quote(target, erased);
+        var legacy = Quote(old, Guid.Empty);
+        var unaffected = Quote(other, user);
+        var hidden = Quote(target, erased);
+        hidden.MarkAsDeleted(user);
+        var subtask = Comment.CreateReply(task, user, "Editor", "About a task", ReplyTargetType.Subtask,
+            Guid.NewGuid(), erased, "Same name", "Task title");
+        subtask.MarkReplyTargetDeleted();
+        db.Comments.AddRange(target, old, other, reply, legacy, unaffected, hidden, subtask);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var before = await ReadAsync();
+        Assert.Equal("Original text", before[reply.Id].GetProperty("replyToPreview").GetString());
+        Assert.True(before[legacy.Id].GetProperty("replyToDeleted").GetBoolean());
+        await db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE collaboration.comments ADD CONSTRAINT reject_cleanup
+            CHECK ("Content" <> 'About a task' OR "ReplyToPreview" IS NOT NULL) NOT VALID
+            """);
+        await Assert.ThrowsAsync<DbUpdateException>(() => DeliverAsync(app, erased));
+        Assert.True(await db.Comments.AsNoTracking().AnyAsync(c => c.Id == target.Id && !c.IsDeleted));
+        Assert.Equal(3, await db.Comments.IgnoreQueryFilters().CountAsync(c => c.ReplyToAuthorId == erased));
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE collaboration.comments DROP CONSTRAINT reject_cleanup");
+
+        await DeliverAsync(app, erased);
+        await DeliverAsync(app, erased);
+        var after = await ReadAsync();
+        Assert.DoesNotContain(target.Id, after.Keys);
+        Assert.Equal("Keep this quote", after[unaffected.Id].GetProperty("replyToPreview").GetString());
+        Assert.True(after[unaffected.Id].GetProperty("replyToDeleted").GetBoolean());
+        var stored = await db.Comments.IgnoreQueryFilters().AsNoTracking().ToDictionaryAsync(c => c.Id);
+        Assert.True(stored[target.Id].IsDeleted);
+        Assert.True(stored[hidden.Id].IsDeleted);
+        foreach (var original in new[] { reply, legacy, hidden, subtask })
+        {
+            var row = stored[original.Id];
+            Assert.Equal(original.Content, row.Content);
+            Assert.Equal(original.AuthorId, row.AuthorId);
+            Assert.Null(row.ReplyToType);
+            Assert.Null(row.ReplyToId);
+            Assert.Null(row.ReplyToAuthorId);
+            Assert.Null(row.ReplyToAuthorName);
+            Assert.Null(row.ReplyToPreview);
+            Assert.False(row.ReplyToDeleted);
+            if (row.IsDeleted) continue;
+            Assert.Equal(original.UpdatedAt, row.UpdatedAt);
+            foreach (var field in new[] { "replyToType", "replyToId", "replyToAuthorId",
+                         "replyToAuthorName", "replyToAuthorAvatarUrl", "replyToPreview" })
+                Assert.False(after[row.Id].TryGetProperty(field, out var value) && value.ValueKind != JsonValueKind.Null);
+        }
+
+        Comment Quote(Comment source, Guid owner) => Comment.CreateReply(task, user, "Editor", "My message",
+            ReplyTargetType.Comment, source.Id, owner, source.AuthorName, source.Content);
+
+        async Task<Dictionary<Guid, JsonElement>> ReadAsync() =>
+            (await client.GetFromJsonAsync<JsonElement>($"/api/v1/comments/{task}"))
+            .GetProperty("items").EnumerateArray().ToDictionary(c => c.GetProperty("id").GetGuid());
+    }
+
+    [PostgresFact]
+    public async Task AccountDeletion_ClearsSnapshotEvenWhenOriginalWasAlreadyPurged()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = new CollaborationDbContext(database.Options<CollaborationDbContext>());
+        var task = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        var erased = Guid.NewGuid();
+        await using var app = await StartAsync(db, task, user);
+        db.Comments.Add(Comment.CreateReply(task, user, "Editor", "Survives", ReplyTargetType.Comment,
+            Guid.NewGuid(), erased, "Deleted author", "Purged content"));
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        await DeliverAsync(app, erased);
+        var row = await db.Comments.AsNoTracking().SingleAsync();
+        Assert.False(row.IsReply);
+        Assert.Null(row.ReplyToPreview);
+        Assert.Equal("Survives", row.Content);
+    }
+
+    private static async Task DeliverAsync(WebApplication app, Guid erased)
+    {
+        await using var scope = app.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<UserDeletedEventConsumer>()
+            .HandleAsync(new UserDeletedIntegrationEvent(erased, "synthetic@example.test"), CancellationToken.None);
+    }
+
     [PostgresFact]
     public Task FullName_OrdinaryCommentStoresBothHundredCharacterNames() =>
         CheckNameAsync(quote: false);

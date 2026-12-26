@@ -14,9 +14,9 @@ namespace Planora.Collaboration.Domain.Repositories
         Task SoftDeleteByTaskIdAsync(Guid taskId, Guid deletedBy, CancellationToken ct = default);
 
         /// <summary>
-        /// Soft-deletes every comment authored by a user (used when that user's account is deleted)
-        /// and returns how many were affected. Loads tracked so the xmin concurrency token is
-        /// captured; changes are flushed by the caller's unit of work.
+        /// Account deletion only. Soft-deletes authored comments and clears quotes of the
+        /// account in surviving and retained replies. Returns the number of distinct rows
+        /// changed. The caller saves all tracked changes together.
         /// </summary>
         Task<int> SoftDeleteByAuthorAsync(Guid authorId, Guid deletedBy, CancellationToken ct = default);
 

@@ -151,6 +151,20 @@ namespace Planora.Collaboration.Domain.Entities
             ReplyToDeleted = true;
         }
 
+        /// <summary>
+        /// Account deletion removes the entire reference, including the link used to enrich
+        /// a quote on read. Leave the respondent's text and edit history alone.
+        /// </summary>
+        public void RemoveQuoteForDeletedAccount()
+        {
+            ReplyToType = null;
+            ReplyToId = null;
+            ReplyToAuthorId = null;
+            ReplyToAuthorName = null;
+            ReplyToPreview = null;
+            ReplyToDeleted = false;
+        }
+
         public static Comment CreateSystem(Guid taskId, string content, Guid? sourceSubtaskId = null)
         {
             if (taskId == Guid.Empty)
