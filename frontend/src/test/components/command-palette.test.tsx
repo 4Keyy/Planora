@@ -844,6 +844,74 @@ describe("CommandPalette — searching", () => {
       .map(([, config]) => config.params.isCompleted)).toEqual([false, true, archive])
   })
 
+  function limitTaskLists(openSeconds: number | null, archiveSeconds: number) {
+    const other = get.getMockImplementation()!
+    get.mockImplementation((url: string, config?: { params?: { isCompleted?: boolean } }) => {
+      if (url !== "/todos/api/v1/todos") return other(url, config)
+      if (config?.params?.isCompleted) {
+        return Promise.reject({ isAxiosError: true, response: { status: 429, data: { retryAfter: archiveSeconds } } })
+      }
+      if (openSeconds === null) return other(url, config)
+      return Promise.reject({ isAxiosError: true, response: { status: 429, headers: { "retry-after": String(openSeconds) } } })
+    })
+    return () => get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos").map(([, config]) => config.params.isCompleted)
+  }
+
+  it("holds an archive retry until Retry-After while open tasks stay searchable", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    const pages = limitTaskLists(null, 2)
+    render(<CommandPalette />)
+    await act(async () => requestPalette())
+    serve()
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+    fireEvent.change(field(), { target: { value: "flights" } })
+    await act(async () => vi.advanceTimersByTimeAsync(1999))
+    expect(pages()).toEqual([false, true])
+    expect(activeOption()).toHaveTextContent("Book the flights")
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    expect(pages()).toEqual([false, true, true])
+    expect(field()).toHaveValue("flights")
+  })
+
+  it("keeps the longest Retry-After on reopen and cancels an abandoned retry", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    const pages = limitTaskLists(3, 1)
+    render(<CommandPalette />)
+    await act(async () => requestPalette())
+    serve()
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+    fireEvent.keyDown(field(), { key: "Escape" })
+    await act(async () => vi.advanceTimersByTimeAsync(1200))
+    await act(async () => requestPalette())
+    await act(async () => vi.advanceTimersByTimeAsync(1799))
+    expect(pages()).toEqual([false, true])
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    expect(pages()).toEqual([false, true, false, true])
+    expect(screen.getByText("Up next")).toBeInTheDocument()
+  })
+
+  it("skips hover during Retry-After without delaying a new viewer", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    const pages = limitTaskLists(2, 1)
+    const view = render(<CommandPalette />)
+    await act(async () => requestPalette())
+    view.unmount()
+    serve()
+    act(() => preparePalette())
+    await act(async () => vi.advanceTimersByTimeAsync(2100))
+    expect(pages()).toHaveLength(2)
+    limitTaskLists(4, 2)
+    const next = render(<CommandPalette />)
+    await act(async () => requestPalette())
+    next.unmount()
+    useAuthStore.setState({ user: { ...useAuthStore.getState().user!, userId: "another" } })
+    serve()
+    render(<CommandPalette />)
+    await act(async () => requestPalette())
+    expect(pages()).toHaveLength(6)
+    expect(screen.getByText("Up next")).toBeInTheDocument()
+  })
+
   it("cancels an unused hover read on expiry without cancelling the next opening", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
     const finish = holdTasks()

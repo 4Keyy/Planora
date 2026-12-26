@@ -37,6 +37,8 @@ async function check(browser, width, method) {
     page.setDefaultTimeout(10000)
     const errors = []
     const requests = { open: 0, done: 0 }
+    let limitedAt
+    let retryMs
     page.on('pageerror', error => errors.push(error.name))
     await page.route('**/*', async route => {
       const url = new URL(route.request().url())
@@ -45,8 +47,13 @@ async function check(browser, width, method) {
         requests[kind]++
         if (kind === 'done' && requests.done === 1) {
           await archive.promise
-          return route.fulfill({ status: 503, json: { error: 'fixture' } })
+          if (method === 'keyboard') return route.fulfill({ status: 503, json: { error: 'fixture' } })
+          limitedAt = performance.now()
+          return route.fulfill(width === 390
+            ? { status: 429, json: { retryAfter: 2 } }
+            : { status: 429, headers: { 'Retry-After': '2' }, json: { error: 'fixture' } })
         }
+        if (kind === 'done' && limitedAt !== undefined) retryMs = performance.now() - limitedAt
       }
       return route.fallback()
     })
@@ -75,6 +82,7 @@ async function check(browser, width, method) {
     await expect(retry).toBeVisible({ timeout: 8000 })
     await retry.click()
     await expect.poll(() => requests).toEqual({ open: 1, done: 2 })
+    if (method === 'pointer') assert.ok(retryMs >= 2000, `Archive retried after ${retryMs} ms`)
     await expect(retry).toHaveCount(0)
     await expect(panel.getByRole('status')).not.toHaveText(/loading|incomplete/i)
     await expect(match).toBeVisible()
@@ -129,7 +137,7 @@ async function check(browser, width, method) {
     await input.press('Enter')
     await expect(page).toHaveURL(base.origin + '/branch/' + target)
     assert.deepEqual(errors, [])
-    console.log('PASS search', width, method, requests)
+    console.log('PASS search', width, method, requests, { retryMs })
   } finally {
     archive.resolve()
     pendingOpen.resolve()

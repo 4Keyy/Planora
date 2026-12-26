@@ -20,8 +20,12 @@ export function createListRetryPolicy() {
       // Remember the last response even if this read has exhausted its retries.
       const after = readRetryAfterMs(error) ?? fallback
       if (after === undefined) return null
-      retryAt = Date.now() + Math.min(after, MAX_BACKOFF_MS)
-      return fallback !== undefined && after <= MAX_RETRY_AFTER_MS ? after : null
+      // Parallel pages can answer out of order. A shorter second response
+      // must not reopen a quota window the first one is still waiting out.
+      const now = Date.now()
+      retryAt = Math.max(retryAt, now + Math.min(after, MAX_BACKOFF_MS))
+      const remaining = retryAt - now
+      return fallback !== undefined && remaining <= MAX_RETRY_AFTER_MS ? remaining : null
     }
     return status === undefined || status >= 500 ? fallback ?? null : null
   }
@@ -33,5 +37,5 @@ export function createListRetryPolicy() {
     return Math.max(remaining, 0)
   }
 
-  return { delay, remainingMs, reset: () => { retryAt = 0 } }
+  return { delay, remainingMs, isWaiting: () => retryAt > Date.now(), reset: () => { retryAt = 0 } }
 }
