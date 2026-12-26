@@ -34,6 +34,7 @@ import type { OriginRect } from "@/lib/shared-origin"
 import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/store/auth"
 import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
+import { realtime } from "@/lib/realtime/client"
 import { mergeTaskPages, pendingHides, visibilitySignal } from "@/lib/task-list-visibility"
 import type { FriendDto } from "@/types/auth"
 import { ensureCategories, useCategories } from "@/hooks/use-categories"
@@ -129,8 +130,14 @@ export function preparePalette(): void {
   prepared?.discard()
   const session = sessionSignal()
   const visibility = visibilitySignal()
+  // The feed may announce a changed audience, or a reconnect after missed
+  // events. Discard the speculative pages, leaving the next read to the user.
+  const offFeed = realtime.on("TaskFeedChanged", discard)
+  const offResync = realtime.onResync(discard)
   function release() {
     clearTimeout(timer)
+    offFeed()
+    offResync()
     session.removeEventListener("abort", discard)
     visibility.removeEventListener("abort", discard)
     if (prepared === entry) prepared = null
@@ -384,6 +391,7 @@ function SessionPalette() {
   const [recent, setRecent] = useState<RecentEntry[]>([])
   const [now, setNow] = useState(() => new Date())
   const [snapshot, setSnapshot] = useState<Snapshot>({})
+  const [deleted, setDeleted] = useState<ReadonlySet<string> | null>(null)
   const [retry, setRetry] = useState<Snapshot | undefined>()
   const [pressed, setPressed] = useState<readonly string[]>([])
 
@@ -418,6 +426,7 @@ function SessionPalette() {
     }
     const ready = takePrepared(viewerId)
     pendingRead.current = ready
+    setDeleted(null)
     setRetry(undefined)
     setQuery("")
     setTab("all")
@@ -460,7 +469,21 @@ function SessionPalette() {
   const { friends, friendStatus, retryFriends } = useFriendList(mounted)
   const { categories: catalog, status: categoryStatus, reload: retryCategories } = useCategories(open)
 
-  const todos = useMemo(() => mergeTasks(snapshot), [snapshot])
+  // Keep deletions separate from the pages. A late transition or a retry
+  // can still contain the old row and must not make it selectable again.
+  useLayoutEffect(() => {
+    if (!open) return
+    return realtime.on("TaskFeedChanged", ({ action, taskId }) => {
+      if (action !== "task.deleted" || !taskId) return
+      const id = taskId.toLowerCase()
+      setDeleted(previous => previous?.has(id) ? previous : new Set(previous).add(id))
+    })
+  }, [open])
+
+  const todos = useMemo(() => {
+    const rows = mergeTasks(snapshot)
+    return deleted ? rows.filter(todo => !deleted.has(todo.id.toLowerCase())) : rows
+  }, [snapshot, deleted])
   /** Display names by user id: friends, plus the API's own author names. */
   const names = useMemo(() => {
     const map = new Map<string, string>()

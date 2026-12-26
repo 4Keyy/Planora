@@ -24,6 +24,16 @@ async function check(browser, width, method) {
       new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
     await installMockApi(context, { dataset: 'extreme' })
     const page = await context.newPage()
+    // Keep the handshake and feed entirely local. Deliver the deletion through
+    // the same SignalR handler used by the running application.
+    let feed
+    await page.routeWebSocket('**/realtime/hubs/notifications*', socket => {
+      socket.onMessage(message => {
+        if (typeof message !== 'string' || !message.includes('"protocol"')) return
+        socket.send('{}\x1e')
+        feed = socket
+      })
+    })
     page.setDefaultTimeout(10000)
     const errors = []
     const requests = { open: 0, done: 0 }
@@ -107,6 +117,15 @@ async function check(browser, width, method) {
     await expect(chosen).toHaveAttribute('aria-selected', 'true')
     await expect(panel.getByRole('option', { name: /Buy gift/ })).toHaveCount(0)
     await expect(panel.getByRole('option', { name: /Hidden task/ })).toHaveCount(1)
+    await expect.poll(() => Boolean(feed)).toBe(true)
+    feed.send(JSON.stringify({
+      type: 1, target: 'TaskFeedChanged', arguments: [{
+        action: 'task.deleted', taskId: duplicate,
+        actorId: '22222222-2222-4222-8222-222222222222', timestamp: new Date().toISOString(),
+      }],
+    }) + '\x1e')
+    await expect(panel.getByRole('option', { name: /Hidden task/ })).toHaveCount(0)
+    await expect(chosen).toHaveAttribute('aria-selected', 'true')
     await input.press('Enter')
     await expect(page).toHaveURL(base.origin + '/branch/' + target)
     assert.deepEqual(errors, [])

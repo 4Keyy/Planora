@@ -9,6 +9,7 @@ import { CreateTodoPanel } from "@/components/todos/create-todo-panel"
 import { useNewTaskShortcut } from "@/hooks/use-new-task-shortcut"
 import { useTaskVisibility } from "@/hooks/use-task-visibility"
 import { setTaskHidden, setViewerPreference } from "@/lib/api"
+import { realtime } from "@/lib/realtime/client"
 import { CREATE_TASK_EVENT, takeCreateTaskRequest } from "@/lib/create-task-request"
 import { OPEN_SHORTCUTS_EVENT } from "@/components/ui/shortcuts-overlay"
 import { invalidateFriends } from "@/hooks/use-friends"
@@ -857,6 +858,65 @@ describe("CommandPalette — searching", () => {
     expect(signals()).toEqual([true, true, false, false])
     await act(async () => finish(openTasks()))
     expect(screen.getByText("Up next")).toBeInTheDocument()
+  })
+
+  it.each(["update", "reconnect"])("retires prepared results on a feed %s without polling", async mode => {
+    const feed = vi.spyOn(realtime, "on")
+    const resync = vi.spyOn(realtime, "onResync")
+    render(<CommandPalette />)
+    await act(async () => preparePalette())
+    const reads = () => get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")
+    const before = reads()
+    act(() => {
+      if (mode === "reconnect") resync.mock.calls[0]?.[0]()
+      else feed.mock.calls.find(([event]) => event === "TaskFeedChanged")?.[1]({
+        action: "task.updated", taskId: "t1", actorId: "ada", timestamp: "",
+      })
+    })
+    expect(before.map(([, config]) => config.signal.aborted)).toEqual([true, true])
+    expect(reads()).toHaveLength(2)
+    serve({ open: [], done: [] })
+    await act(async () => requestPalette())
+    expect(reads()).toHaveLength(4)
+    expect(screen.queryByRole("option", { name: /Book the flights/ })).toBeNull()
+  })
+
+  it("releases speculative feed listeners on handoff and the active listener on close", async () => {
+    const offPrepared = vi.fn()
+    const offReconnect = vi.fn()
+    const offOpen = vi.fn()
+    vi.spyOn(realtime, "on").mockReturnValueOnce(offPrepared).mockReturnValueOnce(offOpen)
+    vi.spyOn(realtime, "onResync").mockReturnValueOnce(offReconnect)
+    render(<CommandPalette />)
+    await act(async () => preparePalette())
+    await act(async () => requestPalette())
+    expect(offPrepared).toHaveBeenCalledOnce()
+    expect(offReconnect).toHaveBeenCalledOnce()
+    expect(offOpen).not.toHaveBeenCalled()
+    fireEvent.keyDown(field(), { key: "Escape" })
+    expect(offOpen).toHaveBeenCalledOnce()
+  })
+
+  it("removes a deleted choice and ignores its late archive copy without redirecting Enter", async () => {
+    const feed = vi.spyOn(realtime, "on")
+    const task = todo({ id: "gift", title: "Gift for Ada" })
+    serve({ open: [task, todo({ id: "other", title: "Gift for Ben" })] })
+    const finish = holdTasks(true)
+    render(<CommandPalette />)
+    await act(async () => requestPalette())
+    fireEvent.change(field(), { target: { value: "gift" } })
+    fireEvent.pointerMove(screen.getByRole("option", { name: /Gift for Ada/ }))
+    act(() => feed.mock.calls.find(([event]) => event === "TaskFeedChanged")?.[1]({
+      action: "task.deleted", taskId: "GIFT", actorId: "ada", timestamp: "",
+    }))
+    expect(screen.queryByRole("option", { name: /Gift for Ada/ })).toBeNull()
+    await act(async () => finish([{ ...task, isCompleted: true, status: "Done" }]))
+    expect(screen.queryByRole("option", { name: /Gift for Ada/ })).toBeNull()
+    expect(screen.getByRole("option", { name: /Gift for Ben/ })).toBeVisible()
+    expect(activeOption()).toBeNull()
+    fireEvent.keyDown(field(), { key: "Enter" })
+    expect(push).not.toHaveBeenCalled()
+    expect(get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")).toHaveLength(2)
   })
 
   it.each([false, true])("cancels both pending task reads on close (prepared %s)", async prepared => {
