@@ -34,7 +34,13 @@ namespace Planora.Category.Application.Features.Categories.Commands.CreateCatego
         {
             try
             {
-                var userId = _currentUserContext.UserId;
+                var userId = request.ServiceOwnerId ?? _currentUserContext.UserId;
+                if (request.ServiceOwnerId.HasValue && _currentUserContext.IsAuthenticated &&
+                    _currentUserContext.UserId != userId)
+                {
+                    return Result.Failure<CategoryDto>("FORBIDDEN", "Access denied");
+                }
+
                 var category = Domain.Entities.Category.Create(
                     userId,
                     request.Name,

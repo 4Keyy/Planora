@@ -729,6 +729,13 @@ All routes require bearer auth. `POST`, `PUT` and `DELETE` also require the matc
 | `PUT` | `/{id}` | `200` | update category |
 | `DELETE` | `/{id}` | `204` | delete category |
 
+HTTP creation always uses the signed-in user. A body field cannot select
+another owner. The internal `CreateCategory` RPC requires service authentication
+and a nonempty `user_id`. If a user principal is present as well, it must agree
+with that ID. A conflict returns `PermissionDenied` before insertion. The RPC
+creates a category by name with the existing defaults. Update and deletion
+remain HTTP-only.
+
 On update, omitting `description` or sending `null` preserves its current value.
 Send an empty string to clear it. A non-null description accepts up to 500 characters.
 

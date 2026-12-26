@@ -106,18 +106,15 @@ public class CategoryGrpcService : CategoryService.CategoryServiceBase
         // (no HttpContext.User) and create an ownerless category. The domain Category.Create now
         // also rejects an empty owner as a second line of defence.
         var userId = RequireUserId(request.UserId);
-        var command = new CreateCategoryCommand(
-            userId,
-            request.Name,
-            null, // Description
-            null, // Color
-            null  // Icon
-        );
+        var command = CreateCategoryCommand.FromService(userId, request.Name);
 
         var result = await _mediator.Send(command, context.CancellationToken);
 
         if (result.IsFailure)
         {
+            if (result.Error?.Code == "FORBIDDEN")
+                throw new RpcException(new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.PermissionDenied, "Access denied"));
+
             throw new RpcException(new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.Internal, result.Error?.Message ?? "Unknown Error"));
         }
 
@@ -127,11 +124,7 @@ public class CategoryGrpcService : CategoryService.CategoryServiceBase
         };
     }
 
-    // Mutations carry no owner identity over the gRPC contract (UpdateCategoryRequest /
-    // DeleteCategoryRequest have no user_id) and have no internal gRPC caller — the only client,
-    // TodoApi, calls GetCategoryById only. Rather than mutate from an unauthenticated Guid.Empty
-    // context (which would write/delete without ownership scoping), the gRPC surface refuses
-    // mutations. Category create/update/delete is performed through the authenticated HTTP API.
+    // Unlike create, update and delete carry no user_id. Keep these operations HTTP-only.
     public override Task<UpdateCategoryResponse> UpdateCategory(UpdateCategoryRequest request, ServerCallContext context)
         => throw new RpcException(new global::Grpc.Core.Status(
             global::Grpc.Core.StatusCode.PermissionDenied,
