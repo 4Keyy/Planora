@@ -24,6 +24,7 @@ function watch(panel, trigger) {
     const a = panel.getBoundingClientRect()
     const b = trigger.getBoundingClientRect()
     rows.push({
+      at: performance.now(),
       opacity: Number(getComputedStyle(panel).opacity),
       center: Math.hypot(a.x - b.x + (a.width - b.width) / 2, a.y - b.y + (a.height - b.height) / 2),
       size: Math.max(Math.abs(a.width - b.width), Math.abs(a.height - b.height)),
@@ -40,6 +41,36 @@ function watch(panel, trigger) {
     requestAnimationFrame(tick)
   }
   tick()
+}
+
+async function checkPendingDelete(page) {
+  const button = name => page.getByRole('button', { name, exact: true })
+  const prompt = page.getByRole('dialog', { name: 'Delete Category?' })
+  const reply = Promise.withResolvers()
+  let writes = 0
+  await page.route('**/categories/api/v1/categories/20000000-0000-4000-8000-000000000002', async route => {
+    assert.equal(route.request().method(), 'DELETE')
+    writes++
+    await reply.promise
+    await route.fulfill({ status: 204 })
+  })
+  try {
+    for (let i = 0; i < 2; i++) {
+      await button('Delete category Group 2').click()
+      await prompt.getByRole('button', { name: 'Delete Category', exact: true }).click()
+      await expect(prompt).toHaveCount(0)
+    }
+    await button('Delete category Group 1').click()
+    await expect(prompt).toHaveAccessibleDescription(/"Group 1"/)
+    reply.resolve()
+    await expect(page.locator('[aria-label="Edit category Group 2"]')).toHaveCount(0)
+    await expect(prompt).toHaveAccessibleDescription(/"Group 1"/)
+    await prompt.getByRole('button', { name: 'Cancel' }).click()
+    await expect(button('Edit category Group 1')).toBeVisible()
+    assert.equal(writes, 1)
+  } finally {
+    reply.resolve()
+  }
 }
 
 async function check(browser, width, height, reduce) {
@@ -90,6 +121,7 @@ async function check(browser, width, height, reduce) {
     assert.equal(after.length, before.length)
     const shift = Math.max(...after.map((value, i) => Math.abs(value - before[i])))
     assert.ok(shift < 1, 'Grid moved when optional counts arrived')
+    const measurements = []
     for (const mode of ['still', 'resize', 'wheel']) {
       await trigger.click()
       await expect(dialog).toHaveCSS('opacity', '1')
@@ -108,12 +140,18 @@ async function check(browser, width, height, reduce) {
       const last = rows.at(-1)
       const drift = Math.max(...rows.map(r => r.drift))
       const scrolled = Math.max(...rows.map(r => r.scroll))
-      console.log(JSON.stringify({ width, reduce, mode, shift, samples: rows.length, last, drift, scrolled }))
-      assert.equal(last.opacity, 0)
-      assert.ok(rows.some(r => r.opacity > 0 && r.opacity < 1))
-      assert.equal(scrolled, 0, 'Scrolled behind the closing editor')
-      if (reduce) assert.ok(drift < 1, 'Moved during a reduced-motion fade')
-      else assert.ok(last.center < 1 && last.size < 1, 'Missed the source card')
+      const gap = Math.max(...rows.slice(1).map((r, i) => r.at - rows[i].at))
+      const fading = rows.filter(r => r.opacity > 0 && r.opacity < 1).length
+      const slowFrames = await page.evaluate(([start, end]) =>
+        performance.getEntriesByType('long-animation-frame')
+          .filter(frame => frame.startTime <= end && frame.startTime + frame.duration >= start)
+          .map(frame => ({
+            duration: frame.duration, blocking: frame.blockingDuration,
+            beforeRender: frame.renderStart > 0 ? frame.renderStart - frame.startTime : null,
+            scripts: frame.scripts.map(script => [script.sourceFunctionName, script.duration]),
+          })), [rows[0].at, last.at])
+      console.log(JSON.stringify({ width, reduce, mode, shift, samples: rows.length, gap, fading, last, drift, scrolled, slowFrames }))
+      measurements.push({ mode, last, fading, scrolled, drift })
       if (mode === 'resize') {
         await page.setViewportSize({ width, height })
         await page.waitForTimeout(650)
@@ -121,7 +159,18 @@ async function check(browser, width, height, reduce) {
     }
     await page.mouse.wheel(0, 200)
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+    if (!reduce) {
+      await checkPendingDelete(page)
+      console.log('PASS', width, 'one pending delete, second confirmation preserved')
+    }
     assert.deepEqual(errors, [])
+    for (const { mode, last, fading, scrolled, drift } of measurements) {
+      assert.equal(last.opacity, 0, mode + ': detached before the fade finished')
+      assert.ok(fading > 0, mode + ': no intermediate opacity')
+      assert.equal(scrolled, 0, 'Scrolled behind the closing editor')
+      if (reduce) assert.ok(drift < 1, 'Moved during a reduced-motion fade')
+      else assert.ok(last.center < 1 && last.size < 1, 'Missed the source card')
+    }
   } finally {
     counts.resolve()
     await context.close()
@@ -129,10 +178,18 @@ async function check(browser, width, height, reduce) {
 }
 
 const browser = await chromium.launch({ channel: values.channel })
+const failures = []
 try {
   for (const [width, height] of [[1440, 900], [390, 844], [768, 1024]]) {
-    for (const reduce of [false, true]) await check(browser, width, height, reduce)
+    for (const reduce of [false, true]) {
+      try {
+        await check(browser, width, height, reduce)
+      } catch (error) {
+        failures.push(new Error(`width=${width}, reducedMotion=${reduce}`, { cause: error }))
+      }
+    }
   }
 } finally {
   await browser.close()
 }
+if (failures.length) throw new AggregateError(failures, 'Category checks failed')

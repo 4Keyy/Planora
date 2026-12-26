@@ -58,6 +58,7 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [editingCategory, setEditingCategory] = useState<Category | null>(null)
   const [deletingCategory, setDeletingCategory] = useState<Category | null>(null)
+  const pendingDeletes = useRef(new Set<string>())
   const hasLoadedGrid = useRef(false)
   useEffect(() => {
     if (!loading) hasLoadedGrid.current = true
@@ -194,18 +195,18 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
    */
   const confirmDelete = async () => {
     if (!deletingCategory || !isCurrentSession()) return
+    const { id } = deletingCategory
+    if (pendingDeletes.current.has(id)) return
+    pendingDeletes.current.add(id)
 
     try {
-      await api.delete(
-        `/categories/api/v1/categories/${deletingCategory.id}`
-      )
+      await api.delete(`/categories/api/v1/categories/${id}`)
       if (!isCurrentSession()) return
-      setCachedCategories((prev) =>
-        prev.filter((c) => c.id !== deletingCategory.id)
-      )
+      setCachedCategories(prev => prev.filter(c => c.id !== id))
       if (!mounted.current) return
-      // Deleted from its own sheet: the sheet has nothing left to show.
-      if (editingCategory?.id === deletingCategory.id) setEditingCategory(null)
+      // The confirmation closed on submit. A different editor may now be open.
+      setEditingCategory(current => current?.id === id ? null : current)
+      setDeletingCategory(current => current?.id === id ? null : current)
       addToast({ type: "success", title: "Category deleted" })
       
       // Force reload to update todo items (since they might have lost their category)
@@ -215,7 +216,7 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
       console.error("Failed to delete category:", describeError(error))
       addToast({ type: "error", title: "Couldn't delete category" })
     } finally {
-      if (isActivePage()) setDeletingCategory(null)
+      pendingDeletes.current.delete(id)
     }
   }
 

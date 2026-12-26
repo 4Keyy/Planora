@@ -134,6 +134,10 @@ original size and position. It then opens the second card and measures
 the editor and the source card together while closing normally, after a viewport resize
 and during a wheel event. The final rectangle must match the current card within one CSS
 pixel. Reduced motion must fade in place. It also checks focus and scroll restoration.
+The output includes gaps between samples and Chrome's long animation frames. In
+normal motion the script confirms the same fixture deletion twice, holds the
+response until another confirmation opens and checks that only one DELETE was
+sent and that the second category's dialog stays open.
 Run separately from timing measurements because the geometry reads force layout.
 
 Each timing run emits 40 JSON lines. Each scenario and input method starts in a fresh

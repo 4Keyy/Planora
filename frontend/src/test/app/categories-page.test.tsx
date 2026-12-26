@@ -239,6 +239,64 @@ describe("Category deletion", () => {
     expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("Projects")
   })
 
+  it.each(["success", "failure"])("keeps a second confirmation open after a late deletion %s", async outcome => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<{ data: null }>()
+    vi.mocked(api.delete).mockReturnValueOnce(pending.promise)
+    vi.mocked(api.get).mockImplementation(async url => url.endsWith("/categories")
+      ? { data: [category, { ...category, id: "home", name: "Home" }] }
+      : { data: [] })
+    render(<CategoriesPage />)
+    const first = await askFromCard(user)
+    await user.click(within(first).getByRole("button", { name: "Delete Category" }))
+    await waitFor(() => expect(first).not.toBeInTheDocument())
+    const [remove] = await screen.findAllByRole("button", { name: "Delete category Home" })
+    await user.click(remove)
+    const second = await screen.findByRole("dialog", { name: "Delete Category?" })
+    await act(async () => {
+      if (outcome === "success") pending.resolve({ data: null })
+      else pending.reject(new Error("offline"))
+    })
+    expect(second).toBeInTheDocument()
+    expect(second).toHaveAccessibleDescription(/"Home"/)
+    await user.click(within(second).getByRole("button", { name: "Cancel" }))
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith("/categories/api/v1/categories/work")
+  })
+
+  it("sends a single delete for repeated confirmations and allows retry after a refusal", async () => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<{ data: null }>()
+    vi.mocked(api.delete).mockReturnValueOnce(pending.promise)
+    render(<CategoriesPage />)
+    const confirm = async () => {
+      const prompt = await askFromCard(user)
+      await user.click(within(prompt).getByRole("button", { name: "Delete Category" }))
+      await waitFor(() => expect(prompt).not.toBeInTheDocument())
+    }
+    await confirm()
+    await confirm()
+    expect(api.delete).toHaveBeenCalledTimes(1)
+    await act(async () => pending.reject(new Error("offline")))
+    await confirm()
+    expect(api.delete).toHaveBeenCalledTimes(2)
+    expect(await screen.findByText("No categories yet")).toBeInTheDocument()
+  })
+
+  it("closes an editor opened from the card while its deletion was pending", async () => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<{ data: null }>()
+    vi.mocked(api.delete).mockReturnValueOnce(pending.promise)
+    render(<CategoriesPage />)
+    const first = await askFromCard(user)
+    await user.click(within(first).getByRole("button", { name: "Delete Category" }))
+    await waitFor(() => expect(first).not.toBeInTheDocument())
+    await user.click(screen.getByRole("button", { name: "Edit category Work" }))
+    await screen.findByRole("button", { name: "Done" })
+    await act(async () => pending.resolve({ data: null }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(await screen.findByText("No categories yet")).toBeInTheDocument()
+  })
+
   it("closes the editor after confirmed deletion and keeps the other category", async () => {
     const user = userEvent.setup()
     vi.mocked(api.get).mockImplementation(async (url) => {
