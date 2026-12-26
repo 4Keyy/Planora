@@ -36,6 +36,9 @@ public sealed class PreSubtaskActivityIdentityModelCustomizer(ModelCustomizerDep
             modelBuilder.Ignore(type);
 
         var comment = modelBuilder.Entity<Comment>();
+        // These historical databases were created before the two snapshot columns widened.
+        comment.Property(value => value.AuthorName).HasMaxLength(200);
+        comment.Property(value => value.ReplyToAuthorName).HasMaxLength(200);
         var sourceIndex = comment.Metadata.GetIndexes().SingleOrDefault(index =>
             index.Properties.Select(property => property.Name)
                 .SequenceEqual(new[] { nameof(Comment.TaskId), nameof(Comment.SourceSubtaskId) }));

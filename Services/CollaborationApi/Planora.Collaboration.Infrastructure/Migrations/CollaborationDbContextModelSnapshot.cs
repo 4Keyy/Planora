@@ -163,8 +163,8 @@ namespace Planora.Collaboration.Infrastructure.Migrations
 
                     b.Property<string>("AuthorName")
                         .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasMaxLength(201)
+                        .HasColumnType("character varying(201)");
 
                     b.Property<string>("Content")
                         .IsRequired()
@@ -202,8 +202,8 @@ namespace Planora.Collaboration.Infrastructure.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<string>("ReplyToAuthorName")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasMaxLength(201)
+                        .HasColumnType("character varying(201)");
 
                     b.Property<bool>("ReplyToDeleted")
                         .ValueGeneratedOnAdd()

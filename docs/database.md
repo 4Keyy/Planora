@@ -363,6 +363,13 @@ migration, preserving comments, then apply the remaining migrations. A partial
 reply or identity schema or unknown or gapped history is rejected. The dependency waiter
 creates `planora_collaboration` when absent.
 
+`20261226094932_ExpandCommentNameSnapshots` widens the comment and quoted author
+names from 200 to 201 characters to preserve both 100-character Auth names and
+their separator. Apply before enabling the longer writes. Both ALTER operations
+require an exclusive table lock. Downgrade checks both fields under the same lock
+and refuses to shrink either column if a stored name exceeds 200 characters.
+Retain the wider schema in that case and coordinate a roll-forward.
+
 The compatibility CLI flag below selects this guarded chain; it no longer performs a separate
 unverified `ALTER TABLE ... IF NOT EXISTS` patch. Review the target and backup before applying:
 

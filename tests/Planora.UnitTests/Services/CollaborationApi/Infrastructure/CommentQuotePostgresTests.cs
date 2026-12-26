@@ -28,6 +28,59 @@ namespace Planora.UnitTests.Services.CollaborationApi.Infrastructure;
 public sealed class CommentQuotePostgresTests
 {
     [PostgresFact]
+    public Task FullName_OrdinaryCommentStoresBothHundredCharacterNames() =>
+        CheckNameAsync(quote: false);
+
+    [PostgresFact]
+    public Task FullName_ReplyKeepsTheQuotedAuthorsNewNameAndTheOriginalSnapshot() =>
+        CheckNameAsync(quote: true);
+
+    private static async Task CheckNameAsync(bool quote)
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = new CollaborationDbContext(database.Options<CollaborationDbContext>());
+        var task = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        var author = Guid.NewGuid();
+        var fullName = new string('Я', 100) + " " + new string('Z', 100);
+        var original = Comment.Create(task, author, "Earlier name", "Original");
+        var actorName = quote ? "Editor" : fullName;
+        await using var app = await StartAsync(db, task, user, actorName,
+            new Dictionary<Guid, UserProfile> { [author] = new(fullName, null) });
+        db.Comments.Add(original);
+        await db.SaveChangesAsync();
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        var path = $"/api/v1/comments/{task}";
+        using var response = await client.PostAsJsonAsync(path, new
+        {
+            content = "New message",
+            replyTo = quote ? new { type = "comment", id = original.Id } : null
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var id = created.GetProperty("id").GetGuid();
+        Assert.Equal(fullName, created.GetProperty(quote ? "replyToAuthorName" : "authorName").GetString());
+        var rows = await db.Comments.AsNoTracking().ToDictionaryAsync(c => c.Id);
+        Assert.Equal("Earlier name", rows[original.Id].AuthorName);
+        Assert.Equal(actorName, rows[id].AuthorName);
+        Assert.Equal(quote ? fullName : null, rows[id].ReplyToAuthorName);
+        var list = await client.GetFromJsonAsync<JsonElement>(path);
+        var item = list.GetProperty("items").EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == id);
+        Assert.Equal(fullName, item.GetProperty(quote ? "replyToAuthorName" : "authorName").GetString());
+        var events = await db.OutboxMessages.CountAsync();
+        Assert.True(events > 0);
+
+        // A failed append cannot leave a message or outgoing events behind.
+        await db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE collaboration."OutboxMessages" ADD CONSTRAINT reject_new_events CHECK (false) NOT VALID
+            """);
+        using var failure = await client.PostAsJsonAsync(path, new { content = "Rejected" });
+        Assert.Equal(HttpStatusCode.InternalServerError, failure.StatusCode);
+        Assert.Equal(2, await db.Comments.CountAsync());
+        Assert.Equal(events, await db.OutboxMessages.CountAsync());
+    }
+
+    [PostgresFact]
     public async Task ReplyPreview_PreservesUnicodeAcrossStoredSnapshotAndEditedLiveQuote()
     {
         await using var database = await TemporaryDatabase.CreateAsync();
@@ -69,7 +122,8 @@ public sealed class CommentQuotePostgresTests
         }
     }
 
-    private static async Task<WebApplication> StartAsync(CollaborationDbContext db, Guid task, Guid user)
+    private static async Task<WebApplication> StartAsync(CollaborationDbContext db, Guid task, Guid user,
+        string actorName = "Editor", Dictionary<Guid, UserProfile>? names = null)
     {
         var connection = db.Database.GetConnectionString();
         await CollaborationDatabaseStartup.EnsureReadyAsync(db, NullLogger.Instance, CancellationToken.None);
@@ -89,7 +143,7 @@ public sealed class CommentQuotePostgresTests
         services.RemoveAll<IHostedService>();
         var actor = new Mock<ICurrentUserContext>();
         actor.SetupGet(c => c.UserId).Returns(user);
-        actor.SetupGet(c => c.Name).Returns("Editor");
+        actor.SetupGet(c => c.Name).Returns(actorName);
         services.AddSingleton(actor.Object);
         var access = new Mock<ITaskAccessService>();
         access.Setup(s => s.CheckCommentAccessAsync(task, user, It.IsAny<CancellationToken>()))
@@ -97,7 +151,7 @@ public sealed class CommentQuotePostgresTests
         services.AddSingleton(access.Object);
         var profiles = new Mock<IUserService>();
         profiles.Setup(s => s.GetUserProfilesAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Dictionary<Guid, UserProfile>());
+            .ReturnsAsync(names ?? new Dictionary<Guid, UserProfile>());
         services.AddSingleton(profiles.Object);
         var app = builder.Build();
         app.UseEnhancedGlobalExceptionHandling();

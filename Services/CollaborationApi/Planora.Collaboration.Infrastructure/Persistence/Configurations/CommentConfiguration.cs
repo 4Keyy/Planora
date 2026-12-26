@@ -2,6 +2,9 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Configurations
 {
     public sealed class CommentConfiguration : IEntityTypeConfiguration<Comment>
     {
+        // Auth allows two 100-character names separated by a space.
+        private const int AuthorNameMaxLength = 201;
+
         public void Configure(EntityTypeBuilder<Comment> builder)
         {
             builder.ToTable("comments");
@@ -14,7 +17,7 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Configurations
 
             builder.Property(x => x.AuthorName)
                 .IsRequired()
-                .HasMaxLength(200);
+                .HasMaxLength(AuthorNameMaxLength);
 
             builder.Property(x => x.Content)
                 .IsRequired()
@@ -45,7 +48,7 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Configurations
             builder.Property(x => x.ReplyToAuthorId).IsRequired(false);
 
             builder.Property(x => x.ReplyToAuthorName)
-                .HasMaxLength(200)
+                .HasMaxLength(AuthorNameMaxLength)
                 .IsRequired(false);
 
             builder.Property(x => x.ReplyToPreview)
