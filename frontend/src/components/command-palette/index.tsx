@@ -34,6 +34,7 @@ import type { OriginRect } from "@/lib/shared-origin"
 import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/store/auth"
 import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
+import { mergeTaskPages, pendingHides, visibilitySignal } from "@/lib/task-list-visibility"
 import type { FriendDto } from "@/types/auth"
 import { ensureCategories, useCategories } from "@/hooks/use-categories"
 import type { PagedTodosResponse, Todo } from "@/types/todo"
@@ -127,9 +128,11 @@ export function preparePalette(): void {
   if (prepared?.viewer === viewer && performance.now() - prepared.at < PREPARED_MAX_AGE_MS) return
   prepared?.discard()
   const session = sessionSignal()
+  const visibility = visibilitySignal()
   function release() {
     clearTimeout(timer)
     session.removeEventListener("abort", discard)
+    visibility.removeEventListener("abort", discard)
     if (prepared === entry) prepared = null
   }
   function discard() {
@@ -141,6 +144,7 @@ export function preparePalette(): void {
   const entry: PreparedRead = { viewer, session, at: performance.now(), read: readSnapshot(), release, discard }
   prepared = entry
   session.addEventListener("abort", discard, { once: true })
+  visibility.addEventListener("abort", discard, { once: true })
 }
 
 /** The prepared read for `viewer` if it is fresh, taken so that no later opening reuses it. */
@@ -166,6 +170,7 @@ const PAGE = 5
 
 // Undefined is pending, null is a failed page. An empty array is a successful read.
 interface Snapshot {
+  hiding?: ReadonlySet<string>
   open?: Todo[] | null
   done?: Todo[] | null
 }
@@ -199,7 +204,10 @@ function readSnapshot(previous?: Snapshot): TaskRead {
   const controller = new AbortController()
   const { signal } = controller
   const read: TaskRead = {
-    snapshot: { open: previous?.open ?? undefined, done: previous?.done ?? undefined },
+    snapshot: {
+      open: previous?.open ?? undefined, done: previous?.done ?? undefined,
+      hiding: new Set([...(previous?.hiding ?? []), ...pendingHides()]),
+    },
     cancel() {
       read.publish = undefined
       controller.abort()
@@ -227,22 +235,9 @@ function readSnapshot(previous?: Snapshot): TaskRead {
   return read
 }
 
-function mergeTasks({ open, done }: Snapshot): Todo[] {
-  // Deduplicated by id, open first: a task shared with the viewer can arrive both as
-  // their own row and as the owner's, and two identical rows make a search untrustworthy.
-  const byId = new Map<string, Todo>()
-  for (const page of [open, done]) {
-    for (const todo of page ?? []) {
-      if (!todo?.id || typeof todo.title !== "string") continue
-      const previous = byId.get(todo.id)
-      if (!previous) byId.set(todo.id, todo)
-      // The two pages may straddle a visibility change. Preserve open-first ordering
-      // and fields, but a visible copy must never unmask a hidden one.
-      else if (todo.hidden && !previous.hidden) byId.set(todo.id, { ...previous, hidden: true })
-    }
-  }
-
-  return Array.from(byId.values())
+function mergeTasks({ open, done, hiding }: Snapshot): Todo[] {
+  const pages = mergeTaskPages(open ?? [], done ?? [], hiding ?? new Set())
+  return pages.open.concat(pages.done)
 }
 
 function personName(friend: FriendDto): string {

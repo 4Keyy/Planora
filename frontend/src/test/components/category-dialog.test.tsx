@@ -315,6 +315,18 @@ describe("the existing-category sheet", () => {
     expect(onOpenCount).toHaveBeenCalledExactlyOnceWith("work", 1)
   })
 
+  it.each(["gift", "GIFT"])("veils a duplicate when only the completed page reports the hide (%s)", async id => {
+    vi.mocked(api.get)
+      .mockResolvedValueOnce({ data: { items: [todo("gift")], totalCount: 1 } })
+      .mockResolvedValueOnce({ data: { items: [todo(id, { hidden: true, isCompleted: true })], totalCount: 1 } })
+    renderEdit()
+    const list = await screen.findByRole("list", { name: "Tasks in Home" })
+    const row = within(list).getByRole("button")
+    expect(row.querySelector("[data-veil]")).toHaveAttribute("data-veil", "veiled")
+    expect(within(row).getByText("Hidden task. Use the arrow keys to reveal.")).toBeInTheDocument()
+    expect(screen.getByText("1 open")).toBeInTheDocument()
+  })
+
   it("shows a task only once if completion changed between reads", async () => {
     vi.mocked(api.get)
       .mockResolvedValueOnce({ data: { items: [todo("one")], totalCount: 1 } })

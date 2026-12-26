@@ -3,6 +3,7 @@
 import { startTransition, useCallback, useLayoutEffect, useRef, useState } from "react"
 import { fetchTaskById, setTaskHidden, setViewerPreference } from "@/lib/api"
 import { sessionSignal } from "@/lib/session-epoch"
+import { beginVisibilityChange } from "@/lib/task-list-visibility"
 import { isTodoOwner, type Todo } from "@/types/todo"
 import { keepPlace } from "@/utils/sort-tasks"
 
@@ -259,6 +260,7 @@ export function useTaskVisibility({
     const todo = find(id)
     if (!todo || inFlight.current.has(id)) return
     inFlight.current.add(id)
+    const finishVisibilityChange = beginVisibilityChange(id, !todo.hidden)
     setPending((previous) => new Set(previous).add(id))
     try {
       const isOwner = isTodoOwner(todo, viewerId)
@@ -266,6 +268,7 @@ export function useTaskVisibility({
       else if (isMasked(todo, viewerId)) await revealMasked(todo, isOwner, signal)
       else await revealPrivate(todo, signal)
     } finally {
+      finishVisibilityChange()
       inFlight.current.delete(id)
       setPending((previous) => {
         const next = new Set(previous)

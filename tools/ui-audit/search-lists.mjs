@@ -118,8 +118,63 @@ async function check(browser, width, method) {
   }
 }
 
+// Search may have read the full title before the user collapsed the card.
+// Check both a completed write and a search which gets ahead of a slow write.
+async function checkHide(browser, pending) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
+  const save = Promise.withResolvers()
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context)
+    const page = await context.newPage()
+    page.setDefaultTimeout(10000)
+    const task = {
+      id: MOCK_TASK_ID, userId: MOCK_USER.userId, title: 'Surprise for Ada', status: 'Todo',
+      isCompleted: false, priority: 'High', createdAt: '2026-03-01T10:00:00Z', tags: [], hidden: false,
+    }
+    let reads = 0
+    let saving = false
+    await page.route('**/*', async route => {
+      const request = route.request()
+      const url = new URL(request.url())
+      if (url.pathname.endsWith('/' + task.id + '/hidden') && request.method() === 'PATCH') {
+        saving = request.postDataJSON().hidden === true
+        if (pending) await save.promise
+        task.hidden = true
+        return route.fulfill({ json: { value: { hidden: true, categoryId: null, categoryName: null } } })
+      }
+      if (!url.pathname.endsWith('/todos')) return route.fallback()
+      const done = url.searchParams.get('isCompleted') === 'true'
+      if (!done && url.searchParams.get('revealHidden') === 'true') reads++
+      return route.fulfill({ json: { items: done ? [] : [task], totalCount: done ? 0 : 1, hasNextPage: false } })
+    })
+    await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
+    const collapse = page.getByRole('button', { name: 'Collapse task card' })
+    await expect(collapse).toBeVisible()
+    await page.getByRole('button', { name: 'Search', exact: true }).hover()
+    await expect.poll(() => reads).toBe(1)
+    await collapse.click()
+    await expect.poll(() => saving && (pending || task.hidden)).toBe(true)
+    await page.keyboard.press('Control+k')
+    const panel = page.locator('[data-command-palette]')
+    await expect(panel.getByRole('combobox')).toBeFocused()
+    await panel.getByRole('combobox').fill('surprise')
+    await expect(panel.getByRole('option', { name: /Hidden task/ })).toHaveCount(1, { timeout: 2500 })
+    await expect(panel.getByRole('option', { name: /Surprise for Ada/ })).toHaveCount(0)
+    assert.equal(reads, 2)
+    save.resolve()
+    await expect.poll(() => task.hidden).toBe(true)
+    console.log('PASS search hide', { pending, reads })
+  } finally {
+    save.resolve()
+    await context.close()
+  }
+}
+
 const browser = await chromium.launch({ channel: values.channel })
 try {
+  for (const pending of [false, true]) await checkHide(browser, pending)
   for (const width of [390, 1440]) {
     for (const method of ['pointer', 'keyboard']) await check(browser, width, method)
   }

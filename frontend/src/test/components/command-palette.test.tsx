@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CommandPalette, OPEN_PALETTE_EVENT, preparePalette, requestPalette } from "@/components/command-palette"
@@ -7,6 +7,8 @@ import { PaletteHost } from "@/components/command-palette/host"
 import { requestPreparation } from "@/components/command-palette/request"
 import { CreateTodoPanel } from "@/components/todos/create-todo-panel"
 import { useNewTaskShortcut } from "@/hooks/use-new-task-shortcut"
+import { useTaskVisibility } from "@/hooks/use-task-visibility"
+import { setTaskHidden, setViewerPreference } from "@/lib/api"
 import { CREATE_TASK_EVENT, takeCreateTaskRequest } from "@/lib/create-task-request"
 import { OPEN_SHORTCUTS_EVENT } from "@/components/ui/shortcuts-overlay"
 import { invalidateFriends } from "@/hooks/use-friends"
@@ -21,6 +23,8 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push }), usePathname: ()
 
 const get = vi.fn()
 vi.mock("@/lib/api", () => ({
+  setTaskHidden: vi.fn(),
+  setViewerPreference: vi.fn(),
   api: { get: (...args: unknown[]) => get(...args) },
   // The real unwrapping: the categories endpoint answers `{ value: [...] }`.
   parseApiResponse: (response: unknown) =>
@@ -992,6 +996,80 @@ describe("CommandPalette — hidden tasks", () => {
 })
 
 describe("CommandPalette — hidden task privacy", () => {
+  function visibilityFor(task: Todo) {
+    return renderHook(() => useTaskVisibility({
+      viewerId: me, find: () => task, update: vi.fn(), onError: vi.fn(),
+    })).result
+  }
+
+  it.each([false, true])("discards search prepared before a hide (shared %s)", async shared => {
+    const task = todo({ id: "gift", userId: shared ? "friend" : me, title: "Gift for Ada", dueDate: day(-1) })
+    const visibility = visibilityFor(task)
+    if (shared) {
+      vi.mocked(setViewerPreference).mockResolvedValueOnce({
+        todoId: task.id, hiddenByViewer: true, viewerCategoryId: null, completedByViewer: null, ownerCompleted: false,
+      })
+    } else {
+      vi.mocked(setTaskHidden).mockResolvedValueOnce({ hidden: true, categoryId: null, categoryName: null })
+    }
+    serve({ open: [task], done: [] })
+    render(<CommandPalette />)
+    await act(async () => preparePalette())
+    const old = get.mock.calls.find(([url]) => url === "/todos/api/v1/todos")![1].signal
+    await act(() => visibility.current.toggle(task.id))
+    if (shared) expect(setViewerPreference).toHaveBeenCalledWith(task.id, { hiddenByViewer: true })
+    else expect(setTaskHidden).toHaveBeenCalledWith(task.id, true)
+    serve({ open: [{ ...task, hidden: true }], done: [] })
+    await act(async () => requestPalette())
+    expect(screen.queryByRole("option", { name: /Gift for Ada/ })).toBeNull()
+    expect(old.aborted).toBe(true)
+    fireEvent.change(field(), { target: { value: "gift" } })
+    expect(options()[0]).toHaveAccessibleName("Hidden task. Use the arrow keys to reveal.")
+  })
+
+  it("veils a response started during a hide even if the write finishes first", async () => {
+    const task = todo({ id: "gift", title: "Gift for Ada", dueDate: day(-1) })
+    const visibility = visibilityFor(task)
+    const write = Promise.withResolvers<Awaited<ReturnType<typeof setTaskHidden>>>()
+    vi.mocked(setTaskHidden).mockReturnValueOnce(write.promise)
+    let saving!: Promise<void>
+    act(() => { saving = visibility.current.toggle(task.id) })
+    const finish = holdTasks()
+    render(<CommandPalette />)
+    await act(async () => requestPalette())
+    await act(async () => {
+      write.resolve({ hidden: true, categoryId: null, categoryName: null })
+      await saving
+      finish([task, ...openTasks()])
+    })
+    expect(screen.queryByRole("option", { name: /Gift for Ada/ })).toBeNull()
+    expect(screen.getByRole("option", { name: /Book the flights/ })).toBeInTheDocument()
+    fireEvent.change(field(), { target: { value: "gift" } })
+    expect(options()[0]).toHaveAccessibleName("Hidden task. Use the arrow keys to reveal.")
+  })
+
+  it("drops a pending preparation after a failed hide and allows the rolled-back task again", async () => {
+    const task = todo({ id: "gift", title: "Gift for Ada", dueDate: day(-1) })
+    const visibility = visibilityFor(task)
+    const write = Promise.withResolvers<Awaited<ReturnType<typeof setTaskHidden>>>()
+    vi.mocked(setTaskHidden).mockReturnValueOnce(write.promise)
+    let saving!: Promise<void>
+    act(() => { saving = visibility.current.toggle(task.id) })
+    render(<CommandPalette />)
+    const finish = holdTasks()
+    act(() => preparePalette())
+    const old = get.mock.calls.find(([url]) => url === "/todos/api/v1/todos")![1].signal
+    await act(async () => {
+      write.reject(new Error("offline"))
+      await saving
+    })
+    expect(old.aborted).toBe(true)
+    serve({ open: [task], done: [] })
+    await act(async () => requestPalette())
+    await act(async () => finish([{ ...task, hidden: true }]))
+    expect(screen.getByRole("option", { name: /Gift for Ada/ })).toBeVisible()
+  })
+
   it.each([false, true])("veils a duplicate marked hidden by a late page until a new gesture (archive %s)", async archive => {
     const task = todo({ id: "gift", title: "Gift for Ada" })
     const done = todo({ ...task, status: "Done", isCompleted: true, completedAt: instant(-1) })

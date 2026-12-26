@@ -17,6 +17,7 @@ import { SkeletonRows } from "@/components/command-palette/skeleton-rows"
 import { useAutosave } from "@/hooks/use-autosave"
 import { useFriends } from "@/hooks/use-friends"
 import { api } from "@/lib/api"
+import { mergeTaskPages, pendingHides } from "@/lib/task-list-visibility"
 import { DURATION_FAST, DURATION_UI, EASE_OUT_EXPO, SPRING_STANDARD, TAP_PRESS } from "@/lib/animations"
 import { ICON_MAP } from "@/lib/icon-map"
 import { isTextEntry } from "@/lib/text-entry"
@@ -516,6 +517,7 @@ function CategoryTasks({
     setState({ phase: "loading" })
     setActive(null)
     setReached(null)
+    const hiding = pendingHides()
     const read = (isCompleted: boolean, pageSize: number) =>
       api.get<PagedTodosResponse>("/todos/api/v1/todos", {
         params: { categoryId: category.id, pageNumber: 1, pageSize, isCompleted, revealHidden: true },
@@ -531,11 +533,9 @@ function CategoryTasks({
           setState({ phase: "error" })
           return
         }
-        const openItems = openRes?.data.items ?? []
+        const openPage = openRes?.data.items ?? []
         const donePage = doneRes?.data.items ?? []
-        // Completion can change between reads. Keep the open row and count it only once.
-        const openIds = new Set(openItems.map(todo => todo.id))
-        const doneItems = donePage.filter(todo => !openIds.has(todo.id))
+        const { open: openItems, done: doneItems } = mergeTaskPages(openPage, donePage, hiding)
         const openTotal = typeof openRes?.data.totalCount === "number" ? openRes.data.totalCount : openItems.length
         const reportedDone = typeof doneRes?.data.totalCount === "number" ? doneRes.data.totalCount : donePage.length
         const overlap = donePage.length !== doneItems.length
