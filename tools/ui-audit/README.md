@@ -19,6 +19,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `search-lists.mjs` | Delayed pages, early Enter, 429/503 retry, shared Retry-After from Tasks to search, hidden and deleted rows, preview scrolling by mouse and keyboard | Local frontend on 127.0.0.1, Chromium |
 | `profile-friends.mjs` | Profile to search during a 429, failed lists and manual recovery at 390 and 1440 px | Local frontend on 127.0.0.1, Chromium |
 | `search-motion.mjs` | Exit geometry, focus and scroll restoration with a stationary or moved trigger | Local frontend on 127.0.0.1, Chromium |
+| `search-render.mjs` | Compare the settled dialog with and without motion on the same display | Local production build on 127.0.0.1, Chromium |
 | `search-compare.mjs` | Compare complete paired search timing samples | Node.js and two JSONL datasets |
 | `focus-scan.mjs` | Reached focus indicators | Running frontend, Playwright browser |
 | `lcp-probe.mjs` | Repeated page-load measurements | Running frontend, Playwright browser |
@@ -88,6 +89,7 @@ on both revisions. Keep heavy jobs out of the measurement window. For example,
 node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel chrome --width 1440
 node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel chrome --width 390
 node tools/ui-audit/search-cold-input.mjs --base http://127.0.0.1:23000 --channel chrome
+node tools/ui-audit/search-render.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/search-lists.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/profile-friends.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome
@@ -99,6 +101,13 @@ node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel ch
 in the production JavaScript. The test starts typing without waiting for focus. It releases
 the script first, then the two task responses. Keep this separate from timing samples
 because it intercepts script downloads.
+
+`search-render.mjs` catches text that stays blurry after the surface stops growing.
+It captures only the dialog, in memory, at 390 and 1440 px with full, empty and
+unavailable task lists. A normal entrance and a reduced-motion entrance must end
+at the same size. The check allows small raster differences. Fewer than 0.1% of
+pixels may differ by more than 32 levels in any RGB channel. Run separately
+from timings. This comparison cannot detect a defect common to both modes.
 
 `search-motion.mjs` samples both the panel and Search on animation frames and inline style
 changes. It checks the exit direction and final rectangle with a tolerance below one CSS
