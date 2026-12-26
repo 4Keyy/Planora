@@ -113,13 +113,14 @@ namespace Planora.Todo.Application.Features.Todos.Commands.CreateSubtask
                     : _currentUserContext.ProfilePictureUrl,
             };
 
-            // Enrich with the (inherited) category so the subtask card shows the same label as the parent.
+            // Match GetSubtasks: a collaborator can create the step, but the inherited
+            // category belongs to the parent owner. The actor remains the step's author.
             if (subtask.CategoryId.HasValue)
             {
                 try
                 {
                     var categoryInfo = await _categoryGrpcClient.GetCategoryInfoAsync(
-                        subtask.CategoryId.Value, userId, cancellationToken);
+                        subtask.CategoryId.Value, parent.UserId, cancellationToken);
                     if (categoryInfo is not null)
                     {
                         dto = dto with

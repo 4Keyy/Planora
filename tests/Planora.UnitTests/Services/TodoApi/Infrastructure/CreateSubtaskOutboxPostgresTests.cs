@@ -1,20 +1,28 @@
 using System.Text.Json;
 using AutoMapper;
+using Grpc.Net.Client;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Planora.BuildingBlocks.Application.Context;
 using Planora.BuildingBlocks.Application.Messaging.Events;
 using Planora.BuildingBlocks.Application.Outbox;
+using Planora.Category.Infrastructure.Persistence;
+using Planora.GrpcContracts;
 using Planora.Todo.Application.DTOs;
 using Planora.Todo.Application.Features.Todos.Commands.CreateSubtask;
+using Planora.Todo.Application.Features.Todos.Queries.GetSubtasks;
 using Planora.Todo.Application.Interfaces;
 using Planora.Todo.Application.Services;
 using Planora.Todo.Domain.Entities;
 using Planora.Todo.Domain.Enums;
+using Planora.Todo.Infrastructure.Grpc;
 using Planora.Todo.Infrastructure.Persistence;
 using Planora.Todo.Infrastructure.Persistence.Repositories;
 using Planora.UnitTests.BuildingBlocks.Retention.Postgres;
+using Planora.UnitTests.Services.CategoryApi.Infrastructure;
+using CategoryEntity = Planora.Category.Domain.Entities.Category;
 
 namespace Planora.UnitTests.Services.TodoApi.Infrastructure;
 
@@ -156,20 +164,73 @@ public sealed class CreateSubtaskOutboxPostgresTests
         });
     }
 
+    [PostgresFact]
+    public async Task CreateAsync_CollaboratorGetsSameInheritedCategoryAsSubsequentBranchRead()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var catalog = await TemporaryDatabase.CreateAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var token = timeout.Token;
+        var key = Guid.NewGuid().ToString("N");
+        var owner = Guid.NewGuid();
+        var inherited = CategoryEntity.Create(owner, "Trip", null, "#123456", "plane", 0);
+        var seed = await SeedParentAsync(database, token, owner, inherited.Id);
+        await using var app = CategoryTestServer.Build(catalog, key, seed.ActorId);
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<CategoryDbContext>();
+            await db.Database.MigrateAsync(token);
+            db.Categories.AddRange(inherited,
+                CategoryEntity.Create(seed.ActorId, "Trip", null, "#abcdef", "train", 0));
+            await db.SaveChangesAsync(token);
+        }
+        await app.StartAsync(token);
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+        http.DefaultRequestHeaders.Add("x-service-key", key);
+        using var channel = GrpcChannel.ForAddress(app.Urls.Single(), new GrpcChannelOptions { HttpClient = http });
+        var categories = new CategoryGrpcClient(
+            new CategoryService.CategoryServiceClient(channel), NullLogger<CategoryGrpcClient>.Instance);
+        Assert.Null(await categories.GetCategoryInfoAsync(inherited.Id, seed.ActorId, token));
+
+        await using var context = new TodoDbContext(database.Options<TodoDbContext>());
+        var create = CreateHandler(context, seed, new OutboxRepository(context), categories: categories);
+        var created = await create.Handle(Command(seed.Parent.Id), token);
+        Assert.True(created.IsSuccess);
+        await using var observer = new TodoDbContext(database.Options<TodoDbContext>());
+        var friendships = new Mock<IFriendshipService>();
+        friendships.Setup(s => s.AreFriendsAsync(seed.ActorId, owner, token)).ReturnsAsync(true);
+        var profiles = new Mock<IUserProfileService>();
+        profiles.Setup(s => s.GetProfilesAsync(It.IsAny<IEnumerable<Guid>>(), token))
+            .ReturnsAsync(new Dictionary<Guid, UserProfileInfo>());
+        var read = new GetSubtasksQueryHandler(
+            new TodoRepository(observer), Mock.Of<ICurrentUserContext>(u => u.UserId == seed.ActorId),
+            CreateMapper(), NullLogger<GetSubtasksQueryHandler>.Instance, friendships.Object, categories, profiles.Object);
+        var result = await read.Handle(new GetSubtasksQuery(seed.Parent.Id), token);
+        var child = Assert.Single(result.Value!);
+        Assert.Equal(created.Value!.Id, child.Id);
+        Assert.Equal(seed.ActorId, child.CreatedByUserId);
+        Assert.Equal(owner, child.UserId);
+        Assert.Equal(inherited.Id, child.CategoryId);
+        Assert.Equal(("Trip", "#123456", "plane"), (child.CategoryName, child.CategoryColor, child.CategoryIcon));
+        Assert.Equal((child.CategoryId, child.CategoryName, child.CategoryColor, child.CategoryIcon),
+            (created.Value.CategoryId, created.Value.CategoryName, created.Value.CategoryColor, created.Value.CategoryIcon));
+    }
+
     private static CreateSubtaskCommand Command(Guid parentId) =>
         new(parentId, "Atomic subtask", "Synthetic subtask description", TodoPriority.High);
 
-    private static async Task<Seed> SeedParentAsync(TemporaryDatabase database, CancellationToken token)
+    private static async Task<Seed> SeedParentAsync(
+        TemporaryDatabase database, CancellationToken token, Guid? owner = null, Guid? category = null)
     {
         await using var context = new TodoDbContext(database.Options<TodoDbContext>());
         await TodoDatabaseStartup.EnsureReadyAsync(context, NullLogger.Instance, token);
-        var ownerId = Guid.NewGuid();
+        var ownerId = owner ?? Guid.NewGuid();
         var actorId = Guid.NewGuid();
         var otherFriendId = Guid.NewGuid();
         var formerFriendId = Guid.NewGuid();
         var dueStart = DateTime.UtcNow.AddDays(1);
         var parent = TodoItem.Create(
-            ownerId, "Atomic parent", "Synthetic parent description", Guid.NewGuid(),
+            ownerId, "Atomic parent", "Synthetic parent description", category ?? Guid.NewGuid(),
             dueDate: dueStart.AddDays(2), expectedDate: dueStart.AddDays(1),
             priority: TodoPriority.Low, sharedWithUserIds: new[] { actorId, otherFriendId, formerFriendId },
             requiredWorkers: 3, dueDateStart: dueStart);
@@ -236,8 +297,13 @@ public sealed class CreateSubtaskOutboxPostgresTests
             Assert.Equal(typeof(NotificationEvent).AssemblyQualifiedName, message.Type));
     }
 
+    private static IMapper CreateMapper() =>
+        new MapperConfiguration(configuration => configuration.AddProfile<TodoItemMappingProfile>(),
+            NullLoggerFactory.Instance).CreateMapper();
+
     private static CreateSubtaskCommandHandler CreateHandler(
-        TodoDbContext context, Seed seed, IOutboxRepository outbox, Action? beforeContentAudience = null)
+        TodoDbContext context, Seed seed, IOutboxRepository outbox, Action? beforeContentAudience = null,
+        ICategoryGrpcClient? categories = null)
     {
         var currentUser = new Mock<ICurrentUserContext>();
         currentUser.SetupGet(user => user.UserId).Returns(seed.ActorId);
@@ -253,17 +319,14 @@ public sealed class CreateSubtaskOutboxPostgresTests
                 new FriendshipInfo(seed.ActorId, DateTime.UtcNow.AddDays(-1)),
                 new FriendshipInfo(seed.OtherFriendId, DateTime.UtcNow.AddDays(-1)),
             });
-        var mapper = new MapperConfiguration(
-            configuration => configuration.AddProfile<TodoItemMappingProfile>(),
-            NullLoggerFactory.Instance).CreateMapper();
         return new CreateSubtaskCommandHandler(
             new TodoRepository(context),
             new TodoUnitOfWork(context),
-            mapper,
+            CreateMapper(),
             NullLogger<CreateSubtaskCommandHandler>.Instance,
             currentUser.Object,
             friendships.Object,
-            Mock.Of<ICategoryGrpcClient>(),
+            categories ?? Mock.Of<ICategoryGrpcClient>(),
             outbox);
     }
 

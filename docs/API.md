@@ -1381,6 +1381,9 @@ are unavailable. All friends duplicates have no audience limit.
 
 A subtask is a `TodoItem` with `parentTodoId` set. It inherits its parent's category, `isPublic` flag
 and shared audience, and re-inherits them whenever the parent's change; it never has dates of its own.
+The branch endpoints `GET` and `POST /{id}/subtasks` resolve that inherited
+category under the parent owner's ID, including when a collaborator creates a step.
+This does not assign a category to the collaborator's personal copy of the parent.
 Subtasks are excluded from every task list unless `includeSubtasks=true`, and cannot nest — a subtask
 may not have subtasks.
 
