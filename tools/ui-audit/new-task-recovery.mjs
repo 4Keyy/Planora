@@ -80,8 +80,57 @@ async function check(browser, width, scenario) {
   }
 }
 
+// The create response is authoritative even when another list read would fail.
+async function checkCreated(browser, width, pending) {
+  const context = await browser.newContext({ viewport: { width, height: 844 }, serviceWorkers: 'block' })
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context)
+    const page = await context.newPage()
+    const button = name => page.getByRole('button', { name, exact: true })
+    let posts = 0
+    let reads = 0
+    await page.route('**/categories/api/v1/categories', route => {
+      if (route.request().method() === 'POST') {
+        posts++
+        return route.fulfill({ status: 201, json: { value: {
+          ...route.request().postDataJSON(), id: '55000000-0000-4000-8000-000000000001',
+        } } })
+      }
+      reads++
+      return pending || posts ? route.fulfill({ status: 429, json: { retryAfter: 30 } }) : route.fallback()
+    })
+    await page.goto(base.origin + (width === 1440 ? '/dashboard' : '/tasks'), { waitUntil: 'domcontentloaded' })
+    await button('Open create task panel').click()
+    const title = page.getByPlaceholder('What needs to be done?')
+    await title.fill('Keep this draft')
+    await button('Category').click()
+    if (pending) {
+      await expect(page.getByText('Loading categories…')).toBeVisible()
+      await button('Create new category').click()
+      await page.getByRole('textbox', { name: 'Category name' }).fill('Groceries')
+    } else {
+      await page.getByRole('searchbox', { name: 'Find a category' }).fill('Groceries')
+      await button('Create “Groceries”').click()
+    }
+    await button('Create').click()
+    await expect(button('Category')).toContainText('Groceries')
+    await expect(title).toHaveValue('Keep this draft')
+    await button('Category').click()
+    await expect(button('Groceries')).toHaveAttribute('aria-pressed', 'true')
+    assert.deepEqual({ posts, reads }, { posts: 1, reads: 1 })
+    console.log('PASS', width, pending ? 'created-pending' : 'created', { posts, reads })
+  } finally {
+    await context.close()
+  }
+}
+
 const browser = await chromium.launch({ channel: values.channel })
 try {
+  for (const width of [390, 1440]) {
+    for (const pending of [true, false]) await checkCreated(browser, width, pending)
+  }
   for (const width of [320, 390, 1440]) {
     for (const scenario of ['categories-exhausted', 'categories', 'friends', 'manual']) await check(browser, width, scenario)
   }

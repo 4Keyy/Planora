@@ -66,7 +66,7 @@ export default function CompletedTasksPage() {
 
   const [todos, setTodos] = useState<Todo[]>([])
   // Shared with every screen and read as soon as the session is restored (`use-categories.ts`).
-  const { categories, status: categoryStatus, reload: fetchCategories } = useCategories(hasHydrated && isAuthenticated)
+  const { categories, status: categoryStatus, reload: fetchCategories, onCategoryCreated } = useCategories(hasHydrated && isAuthenticated)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [currentPage, setCurrentPage] = useState(1)
@@ -571,7 +571,7 @@ export default function CompletedTasksPage() {
           onClose={() => setEditingTodo(null)}
           onSave={(payload) => handleUpdate(editingTodo.id, payload)}
           onSaveViewerPreference={(payload) => handleSaveViewerPreference(editingTodo.id, payload.viewerCategoryId)}
-          onCreateCategory={fetchCategories}
+          onCreateCategory={onCategoryCreated}
           onCompleteTask={isTodoOwner(editingTodo, user?.userId)
             ? () => completion.run([editingTodo.id], () => handleComplete(editingTodo.id))
             : undefined}

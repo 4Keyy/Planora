@@ -182,6 +182,21 @@ describe("Category notices", () => {
     expect(await screen.findByText("Work")).toBeInTheDocument()
   })
 
+  it("keeps a confirmed creation available to New Task when the next list read fails", async () => {
+    const saved = { id: "personal", name: "Personal", displayOrder: 0 }
+    vi.mocked(api.post).mockResolvedValueOnce({ data: saved })
+    render(<CategoriesPage />)
+    await screen.findByText("Work")
+    vi.mocked(api.get).mockRejectedValue(new Error("offline"))
+    await userEvent.click(screen.getByRole("button", { name: "New category" }))
+    await userEvent.type(screen.getByRole("textbox", { name: /Name/ }), saved.name)
+    await userEvent.click(screen.getByRole("button", { name: "Create category" }))
+    await waitFor(() => expect(useToastStore.getState().toasts[0]?.title).toBe("Category created"))
+    await expect(getCachedCategories()).resolves.toEqual([category, saved])
+    expect(await screen.findByText("Personal")).toBeInTheDocument()
+    expect(vi.mocked(api.get).mock.calls.filter(([url]) => url.endsWith("/api/v1/categories"))).toHaveLength(1)
+  })
+
   it("announces creation calmly after the category has been saved", async () => {
     render(<CategoriesPage />)
     await userEvent.click(await screen.findByRole("button", { name: "New category" }))

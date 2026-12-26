@@ -307,6 +307,58 @@ describe("use-categories", () => {
     expect(result.current.categories).toEqual([WORK])
   })
 
+  it("shows a creation during Retry-After and still recovers the full list", async () => {
+    vi.useFakeTimers()
+    get.mockRejectedValueOnce(failure(429, { "retry-after": "2" }))
+      .mockRejectedValueOnce(failure(400)).mockResolvedValueOnce(ok([HOME, WORK]))
+    signIn()
+    const { result } = renderHook(() => useCategories(true))
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    await act(() => result.current.onCategoryCreated(HOME))
+    expect(result.current.categories).toEqual([HOME])
+    expect(result.current.status).toBe("loading")
+    await act(async () => { await vi.advanceTimersByTimeAsync(1998) })
+    expect(get).toHaveBeenCalledOnce()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(result.current.status).toBe("error")
+    expect(result.current.categories).toEqual([HOME])
+    await act(() => result.current.reload())
+    expect(result.current.categories).toEqual([HOME, WORK])
+    expect(result.current.status).toBe("ready")
+    expect(get).toHaveBeenCalledTimes(3)
+  })
+
+  it("preserves display order and a newer edit when a confirmed creation arrives twice", async () => {
+    const later = { ...WORK, displayOrder: 3 }
+    get.mockResolvedValueOnce(ok([later]))
+    signIn()
+    await getCachedCategories()
+    const { result } = renderHook(() => useCategories(true))
+    await act(() => result.current.onCategoryCreated(HOME))
+    expect(result.current.categories).toEqual([HOME, later])
+    const renamed = { ...HOME, name: "Renamed" }
+    act(() => setCachedCategories([renamed, later]))
+    await act(() => result.current.onCategoryCreated(HOME))
+    expect(result.current.categories).toEqual([renamed, later])
+    expect(get).toHaveBeenCalledOnce()
+  })
+
+  it.each(["me", "other"])("ignores an old creation after a new login as %s", async viewer => {
+    get.mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok([WORK]))
+    signIn()
+    await getCachedCategories()
+    const { result } = renderHook(() => useCategories(true))
+    const old = result.current.onCategoryCreated
+    await act(async () => {
+      advanceSessionEpoch()
+      signIn(viewer)
+      await getCachedCategories()
+      await old(HOME)
+    })
+    expect(result.current.categories).toEqual([WORK])
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
   it("takes a list read elsewhere, dropping rows without a name", async () => {
     get.mockResolvedValue(ok([]))
     signIn()

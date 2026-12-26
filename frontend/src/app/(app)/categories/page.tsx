@@ -45,7 +45,7 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
   const clearAuth = useAuthStore(s => s.clearAuth)
   const hasHydrated = useAuthStore(s => s.hasHydrated)
 
-  const { categories, status, reload } = useCategories(Boolean(viewerId) && isAuthenticated && hasHydrated)
+  const { categories, status, reload, onCategoryCreated } = useCategories(Boolean(viewerId) && isAuthenticated && hasHydrated)
   /** Open tasks per category; null until read, or when the count could not be read. */
   const [openCounts, setOpenCounts] = useState<Map<string, number> | null>(null)
   const [countsPending, setCountsPending] = useState(true)
@@ -123,13 +123,14 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
    */
   const handleCreate = async (data: CategoryFormData) => {
     try {
-      await api.post("/categories/api/v1/categories", {
+      const res = await api.post<ApiResponse<Category>>("/categories/api/v1/categories", {
         name: data.name,
         description: data.description || null,
         color: data.color,
         icon: data.icon,
         displayOrder: 0,
       })
+      await onCategoryCreated(parseApiResponse<Category>(res.data))
     } catch (error) {
       if (!isCurrentViewer()) return
       console.error("Failed to create category:", describeError(error))
@@ -137,8 +138,6 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
       // The sheet stays open with what was typed, and says so.
       throw error
     }
-    if (!isCurrentViewer()) return
-    await reload()
     if (isCurrentViewer()) addToast({ type: "success", title: "Category created" })
   }
 

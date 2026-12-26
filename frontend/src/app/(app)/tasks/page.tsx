@@ -178,7 +178,7 @@ function ViewerTasks() {
   const [completedPreview, setCompletedPreview] = useState<Todo[]>([])
   const [completedTotalCount, setCompletedTotalCount] = useState(0)
   // Shared with every screen and read as soon as the session is restored (`use-categories.ts`).
-  const { categories, status: categoryStatus, reload: fetchCategories } = useCategories(isAuthenticated && hasHydrated)
+  const { categories, status: categoryStatus, reload: fetchCategories, onCategoryCreated } = useCategories(isAuthenticated && hasHydrated)
   const [activeLoading, setActiveLoading] = useState(true)
   /** Each list has been read once: the header's counts may arrive, already right. */
   const [activeLoaded, setActiveLoaded] = useState(false)
@@ -850,7 +850,7 @@ function ViewerTasks() {
           categories={categories}
           categoryStatus={categoryStatus}
           onSubmit={handleCreate}
-          onCreateCategory={fetchCategories}
+          onCreateCategory={onCategoryCreated}
           onDeleteCategory={async (id) => {
             await api.delete(`/categories/api/v1/categories/${id}`)
             void Promise.all([fetchCategories(), fetchActiveTodos({ silent: true }), fetchCompletedPreview()])
@@ -1087,7 +1087,7 @@ function ViewerTasks() {
             onClose={() => setEditingTodo(null)}
             onSave={(payload) => handleUpdate(editingTodo.id, payload)}
             onSaveViewerPreference={(payload) => handleSaveViewerPreference(editingTodo.id, payload.viewerCategoryId)}
-            onCreateCategory={fetchCategories}
+            onCreateCategory={onCategoryCreated}
             commentsRefreshKey={commentsRefreshKey}
             onStartWork={() => actions.startWork(editingTodo, (work) => {
               markChanged(work.todo.id)

@@ -33,7 +33,7 @@ function BranchSession({ todoId, viewerId }: { todoId?: string; viewerId?: strin
 
   const [todo, setTodo] = useState<Todo | null>(null)
   // Shared with every screen and read as soon as the session is restored (`use-categories.ts`).
-  const { categories, reload: fetchCategories } = useCategories(Boolean(viewerId))
+  const { categories, onCategoryCreated } = useCategories(Boolean(viewerId))
   const [readState, setReadState] = useState<"loading" | "ready" | "missing" | "failed" | "retrying">(
     todoId ? "loading" : "missing",
   )
@@ -172,7 +172,7 @@ function BranchSession({ todoId, viewerId }: { todoId?: string; viewerId?: strin
             categories={categories}
             onSave={handleSave}
             onSaveViewerPreference={handleSaveViewerPreference}
-            onCreateCategory={fetchCategories}
+            onCreateCategory={onCategoryCreated}
             commentsRefreshKey={refreshKey}
             onLeave={handleStopWork}
             onStartWork={handleStartWork}

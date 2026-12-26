@@ -185,7 +185,7 @@ export default function DashboardPage() {
   useWarmEditor()
 
   // Shared with every screen and read as soon as the session is restored (`use-categories.ts`).
-  const { categories, status: categoryStatus, reload: fetchCategories } = useCategories(isAuthenticated && hasHydrated && mounted)
+  const { categories, status: categoryStatus, reload: fetchCategories, onCategoryCreated } = useCategories(isAuthenticated && hasHydrated && mounted)
 
   const fetchStats = useCallback(async () => {
     const state = view.current
@@ -835,7 +835,7 @@ export default function DashboardPage() {
             categories={categories}
             categoryStatus={categoryStatus}
             onSubmit={handleCreate}
-            onCreateCategory={fetchCategories}
+            onCreateCategory={onCategoryCreated}
             onDeleteCategory={handleDeleteCategory}
           />
         </Enter>
@@ -962,7 +962,7 @@ export default function DashboardPage() {
             onClose={() => setEditingTodo(null)}
             onSave={payload => handleUpdate(editingTodo.id, payload)}
             onSaveViewerPreference={(payload) => handleSaveViewerPreference(editingTodo.id, payload.viewerCategoryId)}
-            onCreateCategory={fetchCategories}
+            onCreateCategory={onCategoryCreated}
             onDeleteCategory={handleDeleteCategory}
             onDescriptionChange={(desc) => {
               const update = (prev: Todo[]) => prev.map(t => t.id === editingTodo.id ? { ...t, description: desc } : t)

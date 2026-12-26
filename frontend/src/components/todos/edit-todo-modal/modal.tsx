@@ -60,7 +60,7 @@ export interface TodoEditorProps {
   onClose?: () => void
   onSave: (payload: UpdateTodoPayload) => Promise<void>
   onSaveViewerPreference: (payload: { viewerCategoryId: string | null }) => Promise<void>
-  onCreateCategory: () => Promise<void>
+  onCreateCategory: (created: Category) => Promise<void>
   onDeleteCategory?: (categoryId: string) => Promise<void>
   onLeave?: () => Promise<void>
   /** Take the task into work (owner → In Progress, viewer → join). */

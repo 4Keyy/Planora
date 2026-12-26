@@ -34,7 +34,7 @@ interface CategoryPopoverProps {
   categories: Category[]
   status?: CategoryListStatus
   onRetry?: () => void
-  onCreateCategory: () => Promise<void>
+  onCreateCategory: (created: Category) => Promise<void>
   /** When provided, each category tile exposes a delete control (create panel only). */
   onDeleteCategory?: (id: string) => void | Promise<void>
   containerRef: RefObject<HTMLElement | null>
@@ -210,13 +210,13 @@ export function CategoryPopover({
       displayOrder: 0,
     })
     const newCat = parseApiResponse<Category>(res.data)
-    // A successful POST always refreshes the list. Only its original form may pick the
+    // Publish the confirmed category. Only the original form may pick the
     // category or close the sheet, and a slow refresh must never close a later opening.
     if (activeDraft.current === draft) {
       setDraft(null)
       selectCategory(newCat.id)
     }
-    await onCreateCategory()
+    await onCreateCategory(newCat)
   }
 
   /* The tiles in grid order, for the arrow keys. */
@@ -375,7 +375,7 @@ export function CategoryPopover({
           </div>
 
           <GlidingHeight reduce={reduce}>
-            {total === 0 && status !== "ready" ? (
+            {status !== "ready" ? (
               <div className="px-5 pb-4 pt-5 text-center">
                 <p role="status" className="text-body-sm font-bold text-ink">
                   {status === "loading" ? "Loading categories…" : "Couldn’t load categories"}

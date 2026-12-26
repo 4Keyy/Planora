@@ -40,7 +40,7 @@ interface CreateTodoPanelProps {
   categories: Category[]
   categoryStatus?: CategoryListStatus
   onSubmit: (payload: CreateTodoPayload) => Promise<void>
-  onCreateCategory: () => Promise<void>
+  onCreateCategory: (created: Category) => Promise<void>
   onDeleteCategory: (id: string) => Promise<void>
   /**
    * A deliberate request to start typing a task: the `C` key, or the palette's "Create task".

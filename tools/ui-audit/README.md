@@ -69,6 +69,10 @@ simulates a headerless 429 with a two-second delay or an error requiring manual
 retry. Four consecutive category limits exercise all three automatic retries
 and a manual retry during the final delay. It checks each interval, the recovered option, the
 private selection, the typed draft and horizontal overflow. It never submits a task.
+At 390 px on Tasks and 1440 px on Dashboard, it also creates a mock category
+both before and after the first list arrives. Further reads receive a 30-second
+429. The label and selected tile must reflect the creation immediately, with
+the draft intact and just one list read and one write.
 
 The branch check uses mock data and touch input at 320, 390, 768 and 1440 CSS pixels.
 It checks the centre and edges of controls, edits and cancels, then replies to a message

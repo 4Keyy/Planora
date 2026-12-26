@@ -97,7 +97,7 @@ function load(force = false): Promise<Category[]> {
     .catch((error: unknown) => {
       if (controller.signal.aborted) return replacement()
       if (viewerId() === userId && entry?.status !== "ready") {
-        publish({ userId, value: EMPTY, at: 0, status: "error" })
+        publish({ userId, value: entry?.value ?? EMPTY, at: 0, status: "error" })
       }
       throw error
     })
@@ -105,7 +105,9 @@ function load(force = false): Promise<Category[]> {
       if (inflight?.promise === promise) inflight = null
     })
   inflight = { userId, promise, controller }
-  if (entry?.status !== "ready") publish({ userId, value: EMPTY, at: 0, status: "loading" })
+  if (!entry || entry.status === "error") {
+    publish({ userId, value: entry?.value ?? EMPTY, at: 0, status: "loading" })
+  }
   return promise
 }
 
@@ -139,17 +141,15 @@ export function invalidateCategories(): void {
 export function setCachedCategories(next: Category[] | ((current: Category[]) => Category[])): void {
   const userId = viewerId()
   if (!userId) return
-  const current = entry?.userId === userId && entry.status === "ready" ? entry.value : null
-  if (typeof next === "function" && !current) {
-    void load(true).catch(() => undefined)
-    return
-  }
-  // A concurrent refresh may also include another mutation, e.g. a newly created category.
-  const needsRefresh = typeof next === "function" && inflight?.userId === userId
-  const value = typeof next === "function" ? next(current ?? EMPTY) : next
+  const current = snapshot()
+  // A creation can beat the first read. Show confirmed rows while recovering
+  // the rest, without reporting a partial list as complete to category filters.
+  const partial = typeof next === "function" && current?.status !== "ready"
+  const needsRefresh = typeof next === "function" && (partial || inflight?.userId === userId)
+  const value = typeof next === "function" ? next(current?.value ?? EMPTY) : next
   inflight?.controller.abort()
   inflight = null
-  publish({ userId, value: value.filter(isValid), at: Date.now(), status: "ready" })
+  publish({ userId, value: value.filter(isValid), at: Date.now(), status: partial ? "loading" : "ready" })
   if (needsRefresh) void load(true).catch(() => undefined)
 }
 
@@ -195,6 +195,7 @@ export interface CategoriesState {
   status: CategoryListStatus
   /** Reads the list again now; resolves when it is in (or the read failed). */
   reload: () => Promise<void>
+  onCategoryCreated: (category: Category) => Promise<void>
 }
 
 /**
@@ -216,7 +217,20 @@ export function useCategories(enabled: boolean): CategoriesState {
     }
   }, [])
 
-  return { categories: current?.value ?? EMPTY, status: current?.status ?? "loading", reload }
+  // A committed POST already contains the category. A second GET can be
+  // limited, leaving the selected ID without its label for a full cache TTL.
+  // Never apply a late response to another session, even for the same user.
+  const generation = viewerGeneration
+  const onCategoryCreated = useCallback(async (category: Category) => {
+    if (generation !== viewerGeneration) return
+    if (!isValid(category)) return reload()
+    setCachedCategories(list => {
+      if (list.some(c => c.id === category.id)) return list
+      return [...list, category].sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0))
+    })
+  }, [generation, reload])
+
+  return { categories: current?.value ?? EMPTY, status: current?.status ?? "loading", reload, onCategoryCreated }
 }
 
 /** Test seam: forget everything between tests. */

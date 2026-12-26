@@ -31,7 +31,7 @@ interface PageMetaPanelProps {
   categories: Category[]
   categoryStatus: CategoryListStatus
   retryCategories: () => void
-  onCreateCategory: () => Promise<void>
+  onCreateCategory: (created: Category) => Promise<void>
   canEditCategory: boolean
   authorCategoryName?: string | null
   authorCategoryColor?: string | null

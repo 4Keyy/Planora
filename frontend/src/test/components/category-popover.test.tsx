@@ -29,7 +29,7 @@ function Harness({
 }: {
   value?: string | null
   onChange?: (id: string | null) => void
-  onCreateCategory?: () => Promise<void>
+  onCreateCategory?: (created: Category) => Promise<void>
   onDeleteCategory?: (id: string) => void
   canEdit?: boolean
   list?: Category[]
@@ -48,6 +48,7 @@ function Harness({
         onChange={(id) => { setCurrent(id); onChange(id) }}
         categories={list}
         status={status}
+        onRetry={vi.fn()}
         onCreateCategory={onCreateCategory}
         onDeleteCategory={onDeleteCategory}
         containerRef={ref}
@@ -131,12 +132,15 @@ describe("CategoryPopover", () => {
     expect(screen.queryByRole("alert")).toBeNull()
   })
 
-  it("only calls the list empty after a successful read", () => {
+  it("only calls the list empty after a successful read", async () => {
     const view = render(<Harness list={[]} status="loading" />)
     expect(screen.getByRole("status")).toHaveTextContent("Loading categories")
     expect(screen.queryByText("No categories yet")).toBeNull()
     view.rerender(<Harness list={[]} status="error" />)
     expect(screen.getByRole("status")).toHaveTextContent("Couldn’t load categories")
+    view.rerender(<Harness list={[categories[0]]} status="error" />)
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible()
+    await waitFor(() => expect(screen.getByRole("button", { name: "Work" })).toBeVisible())
     view.rerender(<Harness list={[]} status="ready" />)
     expect(screen.getByText("No categories yet")).toBeInTheDocument()
   })
@@ -226,13 +230,15 @@ describe("CategoryPopover", () => {
     const user = userEvent.setup()
     vi.mocked(api.post).mockResolvedValueOnce({ data: { data: { id: "c-new", name: "Groceries", color: "#0ea5e9", icon: null } } })
     const onChange = vi.fn()
-    render(<Harness onChange={onChange} />)
+    const created = vi.fn().mockResolvedValue(undefined)
+    render(<Harness onChange={onChange} onCreateCategory={created} />)
     await user.type(screen.getByRole("searchbox", { name: "Find a category" }), "Groceries")
     expect(screen.getByText("No “Groceries” yet")).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Create “Groceries”" }))
     expect(await screen.findByRole("textbox", { name: "Category name" })).toHaveValue("Groceries")
     await user.click(screen.getByRole("button", { name: "Create" }))
     await waitFor(() => expect(onChange).toHaveBeenCalledWith("c-new"))
+    expect(created).toHaveBeenCalledExactlyOnceWith({ id: "c-new", name: "Groceries", color: "#0ea5e9", icon: null })
     expect(api.post).toHaveBeenCalledWith("/categories/api/v1/categories", { name: "Groceries", color: "#0ea5e9", icon: null, displayOrder: 0 })
   })
 
