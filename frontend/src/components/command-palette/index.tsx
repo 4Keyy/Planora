@@ -407,6 +407,7 @@ function SessionPalette({ pending }: HostProps) {
   const openRef = useRef(open)
   openRef.current = open
   const keyboardMove = useRef(false)
+  const listScrolled = useRef(false)
   const pressTimer = useRef<number | undefined>(undefined)
 
   const trapRef = useFocusTrap<HTMLDivElement>(open, undefined, '[role="combobox"]')
@@ -787,16 +788,23 @@ function SessionPalette({ pending }: HostProps) {
     event.nativeEvent.stopImmediatePropagation()
   }
 
+  // An interrupted fold reuses the scroll container, even if the new
+  // search has the same empty query. Avoid forcing layout for every letter.
+  useLayoutEffect(() => {
+    if (!open) return
+    keyboardMove.current = false
+    if (!listScrolled.current) return
+    listScrolled.current = false
+    if (listRef.current) listRef.current.scrollTop = 0
+  }, [open, query, tab, scope])
+
   // Keep the highlighted row in view when the keys walk past the edge.
   useEffect(() => {
     if (!keyboardMove.current) return
+    // A new query can arrive before the browser delivers the scroll event.
+    listScrolled.current = true
     listRef.current?.querySelector<HTMLElement>(`[data-index="${current}"]`)?.scrollIntoView?.({ block: "nearest" })
   }, [current])
-
-  // A new question starts at the top of its answer.
-  useEffect(() => {
-    if (listRef.current) listRef.current.scrollTop = 0
-  }, [query, tab, scope])
 
   // ── entrance and exit ─────────────────────────────────────────────────────
 
@@ -1038,6 +1046,7 @@ function SessionPalette({ pending }: HostProps) {
                 <motion.div
                   ref={listRef}
                   layoutScroll
+                  onScroll={() => { listScrolled.current = true }}
                   className="max-h-[min(27rem,62dvh)] min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-2 md:h-[min(27rem,58vh)] md:max-h-none"
                 >
                   {missingTasks ? (

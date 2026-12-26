@@ -317,6 +317,56 @@ async function checkSharedLimit(browser) {
   }
 }
 
+// Ctrl+K can reverse the closing animation before the old list is detached.
+// A fresh highlight then needs a fresh scroll position even for an empty query.
+async function checkListScroll(browser, width) {
+  const context = await browser.newContext({
+    viewport: { width, height: 794 }, serviceWorkers: 'block', reducedMotion: 'no-preference',
+  })
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context, { dataset: 'extreme' })
+    const page = await context.newPage()
+    page.setDefaultTimeout(10000)
+    await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
+    const panel = page.locator('[data-command-palette]')
+    const input = panel.getByRole('combobox')
+    const list = panel.getByRole('listbox')
+    const top = () => list.evaluate(node => node.parentElement.scrollTop)
+    async function atStart() {
+      await expect(input).toBeFocused()
+      await expect.poll(top).toBe(0)
+      const first = list.getByRole('option').first()
+      await expect(first).toHaveAttribute('aria-selected', 'true')
+      await expect(first).toBeInViewport({ ratio: 0.99 })
+    }
+    await expect(panel).toHaveCSS('transform', 'none')
+    await atStart()
+    const original = await list.elementHandle()
+    await list.hover({ position: { x: 4, y: 25 } })
+    await page.mouse.wheel(0, 510)
+    await expect.poll(top).toBeGreaterThan(100)
+    await page.mouse.move(1, 1)
+    const before = await top()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Control+k')
+    await expect(input).toBeFocused()
+    await expect(panel).toHaveCSS('transform', 'none')
+    assert.ok(await list.evaluate((node, old) => node === old, original), 'Missed the interrupted fold')
+    await atStart()
+    await input.press('PageDown')
+    await input.press('PageDown')
+    await expect.poll(top).toBeGreaterThan(100)
+    await input.fill('e')
+    await atStart()
+    console.log('PASS search scroll', { width, before, after: await top() })
+  } finally {
+    await context.close()
+  }
+}
+
 // Operators change the selected tab without moving focus out of the input.
 // Counts can then change the width of earlier buttons even with the same operator.
 async function checkTabs(browser, width, reduce) {
@@ -376,6 +426,7 @@ try {
   for (const width of [320, 390, 1440]) {
     for (const reduce of [false, true]) await checkTabs(browser, width, reduce)
   }
+  for (const width of [390, 1440]) await checkListScroll(browser, width)
   await checkSharedLimit(browser)
   for (const [width, height] of [[1440, 900], [800, 540]]) await checkPreview(browser, width, height)
   for (const pending of [false, true]) await checkHide(browser, pending)

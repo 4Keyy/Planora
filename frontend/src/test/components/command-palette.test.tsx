@@ -526,6 +526,32 @@ describe("CommandPalette — opening and closing", () => {
     await waitFor(() => expect(document.documentElement.style.overflow).toBe(""))
   })
 
+  it("brings the first result back into view when a scrolled palette reopens mid-fold", async () => {
+    await openPalette()
+    const list = screen.getByRole("listbox").parentElement!
+    list.scrollTop = 320
+    fireEvent.scroll(list)
+    fireEvent.keyDown(field(), { key: "Escape" })
+    expect(list).toBeInTheDocument()
+    act(() => requestPalette())
+    expect(screen.getByRole("listbox").parentElement).toBe(list)
+    await waitFor(() => expect(screen.queryByText("Loading tasks")).toBeNull())
+    expect(activeOption()).toBe(options()[0])
+    expect(list.scrollTop).toBe(0)
+  })
+
+  it("resets a scrolled list once without forcing a scroll for each letter", async () => {
+    await openPalette()
+    const list = screen.getByRole("listbox").parentElement!
+    const reset = vi.fn()
+    Object.defineProperty(list, "scrollTop", { configurable: true, get: () => 0, set: reset })
+    fireEvent.change(field(), { target: { value: "f" } })
+    fireEvent.scroll(list)
+    fireEvent.change(field(), { target: { value: "fl" } })
+    fireEvent.change(field(), { target: { value: "fli" } })
+    expect(reset).toHaveBeenCalledExactlyOnceWith(0)
+  })
+
   it("keeps the keys pressed inside it away from the page behind", async () => {
     const user = await openPalette()
     const page = vi.fn()
