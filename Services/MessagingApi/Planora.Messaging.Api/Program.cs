@@ -138,10 +138,9 @@ namespace Planora.Messaging.Api
 
                     // Wait for Database
                     logger.LogInformation("🔄 Waiting for database...");
-                    var connectionString = builder.Configuration.GetConnectionString("MessagingDatabase")!;
+                    var connectionString = builder.Configuration.GetConnectionString("MessagingDatabase");
                     await DependencyWaiter.WaitForPostgresWithDatabaseCreationAsync(
                         connectionString,
-                        "planora_messaging",
                         logger,
                         app.Lifetime.ApplicationStopping);
 

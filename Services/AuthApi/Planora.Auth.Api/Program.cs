@@ -103,10 +103,9 @@ namespace Planora.Auth.Api
 
                     // Wait for Database
                     logger.LogInformation("🔄 Waiting for database...");
-                    var connectionString = builder.Configuration.GetConnectionString("AuthDatabase")!;
+                    var connectionString = builder.Configuration.GetConnectionString("AuthDatabase");
                     await DependencyWaiter.WaitForPostgresWithDatabaseCreationAsync(
                         connectionString,
-                        "planora_auth_db",
                         logger,
                         app.Lifetime.ApplicationStopping);
 

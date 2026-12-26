@@ -28,18 +28,13 @@ public static class RealtimeDatabaseStartup
         cancellationToken.ThrowIfCancellationRequested();
         var connectionString = db.Database.GetConnectionString()
             ?? throw new InvalidOperationException("Realtime database connection string is missing.");
-        var databaseName = new NpgsqlConnectionStringBuilder(connectionString).Database;
-        if (string.IsNullOrWhiteSpace(databaseName))
-        {
-            throw new InvalidOperationException("Realtime database name must be configured.");
-        }
 
         for (var attempt = 1; ; attempt++)
         {
             try
             {
                 await DependencyWaiter.WaitForPostgresWithDatabaseCreationAsync(
-                    connectionString, databaseName, logger, cancellationToken);
+                    connectionString, logger, cancellationToken);
                 await PrepareSchemaAsync(db, logger, cancellationToken);
                 return;
             }

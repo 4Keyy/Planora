@@ -21,13 +21,24 @@ namespace Planora.BuildingBlocks.Infrastructure.Resilience
         }
 
         public static async Task WaitForPostgresWithDatabaseCreationAsync(
-            string connectionString,
-            string databaseName,
+            string? connectionString,
             ILogger logger,
             CancellationToken cancellationToken)
         {
-            // First, wait for postgres server
-            var serverConnectionString = GetServerConnectionString(connectionString);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(connectionString))
+                throw new InvalidOperationException("PostgreSQL connection string must be configured.");
+
+            // Creation and readiness must refer to the exact same database. PostgreSQL
+            // silently truncates overlong identifiers, including quoted names.
+            var builder = new NpgsqlConnectionStringBuilder(connectionString);
+            var databaseName = builder.Database;
+            if (string.IsNullOrWhiteSpace(databaseName) || databaseName.Any(char.IsControl) ||
+                System.Text.Encoding.UTF8.GetByteCount(databaseName) > 63)
+                throw new InvalidOperationException("Configure a PostgreSQL database name of at most 63 UTF-8 bytes without control characters.");
+
+            builder.Database = "postgres";
+            var serverConnectionString = builder.ConnectionString;
             await WaitForDependencyAsync(
                 async () =>
                 {
@@ -53,24 +64,12 @@ namespace Planora.BuildingBlocks.Infrastructure.Resilience
                 cancellationToken);
         }
 
-        private static string GetServerConnectionString(string connectionString)
-        {
-            var builder = new NpgsqlConnectionStringBuilder(connectionString);
-            builder.Database = "postgres"; // Default database
-            return builder.ToString();
-        }
-
         private static async Task CreateDatabaseIfNotExistsAsync(
             string serverConnectionString,
             string databaseName,
             ILogger logger,
             CancellationToken cancellationToken)
         {
-            if (string.IsNullOrWhiteSpace(databaseName))
-            {
-                throw new ArgumentException("Database name must be configured.", nameof(databaseName));
-            }
-
             try
             {
                 await using var connection = new NpgsqlConnection(serverConnectionString);
@@ -83,20 +82,30 @@ namespace Planora.BuildingBlocks.Infrastructure.Resilience
 
                 if (!exists)
                 {
-                    logger.LogInformation($"📦 Creating database '{databaseName}'...");
+                    logger.LogInformation("Creating database {DatabaseName}", databaseName);
                     var createDbQuery = $"CREATE DATABASE {QuoteIdentifier(databaseName)}";
                     await using var createCommand = new NpgsqlCommand(createDbQuery, connection);
-                    await createCommand.ExecuteNonQueryAsync(cancellationToken);
-                    logger.LogInformation($"✅ Database '{databaseName}' created successfully");
+                    try
+                    {
+                        await createCommand.ExecuteNonQueryAsync(cancellationToken);
+                    }
+                    catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.DuplicateDatabase or PostgresErrorCodes.UniqueViolation)
+                    {
+                        // Another replica may have finished between the lookup and CREATE.
+                        // Only accept that race if the requested database actually exists.
+                        if (await checkCommand.ExecuteScalarAsync(cancellationToken) is null)
+                            throw;
+                    }
+                    logger.LogInformation("Database {DatabaseName} is present", databaseName);
                 }
                 else
                 {
-                    logger.LogInformation($"✅ Database '{databaseName}' already exists");
+                    logger.LogInformation("Database {DatabaseName} already exists", databaseName);
                 }
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, $"❌ Failed to create database '{databaseName}'");
+                logger.LogError(ex, "Failed to create database {DatabaseName}", databaseName);
                 throw;
             }
         }

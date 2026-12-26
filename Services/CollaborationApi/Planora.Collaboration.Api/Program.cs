@@ -100,10 +100,9 @@ namespace Planora.Collaboration.Api
 
                     // Wait for Database
                     logger.LogInformation("🔄 Waiting for database...");
-                    var connectionString = builder.Configuration.GetConnectionString("CollaborationDatabase")!;
+                    var connectionString = builder.Configuration.GetConnectionString("CollaborationDatabase");
                     await DependencyWaiter.WaitForPostgresWithDatabaseCreationAsync(
                         connectionString,
-                        "planora_collaboration",
                         logger,
                         app.Lifetime.ApplicationStopping);
 

@@ -111,10 +111,9 @@ namespace Planora.Category.Api
 
                     // Wait for Database
                     logger.LogInformation("🔄 Waiting for database...");
-                    var connectionString = builder.Configuration.GetConnectionString("CategoryDatabase")!;
+                    var connectionString = builder.Configuration.GetConnectionString("CategoryDatabase");
                     await DependencyWaiter.WaitForPostgresWithDatabaseCreationAsync(
                         connectionString,
-                        "planora_category",
                         logger,
                         app.Lifetime.ApplicationStopping);
 

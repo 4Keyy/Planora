@@ -28,7 +28,7 @@ Infrastructure:
 
 ## Database Ownership
 
-| Service | DbContext | Connection string key | Database name |
+| Service | DbContext | Connection string key | Default deployment name |
 |---|---|---|---|
 | Auth | `AuthDbContext` | `AuthDatabase` | `planora_auth_db` |
 | Todo | `TodoDbContext` | `TodoDatabase` | `planora_todo` |
@@ -48,6 +48,14 @@ Code:
 
 ## Startup And Schema Initialization
 
+Each service must have its own database. For each enabled store, specify the exact
+database name in its connection string. Creation and readiness use that name, including
+case and spaces. Blank names, control characters and names longer than 63 UTF-8 bytes
+are rejected before any connection. The waiter connects to `postgres` for the initial
+lookup and creates the requested database only if missing. Pre-create it when the
+service role lacks creation privileges. Concurrent creators recheck the catalog after
+a duplicate error and must still connect to the target.
+
 Auth, Todo, Category, Messaging and Collaboration initialize their database during startup.
 Their guarded preparation paths follow this sequence; Realtime's conditional path is described
 in [Realtime Persistence](#realtime-persistence):
@@ -61,7 +69,7 @@ in [Realtime Persistence](#realtime-persistence):
 Reviewed migration chains are tracked for all six stores and explicitly admitted to Docker
 build contexts. Auth, Category and Messaging use `InitialReviewedBaseline` migrations;
 Collaboration has a pre-replies baseline followed by `AddReplyReferences`,
-`AddSubtaskActivityIdentity` and `AddBranchDeletionMarkers`. Their helpers use
+`AddSubtaskActivityIdentity`, `AddBranchDeletionMarkers` and `ExpandCommentNameSnapshots`. Their helpers use
 `VersionedDatabaseStartup`: a session advisory lock serializes preparation, history must be a
 chronological prefix of the compiled chain, and mapped types, nullability, defaults, keys and
 indexes are checked before adoption and after migration. Auth's role seeds have stable IDs;
@@ -355,13 +363,13 @@ read from `TodoService.CheckTaskCommentAccess` (which now also returns the live 
 ### Collaboration Schema Bootstrap
 
 `CollaborationDatabaseStartup` uses the tracked
-`20261104053345_InitialPreReplyBaseline`, `20261104053426_AddReplyReferences` and
-`20261106182312_AddSubtaskActivityIdentity`, and
-`20261119213424_AddBranchDeletionMarkers` chain.
+`20261104053345_InitialPreReplyBaseline`, `20261104053426_AddReplyReferences`,
+`20261106182312_AddSubtaskActivityIdentity`,
+`20261119213424_AddBranchDeletionMarkers` and `20261226094932_ExpandCommentNameSnapshots` chain.
 Preparation can adopt an equivalent unmanaged schema up to the reviewed subtask identity
 migration, preserving comments, then apply the remaining migrations. A partial
 reply or identity schema or unknown or gapped history is rejected. The dependency waiter
-creates `planora_collaboration` when absent.
+creates the configured Collaboration database when absent.
 
 `20261226094932_ExpandCommentNameSnapshots` widens the comment and quoted author
 names from 200 to 201 characters to preserve both 100-character Auth names and

@@ -114,10 +114,9 @@ namespace Planora.Todo.Api
 
                     // Wait for Database
                     logger.LogInformation("🔄 Waiting for database...");
-                    var connectionString = builder.Configuration.GetConnectionString("TodoDatabase")!;
+                    var connectionString = builder.Configuration.GetConnectionString("TodoDatabase");
                     await DependencyWaiter.WaitForPostgresWithDatabaseCreationAsync(
                         connectionString,
-                        "planora_todo",
                         logger,
                         app.Lifetime.ApplicationStopping);
 
