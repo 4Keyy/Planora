@@ -15,6 +15,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `notification-pages.mjs` | Delayed login, older notifications, 503 retry and keyboard focus | Local frontend on 127.0.0.1, Playwright browser |
 | `session-tabs.mjs` | Concurrent session restore, rotating HttpOnly test cookie, 429 and logout | Local frontend on 127.0.0.1, Chromium with Web Locks |
 | `search-timing.mjs` | First and repeated search openings | Local frontend on 127.0.0.1, Chromium |
+| `search-lists.mjs` | Search with a delayed archive, early Enter and a single-page retry | Local frontend on 127.0.0.1, Chromium |
 | `focus-scan.mjs` | Reached focus indicators | Running frontend, Playwright browser |
 | `lcp-probe.mjs` | Repeated page-load measurements | Running frontend, Playwright browser |
 | `mock-api.mjs` | Deterministic browser fixtures | Imported by browser tools |
@@ -75,6 +76,7 @@ on both revisions. Keep heavy jobs out of the measurement window. For example,
 ```powershell
 node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel chrome --width 1440
 node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel chrome --width 390
+node tools/ui-audit/search-lists.mjs --base http://127.0.0.1:23000 --channel chrome
 ```
 
 Each run emits 40 JSON lines. Each scenario and input method starts in a fresh

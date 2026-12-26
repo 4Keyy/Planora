@@ -111,9 +111,9 @@ type PreparedRead = {
   viewer: string
   session: AbortSignal
   at: number
-  snapshot: Snapshot | null
-  promise: Promise<Snapshot>
+  read: TaskRead
   release: () => void
+  discard: () => void
 }
 
 let prepared: PreparedRead | null = null
@@ -125,29 +125,34 @@ export function preparePalette(): void {
   // Restoring focus to Search during the exit is not intent to open it again.
   if (document.querySelector("[data-command-palette]")) return
   if (prepared?.viewer === viewer && performance.now() - prepared.at < PREPARED_MAX_AGE_MS) return
-  prepared?.release()
+  prepared?.discard()
   const session = sessionSignal()
   function release() {
     clearTimeout(timer)
-    session.removeEventListener("abort", release)
+    session.removeEventListener("abort", discard)
     if (prepared === entry) prepared = null
   }
-  const timer = setTimeout(release, PREPARED_MAX_AGE_MS)
+  function discard() {
+    release()
+    entry.read.cancel()
+  }
+  const timer = setTimeout(discard, PREPARED_MAX_AGE_MS)
   ensureCategories()
-  const entry: PreparedRead = { viewer, session, at: performance.now(), snapshot: null, promise: readSnapshot(), release }
+  const entry: PreparedRead = { viewer, session, at: performance.now(), read: readSnapshot(), release, discard }
   prepared = entry
-  session.addEventListener("abort", release, { once: true })
-  void entry.promise.then((snapshot) => {
-    if (prepared === entry) entry.snapshot = snapshot
-  }, release)
+  session.addEventListener("abort", discard, { once: true })
 }
 
 /** The prepared read for `viewer` if it is fresh, taken so that no later opening reuses it. */
 function takePrepared(viewer: string | null | undefined) {
   const entry = prepared
-  entry?.release()
-  if (!entry || entry.session.aborted || !viewer || entry.viewer !== viewer || performance.now() - entry.at >= PREPARED_MAX_AGE_MS) return null
-  return entry
+  if (!entry) return null
+  if (entry.session.aborted || !viewer || entry.viewer !== viewer || performance.now() - entry.at >= PREPARED_MAX_AGE_MS) {
+    entry.discard()
+    return null
+  }
+  entry.release()
+  return entry.read
 }
 
 // ─── Data ───────────────────────────────────────────────────────────────────
@@ -159,9 +164,16 @@ const CREATE_ROUTES = new Set(["/dashboard", "/tasks"])
 /** Rows PageUp and PageDown jump. */
 const PAGE = 5
 
+// Undefined is pending, null is a failed page. An empty array is a successful read.
 interface Snapshot {
-  todos: Todo[]
-  missingTasks: "open" | "completed" | "both" | null
+  open?: Todo[] | null
+  done?: Todo[] | null
+}
+
+interface TaskRead {
+  snapshot: Snapshot
+  cancel: () => void
+  publish?: (snapshot: Snapshot) => void
 }
 
 const TASK_ERRORS = {
@@ -171,7 +183,6 @@ const TASK_ERRORS = {
 }
 
 type QuietConfig = NonNullable<Parameters<typeof api.get>[1]> & { suppressErrorLog?: boolean }
-const quiet = (params?: Record<string, unknown>) => ({ params, suppressErrorLog: true }) as QuietConfig
 
 /**
  * Settle the two task reads independently so the other list survives a failure.
@@ -184,31 +195,52 @@ const quiet = (params?: Record<string, unknown>) => ({ params, suppressErrorLog:
  * for the real rows — and keeps every one of them blurred until it is pointed at.
  * A server without the flag ignores it and the rows simply stay redacted.
  */
-async function readSnapshot(): Promise<Snapshot> {
-  const [open, done] = await Promise.allSettled([
-    api.get<PagedTodosResponse>(TODOS_URL, quiet({ pageNumber: 1, pageSize: 100, isCompleted: false, revealHidden: true })),
-    api.get<PagedTodosResponse>(TODOS_URL, quiet({ pageNumber: 1, pageSize: 30, isCompleted: true, revealHidden: true })),
-  ])
+function readSnapshot(previous?: Snapshot): TaskRead {
+  const controller = new AbortController()
+  const { signal } = controller
+  const read: TaskRead = {
+    snapshot: { open: previous?.open ?? undefined, done: previous?.done ?? undefined },
+    cancel() {
+      read.publish = undefined
+      controller.abort()
+    },
+  }
+  async function load(page: keyof Snapshot) {
+    const isCompleted = page === "done"
+    const config: QuietConfig = {
+      params: { pageNumber: 1, pageSize: isCompleted ? 30 : 100, isCompleted, revealHidden: true },
+      signal, suppressErrorLog: true,
+    }
+    let rows: Todo[] | null
+    try {
+      const { data } = await api.get<PagedTodosResponse>(TODOS_URL, config)
+      rows = data?.items ?? []
+    } catch {
+      rows = null
+    }
+    if (signal.aborted) return
+    read.snapshot = { ...read.snapshot, [page]: rows }
+    read.publish?.(read.snapshot)
+  }
+  if (!read.snapshot.open) void load("open")
+  if (!read.snapshot.done) void load("done")
+  return read
+}
 
+function mergeTasks({ open, done }: Snapshot): Todo[] {
   // Deduplicated by id, open first: a task shared with the viewer can arrive both as
   // their own row and as the owner's, and two identical rows make a search untrustworthy.
   const todos: Todo[] = []
   const seen = new Set<string>()
-  for (const result of [open, done]) {
-    if (result.status !== "fulfilled") continue
-    for (const todo of result.value.data?.items ?? []) {
+  for (const page of [open, done]) {
+    for (const todo of page ?? []) {
       if (!todo?.id || typeof todo.title !== "string" || seen.has(todo.id)) continue
       seen.add(todo.id)
       todos.push(todo)
     }
   }
 
-  return {
-    todos,
-    missingTasks: open.status === "rejected"
-      ? done.status === "rejected" ? "both" : "open"
-      : done.status === "rejected" ? "completed" : null,
-  }
+  return todos
 }
 
 function personName(friend: FriendDto): string {
@@ -351,18 +383,15 @@ function SessionPalette() {
   const active = highlight.index
   const [recent, setRecent] = useState<RecentEntry[]>([])
   const [now, setNow] = useState(() => new Date())
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
-  const [reload, setReload] = useState(0)
+  const [snapshot, setSnapshot] = useState<Snapshot>({})
+  const [retry, setRetry] = useState<Snapshot | undefined>()
   const [pressed, setPressed] = useState<readonly string[]>([])
 
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const originRef = useRef<OriginRect | null>(null)
   const originElement = useRef<HTMLElement | null>(null)
-  /** The opening came with a prepared snapshot; its read is not repeated. */
-  const preparedSnapshot = useRef(false)
-  /** A prepared read still on its way when the palette opened. */
-  const pendingRead = useRef<Promise<Snapshot> | null>(null)
+  const pendingRead = useRef<TaskRead | null>(null)
   const openRef = useRef(open)
   openRef.current = open
   const keyboardMove = useRef(false)
@@ -383,15 +412,15 @@ function SessionPalette() {
     originRef.current = origin
     originElement.current = from
     const ready = takePrepared(viewerId)
-    preparedSnapshot.current = Boolean(ready?.snapshot)
-    pendingRead.current = ready && !ready.snapshot ? ready.promise : null
+    pendingRead.current = ready
+    setRetry(undefined)
     setQuery("")
     setTab("all")
     setScope(null)
     setHighlight(TOP)
     setNow(new Date())
     setRecent(readRecent(viewerId))
-    setSnapshot(ready?.snapshot ?? null)
+    setSnapshot(ready?.snapshot ?? {})
     setOpen(true)
   }, [viewerId])
 
@@ -414,25 +443,19 @@ function SessionPalette() {
   // entrance's frames instead of holding one of them.
   useEffect(() => {
     if (!open) return
-    if (preparedSnapshot.current) {
-      preparedSnapshot.current = false
-      return
-    }
-    let cancelled = false
-    const read = pendingRead.current ?? readSnapshot()
+    const handedOff = pendingRead.current
+    const read = handedOff ?? readSnapshot(retry)
     pendingRead.current = null
-    void read.then((fresh) => {
-      if (cancelled) return
-      startTransition(() => setSnapshot(fresh))
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [open, viewerId, reload])
+    read.publish = fresh => startTransition(() => setSnapshot(fresh))
+    // A prepared page may have settled between the opening event and this effect.
+    if (handedOff || retry) read.publish(read.snapshot)
+    return read.cancel
+  }, [open, viewerId, retry])
 
   const { friends, friendStatus, retryFriends } = useFriendList(mounted)
   const { categories: catalog, status: categoryStatus, reload: retryCategories } = useCategories(open)
 
+  const todos = useMemo(() => mergeTasks(snapshot), [snapshot])
   /** Display names by user id: friends, plus the API's own author names. */
   const names = useMemo(() => {
     const map = new Map<string, string>()
@@ -440,18 +463,18 @@ function SessionPalette() {
       const name = personName(friend)
       if (name) map.set(friend.id.toLowerCase(), name)
     }
-    for (const todo of snapshot?.todos ?? []) {
+    for (const todo of todos) {
       const owner = todo.userId?.toLowerCase()
       if (owner && todo.authorName && !map.has(owner)) map.set(owner, todo.authorName)
     }
     return map
-  }, [friends, snapshot])
+  }, [friends, todos])
 
   const tasks = useMemo(() => {
     // A task that carries only its category's id borrows the colour, icon and name
     // from the category list, so its glyph and glow still say which one it is.
     const byId = new Map(catalog.map((c) => [c.id.toLowerCase(), c]))
-    return (snapshot?.todos ?? []).map((todo) => {
+    return todos.map((todo) => {
       const category = todo.categoryId ? byId.get(todo.categoryId.toLowerCase()) : undefined
       const filled = category
         ? {
@@ -465,7 +488,7 @@ function SessionPalette() {
         : todo
       return toPaletteTask(filled, viewerId, names)
     })
-  }, [snapshot, catalog, viewerId, names])
+  }, [todos, catalog, viewerId, names])
 
   const categories = useMemo<PaletteCategory[]>(() => {
     const openIn = new Map<string, number>()
@@ -526,10 +549,12 @@ function SessionPalette() {
 
   // The selection survives the list changing under it, clamped to what is there.
   const current = Math.min(active, Math.max(items.length - 1, 0))
-  const loading = snapshot === null
-  const missingTasks = snapshot?.missingTasks
-  const openNotice = loading ? "Loading open tasks…"
-    : missingTasks === "open" || missingTasks === "both" ? "Open tasks unavailable" : undefined
+  const loading = snapshot.open === undefined || snapshot.done === undefined
+  const missingTasks = loading ? null : snapshot.open === null
+    ? snapshot.done === null ? "both" : "open"
+    : snapshot.done === null ? "completed" : null
+  const openNotice = snapshot.open === undefined ? "Loading open tasks…"
+    : snapshot.open === null ? "Open tasks unavailable" : undefined
   const searching = parsed.tokens.length > 0
   const home = !scope && !searching && !parsed.narrow && tab === "all"
   const found = items.filter((item) => item.kind !== "create").length
@@ -969,7 +994,7 @@ function SessionPalette() {
                       <button
                         type="button"
                         onMouseDown={keepFocus}
-                        onClick={() => setReload((n) => n + 1)}
+                        onClick={() => setRetry(snapshot)}
                         className="flex-shrink-0 font-semibold text-ink underline underline-offset-2 transition-colors duration-fast hover:text-ink-muted"
                       >
                         Try again
@@ -992,8 +1017,8 @@ function SessionPalette() {
                       )}
                     </div>
                   )}
-                  {home && !loading ? <ViewChips views={views} onPick={pickView} /> : null}
-                  {home && loading ? <SkeletonRows /> : null}
+                  {home && snapshot.open !== undefined ? <ViewChips views={views} onPick={pickView} /> : null}
+                  {home && loading && !tasks.length ? <SkeletonRows /> : null}
                   {empty ? <EmptyState title={empty.title} hint={empty.hint} /> : null}
 
                   {/* Keep small icons out of the changing raster scale on the bounded home list. */}
