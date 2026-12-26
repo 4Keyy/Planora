@@ -4,6 +4,8 @@ import type { ComponentProps } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { BranchFeed } from "@/components/todos/edit-todo-modal/branch-feed"
 import { useAuthStore } from "@/store/auth"
+import { useNotificationStore } from "@/store/notifications"
+import { api as http } from "@/lib/api"
 import { useBranchRoom } from "@/lib/realtime/hooks"
 import { TodoPriority, TodoStatus, type Todo, type TodoComment } from "@/types/todo"
 
@@ -145,6 +147,37 @@ beforeEach(() => {
 })
 
 describe("BranchFeed", () => {
+  it.each([true, false])("only counts uninterrupted foreground time before marking read (truncated=%s)", async truncated => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible")
+    const post = vi.mocked(http.post).mockResolvedValue({ data: { totalUnread: 1000, perTask: [] } })
+    const perTask = truncated
+      ? [{ taskId: "another", count: 1000, latestType: "task.shared" }]
+      : [{ taskId: TODO_ID, count: 1, latestType: "task.shared" }]
+    vi.mocked(http.get).mockResolvedValueOnce({ data: { totalUnread: 1001, perTask, perTaskTruncated: truncated } })
+    try {
+      await useNotificationStore.getState().hydrate()
+      const view = renderFeed()
+      await act(async () => vi.advanceTimersByTimeAsync(800))
+      visibility.mockReturnValue("hidden")
+      fireEvent(document, new Event("visibilitychange"))
+      await act(async () => vi.advanceTimersByTimeAsync(2000))
+      expect(post).not.toHaveBeenCalled()
+      visibility.mockReturnValue("visible")
+      fireEvent(document, new Event("visibilitychange"))
+      await act(async () => vi.advanceTimersByTimeAsync(1199))
+      expect(post).not.toHaveBeenCalled()
+      await act(async () => vi.advanceTimersByTimeAsync(1))
+      expect(post).toHaveBeenCalledExactlyOnceWith("/realtime/api/v1/notifications/read", { taskId: TODO_ID }, expect.anything())
+      view.unmount()
+    } finally {
+      visibility.mockRestore()
+      vi.useRealTimers()
+      post.mockReset()
+      act(() => useNotificationStore.getState().reset())
+    }
+  })
+
   it.each([true, false])("offers a touch action row without hover for owner=%s", async isOwner => {
     const media = { matches: true, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }
     const original = window.matchMedia

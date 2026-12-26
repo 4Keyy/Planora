@@ -21,5 +21,8 @@ public sealed record TaskUnread(Guid TaskId, int Count, string LatestType, IRead
 /// </summary>
 public sealed record NotificationSummary(int TotalUnread, IReadOnlyList<TaskUnread> PerTask)
 {
+    /// <summary>At least one unread task row was omitted. A missing task may still have unread events.</summary>
+    public bool PerTaskTruncated { get; init; }
+
     public static readonly NotificationSummary Empty = new(0, System.Array.Empty<TaskUnread>());
 }

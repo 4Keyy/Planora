@@ -11,6 +11,51 @@ namespace Planora.UnitTests.Services.RealtimeApi.Infrastructure;
 public sealed class NotificationReadStoreTests
 {
     [PostgresFact]
+    public async Task Summary_ReportsOmittedTaskRowsAndMarksOnlyTheRequestedRecipientsTask()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = new RealtimeDbContext(database.Options<RealtimeDbContext>(), Mock.Of<IDomainEventDispatcher>());
+        await db.Database.EnsureCreatedAsync();
+        var recipient = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var recentTask = Guid.NewGuid();
+        var oldTask = Guid.NewGuid();
+        var stamp = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        db.Notifications.AddRange(Enumerable.Range(0, 1000)
+            .Select(i => Note(recipient, recentTask, "comment.added", stamp.AddSeconds(i))));
+        db.Notifications.Add(Note(recipient, oldTask, "task.shared", stamp.AddDays(-1)));
+        db.Notifications.Add(Note(other, oldTask, "task.shared", stamp));
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var store = new NotificationReadStore(db);
+        var summary = await store.GetSummaryAsync(recipient);
+        Assert.Equal(1001, summary.TotalUnread);
+        var group = Assert.Single(summary.PerTask);
+        Assert.Equal((recentTask, 1000), (group.TaskId, group.Count));
+        Assert.True(IsTruncated(summary));
+
+        var after = await store.MarkReadAsync(recipient, false, oldTask, null);
+        Assert.Equal(1000, after.TotalUnread);
+        Assert.False(IsTruncated(after));
+        Assert.Equal(1000, Assert.Single(after.PerTask).Count);
+        Assert.True(await db.Notifications.AnyAsync(n => n.UserId == recipient && n.TaskId == oldTask && n.IsRead));
+        Assert.True(await db.Notifications.AnyAsync(n => n.UserId == other && n.TaskId == oldTask && !n.IsRead));
+        Assert.Equal(1000, await db.Notifications.CountAsync(n => n.UserId == recipient && n.TaskId == recentTask && !n.IsRead));
+
+        // A non-task notification contributes to the total without truncating the breakdown.
+        db.Notifications.Add(Note(recipient, Guid.Empty, "notice", stamp));
+        await db.SaveChangesAsync();
+        var withGeneralNotice = await store.GetSummaryAsync(recipient);
+        Assert.Equal(1001, withGeneralNotice.TotalUnread);
+        Assert.False(IsTruncated(withGeneralNotice));
+
+        static bool IsTruncated(Planora.Realtime.Application.Response.NotificationSummary value) =>
+            System.Text.Json.JsonSerializer.SerializeToElement(value, System.Text.Json.JsonSerializerOptions.Web)
+                .GetProperty("perTaskTruncated").GetBoolean();
+    }
+
+    [PostgresFact]
     public async Task GetList_PagesTiedTimesWithoutSkippingRowsAcrossConcurrentChanges()
     {
         await using var database = await TemporaryDatabase.CreateAsync();

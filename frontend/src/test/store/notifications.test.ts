@@ -484,6 +484,69 @@ describe("notifications store", () => {
   })
 
   describe("markTaskRead", () => {
+    const capped = { data: { ...summary(1000).data, totalUnread: 1002, perTaskTruncated: true } }
+
+    it("uses the legacy fallback only for a full breakdown with a higher total", async () => {
+      vi.spyOn(api, "get")
+        .mockResolvedValueOnce({ data: { ...summary(999).data, totalUnread: 1001 } })
+        .mockResolvedValueOnce({ data: { ...summary(1000).data, totalUnread: 1001 } })
+      const post = vi.spyOn(api, "post").mockResolvedValue(summary(1000))
+      await notices().hydrate()
+      await notices().markTaskRead(TASK2)
+      expect(post).not.toHaveBeenCalled()
+      await notices().hydrate()
+      await notices().markTaskRead(TASK2)
+      expect(post).toHaveBeenCalledOnce()
+    })
+
+    it("checks a missing task only once, without inventing counts, even when the branch opens behind the card", async () => {
+      vi.spyOn(api, "get").mockResolvedValue(capped)
+      const request = deferred()
+      const post = vi.spyOn(api, "post").mockReturnValueOnce(request.promise as never).mockResolvedValue(summary(1000))
+      await notices().hydrate()
+      const first = notices().markTaskRead(TASK2)
+      await notices().markTaskRead(TASK2)
+      expect(post).toHaveBeenCalledExactlyOnceWith("/realtime/api/v1/notifications/read", { taskId: TASK2 }, expect.anything())
+      expect(notices().totalUnread).toBe(1002)
+      request.resolve({ data: { ...capped.data, totalUnread: 1001 } })
+      await first
+      await notices().markTaskRead(TASK2)
+      expect(post).toHaveBeenCalledOnce()
+      expect(notices().totalUnread).toBe(1001)
+      expect(notices().perTask[TASK].count).toBe(1000)
+      // Reconnecting may reveal new rows outside the cap, even on the same task.
+      await notices().hydrate()
+      await notices().markTaskRead(TASK2)
+      expect(post).toHaveBeenCalledTimes(2)
+      expect(notices().totalUnread).toBe(1000)
+      await notices().markTaskRead(TASK2)
+      expect(post).toHaveBeenCalledTimes(2)
+    })
+
+    it("does not mistake general notifications for omitted tasks", async () => {
+      vi.spyOn(api, "get").mockResolvedValue({ data: { ...capped.data, perTaskTruncated: false } })
+      const post = vi.spyOn(api, "post")
+      await notices().hydrate()
+      await notices().markTaskRead(TASK2)
+      expect(post).not.toHaveBeenCalled()
+    })
+
+    it("retries an unconfirmed read and accepts a new live notification while the summary stays capped", async () => {
+      vi.spyOn(api, "get").mockResolvedValue(capped)
+      const post = vi.spyOn(api, "post").mockRejectedValueOnce(new Error("offline")).mockResolvedValue(capped)
+      await notices().hydrate()
+      await notices().markTaskRead(TASK2)
+      await notices().markTaskRead(TASK2)
+      await notices().markTaskRead(TASK2)
+      expect(post).toHaveBeenCalledTimes(2)
+      notices().ingest(payload({ taskId: TASK2 }))
+      await notices().markTaskRead(TASK2)
+      expect(post).toHaveBeenCalledTimes(3)
+      await notices().markAllRead()
+      await notices().markTaskRead(TASK2)
+      expect(post).toHaveBeenCalledTimes(4)
+    })
+
     it("optimistically clears a task (only its own items) and reconciles", async () => {
       useNotificationStore.setState({
         items: [

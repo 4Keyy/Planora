@@ -37,8 +37,14 @@ public sealed class NotificationReadStore : INotificationReadStore
             .OrderByDescending(n => n.OccurredOnUtc)
             .ThenByDescending(n => n.Id)
             .Select(n => new { n.TaskId, n.Type, n.OccurredOnUtc })
-            .Take(SummaryScanCap)
+            // General notifications are included in totalUnread, so it cannot tell us
+            // whether a task row is missing. Fetch exactly one lookahead row instead.
+            .Take(SummaryScanCap + 1)
             .ToListAsync(cancellationToken);
+
+        var truncated = unread.Count > SummaryScanCap;
+        if (truncated)
+            unread.RemoveAt(SummaryScanCap);
 
         var perTask = unread
             .GroupBy(x => x.TaskId)
@@ -55,7 +61,7 @@ public sealed class NotificationReadStore : INotificationReadStore
             })
             .ToList();
 
-        return new NotificationSummary(totalUnread, perTask);
+        return new NotificationSummary(totalUnread, perTask) { PerTaskTruncated = truncated };
     }
 
     public async Task<IReadOnlyList<NotificationPayload>> GetListAsync(

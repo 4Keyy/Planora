@@ -44,6 +44,7 @@ export interface TaskUnread {
 
 interface SummaryDto {
   totalUnread: number
+  perTaskTruncated?: boolean
   perTask: Array<{
     taskId: string
     count: number
@@ -62,6 +63,8 @@ interface NotificationsState {
   items: AppNotification[]
   /** taskId → unread roll-up. Empty-guid (non-task) notifications are excluded. */
   perTask: Record<string, TaskUnread>
+  /** Omitted tasks may still have unread events beyond the summary window. */
+  perTaskTruncated: boolean
   totalUnread: number
   /** Whether the bell list has been fetched at least once this session. */
   listLoaded: boolean
@@ -141,6 +144,7 @@ function newOwner() {
     requestedTrail: [] as string[],
     revision: 0,
     pendingReads: new Set<ReadTarget>(),
+    checkedTasks: new Set<string>(),
     hydrating: false,
     reconcile: false,
     toastIds: new Set<string>(),
@@ -154,8 +158,20 @@ function current(scope: Owner) {
   return scope === owner && !!scope.userId && scope.userId === viewerId() && scope.epoch === sessionEpoch()
 }
 
-function publishSummary(data: SummaryDto) {
-  useNotificationStore.setState({ perTask: toPerTask(data), totalUnread: data.totalUnread ?? 0 })
+function publishSummary(data: SummaryDto, read?: ReadTarget) {
+  const totalUnread = data.totalUnread ?? 0
+  const perTask = toPerTask(data)
+  // During a rolling upgrade the previous server has no flag. Only the full legacy
+  // window can be ambiguous, since general notifications never appear in perTask.
+  const truncated = data.perTaskTruncated ?? (totalUnread > 1000 &&
+    Object.values(perTask).reduce((sum, task) => sum + task.count, 0) === 1000)
+  // A fresh hydrate (including reconnect) supersedes previous read confirmations.
+  if (!read || !truncated) owner.checkedTasks.clear()
+  else if ("taskId" in read && !perTask[read.taskId]) {
+    if (owner.checkedTasks.size >= MAX_ITEMS) owner.checkedTasks.clear()
+    owner.checkedTasks.add(read.taskId)
+  }
+  useNotificationStore.setState({ perTask, totalUnread, perTaskTruncated: truncated })
 }
 
 /** Reconcile concurrent writes once they have all settled, regardless of response order. */
@@ -177,7 +193,7 @@ async function mark(
     const res = await api.post<SummaryDto>(READ_URL, body, scope.config)
     if (!current(scope)) return
     if (revision !== scope.revision || scope.pendingReads.size > 1) scope.reconcile = true
-    else if (!scope.reconcile && !("all" in body)) publishSummary(res.data)
+    else if (!scope.reconcile && !("all" in body)) publishSummary(res.data, body)
   } catch {
     /* optimistic state stands; the next hydrate reconciles */
   } finally {
@@ -191,6 +207,7 @@ async function mark(
 export const useNotificationStore = create<NotificationsState>((set, get) => ({
   items: [],
   perTask: {},
+  perTaskTruncated: false,
   totalUnread: 0,
   listLoaded: false,
   listStatus: "idle",
@@ -292,6 +309,7 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
     if (!current(scope) || payload.userId !== scope.userId || !id || get().seen.has(id)) return false
 
     const n = normalize(payload)
+    if (!n.isRead) scope.checkedTasks.delete(n.taskId)
     const increment = !n.isRead && !payload.isReplay
     scope.revision++
     set((state) => {
@@ -346,15 +364,22 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   /** Mark every unread notification for a task read (card open / branch viewed). Optimistic. */
   markTaskRead: async (taskId) => {
     if (!taskId || taskId === EMPTY_GUID) return
-    const unread = get().perTask[taskId]
-    if (!unread || unread.count === 0) return
+    const { perTask, perTaskTruncated } = get()
+    const count = perTask[taskId]?.count ?? 0
+    if (!count) {
+      if (!perTaskTruncated || owner.checkedTasks.has(taskId)) return
+      // The card and its branch may both request the same read before the POST settles.
+      for (const pending of owner.pendingReads) {
+        if ("taskId" in pending && pending.taskId === taskId) return
+      }
+    }
 
     return mark({ taskId }, state => {
       const perTask = { ...state.perTask }
       delete perTask[taskId]
       return {
         perTask,
-        totalUnread: Math.max(0, state.totalUnread - unread.count),
+        totalUnread: Math.max(0, state.totalUnread - count),
         items: state.items.map((it) => (it.taskId === taskId ? { ...it, isRead: true } : it)),
       }
     })
@@ -399,8 +424,10 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   /** Mark everything read (bell "mark all read"). Optimistic. */
   markAllRead: async () => {
     if (get().totalUnread === 0) return
+    owner.checkedTasks.clear()
     return mark({ all: true }, state => ({
       perTask: {},
+      perTaskTruncated: false,
       totalUnread: 0,
       items: state.items.map((it) => ({ ...it, isRead: true })),
     }))
@@ -409,7 +436,7 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   reset: () => {
     const previous = owner
     owner = newOwner()
-    set({ items: [], perTask: {}, totalUnread: 0, listLoaded: false, listStatus: "idle",
+    set({ items: [], perTask: {}, perTaskTruncated: false, totalUnread: 0, listLoaded: false, listStatus: "idle",
       hasOlder: false, hasNewer: false, seen: new Set<string>() })
     for (const id of previous.toastIds) useToastStore.getState().removeToast(id)
   },

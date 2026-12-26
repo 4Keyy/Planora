@@ -1635,20 +1635,29 @@ Service-local protected routes:
 | `GET` | `/api/v1/connections/active` | `/realtime/api/v1/connections/active` | bearer | current user's active SignalR connections |
 | `GET` | `/api/v1/connections/stats` | `/realtime/api/v1/connections/stats` | admin | total connection count |
 | `GET` | `/api/v1/notifications/summary` | `/realtime/api/v1/notifications/summary` | bearer | unread total + per-task breakdown (card dots, branch badges, bell count) |
-| `GET` | `/api/v1/notifications` | `/realtime/api/v1/notifications` | bearer | paged notification list, newest first (bell dropdown); `?take=&before=` |
+| `GET` | `/api/v1/notifications` | `/realtime/api/v1/notifications` | bearer | paged notification list, newest first (bell dropdown), `?take=&cursor=` |
 | `POST` | `/api/v1/notifications/read` | `/realtime/api/v1/notifications/read` | bearer | mark read by `{ all }`, `{ taskId }`, or `{ ids }`; returns fresh summary |
 | `POST` | `/api/v1/notifications/send` | `/realtime/api/v1/notifications/send` | admin | operator/diagnostic self-notify; admin-only, non-security types only |
 | `POST` | `/api/v1/notifications/broadcast` | `/realtime/api/v1/notifications/broadcast` | admin | broadcast notification |
 
 List/summary/read endpoints derive their recipient from the JWT subject, so callers read/mark only their own rows. `send` is admin-only self-notify; `broadcast` is admin-only and targets all connected users. The database read store uses `AsNoTracking`. Hosts without `ConnectionStrings:RealtimeDatabase` use `NullNotificationReadStore`, returning empty lists/summaries and no-op mark-read.
 
-The list response is a raw `NotificationPayload[]`, with no `PagedResult` wrapper or next-cursor member. List default `take=30`, clamped to `1..100`; `before` is an exclusive `OccurredOnUtc` timestamp cursor taken from the last item. It has no id tiebreaker, so equal-time rows at a page boundary can be skipped. Summary `totalUnread` is exact; the task/type breakdown scans at most the latest 1,000 unread task rows and may sum to less than the total.
+The list response is a raw `NotificationPayload[]`. The default page size is 30, clamped to 1–100.
+Pass the opaque `X-Next-Cursor` response header as `cursor` on the next request. The cursor
+uses the timestamp and ID to preserve ties. The header is absent on the last page. Legacy
+`before` excludes every row at the supplied timestamp. Combining the two modes returns HTTP 400.
+
+Both summary and mark-read return the exact `totalUnread` and a breakdown of the newest
+1,000 unread task rows. If `perTaskTruncated` is true, counts can be partial and tasks can be
+absent from the breakdown. Send a task-scoped read on viewing such a branch and use the returned
+total. General notifications contribute to the total without affecting the truncation flag.
 
 `GET /notifications/summary` response (drives every inline indicator in one round trip):
 
 ```json
 {
   "totalUnread": 4,
+  "perTaskTruncated": false,
   "perTask": [
     {
       "taskId": "11111111-1111-1111-1111-111111111111",

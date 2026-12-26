@@ -457,13 +457,25 @@ function BranchTimeline({
   // has had a moment to see them (the "becomes inactive once seen" behavior). New notifications that
   // arrive while the branch is open flash the count, then clear on the next tick.
   const branchUnread = useTaskUnread(todoId)
+  const perTaskTruncated = useNotificationStore((s) => s.perTaskTruncated)
   const markTaskRead = useNotificationStore((s) => s.markTaskRead)
   useEffect(() => {
-    if (!todoId || !branchUnread || branchUnread.count === 0) return
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") return
-    const t = setTimeout(() => { void markTaskRead(todoId) }, 1200)
-    return () => clearTimeout(t)
-  }, [todoId, branchUnread, markTaskRead])
+    if (!todoId || (!branchUnread?.count && !perTaskTruncated)) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const schedule = () => {
+      clearTimeout(timer)
+      if (document.visibilityState !== "visible") return
+      timer = setTimeout(() => {
+        if (document.visibilityState === "visible") void markTaskRead(todoId)
+      }, 1200)
+    }
+    schedule()
+    document.addEventListener("visibilitychange", schedule)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener("visibilitychange", schedule)
+    }
+  }, [todoId, branchUnread, perTaskTruncated, markTaskRead])
 
   const feedRef           = useRef<HTMLDivElement>(null)
   const composeRef        = useRef<HTMLTextAreaElement>(null)
