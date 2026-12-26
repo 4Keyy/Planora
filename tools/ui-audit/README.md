@@ -112,7 +112,9 @@ from timings. This comparison cannot detect a defect common to both modes.
 `search-motion.mjs` samples both the panel and Search on animation frames and inline style
 changes. It checks the exit direction and final rectangle with a tolerance below one CSS
 pixel at three widths. Reduced motion should fade in place. The last visible sample can
-differ from the transparent endpoint. Geometry reads force layout, so run this separately.
+differ from the transparent endpoint. With the trigger moved, a wheel event during
+the fold must leave the page in place. Another wheel event after detach must scroll it.
+Geometry reads force layout, so run this separately.
 
 Use `--interrupt` for Ctrl+K during a fold. The panel should reverse from its
 current position and remember the trigger for its next exit. Use `--stall` in a

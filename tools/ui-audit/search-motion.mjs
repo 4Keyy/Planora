@@ -30,6 +30,8 @@ function watchExit(panel, button) {
     const dy = a.y - b.y + (a.height - b.height) / 2
     rows.push({
       opacity: Number(getComputedStyle(panel).opacity),
+      scrollY: window.scrollY,
+      locked: document.documentElement.style.overflow === 'hidden',
       center: Math.hypot(dx, dy),
       size: Math.max(Math.abs(a.width - b.width), Math.abs(a.height - b.height)),
       drift: Math.max(Math.abs(a.left - start.left), Math.abs(a.top - start.top),
@@ -210,14 +212,18 @@ async function check(browser, width, height, reduce) {
           return Math.hypot(after.x - before.x + 28, after.y - before.y - 12)
         }).toBeLessThan(1)
       }
+      if (moved) await page.mouse.move(width / 2, height - 20)
       await panel.evaluate(watchExit, await button.elementHandle())
       await page.keyboard.press('Escape')
+      if (moved) await page.mouse.wheel(0, 500)
       await panel.waitFor({ state: 'detached' })
       await expect(button).toBeFocused()
       await expect.poll(overflow).toBe(initial)
       const rows = await page.evaluate(() => window.exitSamples)
       const last = rows.at(-1)
       const visible = rows.filter(r => r.opacity > 0).at(-1)
+      const scrolled = Math.max(...rows.map(r => Math.abs(r.scrollY - rows[0].scrollY)))
+      const unlocked = rows.filter(r => r.opacity > 0 && !r.locked).length
       const maxDrift = Math.max(...rows.map(r => r.drift))
       const start = rows[0]
       assert.ok(start.center > 0)
@@ -232,7 +238,9 @@ async function check(browser, width, height, reduce) {
         sideways = Math.max(sideways, Math.abs(r.dx * start.dy - r.dy * start.dx) / start.center)
       }
       console.log(JSON.stringify({ width, height, reduce, moved, samples: rows.length,
-        last, visible, maxDrift, reverse, overshoot, sideways }))
+        last, visible, maxDrift, reverse, overshoot, sideways, scrolled, unlocked }))
+      assert.equal(scrolled, 0, 'Scrolled the page during the fold')
+      assert.equal(unlocked, 0, 'Unlocked the page before the panel disappeared')
       assert.equal(rows[0].opacity, 1)
       assert.equal(last.opacity, 0)
       assert.ok(rows.some(r => r.opacity > 0 && r.opacity < 1), 'Missing exit fade')
@@ -244,6 +252,10 @@ async function check(browser, width, height, reduce) {
         assert.ok(maxDrift < 1, 'Unexpected movement in reduced motion')
       }
     }
+    // Prove that the fixture could scroll and the release is effective.
+    const before = await page.evaluate(() => window.scrollY)
+    await page.mouse.wheel(0, 200)
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before)
     assert.deepEqual(errors, [])
   } finally {
     await context.close()

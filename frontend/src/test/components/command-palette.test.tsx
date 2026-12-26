@@ -515,10 +515,14 @@ describe("CommandPalette — opening and closing", () => {
     await waitFor(() => expect(dialog()).toBeNull())
   })
 
-  it("locks page scroll while open", async () => {
-    const user = await openPalette()
+  it("locks page scroll through the fold and releases it on detach", async () => {
+    await openPalette()
+    const surface = dialog()
     expect(document.documentElement.style.overflow).toBe("hidden")
-    await user.keyboard("{Escape}")
+    fireEvent.keyDown(field(), { key: "Escape" })
+    expect(surface).toBeInTheDocument()
+    expect(document.documentElement.style.overflow).toBe("hidden")
+    await waitFor(() => expect(surface).not.toBeInTheDocument())
     await waitFor(() => expect(document.documentElement.style.overflow).toBe(""))
   })
 

@@ -409,9 +409,11 @@ function SessionPalette({ pending }: HostProps) {
   const keyboardMove = useRef(false)
   const pressTimer = useRef<number | undefined>(undefined)
 
-  useScrollLock(open)
   const trapRef = useFocusTrap<HTMLDivElement>(open, undefined, '[role="combobox"]')
   const { mounted, finishExit, presenceProps } = useExitPresence(open, DURATION_UI * 1000)
+  // Keep the page and its scroll-sensitive search button still until the fold
+  // lands. Focus can return immediately, even when the exit is interrupted.
+  useScrollLock(mounted)
 
   // ── open / close ──────────────────────────────────────────────────────────
 
