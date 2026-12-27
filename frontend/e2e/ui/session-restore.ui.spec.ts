@@ -75,14 +75,14 @@ for (const status of [429, 503]) {
   });
 }
 
-async function prepareColdRestore(page: Page, baseURL: string | undefined) {
+async function prepareColdRestore(page: Page, baseURL: string | undefined, seedCsrf = true) {
   if (!baseURL) throw new Error('The UI project requires a frontend baseURL');
   const headers = {
     'Access-Control-Allow-Origin': new URL(baseURL).origin,
     'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Expose-Headers': 'Retry-After',
   };
-  await page.context().addCookies([{ name: 'XSRF-TOKEN', value: 'restore-fixture', url: baseURL }]);
+  if (seedCsrf) await page.context().addCookies([{ name: 'XSRF-TOKEN', value: 'restore-fixture', url: baseURL }]);
   const attempts: Route[] = [];
   const user = {
     id: '11111111-1111-4111-8111-111111111111', email: 'restore@example.test', firstName: 'Restore', lastName: 'Fixture',
@@ -112,6 +112,32 @@ async function prepareColdRestore(page: Page, baseURL: string | undefined) {
   const accessToken = 'fixture.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.fixture';
   return { headers, attempts, accessToken };
 }
+
+test('a cold tab without a CSRF cookie waits for the shared deadline before its first read', async ({ page, baseURL }) => {
+  const { headers, attempts, accessToken } = await prepareColdRestore(page, baseURL, false);
+  await page.addInitScript(() => {
+    if (location.pathname !== '/tasks') return;
+    const until = String(Date.now() + 2500);
+    localStorage.setItem('planora:auth-refresh-until', until);
+    sessionStorage.setItem('expected-deadline', until);
+  });
+  const reads: Request[] = [];
+  await page.route('**/auth/api/v1/auth/csrf-token', async route => {
+    reads.push(route.request());
+    await route.fulfill({ json: {}, headers: { ...headers, 'Set-Cookie': 'XSRF-TOKEN=restore-fixture; Path=/; SameSite=Lax' } });
+  });
+
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' });
+  const until = await page.evaluate(() => Number(sessionStorage.getItem('expected-deadline')));
+  expect(until).toBeGreaterThan(0);
+  await expect.poll(() => attempts.length).toBe(1);
+  expect(attempts[0].request().headers()['x-csrf-token']).toBe('restore-fixture');
+  await attempts[0].fulfill({ status: 200, headers, json: { accessToken } });
+  await expect(editor(page)).toBeVisible();
+  expect(reads).toHaveLength(1);
+  expect(reads[0].timing().startTime).toBeGreaterThanOrEqual(until);
+  expect(attempts).toHaveLength(1);
+});
 
 test('a queued tab respects the next Retry-After when the first tab exhausts its retry', async ({ page, context, baseURL }) => {
   const other = await context.newPage();

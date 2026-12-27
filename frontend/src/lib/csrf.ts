@@ -55,6 +55,7 @@ export async function fetchCsrfToken(): Promise<string> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 10_000)
     let response: Response
+    let retryData: { retryAfter: number } | undefined
     try {
       response = await fetch(CSRF_ENDPOINT(), {
         method: "GET",
@@ -62,6 +63,19 @@ export async function fetchCsrfToken(): Promise<string> {
         headers: { Accept: "application/json" },
         signal: controller.signal,
       })
+      // Some proxies hide Retry-After. Read only the gateway's numeric hint
+      // under the same abort deadline. An unreadable body is still a 429.
+      if (response.status === 429 && !response.headers?.get("Retry-After")) {
+        try {
+          const body: unknown = await response.json()
+          const seconds = (body as { retryAfter?: unknown } | null)?.retryAfter
+          if (typeof seconds === "number" && Number.isSafeInteger(seconds) && seconds > 0) {
+            retryData = { retryAfter: seconds }
+          }
+        } catch {
+          // The caller falls back to the standard rate-limit window.
+        }
+      }
     } catch (error) {
       if (controller.signal.aborted) {
         throw new AxiosError("CSRF token request timed out", AxiosError.ECONNABORTED)
@@ -79,7 +93,7 @@ export async function fetchCsrfToken(): Promise<string> {
         statusText: response.statusText,
         headers: { "retry-after": response.headers?.get("Retry-After") ?? undefined },
         config: { headers: new AxiosHeaders() },
-        data: undefined,
+        data: retryData,
       })
     }
 

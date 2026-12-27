@@ -146,6 +146,42 @@ describe("csrf helpers", () => {
     })
   })
 
+  it("keeps the original 429 if reading its retry hint times out", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (_, init) => {
+        const response = new Response(null, { status: 429 })
+        response.json = () => new Promise((_, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
+        })
+        return response
+      }))
+      const pending = expect(fetchCsrfToken()).rejects.toMatchObject({ response: { status: 429, data: undefined } })
+      await vi.advanceTimersByTimeAsync(10_000)
+      await pending
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps only the numeric gateway delay when the CSRF retry header is hidden", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(
+      { retryAfter: 3, message: "do not retain", other: 42 }, { status: 429 },
+    )))
+    const error = await fetchCsrfToken().catch(value => value)
+    expect(error.response.status).toBe(429)
+    expect(error.response.data).toEqual({ retryAfter: 3 })
+    expect(JSON.stringify(error)).not.toContain("do not retain")
+  })
+
+  it.each(["<not json>", '{"retryAfter":-1}', '{"retryAfter":"5"}'])(
+    "preserves the original 429 when the delay body is unusable (%s)", async body => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status: 429 })))
+      await expect(fetchCsrfToken()).rejects.toMatchObject({ response: { status: 429, data: undefined } })
+    },
+  )
+
   it("fails when the endpoint does not set the XSRF-TOKEN cookie", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200 }) as Response))
 

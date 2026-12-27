@@ -1,6 +1,7 @@
 import { act, render, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SecurityInitializer } from "@/components/security-initializer"
+import { refreshDelayMs, clearRefreshDelay } from "@/lib/refresh-retry"
 import { getCsrfToken } from "@/lib/csrf"
 import { api } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
@@ -55,6 +56,34 @@ describe("shell components", () => {
     act(() => useAuthStore.getState().applyRefresh({ accessToken: "renewed" }))
     expect(api.get).toHaveBeenCalledTimes(2)
     expect(useAuthStore.getState().user?.profilePictureUrl).toBeUndefined()
+  })
+
+  it("leaves CSRF to the pending restore when another tab already reported a limit", () => {
+    window.localStorage.setItem("planora:auth-refresh-until", String(Date.now() + 10_000))
+    try {
+      render(<SecurityInitializer />)
+      expect(getCsrfToken).not.toHaveBeenCalled()
+    } finally {
+      window.localStorage.removeItem("planora:auth-refresh-until")
+    }
+  })
+
+  it.each([false, true])("hands an early CSRF limit to restore unless the session changed (%s)", async changed => {
+    const pending = Promise.withResolvers<string>()
+    vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    vi.mocked(getCsrfToken).mockReturnValueOnce(pending.promise)
+    render(<SecurityInitializer />)
+    if (changed) act(() => useAuthStore.getState().clearAuth(true))
+    try {
+      await act(async () => pending.reject({ response: { status: 429, headers: { "retry-after": "3" } } }))
+      if (changed) expect(refreshDelayMs()).toBe(0)
+      else {
+        expect(refreshDelayMs()).toBeGreaterThan(0)
+        expect(refreshDelayMs()).toBeLessThanOrEqual(3000)
+      }
+    } finally {
+      clearRefreshDelay()
+    }
   })
 
   it("initializes CSRF immediately and waits for hydration before restoring session", async () => {

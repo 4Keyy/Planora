@@ -7,7 +7,8 @@ import { sessionSignal } from "@/lib/session-epoch"
 import { api, parseApiResponse } from "@/lib/api"
 import { AUTH_BROADCAST_CHANNEL, AUTH_BROADCAST_LOGOUT } from "@/lib/auth-broadcast"
 import type { UserDto } from "@/types/auth"
-import { describeError } from "@/lib/errors"
+import { describeError, getResponseStatus } from "@/lib/errors"
+import { refreshDelayMs, rememberRefreshDelay } from "@/lib/refresh-retry"
 
 export function SecurityInitializer() {
   const hasHydrated    = useAuthStore((s) => s.hasHydrated)
@@ -15,9 +16,14 @@ export function SecurityInitializer() {
   const viewerId = useAuthStore((s) => s.user?.userId)
   const lifetime = useAuthStore(() => sessionSignal())
 
-  // Phase 1: Fetch CSRF token immediately (does not depend on hydration)
+  // Phase 1: Warm CSRF unless restore already owes the server a wait.
+  // Restore obtains a missing token itself after the deadline.
   useEffect(() => {
+    if (refreshDelayMs()) return
+    const session = sessionSignal()
     getCsrfToken().catch((err) => {
+      if (session.aborted) return
+      if (getResponseStatus(err) === 429) rememberRefreshDelay(err)
       console.warn("[Security] CSRF token initialization failed:", describeError(err))
     })
   }, [])

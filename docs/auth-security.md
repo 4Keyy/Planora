@@ -152,7 +152,25 @@ State-changing HTTP requests to **Auth, Todo, Category, Messaging and Collaborat
 3. frontend sends `X-CSRF-Token` on `POST`, `PUT`, `PATCH`, and `DELETE`;
 4. middleware validates header/cookie equality using constant-time comparison.
 
-Frontend startup uses `getCsrfToken()` instead of unconditional token fetch so reloads reuse an existing `XSRF-TOKEN` cookie. The CSRF helper also shares concurrent token fetches, and the public auth client retries one CSRF `403` after clearing the readable cookie. Silent refresh calls are serialized in `auth-public.ts`: single-flight within a tab, and across the tabs of one browser by the Web Lock `planora:auth-refresh`. Under reuse detection (INV-AUTH-6) two tabs presenting the same refresh cookie at once would revoke every session of the user, so a second tab's refresh leaves only after the first response has set the rotated cookie. Origins without Web Locks (plain-http LAN addresses) fall back to per-tab single-flight. HTTP errors from the CSRF fetch preserve their status and `Retry-After` without retaining the token or response body. A shared silent refresh waits for `Retry-After` and retries once on a CSRF or refresh `429` or a refresh `503` with code `REFRESH_UNAVAILABLE` (seconds or HTTP-date, default 60s, bounded to 1–300s). Auth returns that code only when the initial session lookup fails before rotation. A generic `503` gives no guarantee that the server left the cookie unchanged. After a second temporary refusal during startup, protected content stays hidden. Users can sign in or wait for the cooldown and retry on the same page. A `401` or `204` ends restoration. The mutation interceptor does not send an unprotected request after a CSRF `429`.
+Startup reuses an existing `XSRF-TOKEN` cookie through `getCsrfToken()`.
+A pending refresh delay suppresses the optional initial CSRF fetch. A 429
+from that fetch is carried forward into session restoration. Concurrent reads
+share one request. Only an explicit CSRF rejection triggers a retry after
+clearing the readable cookie. A CSRF 429 stops the mutation before transmission.
+
+Silent refresh runs once per tab at a time. The Web Lock `planora:auth-refresh`
+serializes refreshes across tabs so each request uses the rotated cookie
+(INV-AUTH-6). Origins without Web Locks, including plain HTTP on a LAN IP,
+fall back to per-tab coordination.
+
+The CSRF helper retains only the status and retry metadata on failure.
+When the header is unavailable on 429, it accepts a positive integer
+`retryAfter` from JSON within the original ten-second timeout. An unreadable
+body leaves the 429 intact. The [client retry rules](frontend.md#4-data-access)
+cover the delay, the single retry and the specific pre-rotation failure
+`REFRESH_UNAVAILABLE`. A generic 503 cannot establish whether the cookie
+was rotated. A second temporary refusal keeps protected content hidden
+on startup and offers sign-in or a later retry. A 401 or 204 ends restoration.
 
 **Client-side refresh discipline (anti-storm).** The axios interceptor in `api.ts` enforces two rules so background traffic cannot stampede `/auth/refresh` into its `20/min` rate limit (which would otherwise cascade into spurious logouts):
 

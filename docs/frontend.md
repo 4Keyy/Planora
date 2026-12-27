@@ -173,8 +173,11 @@ Identity is derived from the token's claims by `store/auth.ts` decoding it with
 job. This is also why the audit harness can reach an authenticated state by stubbing a
 single refresh response.
 
-`SecurityInitializer` bootstraps CSRF, listens for cross-tab logout, restores the
-session after Zustand hydration and enriches a missing avatar. Restoration always
+`SecurityInitializer` listens for cross-tab logout, restores the session after
+Zustand hydration and enriches a missing avatar. It prefetches CSRF immediately
+unless an earlier response requires waiting. In that case the restore request
+will get a missing CSRF cookie after the deadline. A 429 from prefetch can
+also set the deadline before restoration starts. Restoration always
 tries the httpOnly-cookie refresh when no valid access token is available; it does
 not treat missing sessionStorage metadata as proof that the cookie is absent.
 The store persists only `user`, token expiry metadata, `roles` and `emailVerified`
