@@ -390,7 +390,7 @@ function SessionPalette({ pending }: HostProps) {
   const [handoff, setHandoff] = useState(false)
   const [query, setQuery] = useState("")
   const [tab, setTab] = useState<Tab>("all")
-  const [scope, setScope] = useState<Scope | null>(null)
+  const [selectedScope, setScope] = useState<Scope | null>(null)
   /*
    * The highlighted row, and the row the user reached for — by pointing at it or by moving
    * to it with the keys. A hidden task stays blurred until it is reached for, and creating
@@ -528,6 +528,23 @@ function SessionPalette({ pending }: HostProps) {
 
   const { friends, friendStatus, retryFriends } = useFriendList(mounted)
   const { categories: catalog, status: categoryStatus, reload: retryCategories } = useCategories(open)
+
+  // A refresh can rename the category or change the casing of its ID.
+  // Match the same viewer catalog used to resolve each task's category.
+  // Keep the filter through a missing row instead of widening the search.
+  const scope = useMemo<Scope | null>(() => {
+    if (selectedScope?.kind !== "category") return selectedScope
+    const id = selectedScope.id.toLowerCase()
+    const category = catalog.find(c => c.id.toLowerCase() === id)
+    if (!category) return selectedScope
+    return {
+      kind: "category",
+      id: category.id,
+      label: category.name,
+      color: category.color ?? null,
+      icon: category.icon ?? null,
+    }
+  }, [selectedScope, catalog])
 
   // Keep deletions separate from the pages. A late transition or a retry
   // can still contain the old row and must not make it selectable again.
@@ -855,7 +872,7 @@ function SessionPalette({ pending }: HostProps) {
     if (!listScrolled.current) return
     listScrolled.current = false
     if (listRef.current) listRef.current.scrollTop = 0
-  }, [open, query, tab, scope])
+  }, [open, query, tab, selectedScope])
 
   // Keep the highlighted row in view when the keys walk past the edge.
   useEffect(() => {

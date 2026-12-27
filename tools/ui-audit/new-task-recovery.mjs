@@ -156,7 +156,7 @@ async function createCategory(page, button, pending) {
 }
 
 // A confirmed autosave belongs to the session, even after the category page unmounts.
-async function checkLateRename(browser, width) {
+async function checkLateRename(browser, width, surface) {
   const context = await browser.newContext({
     viewport: { width, height: 844 }, hasTouch: width < 768, serviceWorkers: 'block',
   })
@@ -164,7 +164,7 @@ async function checkLateRename(browser, width) {
   try {
     await context.route('**/*', route =>
       new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
-    await installMockApi(context)
+    await installMockApi(context, { dataset: surface === 'search' ? 'extreme' : 'rich' })
     const page = await context.newPage()
     const button = name => page.getByRole('button', { name, exact: true })
     const errors = []
@@ -193,20 +193,45 @@ async function checkLateRename(browser, width) {
     if (width < 768) await button('Open menu').click()
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Tasks', exact: true }).click()
     await page.waitForURL(base.origin + '/tasks')
-    await button('Open create task panel').click()
-    const title = page.getByPlaceholder('What needs to be done?')
-    await title.fill('Keep this draft')
-    await button('Category').click()
-    await expect(button('Work')).toBeVisible()
-    save.resolve()
-    await expect(button('Studio')).toBeVisible()
-    await expect(button('Work')).toHaveCount(0)
-    await button('Studio').click()
-    await expect(button('Category')).toContainText('Studio')
-    await expect(title).toHaveValue('Keep this draft')
+    if (surface === 'search') {
+      await button('Search').click()
+      const field = page.getByRole('combobox', { name: 'Search tasks and shortcuts' })
+      await field.fill('#work')
+      await expect(page.getByRole('option', { name: /Work/ })).toBeVisible()
+      await field.press('Tab')
+      const scoped = page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox')
+      await expect(scoped).toHaveAccessibleName('Search in Work')
+      await scoped.fill('description')
+      const list = page.getByRole('listbox', { name: 'Results' })
+      const match = list.getByRole('option', { name: /deliberately excessive task title/ }).first()
+      await expect(match).toBeVisible()
+      await expect(scoped).toBeFocused()
+      const top = () => list.evaluate(node => node.parentElement.scrollTop)
+      await list.evaluate(node => { node.parentElement.scrollTop = 100 })
+      await expect.poll(top).toBe(100)
+      save.resolve()
+      await expect(scoped).toHaveAccessibleName('Search in Studio')
+      await expect(button('Stop narrowing to Studio')).toBeVisible()
+      await expect(scoped).toBeFocused()
+      await expect(scoped).toHaveValue('description')
+      await expect(match).toBeVisible()
+      assert.equal(await top(), 100, 'A late rename moved the results back to the start')
+    } else {
+      await button('Open create task panel').click()
+      const title = page.getByPlaceholder('What needs to be done?')
+      await title.fill('Keep this draft')
+      await button('Category').click()
+      await expect(button('Work')).toBeVisible()
+      save.resolve()
+      await expect(button('Studio')).toBeVisible()
+      await expect(button('Work')).toHaveCount(0)
+      await button('Studio').click()
+      await expect(button('Category')).toContainText('Studio')
+      await expect(title).toHaveValue('Keep this draft')
+    }
     assert.deepEqual({ reads, writes }, { reads: 1, writes: 1 })
     assert.deepEqual(errors, [])
-    console.log('PASS', width, 'late rename', { reads, writes })
+    console.log('PASS', width, 'late rename', surface, { reads, writes })
   } finally {
     save.resolve()
     await context.close()
@@ -216,7 +241,8 @@ async function checkLateRename(browser, width) {
 const browser = await chromium.launch({ channel: values.channel })
 try {
   for (const width of [390, 1440]) {
-    await checkLateRename(browser, width)
+    await checkLateRename(browser, width, 'new task')
+    await checkLateRename(browser, width, 'search')
     for (const scenario of ['deleted', 'created-pending', 'created']) await checkWrite(browser, width, scenario)
   }
   for (const width of [320, 390, 1440]) {

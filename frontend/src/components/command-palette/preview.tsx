@@ -242,13 +242,14 @@ export function PreviewPane({ inputRef, ...props }: PreviewProps & { inputRef: R
     return () => phone.removeEventListener?.("change", resize)
   }, [phone, inputRef])
 
+  const scopeId = props.scope?.id.toLowerCase()
   // Keep the colour transition mounted and the scroll position while typing
   // more of the same match. A different result starts at its heading.
   useLayoutEffect(() => {
     if (!scrolled.current) return
     scrolled.current = false
     if (pane.current) pane.current.scrollTop = 0
-  }, [props.item?.key, props.scope])
+  }, [props.item?.key, props.scope?.kind, scopeId])
 
   // The dialog's focus trap needs an explicit stop for scrollable content.
   // Measure after layout, including changes to the text and the viewport.

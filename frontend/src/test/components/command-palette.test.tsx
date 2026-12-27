@@ -1665,6 +1665,34 @@ describe("CommandPalette — narrowing", () => {
     expect(screen.getByText("Nothing open here.")).toBeInTheDocument()
   })
 
+  it("keeps the selected category and current query when its label or ID casing changes", async () => {
+    setCachedCategories(CATEGORIES)
+    const user = await openPalette()
+    await user.keyboard("#trav{Tab}flights")
+    expect(field()).toHaveAccessibleName("Search in Travel")
+    expect(activeOption()).toHaveTextContent("Book the flights")
+    const reads = get.mock.calls.length
+    const list = screen.getByRole("listbox").parentElement!
+    const preview = screen.getByRole("complementary", { name: "Details" })
+    for (const pane of [list, preview]) {
+      pane.scrollTop = 90
+      fireEvent.scroll(pane)
+    }
+
+    act(() => setCachedCategories(current => current.map(c => c.id === "travel"
+      ? { ...c, id: "TRAVEL", name: "Journeys", color: null, icon: null } : c)))
+
+    expect(field()).toHaveAccessibleName("Search in Journeys")
+    expect(field()).toHaveValue("flights")
+    expect(field()).toHaveFocus()
+    expect(screen.getByRole("button", { name: "Stop narrowing to Journeys" })).toBeVisible()
+    expect(activeOption()).toHaveTextContent("Book the flights")
+    expect(get.mock.calls).toHaveLength(reads)
+    expect([list.scrollTop, preview.scrollTop]).toEqual([90, 90])
+    await user.keyboard("{Enter}")
+    expect(push).toHaveBeenCalledWith("/branch/t1")
+  })
+
   it("limits the search with # and narrows into a category with Tab", async () => {
     const user = await openPalette()
     await user.type(field(), "#trav")
