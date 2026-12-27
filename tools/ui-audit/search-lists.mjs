@@ -267,6 +267,17 @@ async function checkPreview(browser, width, height) {
     await expect(preview).toBeFocused({ timeout: 1000 })
     await page.keyboard.press('End')
     await expect(preview.getByText('Steps')).toBeInViewport({ ratio: 0.95 })
+    // When CSS hides the focused preview, subsequent keys still belong to Search.
+    await page.setViewportSize({ width: 767, height })
+    await expect(input).toBeFocused({ timeout: 1000 })
+    await expect(panel.locator('aside')).toHaveCount(0)
+    await page.keyboard.type(' t')
+    await expect(input).toHaveValue('release t')
+    await page.setViewportSize({ width: 768, height })
+    await expect(preview.getByRole('heading', { name: /Release/ })).toBeVisible()
+    await expect(input).toBeFocused()
+    await expect(preview).toHaveAttribute('tabindex', '0')
+    await expect.poll(() => preview.evaluate(node => node.scrollTop)).toBe(0)
     console.log('PASS search preview', width, height)
   } finally {
     await context.close()

@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useEffect, useLayoutEffect, useRef, type ReactNode } from "react"
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { EyeOff, Folder, Search } from "lucide-react"
 import { Avatar } from "@/components/ui/avatar"
 import { Kbd } from "@/components/ui/shortcuts-overlay"
@@ -221,9 +221,26 @@ interface PreviewProps {
 }
 
 /** The result list sets the height. Long details scroll within that space. */
-export function PreviewPane(props: PreviewProps) {
+export function PreviewPane({ inputRef, ...props }: PreviewProps & { inputRef: RefObject<HTMLInputElement | null> }) {
   const pane = useRef<HTMLElement>(null)
   const scrolled = useRef(false)
+  // Match md:block. Skip building task details and observing their size on
+  // phones, but always use the latest selection when the column reappears.
+  const [phone] = useState(() => typeof window === "undefined" ? undefined : window.matchMedia?.("(width < 768px)"))
+  const [compact, setCompact] = useState(phone?.matches ?? false)
+
+  useLayoutEffect(() => {
+    if (!phone) return
+    const resize = () => {
+      if (phone.matches && pane.current === document.activeElement) {
+        inputRef.current?.focus({ preventScroll: true })
+      }
+      setCompact(phone.matches)
+    }
+    phone.addEventListener?.("change", resize)
+    resize()
+    return () => phone.removeEventListener?.("change", resize)
+  }, [phone, inputRef])
 
   // Keep the colour transition mounted and the scroll position while typing
   // more of the same match. A different result starts at its heading.
@@ -245,13 +262,19 @@ export function PreviewPane(props: PreviewProps) {
     observer.observe(node)
     if (node.firstElementChild) observer.observe(node.firstElementChild)
     return () => observer.disconnect()
-  }, [])
+  }, [compact])
+
+  if (compact) return null
 
   return (
     <div className="relative hidden w-72 flex-shrink-0 border-l border-line bg-paper-sunken md:block">
       <aside
         ref={pane}
         aria-label="Details"
+        onBlur={(event) => {
+          // CSS can hide the focused column before the media event arrives.
+          if (!event.relatedTarget && phone?.matches) inputRef.current?.focus({ preventScroll: true })
+        }}
         onScroll={() => { scrolled.current = true }}
         className="absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-contain p-5 [overflow-wrap:anywhere] focus-visible:-outline-offset-2"
       >

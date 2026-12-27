@@ -1160,7 +1160,7 @@ function SessionPalette({ pending }: HostProps) {
                   </div>
                 </motion.div>
 
-                <PreviewPane item={activeItem} scope={scope} tasks={tasks} openNotice={openNotice} now={now} names={names} revealed={revealed} />
+                <PreviewPane inputRef={inputRef} item={activeItem} scope={scope} tasks={tasks} openNotice={openNotice} now={now} names={names} revealed={revealed} />
               </div>
 
               <Footer

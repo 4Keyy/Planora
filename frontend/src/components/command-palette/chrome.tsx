@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { useReducedMotion } from "framer-motion"
-import { ArrowLeft, Folder, SearchX, X } from "lucide-react"
+import { ArrowLeft, CornerDownLeft, Folder, SearchX, X } from "lucide-react"
 import { motion } from "@/components/ui/motion"
 import { Avatar } from "@/components/ui/avatar"
 import { Kbd } from "@/components/ui/shortcuts-overlay"
@@ -342,6 +342,9 @@ export interface FooterProps {
  */
 export const Footer = memo(function Footer({ pressed, isApple, primary, newTab, narrow, filters, escape }: FooterProps) {
   const down = (key: string) => pressed.includes(key)
+  // Use the row's return icon. The Unicode symbol can force a synchronous
+  // fallback font search during the very first layout of the palette.
+  const enter = <CornerDownLeft aria-hidden="true" className="-mx-px h-2.5 w-2.5" strokeWidth={3} />
   return (
     <div aria-hidden="true" className="hidden h-10 flex-shrink-0 items-center gap-4 border-t border-line bg-paper-sunken px-4 text-caption font-medium text-ink-muted sm:flex">
       <span className="inline-flex items-center gap-1.5">
@@ -354,7 +357,7 @@ export const Footer = memo(function Footer({ pressed, isApple, primary, newTab, 
       {primary ? (
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-flex gap-1">
-            <Key pressed={down("enter") && !down("mod")}>↵</Key>
+            <Key pressed={down("enter") && !down("mod")}>{enter}</Key>
             {narrow ? <Key pressed={down("tab")}>Tab</Key> : null}
           </span>
           {primary}
@@ -364,7 +367,7 @@ export const Footer = memo(function Footer({ pressed, isApple, primary, newTab, 
         <span className="hidden items-center gap-1.5 md:inline-flex">
           <span className="inline-flex gap-1">
             <Key pressed={down("mod")}>{isApple ? "⌘" : "Ctrl"}</Key>
-            <Key pressed={down("mod") && down("enter")}>↵</Key>
+            <Key pressed={down("mod") && down("enter")}>{enter}</Key>
           </span>
           new tab
         </span>

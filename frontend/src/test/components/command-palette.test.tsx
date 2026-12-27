@@ -1170,6 +1170,44 @@ describe("CommandPalette — searching", () => {
 
 // ─── Hidden tasks ───────────────────────────────────────────────────────────
 
+describe("CommandPalette — responsive preview", () => {
+  const details = () => screen.getByRole("complementary", { name: "Details" })
+
+  it("omits hidden details, mounts the current match at tablet width and returns focus on shrink", async () => {
+    const changes = new EventTarget()
+    const compact = {
+      matches: true,
+      addEventListener: changes.addEventListener.bind(changes),
+      removeEventListener: changes.removeEventListener.bind(changes),
+    }
+    const original = window.matchMedia
+    vi.stubGlobal("matchMedia", (query: string) =>
+      query === "(width < 768px)" ? compact : original(query))
+    const resize = (matches: boolean) => act(() => {
+      compact.matches = matches
+      changes.dispatchEvent(new Event("change"))
+    })
+    serve({ open: [todo({ id: "a", title: "Flight home", description: "At gate 5" })] })
+    const user = await openPalette()
+    await user.type(field(), "flight")
+    expect(dialog()?.querySelector("aside")).toBeNull()
+    resize(false)
+    expect(details()).toHaveTextContent("At gate 5")
+    expect(field()).toHaveFocus()
+    details().tabIndex = 0
+    act(() => details().focus())
+    expect(details()).toHaveFocus()
+    resize(true)
+    expect(dialog()?.querySelector("aside")).toBeNull()
+    expect(field()).toHaveFocus()
+    await user.keyboard(" home")
+    expect(field()).toHaveValue("flight home")
+    resize(false)
+    expect(details()).toHaveTextContent("At gate 5")
+    expect(field()).toHaveFocus()
+  })
+})
+
 describe("CommandPalette — hidden tasks", () => {
   const veil = (row: HTMLElement) => row.querySelector("[data-veil]")?.getAttribute("data-veil")
   const details = () => screen.getByRole("complementary", { name: "Details" })
