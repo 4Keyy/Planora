@@ -11,6 +11,47 @@ namespace Planora.UnitTests.Services.RealtimeApi.Infrastructure;
 public sealed class NotificationReadStoreTests
 {
     [PostgresFact]
+    public async Task MarkRead_MixedIdsAndMarkAllStayWithinRecipientAndPreserveFirstReadTime()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = new RealtimeDbContext(database.Options<RealtimeDbContext>(), Mock.Of<IDomainEventDispatcher>());
+        await db.Database.EnsureCreatedAsync();
+        var recipient = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var task = Guid.NewGuid();
+        var stamp = new DateTime(2026, 12, 26, 12, 0, 0, DateTimeKind.Utc);
+        var selected = Note(recipient, task, "comment.added", stamp);
+        var remaining = Note(recipient, task, "task.review", stamp);
+        var foreign = Note(other, task, "comment.added", stamp);
+        db.Notifications.AddRange(selected, remaining, foreign, Note(recipient, Guid.Empty, "notice", stamp));
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var store = new NotificationReadStore(db);
+        var mixed = await store.MarkReadAsync(recipient, false, null, [foreign.Id, selected.Id, selected.Id]);
+        Assert.Equal(2, mixed.TotalUnread);
+        var group = Assert.Single(mixed.PerTask);
+        Assert.Equal((task, 1, remaining.Type), (group.TaskId, group.Count, group.LatestType));
+        var firstRead = await db.Notifications.AsNoTracking().SingleAsync(n => n.Id == selected.Id);
+        Assert.NotNull(firstRead.ReadAtUtc);
+
+        var empty = await store.MarkReadAsync(recipient, false, null, []);
+        Assert.Equal(2, empty.TotalUnread);
+        var all = await store.MarkReadAsync(recipient, true, null, null);
+        Assert.Equal(0, all.TotalUnread);
+        Assert.Empty(all.PerTask);
+
+        await using var check = new RealtimeDbContext(database.Options<RealtimeDbContext>(), Mock.Of<IDomainEventDispatcher>());
+        var rows = await check.Notifications.ToDictionaryAsync(n => n.Id);
+        Assert.Equal(4, rows.Count);
+        Assert.Equal(firstRead.ReadAtUtc, rows[selected.Id].ReadAtUtc);
+        Assert.All(rows.Values.Where(n => n.UserId == recipient), n => Assert.True(n.IsRead));
+        Assert.False(rows[foreign.Id].IsRead);
+        Assert.Null(rows[foreign.Id].ReadAtUtc);
+        Assert.Equal(1, (await new NotificationReadStore(check).GetSummaryAsync(other)).TotalUnread);
+    }
+
+    [PostgresFact]
     public async Task Summary_ReportsOmittedTaskRowsAndMarksOnlyTheRequestedRecipientsTask()
     {
         await using var database = await TemporaryDatabase.CreateAsync();

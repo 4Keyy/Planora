@@ -46,6 +46,56 @@ public sealed class RealtimeRetentionPostgresTests
     }
 
     [PostgresFact]
+    public async Task Purge_UsesStrictUtcCutoffsEvenWhenTheLocalClockRepeatsAnHour()
+    {
+        var (database, provider) = await CreateAsync();
+        await using var _ = database;
+        await using var __ = provider;
+        await using var scope = provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<RealtimeDbContext>();
+        await db.Database.OpenConnectionAsync();
+        await db.Database.ExecuteSqlRawAsync("SET TIME ZONE 'America/New_York'");
+        // At the read cutoff the local wall clock steps from 01:59:59.999999 back to 01:00.
+        var now = new DateTime(2026, 11, 4, 6, 0, 0, DateTimeKind.Utc);
+        var read = now.AddDays(-3);
+        var unread = now.AddDays(-90);
+        var delivered = now.AddDays(-30);
+        const long step = TimeSpan.TicksPerMicrosecond;
+        var attempts = new List<NotificationDelivery>();
+        foreach (var offset in new[] { -step, 0L, step })
+        {
+            db.Notifications.AddRange(Read("read", read.AddTicks(offset)), Arrived("unread", unread.AddTicks(offset)));
+            var attempt = new NotificationDelivery(Guid.NewGuid(), Recipient);
+            attempt.MarkDelivered();
+            Set(attempt, nameof(NotificationDelivery.DeliveredAtUtc), delivered.AddTicks(offset));
+            attempts.Add(attempt);
+        }
+        db.NotificationDeliveries.AddRange(attempts);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var options = Live();
+        var gate = new PostgresRetentionLock();
+        IRetentionPolicy[] policies = [
+            new ReadNotificationPurgePolicy(gate, NullLogger<ReadNotificationPurgePolicy>.Instance),
+            new UnreadNotificationPurgePolicy(gate, NullLogger<UnreadNotificationPurgePolicy>.Instance),
+            new NotificationDeliveryPurgePolicy(gate, NullLogger<NotificationDeliveryPurgePolicy>.Instance)
+        ];
+        foreach (var policy in policies)
+        {
+            var result = await RunAsync(policy, scope.ServiceProvider, options, now);
+            Assert.Equal(1, result.Deleted);
+        }
+        Assert.Equal("America/New_York", await db.Database.SqlQueryRaw<string>(
+            """SELECT current_setting('TimeZone') AS "Value" """).SingleAsync());
+        var rows = await db.Notifications.ToListAsync();
+        Assert.Equal(new[] { read, read.AddTicks(step) }, rows.Where(n => n.IsRead).Select(n => n.ReadAtUtc!.Value).Order());
+        Assert.Equal(new[] { unread, unread.AddTicks(step) }, rows.Where(n => !n.IsRead).Select(n => n.OccurredOnUtc).Order());
+        Assert.Equal(new[] { delivered, delivered.AddTicks(step) }, await db.NotificationDeliveries
+            .OrderBy(d => d.DeliveredAtUtc).Select(d => d.DeliveredAtUtc!.Value).ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task SeparateWriter_AddingOldNotificationsCannotExceedOnePassBudget()
     {
         var (database, provider) = await CreateAsync();
