@@ -22,6 +22,41 @@ test.beforeEach(async ({ page, baseURL }) => {
   await expect(page.getByText(firstTask, { exact: true })).toBeVisible()
 })
 
+for (const width of [390, 1440]) {
+  test(`shared task keeps the category only on Victoria's side at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    const owner = page.getByRole("region", { name: "Victoria's list", exact: true })
+    const viewer = page.getByRole("region", { name: "Your list", exact: true })
+    const title = viewer.getByText("Plan the weekend menu and grocery run", { exact: true }).first()
+    const categories = async () => {
+      await expect(owner.getByText("Home", { exact: true }).first()).toBeVisible()
+      await expect(viewer.getByText("Home", { exact: true })).toHaveCount(0)
+    }
+    await owner.scrollIntoViewIfNeeded()
+    await expect(title).toBeVisible()
+    await categories()
+    for (const region of [viewer, owner]) {
+      const collapse = region.getByRole("button", { name: "Collapse task card", exact: true })
+      const expand = region.getByRole("button", { name: "Expand task card", exact: true })
+      await collapse.click()
+      await expect(expand).toBeVisible()
+      await categories()
+      await expand.click()
+      await expect(collapse).toBeVisible()
+      await categories()
+    }
+
+    await viewer.getByRole("button", { name: "Hide it from your list" }).click()
+    await owner.getByRole("button", { name: "Let Victoria finish it" }).click()
+    await expect(viewer.getByText("Hidden shared tasks stay out of the completed list.")).toBeVisible()
+    await expect(title).toHaveCount(0)
+    await owner.getByRole("button", { name: "Let Victoria reopen it" }).click()
+    await viewer.getByRole("button", { name: "Show it again" }).click()
+    await expect(title).toBeVisible()
+    await categories()
+  })
+}
+
 async function openBranch(page: Page) {
   await page.getByText(firstTask, { exact: true }).click()
   await expect(page.getByPlaceholder(/Write in branch/)).toBeVisible()
@@ -49,8 +84,10 @@ test("demo preserves reply threads and independent same-title subtasks after reo
   const replies = ["Reply to the earlier message", "Reply to the earlier subtask"]
   await sendMessage(page, marker)
   const dialog = page.getByRole("dialog")
-  await dialog.getByText(message, { exact: true }).hover()
-  await page.getByRole("button", { name: "Reply", exact: true }).click()
+  const original = dialog.getByText(message, { exact: true })
+  await original.hover()
+  await original.locator('xpath=ancestor::div[.//button[@aria-label="Reply"]][1]')
+    .getByRole("button", { name: "Reply", exact: true }).click()
   await sendMessage(page, replies[0])
   await replyToSubtask(page)
   await sendMessage(page, replies[1])
