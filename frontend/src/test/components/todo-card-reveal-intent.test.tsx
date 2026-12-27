@@ -107,6 +107,23 @@ describe("TodoCard — about to be opened", () => {
     expect(onToggleHidden).toHaveBeenCalledTimes(1)
   })
 
+  it("returns focus to the existing toggle when reversing a fold before exit ends", async () => {
+    const card = (collapsed: boolean) => (
+      <TodoCard todo={{ ...hidden, hidden: collapsed }} onComplete={vi.fn()} onDelete={vi.fn()}
+        onEdit={vi.fn()} onToggleHidden={vi.fn(async () => {})} />
+    )
+    const view = render(card(false))
+    const collapse = screen.getByRole("button", { name: "Collapse task card" })
+    act(() => collapse.focus())
+    await act(async () => { fireEvent.click(collapse) })
+    view.rerender(card(true))
+    const expand = screen.getByRole("button", { name: "Expand task card" })
+    expect(expand).toHaveFocus()
+    await act(async () => { fireEvent.click(expand) })
+    view.rerender(card(false))
+    expect(screen.getByRole("button", { name: "Collapse task card" })).toHaveFocus()
+  })
+
   it("does not steal focus from a draft when a slow reveal finishes", async () => {
     const request = Promise.withResolvers<void>()
     const onToggleHidden = vi.fn(() => request.promise)

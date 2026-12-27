@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from "react"
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react"
 import { AnimatePresence, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import {
@@ -223,27 +223,31 @@ function TodoCardComponent({
   // The replacement toggle may arrive after a network read. Hand focus over
   // only from the fading control or the document after that control left.
   const focusAfterToggle = useRef<{ target: "expand" | "collapse"; source: HTMLButtonElement } | null>(null)
-  const reduceMotionRef = useRef(shouldReduceMotion)
-  reduceMotionRef.current = shouldReduceMotion
-  const transferFocus = useCallback((node: HTMLButtonElement | null, target: "expand" | "collapse") => {
+  const expandButtonRef = useRef<HTMLButtonElement>(null)
+  const collapseButtonRef = useRef<HTMLButtonElement>(null)
+  // Reversing an exit reuses the first button. Its ref does not mount again.
+  useLayoutEffect(() => {
     const pending = focusAfterToggle.current
-    if (!node || pending?.target !== target) return
+    if (!pending || pending.target !== (isCollapsed ? "expand" : "collapse")) return
     focusAfterToggle.current = null
+    const node = isCollapsed ? expandButtonRef.current : collapseButtonRef.current
+    if (!node) return
     const doc = node.ownerDocument
     const stillHere = () => doc.activeElement === doc.body || doc.activeElement === pending.source
     if (!stillHere()) return
     const focus = () => {
       if (node.isConnected && stillHere()) {
-        node.focus({ preventScroll: !reduceMotionRef.current })
+        node.focus({ preventScroll: !shouldReduceMotion })
       }
     }
     // Let the grid finish measuring before focus forces layout. With reduced
     // motion there is no scroll hold, so the browser scrolls to the control now.
-    if (!reduceMotionRef.current && node.closest("[data-masonry-card]")) requestAnimationFrame(focus)
-    else focus()
-  }, [])
-  const expandButtonRef = useCallback((node: HTMLButtonElement | null) => transferFocus(node, "expand"), [transferFocus])
-  const collapseButtonRef = useCallback((node: HTMLButtonElement | null) => transferFocus(node, "collapse"), [transferFocus])
+    if (!shouldReduceMotion && node.closest("[data-masonry-card]")) {
+      const frame = requestAnimationFrame(focus)
+      return () => cancelAnimationFrame(frame)
+    }
+    focus()
+  }, [isCollapsed, shouldReduceMotion])
 
   const cardRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
