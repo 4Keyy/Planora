@@ -152,6 +152,54 @@ describe("NotificationBell", () => {
     expect(markAllRead).toHaveBeenCalled()
   })
 
+  it.each([true, false])("keeps keyboard focus after Mark all read disappears (rows: %s)", hasRows => {
+    seed({ totalUnread: 1, items: hasRows ? [item()] : [], listStatus: hasRows ? "ready" : "loading" })
+    markAllRead.mockImplementationOnce(async () => {
+      useNotificationStore.setState({ totalUnread: 0 })
+    })
+    render(<NotificationBell />)
+    const bell = screen.getByRole("button", { name: /1 unread/ })
+    fireEvent.click(bell)
+    const action = screen.getByRole("button", { name: "Mark all read" })
+    action.focus()
+    fireEvent.click(action)
+    expect(action).not.toBeInTheDocument()
+    expect(hasRows ? screen.getByRole("button", { name: /New message/ }) : bell).toHaveFocus()
+    expect(bell).toHaveAttribute("aria-expanded", "true")
+  })
+
+  it("returns focus to the bell when opening a notification without a task", () => {
+    seed({ items: [item({ id: "general", taskId: "00000000-0000-0000-0000-000000000000" })] })
+    render(<NotificationBell />)
+    const bell = screen.getByRole("button", { name: "Notifications" })
+    fireEvent.click(bell)
+    const panel = screen.getByRole("dialog")
+    const row = screen.getByRole("button", { name: /New message/ })
+    row.focus()
+    fireEvent.click(row)
+    expect(markRead).toHaveBeenCalledWith(["general"])
+    expect(push).not.toHaveBeenCalled()
+    expect(bell).toHaveFocus()
+    expect(panel).toHaveAttribute("inert")
+  })
+
+  it("does not scroll a history page back to the first row when clearing the badge", () => {
+    seed({ totalUnread: 1, items: [item()], hasNewer: true })
+    markAllRead.mockImplementationOnce(async () => {
+      useNotificationStore.setState({ totalUnread: 0 })
+    })
+    render(<NotificationBell />)
+    const bell = screen.getByRole("button", { name: /1 unread/ })
+    fireEvent.click(bell)
+    const list = screen.getByRole("dialog").querySelector<HTMLElement>("[aria-busy]")!
+    list.scrollTop = 90
+    const action = screen.getByRole("button", { name: "Mark all read" })
+    action.focus()
+    fireEvent.click(action)
+    expect(list.scrollTop).toBe(90)
+    expect(bell).toHaveFocus()
+  })
+
   it("closes on Escape", async () => {
     render(<NotificationBell />)
     fireEvent.click(screen.getByRole("button", { name: "Notifications" }))

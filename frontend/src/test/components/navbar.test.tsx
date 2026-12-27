@@ -231,16 +231,22 @@ describe("Navbar", () => {
     window.removeEventListener(OPEN_PALETTE_EVENT, listener)
   })
 
-  it("enables the phone menu after hydration while the session is still pending", async () => {
+  it("enables the bell and phone menu after hydration while the session is still pending", async () => {
     useAuthStore.setState({ user: undefined, accessToken: undefined, isAuthenticated: false, hasRestoredSession: false })
     const container = document.createElement("div")
     container.innerHTML = renderToString(<Navbar />)
     const toggle = within(container).getByRole("button", { name: "Open menu" })
+    const bell = within(container).getByRole("button", { name: /^Notifications/ })
     expect(toggle).toBeDisabled()
+    expect(bell).toBeDisabled()
     document.body.appendChild(container)
     render(<Navbar />, { container, hydrate: true })
     expect(toggle).toBeEnabled()
+    expect(bell).toBeEnabled()
+    await userEvent.setup().click(bell)
+    expect(bell).toHaveAttribute("aria-expanded", "true")
     await userEvent.setup().click(toggle)
+    expect(bell).toHaveAttribute("aria-expanded", "false")
     const sheet = within(await screen.findByTestId("navbar-mobile"))
     expect(sheet.getByRole("link", { name: "Tasks" })).toHaveAttribute("href", "/tasks")
     expect(sheet.getByRole("button", { name: "Sign out" })).toBeDisabled()

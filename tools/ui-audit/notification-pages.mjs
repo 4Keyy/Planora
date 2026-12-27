@@ -27,6 +27,7 @@ async function check(browser, width) {
   const context = await browser.newContext({
     viewport: { width, height: 844 }, hasTouch: width < 768, serviceWorkers: 'block',
   })
+  const scripts = Promise.withResolvers()
   const restore = Promise.withResolvers()
   const requests = []
   const errors = []
@@ -39,6 +40,9 @@ async function check(browser, width) {
     page.on('pageerror', error => errors.push(error.message))
     await page.route('**/*', async route => {
       const url = new URL(route.request().url())
+      if (route.request().resourceType() === 'script' && url.pathname.startsWith('/_next/static/')) {
+        return await scripts.promise ? route.fallback() : route.abort()
+      }
       if (url.pathname.endsWith('/auth/refresh') && !await restore.promise) return route.abort()
       if (url.pathname !== '/realtime/api/v1/notifications') return route.fallback()
       const key = url.searchParams.get('cursor')
@@ -49,8 +53,12 @@ async function check(browser, width) {
         headers: key ? {} : { 'X-Next-Cursor': cursor },
       })
     })
-    await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
+    await page.goto(base.origin + '/tasks', { waitUntil: 'commit' })
     const bell = page.getByRole('button', { name: /^Notifications(,|$)/ }).filter({ visible: true }).first()
+    await bell.waitFor()
+    assert.ok(await bell.isDisabled(), 'The bell accepts clicks before its handler is installed')
+    scripts.resolve(true)
+    await expect(bell).toBeEnabled()
     await bell.click()
     const panel = page.getByRole('dialog', { name: 'Notifications' })
     const button = name => panel.getByRole('button', { name })
@@ -67,6 +75,9 @@ async function check(browser, width) {
     await button('Newer notifications').press('Enter')
     await expect(button(/Record 3/)).toBeFocused()
     await expect(button(/Record 1/)).toHaveCount(0)
+    await button('Mark all read').press('Enter')
+    await expect(button('Mark all read')).toHaveCount(0)
+    await expect(button(/Record 3/)).toBeFocused()
     assert.ok(await panel.evaluate(el => {
       const rect = el.getBoundingClientRect()
       return el.scrollWidth <= el.clientWidth && rect.left >= 0 && rect.right <= innerWidth
@@ -75,8 +86,9 @@ async function check(browser, width) {
     await expect(bell).toBeFocused()
     assert.deepEqual(requests, [null, cursor, cursor, null])
     assert.deepEqual(errors, [])
-    console.log('PASS', width, 'delayed login, paged retry, keyboard focus, bounds, Escape')
+    console.log('PASS', width, 'delayed login, paged retry, mark all read, keyboard focus, bounds, Escape')
   } finally {
+    scripts.resolve(false)
     restore.resolve(false)
     await context.close()
   }
@@ -153,7 +165,7 @@ async function checkClosedBell(browser, width) {
     await page.route('**/realtime/api/v1/notifications', async route => {
       pages.push(performance.now())
       if (pages.length === 1) return route.fulfill({ status: 429, headers: { 'Retry-After': '2' }, json: {} })
-      await route.fulfill({ json: [row(3)] })
+      await route.fulfill({ json: [{ ...row(3), taskId: '00000000-0000-0000-0000-000000000000' }] })
     })
     await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
     const bell = page.getByRole('button', { name: /^Notifications(,|$)/ }).filter({ visible: true }).first()
@@ -166,10 +178,15 @@ async function checkClosedBell(browser, width) {
     await page.waitForTimeout(2100)
     assert.equal(pages.length, 1, 'Closed bell sent a delayed list read')
     await bell.click()
-    await expect(panel.getByRole('button', { name: /Record 3/ })).toBeVisible()
+    const general = panel.getByRole('button', { name: /Record 3/ })
+    await expect(general).toBeVisible()
+    await general.press('Enter')
+    await expect(bell).toBeFocused()
+    await expect(bell).toHaveAttribute('aria-expanded', 'false')
+    await expect(page).toHaveURL(base.origin + '/tasks')
     assert.equal(pages.length, 2)
     assert.deepEqual(errors, [])
-    console.log('PASS', width, 'cancel queued retry on Escape, reload on reopen')
+    console.log('PASS', width, 'cancel queued retry on Escape, reload on reopen, general notification focus')
   } finally {
     await context.close()
   }

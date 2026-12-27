@@ -43,12 +43,14 @@ function formatRelative(iso: string): string {
 export function NotificationBell({
   className,
   triggerClassName,
+  disabled = false,
   open: openProp,
   onOpenChange,
 }: {
   className?: string
   /** Extra classes for the bell button itself — the app's droplet bar rounds it fully. */
   triggerClassName?: string
+  disabled?: boolean
   /**
    * Controlled by the app bar, which keeps one popover open at a time. Without these the
    * bell owns its own state, as it does in isolation (tests, any other host).
@@ -128,6 +130,7 @@ export function NotificationBell({
     setOpen(false)
     if (!n.isRead) void markRead([n.id])
     if (n.taskId && n.taskId !== EMPTY_GUID) router.push(`/branch/${n.taskId}`)
+    else triggerRef.current?.focus({ preventScroll: true })
   }
 
   const badge = totalUnread > 99 ? "99+" : String(totalUnread)
@@ -157,6 +160,7 @@ export function NotificationBell({
       <button
         ref={triggerRef}
         type="button"
+        disabled={disabled}
         onClick={() => setOpen(!open)}
         aria-label={totalUnread > 0 ? `Notifications, ${totalUnread} unread` : "Notifications"}
         aria-haspopup="dialog"
@@ -184,6 +188,7 @@ export function NotificationBell({
       {panel.mounted && (
         <div
           {...panel.presenceProps}
+          inert={!open}
           className={cn(
             POPOVER_SURFACE,
             // 8px under the droplet's edge at every width: the phone panel hangs from the droplet
@@ -200,7 +205,16 @@ export function NotificationBell({
             {totalUnread > 0 && (
               <button
                 type="button"
-                onClick={() => void markAllRead()}
+                onClick={event => {
+                  // The optimistic update removes this button immediately.
+                  if (document.activeElement === event.currentTarget) {
+                    const list = listRef.current
+                    const first = list?.scrollTop === 0 ? list.querySelector<HTMLButtonElement>("button") : null
+                    const target = first ?? triggerRef.current
+                    target?.focus({ preventScroll: true })
+                  }
+                  void markAllRead()
+                }}
                 className="touch-target inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-caption font-semibold text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink"
               >
                 <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />

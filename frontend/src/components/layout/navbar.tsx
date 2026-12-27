@@ -102,7 +102,7 @@ const FULL_PREFETCH = { kind: "full" } as unknown as Parameters<ReturnType<typeo
 // A route change may replace the navbar while its request is still in flight.
 const pendingLogouts = new WeakSet<AbortSignal>()
 
-// The phone menu works before authentication finishes, but needs its click handler.
+// The phone menu and bell work before authentication finishes, once their handlers are wired.
 const subscribeToHydration = () => () => {}
 
 export function Navbar() {
@@ -436,6 +436,7 @@ export function Navbar() {
             </motion.button>
 
             <NotificationBell
+              disabled={hydrating}
               open={open === "bell"}
               onOpenChange={(next) => setOpen(next ? "bell" : null)}
               triggerClassName="h-11 w-11 rounded-full"

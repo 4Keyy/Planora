@@ -144,9 +144,9 @@ from a stale count of `"use client"` directives.
 The `(app)` route group changes layout ownership, not the URL. `AppShell` keeps
 the navbar mounted across these routes and places guarded content inside `main#main`.
 `AuthGuard` waits for hydration and session restoration before rendering that content.
-The phone menu button stays disabled until the navbar has hydrated. Navigation
-is available while session restoration runs. Profile and sign-out actions wait
-for a verified session.
+The phone menu and notification bell stay disabled until the navbar has hydrated.
+Both can open while session restoration runs. An open bell loads the list when
+the user is verified. Profile and sign-out actions also wait for verification.
 
 The dashboard waits for a successful active-task read before showing zero counts
 or automatically opening the first task panel. A failed read leaves the counters
@@ -438,7 +438,10 @@ page merges concurrent pushes by descending event time, then descending ID,
 matching the server cursor even within a millisecond. A late unread event adds
 to its type count without moving that type's last event backwards. Browsing
 history keeps the current page in place. Read actions are optimistic and
-reconcile from a later summary on failure. OS notifications
+reconcile from a later summary on failure. When the focused Mark all read
+button disappears, focus moves to the first list action or back to the bell
+if the list is scrolled or empty. Opening a general notification returns
+focus to the bell. The dropdown is inert during its exit. OS notifications
 require browser permission and a background or unfocused tab. They belong to the
 session that received them. On logout, a new login or a change of account, the
 tab revokes pending clicks and asks the browser to close those notifications.
