@@ -1,5 +1,5 @@
 import { StrictMode, type ReactNode } from "react"
-import { act, render, renderHook, screen, waitFor } from "@testing-library/react"
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { AlertTriangle, Users } from "lucide-react"
@@ -147,6 +147,55 @@ describe("UndoBar", () => {
     act(() => vi.advanceTimersByTime(UNDO_WINDOW_MS))
     expect(rollback).toHaveBeenCalledTimes(1)
     expect(commit).not.toHaveBeenCalled()
+  })
+
+  it("preserves each remaining deadline and Undo across a hidden tab and a sibling dismissal", () => {
+    vi.useFakeTimers()
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible")
+    const commit = vi.fn()
+    const rollback = vi.fn()
+    const dismissed = vi.fn()
+    const store = useToastStore.getState
+    const titles = () => store().toasts.map(t => t.title)
+    const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
+    render(<UndoHarness onCommit={commit} onRollback={rollback} />)
+    act(() => screen.getByText("delete").click())
+    act(() => {
+      store().addToast({ title: "Short", type: "success", duration: 2000 })
+      store().addToast({ title: "Long", type: "warning", duration: 6000 })
+      store().addToast({ title: "Close me", type: "info", duration: 3000, onDismiss: dismissed })
+    })
+    advance(750)
+    visibility.mockReturnValue("hidden")
+    act(() => { document.dispatchEvent(new Event("visibilitychange")) })
+    advance(60_000)
+    expect(titles()).toEqual(["Task deleted", "Short", "Long", "Close me"])
+    expect(commit).not.toHaveBeenCalled()
+
+    visibility.mockReturnValue("visible")
+    act(() => { document.dispatchEvent(new Event("visibilitychange")) })
+    const front = screen.getByText("Close me").closest<HTMLElement>("[data-toast-id]")!
+    act(() => within(front).getByRole("button", { name: "Dismiss notification" }).click())
+    expect(dismissed).toHaveBeenCalledOnce()
+    advance(1249)
+    expect(titles()).toEqual(["Task deleted", "Short", "Long"])
+    advance(1)
+    expect(titles()).toEqual(["Task deleted", "Long"])
+
+    const undo = screen.getByRole("button", { name: "Undo" })
+    advance(UNDO_WINDOW_MS - 2001)
+    expect(undo).toBeEnabled()
+    expect(undo.tabIndex).toBe(0)
+    expect(commit).not.toHaveBeenCalled()
+    act(() => undo.click())
+    expect(rollback).toHaveBeenCalledOnce()
+    expect(titles()).toEqual(["Long"])
+    advance(1000)
+    expect(titles()).toEqual(["Long"])
+    advance(1)
+    expect(titles()).toEqual([])
+    expect(commit).not.toHaveBeenCalled()
+    expect(dismissed).toHaveBeenCalledOnce()
   })
 
   it("defers the commit until the window closes", async () => {

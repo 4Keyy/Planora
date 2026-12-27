@@ -114,8 +114,9 @@ export function Toaster() {
       }
     }
     if (!list.contains(document.activeElement)) setFocusIn(false)
-    if (toasts.length === 0 || !list.matches(":hover")) setPointerIn(false)
-  }, [toasts])
+    // A background tab can miss pointerleave. Recheck on return, when :hover is meaningful.
+    if (toasts.length === 0 || (!hidden && !list.matches(":hover"))) setPointerIn(false)
+  }, [toasts, hidden])
 
   const onHeight = useCallback((id: string, height: number | undefined) => {
     setHeights((current) => {

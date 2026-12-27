@@ -48,11 +48,11 @@ describe("Toaster clocks", () => {
     fireEvent(target, Object.assign(new MouseEvent(type, { bubbles: true }), { pointerType }))
 
   // jsdom does not update :hover when dispatching pointer events.
-  function hoveredNotice(title: string) {
+  function hoveredNotice(title: string, hovered = () => true) {
     const notice = screen.getByText(title)
     const deck = notice.closest("ol")!
     const matches = deck.matches.bind(deck)
-    vi.spyOn(deck, "matches").mockImplementation(selector => selector === ":hover" || matches(selector))
+    vi.spyOn(deck, "matches").mockImplementation(selector => selector === ":hover" ? hovered() : matches(selector))
     return notice
   }
 
@@ -80,6 +80,36 @@ describe("Toaster clocks", () => {
     expect(useToastStore.getState().paused).toBe(false)
     expire()
     expect(useToastStore.getState().toasts).toHaveLength(0)
+  })
+
+  it("rechecks a mouse pause when returning to the tab without a pointerleave", () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible")
+    const switchTab = (state: DocumentVisibilityState) => {
+      visibility.mockReturnValue(state)
+      fireEvent(document, new Event("visibilitychange"))
+    }
+    let hovering = true
+    try {
+      render(<Toaster />)
+      say("Task saved")
+      pointer(hoveredNotice("Task saved", () => document.visibilityState === "visible" && hovering), "pointermove")
+      expect(useToastStore.getState().paused).toBe(true)
+      switchTab("hidden")
+      expire()
+      switchTab("visible")
+      expire()
+      expect(useToastStore.getState().toasts).toHaveLength(1)
+
+      switchTab("hidden")
+      hovering = false
+      expire()
+      expect(useToastStore.getState().toasts).toHaveLength(1)
+      switchTab("visible")
+      expire()
+      expect(useToastStore.getState().toasts).toHaveLength(0)
+    } finally {
+      visibility.mockRestore()
+    }
   })
 
   it("lets the next notice expire after one was closed from the keyboard", async () => {

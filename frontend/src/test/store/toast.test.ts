@@ -54,6 +54,25 @@ describe("toast store", () => {
     expect(store().toasts).toHaveLength(0)
   })
 
+  it("releases timers on pause, dismissal, expiry and clear without starting one for Infinity", () => {
+    const short = store().addToast({ type: "success", title: "Short", duration: 250 })
+    store().addToast({ type: "warning", title: "Long", duration: 750 })
+    store().addToast({ type: "info", title: "Pinned", duration: Infinity })
+    expect(vi.getTimerCount()).toBe(2)
+    store().pause()
+    expect(vi.getTimerCount()).toBe(0)
+    store().resume()
+    expect(vi.getTimerCount()).toBe(2)
+    store().removeToast(short)
+    expect(vi.getTimerCount()).toBe(1)
+    vi.advanceTimersByTime(750)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(store().toasts.map(t => t.title)).toEqual(["Pinned"])
+    store().addToast({ type: "success", title: "Another" })
+    store().clear()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it("tells a notice its clock stopped and started", () => {
     const onPause = vi.fn()
     const onResume = vi.fn()
