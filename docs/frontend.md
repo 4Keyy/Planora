@@ -669,6 +669,13 @@ Decisions worth knowing:
   gradient and upgrades on that route after load/idle. Coarse pointers, viewports
   ≤768 px, Save-Data, reported `deviceMemory ≤ 2` or `hardwareConcurrency ≤ 2`
   retain the static gradient. Other routes remain static even on capable desktops.
+- **Slow frames reduce only the background resolution.** For smooth bands
+  (`noise = 0`), consecutive frame intervals over 40 ms count towards a
+  240 ms window. Each contributes at most 120 ms so one stall cannot trigger
+  a change. Each completed window quarters the backing pixel budget, down to
+  0.25 pixels per CSS pixel on each axis. Resizing reuses the budget. Pausing
+  clears the streak and restoring the WebGL context resets the budget. CSS
+  dimensions, pointer coordinates and animation time stay the same.
 - **The render loop stops when the tab is hidden.** Context loss restores the static
   gradient and stops the loop. A restored context rebuilds resources with the
   current palette and motion preferences before drawing again.

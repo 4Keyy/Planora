@@ -487,6 +487,69 @@ describe("WebGL recovery", () => {
     return pending
   }
 
+  it("reduces only the backing texture after sustained slow frames, ignoring pauses and isolated stalls", () => {
+    const frames = trackFrames()
+    vi.stubGlobal("devicePixelRatio", 2)
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1600)
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(1000)
+    const { container, unmount } = render(<ColorBends noise={0} />)
+    const canvas = container.querySelector("canvas")!
+    const gl = GLMock.contexts[0]
+    const tick = (time: number) => {
+      expect(frames.size).toBe(1)
+      const [id, callback] = [...frames.entries()][0]
+      frames.delete(id)
+      gl.drawArrays.mockClear()
+      callback(time)
+      expect(gl.drawArrays).toHaveBeenCalledTimes(1)
+    }
+    for (const ms of [10, 26, 420, 436, 500, 570, 650]) tick(ms)
+    expect(canvas.width).toBe(3200)
+    visibility("hidden")
+    expect(frames.size).toBe(0)
+    visibility("visible")
+    tick(5000)
+    expect(canvas.width).toBe(3200)
+    for (const ms of [5070, 5140, 5210, 5280]) tick(ms)
+    expect([canvas.width, canvas.height]).toEqual([1600, 1000])
+    expect(canvas.style.width).toBe("100%")
+    expect(canvas.style.height).toBe("100%")
+    for (let ms = 5315; ms <= 5630; ms += 35) tick(ms)
+    expect(canvas.width).toBe(1600)
+    for (let ms = 5680; ms <= 5880; ms += 50) tick(ms)
+    expect(canvas.width).toBe(800)
+    tick(6280)
+    expect(canvas.width).toBe(800)
+    tick(6680)
+    expect([canvas.width, canvas.height]).toEqual([400, 250])
+    tick(7080)
+    tick(7480)
+    expect([canvas.width, canvas.height]).toEqual([400, 250])
+    expect(gl.viewport).toHaveBeenLastCalledWith(0, 0, 400, 250)
+    expect(gl.uniform2f).toHaveBeenCalledWith({ name: "uCanvas" }, 1600, 1000)
+    act(() => { canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true })) })
+    act(() => { canvas.dispatchEvent(new Event("webglcontextrestored")) })
+    expect([canvas.width, canvas.height]).toEqual([3200, 2000])
+    unmount()
+    expect(frames.size).toBe(0)
+  })
+
+  it("keeps pixel-based noise at native resolution on a slow renderer", () => {
+    const frames = trackFrames()
+    vi.stubGlobal("devicePixelRatio", 2)
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200)
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800)
+    const { container, unmount } = render(<ColorBends noise={0.05} />)
+    for (let ms = 100; ms <= 1000; ms += 100) {
+      const [id, callback] = [...frames.entries()][0]
+      frames.delete(id)
+      callback(ms)
+    }
+    expect(container.querySelector("canvas")!.width).toBe(2400)
+    unmount()
+    expect(frames.size).toBe(0)
+  })
+
   function visibility(state: DocumentVisibilityState) {
     Object.defineProperty(document, "visibilityState", { value: state, configurable: true })
     document.dispatchEvent(new Event("visibilitychange"))

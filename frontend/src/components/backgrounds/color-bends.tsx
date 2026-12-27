@@ -426,12 +426,21 @@ export function ColorBends({
       draw()
     }
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    // Smooth bands use normalized UVs. On a slow renderer we can sample fewer
+    // pixels without changing their shape, the CSS canvas size or the UI above it.
+    // Noise, in contrast, is defined in physical pixels and stays at native scale.
+    const minimumScale = 0.25
+    let pixelBudget = Infinity
+    let dpr = 1
+    let previousFrame: number | null = null
+    let slowTime = 0
     const resize = () => {
       if (!resources) return
       const { u } = resources
       const w = container.clientWidth  || 1
       const h = container.clientHeight || 1
+      const scaleLimit = Math.max(minimumScale, Math.sqrt(pixelBudget / (w * h)))
+      dpr = Math.min(window.devicePixelRatio || 1, 2, scaleLimit)
       const pw = Math.max(1, Math.round(w * dpr))
       const ph = Math.max(1, Math.round(h * dpr))
       if (canvas.width !== pw || canvas.height !== ph) {
@@ -450,13 +459,27 @@ export function ColorBends({
         frame = requestAnimationFrame(loop)
       }
     }
-    const loop = () => {
+    const loop = (time: number) => {
       if (frame === null) return
+      // Ignore isolated stalls and the first frame after a pause. Keep the
+      // budget for this context so a successful downshift cannot oscillate.
+      // Allow a steady 30 Hz. Below 25 Hz, react after ~240 ms of slow
+      // frames, counting at most half that window for any one long task.
+      const interval = previousFrame === null ? 0 : time - previousFrame
+      slowTime = interval > 40 ? slowTime + Math.min(interval, 120) : 0
+      previousFrame = time
+      if (noise === 0 && dpr > minimumScale && slowTime >= 240) {
+        pixelBudget = canvas.width * canvas.height / 4
+        slowTime = 0
+        resize()
+      }
       frame = null
       draw()
       schedule()
     }
     const stop = () => {
+      previousFrame = null
+      slowTime = 0
       if (frame !== null) cancelAnimationFrame(frame)
       frame = null
     }
@@ -524,6 +547,7 @@ export function ColorBends({
           return
         }
         configure(resources.u)
+        pixelBudget = Infinity
         last = performance.now()
         resize()
         // A second loss can precede delivery of the contextlost event.

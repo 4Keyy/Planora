@@ -1821,7 +1821,11 @@ that costs every frame.
 
 - `frontend/src/components/backgrounds/color-bends.tsx` — the raw WebGL component (one program, one quad); exports `ColorBends` and `hexToVec3`.
 - `frontend/src/components/backgrounds/color-bends-layer.tsx` — lazy + Suspense wrapper; chooses fragment-shader iterations per device, applies `fixed inset-0 -z-10 pointer-events-none`.
-- Iteration heuristic (`useState(detectIterations)` so first paint is final): ≤ 2 cores → 1, 4–7 cores → 2, ≥ 8 cores → 3.
+- The idle callback selects the iteration count before mounting the live layer.
+  Devices reporting up to two cores stay static. Three cores select one iteration,
+  four to seven select two, and eight or more select three.
+- Sustained slow frames [reduce the background resolution](frontend.md) for smooth
+  bands. The cards and other controls retain their original resolution.
 - **Started after `load` and an idle callback**, never at mount. The first frame compiles a program
   and uploads buffers — a long task measured at 244 ms at 1440 px and 733 ms at 2560 px in the audit's
   headless browser — and at mount it landed on top of hydration and the landing page's first paint.
@@ -1831,7 +1835,8 @@ that costs every frame.
 - Honours `prefers-reduced-motion: reduce` directly (single static frame, no RAF loop). Framer-motion components honour the same preference via the global `MotionConfig reducedMotion="user"` in `frontend/src/app/layout.tsx`.
 - Pauses on `visibilitychange` (tab hidden) and resumes on tab visible.
 - Pointer tracking via `window` (not container) so mouse influence still applies through `pointer-events-none`.
-- Full cleanup on unmount: `cancelAnimationFrame`, `ResizeObserver.disconnect`, `renderer.dispose()`, `renderer.forceContextLoss()`, canvas `removeChild`.
+- Unmount cancels the frame, disconnects the observer, removes listeners, releases the
+  WebGL buffer and program, requests context loss when supported and removes the canvas.
 
 ## Automatic data cleanup (retention)
 

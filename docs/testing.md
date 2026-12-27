@@ -284,7 +284,8 @@ with a stubbed WebGL context. It does not exercise a real GPU or three.js:
 - `hexToVec3()` — numeric three-element RGB tuples, shorthand/hash-optional input,
   gray-channel equality, progression and determinism.
 - `ColorBends` — canvas/context setup, uniform updates, RAF, reduced-motion and
-  visibility handling, resize/input listeners and WebGL resource cleanup.
+  visibility handling, adaptive resolution on slow frames, native pixel noise,
+  resize/input listeners and WebGL resource cleanup.
 - `ColorBendsLayer` — lazy/static behavior, landing-route scope, low-resource
   device heuristics and cleanup.
 
