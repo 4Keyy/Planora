@@ -119,6 +119,11 @@ export function getCachedCategories(): Promise<Category[]> {
   return load()
 }
 
+/** Snapshot for a concurrent task read. Never starts or waits for a request. */
+export function peekCategories(): readonly Category[] | undefined {
+  return snapshot()?.value
+}
+
 /**
  * Makes sure a list is on its way: nothing when a fresh one is held, a read when it is missing,
  * old or failed last time. Never rejects — callers fire it when they are about to need the list.

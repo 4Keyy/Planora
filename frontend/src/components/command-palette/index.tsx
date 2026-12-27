@@ -38,8 +38,10 @@ import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
 import { realtime } from "@/lib/realtime/client"
 import { mergeTaskPages, pendingHides, visibilitySignal } from "@/lib/task-list-visibility"
 import type { FriendDto } from "@/types/auth"
-import { ensureCategories, useCategories } from "@/hooks/use-categories"
+import { ensureCategories, peekCategories, useCategories } from "@/hooks/use-categories"
+import type { Category } from "@/types/category"
 import type { Todo } from "@/types/todo"
+import { applyCategoryPatch } from "@/utils/todo-utils"
 import { EmptyState, Footer, RollingHint, ScopeBar, ScopeChip, SkeletonRows, TabBar, ViewChips } from "./chrome"
 import { PreviewPane } from "./preview"
 import { listenForPalette, rectOf } from "./request"
@@ -179,6 +181,7 @@ const PAGE = 5
 
 // Undefined is pending, null is a failed page. An empty array is a successful read.
 interface Snapshot {
+  initialCatalog?: readonly Category[]
   hiding?: ReadonlySet<string>
   open?: Todo[] | null
   done?: Todo[] | null
@@ -212,6 +215,7 @@ function readSnapshot(previous?: Snapshot): TaskRead {
   const { signal } = controller
   const read: TaskRead = {
     snapshot: {
+      initialCatalog: previous?.initialCatalog ?? peekCategories(),
       open: previous?.open ?? undefined, done: previous?.done ?? undefined,
       hiding: new Set([...(previous?.hiding ?? []), ...pendingHides()]),
     },
@@ -239,6 +243,10 @@ function readSnapshot(previous?: Snapshot): TaskRead {
   if (!read.snapshot.open) void load("open")
   if (!read.snapshot.done) void load("done")
   return read
+}
+
+function categoryField(embedded: string | null | undefined, previous: string | null | undefined, current: string | null | undefined) {
+  return embedded != null && embedded !== previous ? embedded : current ?? null
 }
 
 function mergeTasks({ open, done, hiding }: Snapshot): Todo[] {
@@ -512,24 +520,29 @@ function SessionPalette({ pending }: HostProps) {
   }, [friends, todos])
 
   const tasks = useMemo(() => {
-    // A task that carries only its category's id borrows the colour, icon and name
-    // from the category list, so its glyph and glow still say which one it is.
+    // A prepared page can outlive a viewer's edit. Reconcile only the fields
+    // that changed during this read. Other task labels may be fresher than the cache.
     const byId = new Map(catalog.map((c) => [c.id.toLowerCase(), c]))
+    const before = snapshot.initialCatalog
+    const previous = before && before !== catalog && categoryStatus === "ready"
+      ? new Map(before.map(c => [c.id.toLowerCase(), c]))
+      : undefined
     return todos.map((todo) => {
-      const category = todo.categoryId ? byId.get(todo.categoryId.toLowerCase()) : undefined
-      const filled = category
-        ? {
-            ...todo,
-            // Use the viewer's catalog spelling for counts and scope matching.
-            categoryId: category.id,
-            categoryName: todo.categoryName ?? category.name,
-            categoryColor: todo.categoryColor ?? category.color ?? null,
-            categoryIcon: todo.categoryIcon ?? category.icon ?? null,
-          }
-        : todo
-      return toPaletteTask(filled, viewerId, names)
+      const id = todo.categoryId?.toLowerCase()
+      if (!id) return toPaletteTask(todo, viewerId, names)
+      const category = byId.get(id)
+      const old = previous?.get(id)
+      if (!category) return toPaletteTask(old ? applyCategoryPatch(todo, null) : todo, viewerId, names)
+      return toPaletteTask({
+        ...todo,
+        // Use the viewer's catalog spelling for counts and scope matching.
+        categoryId: category.id,
+        categoryName: categoryField(todo.categoryName, old?.name, category.name),
+        categoryColor: categoryField(todo.categoryColor, old?.color, category.color),
+        categoryIcon: categoryField(todo.categoryIcon, old?.icon, category.icon),
+      }, viewerId, names)
     })
-  }, [todos, catalog, viewerId, names])
+  }, [todos, catalog, categoryStatus, snapshot.initialCatalog, viewerId, names])
 
   const categories = useMemo<PaletteCategory[]>(() => {
     const openIn = new Map<string, number>()

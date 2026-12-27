@@ -108,6 +108,7 @@ node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel ch
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --stall
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --grid
+node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --search
 ```
 
 `search-cold-input.mjs` holds the search chunk by matching the dialog and input labels
@@ -161,6 +162,11 @@ five open/close cycles per width. The measured interval starts on click or Escap
 and ends when the dialog enters the matching state. The measurements exclude
 the source surface inside the wrapper, which the editor needs for its trajectory.
 Stable cards should require no layout reads during this interval.
+
+The separate `--search` run holds a rename or deletion until a shared task
+appears in search at each width. After the write succeeds, the row and its
+search keywords must reflect the viewer's edit. Only the two original search
+pages may be requested. The category editor's own filtered reads are separate.
 
 Each timing run emits 40 JSON lines. Each scenario and input method starts in a fresh
 browser context. Iteration 0 is cold for that context. Iterations 1–3 reuse it.

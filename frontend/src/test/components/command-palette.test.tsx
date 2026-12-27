@@ -12,6 +12,7 @@ import { setTaskHidden, setViewerPreference } from "@/lib/api"
 import { realtime } from "@/lib/realtime/client"
 import { CREATE_TASK_EVENT, takeCreateTaskRequest } from "@/lib/create-task-request"
 import { OPEN_SHORTCUTS_EVENT } from "@/components/ui/shortcuts-overlay"
+import { setCachedCategories } from "@/hooks/use-categories"
 import { invalidateFriends } from "@/hooks/use-friends"
 import { useAuthStore } from "@/store/auth"
 import type { FriendDto } from "@/types/auth"
@@ -1397,6 +1398,46 @@ describe("CommandPalette — hidden task privacy", () => {
 // ─── Narrowing ──────────────────────────────────────────────────────────────
 
 describe("CommandPalette — narrowing", () => {
+  it.each(["rename", "delete"])("applies a catalog edit to a late prepared task page (%s)", async mode => {
+    setCachedCategories(CATEGORIES)
+    const finish = holdTasks()
+    render(<CommandPalette />)
+    await act(async () => preparePalette())
+    act(() => setCachedCategories(current => mode === "rename"
+      ? current.map(c => c.id === "travel" ? { ...c, name: "Journeys", icon: null, color: null } : c)
+      : current.filter(c => c.id !== "travel")))
+    act(() => requestPalette())
+    fireEvent.change(field(), { target: { value: "flights" } })
+    await act(async () => finish([{ ...openTasks()[0], categoryId: "TRAVEL", userId: "ada", authorCategoryName: "Private" }]))
+    const row = await screen.findByRole("option", { name: /Book the flights/ })
+    expect(row).not.toHaveTextContent(/Travel|Private/)
+    if (mode === "rename") expect(row).toHaveTextContent("Journeys")
+    fireEvent.change(field(), { target: { value: "travel" } })
+    expect(screen.queryByRole("option", { name: /Book the flights/ })).toBeNull()
+    if (mode === "rename") {
+      fireEvent.change(field(), { target: { value: "journeys" } })
+      expect(screen.getByRole("option", { name: /Book the flights/ })).toBeVisible()
+    }
+    expect(get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")).toHaveLength(2)
+  })
+
+  it("keeps fresher task labels through an unrelated catalog edit", async () => {
+    setCachedCategories(CATEGORIES)
+    serve({ open: [{ ...openTasks()[0], categoryName: "Airfare" }] })
+    const user = await openPalette()
+    await user.keyboard("flights")
+    act(() => setCachedCategories(current => current.filter(c => c.id !== "home")))
+    expect(activeOption()).toHaveTextContent("Airfare")
+  })
+
+  it("does not infer deletion from a category missing before the catalog edit", async () => {
+    setCachedCategories(CATEGORIES.filter(c => c.id !== "travel"))
+    const user = await openPalette()
+    await user.keyboard("flights")
+    act(() => setCachedCategories(current => current.filter(c => c.id !== "home")))
+    expect(activeOption()).toHaveTextContent("Travel")
+  })
+
   it("counts a viewer category across ID casing without borrowing the author's category", async () => {
     serve({ open: [
       todo({ id: "shared", userId: "ada", title: "Flight tickets", categoryId: "TRAVEL" }),

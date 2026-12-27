@@ -11,6 +11,7 @@ const { values } = parseArgs({ options: {
   base: { type: 'string', default: 'http://127.0.0.1:3200' },
   channel: { type: 'string' },
   grid: { type: 'boolean', default: false },
+  search: { type: 'boolean', default: false },
 } })
 const base = new URL(values.base)
 assert.equal(base.protocol, 'http:')
@@ -129,6 +130,65 @@ async function checkQueuedRename(page) {
   }
 }
 
+async function checkSearchEdit(page, width, mode) {
+  const button = name => page.getByRole('button', { name, exact: true })
+  const id = '20000000-0000-4000-8000-000000000005'
+  const reply = Promise.withResolvers()
+  let reads = 0
+  let writes = 0
+  await page.route('**/categories/api/v1/categories/' + id, async route => {
+    assert.equal(route.request().method(), mode === 'rename' ? 'PUT' : 'DELETE')
+    writes++
+    await reply.promise
+    if (mode === 'delete') return route.fulfill({ status: 204 })
+    await route.fulfill({ json: { value: { ...route.request().postDataJSON(), id } } })
+  })
+  await page.route('**/todos/api/v1/todos?**', route => {
+    const params = new URL(route.request().url()).searchParams
+    if (params.has('categoryId') || params.get('revealHidden') !== 'true') return route.fallback()
+    reads++
+    const items = params.get('isCompleted') === 'true' ? [] : [{
+      id: '30000000-0000-4000-8000-000000000005', userId: '22222222-2222-4222-8222-222222222222',
+      title: 'Boarding pass', status: 'Todo', priority: 'Medium', isCompleted: false, tags: [],
+      categoryId: id, categoryName: 'Group 5', categoryColor: '#0ea5e9', categoryIcon: 'Home', authorCategoryName: 'Other',
+    }]
+    return route.fulfill({ json: { items, totalCount: items.length, hasNextPage: false } })
+  })
+  try {
+    if (mode === 'rename') {
+      await button('Edit category Group 5').click()
+      const input = page.getByRole('textbox', { name: 'Name', exact: true })
+      await input.fill('Journeys')
+      await input.press('Escape')
+    } else {
+      await button('Delete category Group 5').click()
+      await page.getByRole('dialog', { name: 'Delete Category?' }).getByRole('button', { name: 'Delete Category', exact: true }).click()
+    }
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect.poll(() => writes).toBe(1)
+    await page.keyboard.press('Control+k')
+    const field = page.getByRole('combobox')
+    await field.fill('boarding')
+    const row = page.getByRole('option', { name: /Boarding pass/ })
+    await expect(row).toContainText('Group 5')
+    reply.resolve()
+    await expect(row).not.toContainText(/Group 5|Other/)
+    await expect(row).toBeVisible()
+    if (mode === 'rename') {
+      await expect(row).toContainText('Journeys')
+      await field.fill('journeys')
+      await expect(row).toBeVisible()
+    }
+    await field.fill('group 5')
+    await expect(row).toHaveCount(0)
+    assert.equal(reads, 2)
+    assert.equal(writes, 1)
+    console.log(JSON.stringify({ width, mode, reads, writes }))
+  } finally {
+    reply.resolve()
+  }
+}
+
 async function checkPendingDelete(page) {
   const button = name => page.getByRole('button', { name, exact: true })
   const prompt = page.getByRole('dialog', { name: 'Delete Category?' })
@@ -209,7 +269,7 @@ async function checkGrid(page, trigger, dialog, width) {
   }
 }
 
-async function check(browser, width, height, reduce) {
+async function check(browser, width, height, reduce, edit) {
   const context = await browser.newContext({
     viewport: { width, height }, serviceWorkers: 'block',
     reducedMotion: reduce ? 'reduce' : 'no-preference',
@@ -237,6 +297,12 @@ async function check(browser, width, height, reduce) {
       await route.fulfill({ json: [{ categoryId: '20000000-0000-4000-8000-000000000002', openCount: 3 }] })
     })
     await page.goto(base.origin + '/categories', { waitUntil: 'domcontentloaded' })
+    if (edit) {
+      counts.resolve()
+      await checkSearchEdit(page, width, edit)
+      assert.deepEqual(errors, [])
+      return
+    }
     const trigger = page.getByRole('button', { name: 'Edit category Group 2', exact: true })
     const card = page.locator('[data-category-card]').filter({ has: trigger })
     const dialog = page.getByRole('dialog')
@@ -324,11 +390,14 @@ const failures = []
 try {
   const sizes = [[1440, 900], [390, 844], [768, 1024]]
   for (const [width, height] of sizes) {
-    for (const reduce of values.grid ? [false] : [false, true]) {
+    const cases = values.search
+      ? [{ reduce: false, edit: 'rename' }, { reduce: false, edit: 'delete' }]
+      : (values.grid ? [false] : [false, true]).map(reduce => ({ reduce }))
+    for (const { reduce, edit } of cases) {
       try {
-        await check(browser, width, height, reduce)
+        await check(browser, width, height, reduce, edit)
       } catch (error) {
-        failures.push(new Error(`width=${width}, reducedMotion=${reduce}`, { cause: error }))
+        failures.push(new Error(`width=${width}, reducedMotion=${reduce}, mode=${edit ?? 'editor'}`, { cause: error }))
       }
     }
   }

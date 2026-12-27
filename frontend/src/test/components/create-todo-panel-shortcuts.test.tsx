@@ -11,6 +11,7 @@ vi.mock("@/hooks/use-friends", () => ({
 }))
 vi.mock("@/hooks/use-categories", () => ({
   ensureCategories: vi.fn(),
+  peekCategories: () => [],
   useCategories: () => ({ categories: [], status: "ready", reload: vi.fn() }),
 }))
 vi.mock("@/lib/api", () => ({
