@@ -36,9 +36,9 @@
   },
   "baseline_sha": "dc6b1781a24d43d967c418de30acda10fcafb8f9",
   "session_start_sha": "915a430547e7138027704adb976bb9394ab78ffe",
-  "current_sha": "452a0a2f252b86fb86e75eb034fdc5203b5c230a",
+  "current_sha": "8106a72a75f03ea663886df9925dee08cc7f12cc",
   "status": "in_progress",
-  "current_task": "T11",
+  "current_task": "T13",
   "completed_tasks": [
     "T01 local contract (deployment closure remains T14)",
     "T05 local transport (working topology transition and historical repair remain pending T14)",
@@ -274,7 +274,70 @@
     "docs/audits/planora-deep-audit/results/evidence/t03-friendship-verification.json",
     "docs/audits/planora-deep-audit/results/evidence/t03-owner-pause-local-prod.json",
     "docs/audits/planora-deep-audit/results/LOCAL_PROD_20261106.md",
-    "docs/audits/planora-deep-audit/results/evidence/local-prod-runtime-verification-20261106.json"
+    "docs/audits/planora-deep-audit/results/evidence/local-prod-runtime-verification-20261106.json",
+    "BuildingBlocks/Planora.BuildingBlocks.Application/Messaging/Events/SubtaskDeletedIntegrationEvent.cs",
+    "BuildingBlocks/Planora.BuildingBlocks.Infrastructure/Extensions/ServiceCollectionExtensions.cs",
+    "BuildingBlocks/Planora.BuildingBlocks.Infrastructure/Security/SecurityStampValidator.cs",
+    "Planora.ApiGateway/ocelot.Docker.json",
+    "Planora.ApiGateway/ocelot.json",
+    "Services/AuthApi/Planora.Auth.Api/Dockerfile",
+    "Services/CategoryApi/Planora.Category.Api/Dockerfile",
+    "Services/CollaborationApi/Planora.Collaboration.Api/Dockerfile",
+    "Services/CollaborationApi/Planora.Collaboration.Application/Features/IntegrationEvents/TaskActivityEventConsumer.cs",
+    "Services/CollaborationApi/Planora.Collaboration.Application/Features/IntegrationEvents/TaskCreatedEventConsumer.cs",
+    "Services/CollaborationApi/Planora.Collaboration.Application/Services/IBranchTimeline.cs",
+    "Services/CollaborationApi/Planora.Collaboration.Domain/Entities/Comment.cs",
+    "Services/CollaborationApi/Planora.Collaboration.Infrastructure/Persistence/AccountErasure.cs",
+    "Services/CollaborationApi/Planora.Collaboration.Infrastructure/Persistence/Repositories/BranchTimeline.cs",
+    "Services/CollaborationApi/Planora.Collaboration.Infrastructure/Persistence/Repositories/InboxRepository.cs",
+    "Services/MessagingApi/Planora.Messaging.Api/Dockerfile",
+    "Services/RealtimeApi/Planora.Realtime.Api/Dockerfile",
+    "Services/TodoApi/Planora.Todo.Api/Dockerfile",
+    "docs/architecture.md",
+    "docs/auth-security.md",
+    "docs/configuration.md",
+    "docs/frontend.md",
+    "frontend/src/app/_landing/viewer-side.tsx",
+    "frontend/src/components/command-palette/index.tsx",
+    "frontend/src/components/command-palette/matching.ts",
+    "frontend/src/components/command-palette/search.ts",
+    "frontend/src/components/command-palette/sections.ts",
+    "frontend/src/components/notifications/notification-bell.tsx",
+    "frontend/src/components/ui/toast.tsx",
+    "frontend/src/lib/realtime/hooks.ts",
+    "frontend/src/store/auth.ts",
+    "frontend/src/store/notifications.ts",
+    "frontend/src/test/components/command-palette-search.test.ts",
+    "frontend/src/test/components/command-palette-sections.test.ts",
+    "frontend/src/test/components/command-palette.test.tsx",
+    "frontend/src/test/components/create-todo-panel-categories.test.tsx",
+    "frontend/src/test/components/dashboard-primitives.test.tsx",
+    "frontend/src/test/components/landing-category-metadata.test.tsx",
+    "frontend/src/test/components/notification-bell.test.tsx",
+    "frontend/src/test/components/toaster.test.tsx",
+    "frontend/src/test/components/viewer-side-visibility.test.tsx",
+    "frontend/src/test/lib/notifications-lifecycle.test.tsx",
+    "frontend/src/test/quality/gateway-routes.contract.test.ts",
+    "frontend/src/test/store/auth.test.ts",
+    "frontend/src/test/store/notifications.test.ts",
+    "frontend/src/test/store/toast.test.ts",
+    "tests/Planora.UnitTests/BuildingBlocks/Security/SecurityStampValidatorTests.cs",
+    "tests/Planora.UnitTests/Quality/RuntimeContractTests.cs",
+    "tests/Planora.UnitTests/Services/AuthApi/Configuration/AuthApiConfigurationTests.cs",
+    "tests/Planora.UnitTests/Services/AuthApi/Controllers/FriendshipsControllerTests.cs",
+    "tests/Planora.UnitTests/Services/AuthApi/Friendships/GetFriendsPagingTests.cs",
+    "tests/Planora.UnitTests/Services/AuthApi/Infrastructure/AuthAuditAndBlacklistServiceTests.cs",
+    "tests/Planora.UnitTests/Services/CollaborationApi/Infrastructure/ActivityReplayPostgresTests.cs",
+    "tests/Planora.UnitTests/Services/CollaborationApi/Infrastructure/CommentQuotePostgresTests.cs",
+    "tests/Planora.UnitTests/Services/CollaborationApi/Infrastructure/InboxPrivacyPostgresTests.cs",
+    "tests/Planora.UnitTests/Services/CollaborationApi/IntegrationEvents/IntegrationEventConsumerTests.cs",
+    "tests/Planora.UnitTests/Services/Infrastructure/RedisRateLimitFailureHttpTests.cs",
+    "tests/Planora.UnitTests/Services/RealtimeApi/Infrastructure/NotificationDeletionPostgresTests.cs",
+    "tests/Planora.UnitTests/Services/RealtimeApi/Infrastructure/NotificationHubDeliveryPostgresTests.cs",
+    "tests/Planora.UnitTests/Services/RealtimeApi/Infrastructure/RealtimeSessionMonitorTests.cs",
+    "tools/ui-audit/README.md",
+    "tools/ui-audit/notification-reconnect.mjs",
+    "tools/ui-audit/session-isolation.mjs"
   ],
   "decisions": [
     "Local implementation and scoped commits authorized by user; no push, branch operations, production operations or credential rotation.",
@@ -337,9 +400,10 @@
     "2026-12-27: The owner requested integrating the reviewed branch updates into main and a single push at the end of the work. No deployment, branch deletion or secret rotation. Starting Docker Desktop was deferred.",
     "2026-12-27: Merge 012fa88d reconciled the remote main at 860b994b, including the Category atomic save. Confirmed the Collaboration migration chain on PostgreSQL. Actions and frontend dependencies integrated through 235e6026. The 12 image-only proposals target .NET 11. Keep net10.0 and use the paired runtime and SDK in 31865e86. See T08, T12 and T13 for evidence.",
     "2026-12-27: The earlier note about the pending T04 PostgreSQL rollback check is superseded. The same HTTP regression failed on d9aeb4f2 and passed after the merge. See results/T04.md.",
-    "2026-12-27: Finished the seven remaining inventory entries after inspecting the original assets and verifying the generated declaration without modifying it. Historical command IDs and decisions describe their own runs. Consult remaining_gates for the current boundaries."
+    "2026-12-27: Finished the seven remaining inventory entries after inspecting the original assets and verifying the generated declaration without modifying it. Historical command IDs and decisions describe their own runs. Consult remaining_gates for the current boundaries.",
+    "2026-12-28: Keep account protection limits separate from ordinary activity. Preserve other tabs during a cold restore outage. Let the landing section own the initial shared-card entrance and preserve later remounts. The deferred Docker startup and proposed EF migration exceptions remain undecided."
   ],
-  "next_step": "Continue T11.3 search measurements and reconcile the remaining per-package gates with their evidence. Recheck the branch inventory and repeat integrated checks before the final push. Docker start remains deferred. Deployment, real credential handling and changes to working data require separate authority.",
+  "next_step": "Verify the combined build in the browser, monitor authenticated usage and reconcile the remaining package gates. Review isolated CI candidates and refresh remote branch inventory before the requested single final push. Docker start remains deferred. No authority for production changes or real credential handling.",
   "commands": [
     {
       "id": "http-logging-be036-be037-20261120",
@@ -3529,6 +3593,50 @@
       "full_unit_skipped": 0,
       "error_handling_passed": 95,
       "evidence": "results/T04.md"
+    },
+    {
+      "id": "server-trx-union-20261228",
+      "command": "Release test phases and TRX ID comparison as recorded in results/T13.md",
+      "initial_error_host_failed": 24,
+      "exit_code": 0,
+      "distinct_passed": 2120,
+      "skipped": 0,
+      "evidence": "results/T13.md"
+    },
+    {
+      "id": "coverage-a105620c-20261228",
+      "command": "node node_modules/vitest/vitest.mjs run --coverage --maxWorkers=2",
+      "exit_code": 0,
+      "passed": 3162,
+      "files": 186,
+      "statements": 91.78,
+      "branches": 87.25,
+      "functions": 89.56,
+      "lines": 94.1,
+      "evidence": "results/T13.md"
+    },
+    {
+      "id": "session-isolation-20261228",
+      "command": [
+        "node tools/ui-audit/session-isolation.mjs --base http://127.0.0.1:23000",
+        "node tools/ui-audit/session-isolation.mjs --base http://127.0.0.1:23000 --channel chrome"
+      ],
+      "exit_code": 0,
+      "before_passed": 2,
+      "before_total": 4,
+      "after_passed": 8,
+      "after_total": 8,
+      "controlled_http": true,
+      "evidence": "results/T10.md"
+    },
+    {
+      "id": "board-arrival-20261228",
+      "command": "Targeted Vitest including landing-category-metadata.test.tsx and viewer-side-visibility.test.tsx",
+      "exit_code": 0,
+      "initial_failed": 1,
+      "passed": 82,
+      "files": 9,
+      "evidence": "results/T11.md"
     }
   ],
   "audit_coverage": {
@@ -4027,6 +4135,91 @@
       "task": "fix(brand): sync the small icon with the locked Sharp export",
       "sha": "452a0a2f252b86fb86e75eb034fdc5203b5c230a",
       "pushed": false
+    },
+    {
+      "task": "docs(audit): reconcile merged results and remaining checks",
+      "sha": "4f27959f9373b15ed29e3026b0b55531fb36e4a1",
+      "pushed": false
+    },
+    {
+      "task": "fix(rate-limit): avoid queuing requests during Redis outages",
+      "sha": "1eca9c0d028dc3f30e7a9d6e87440717b4d357fe",
+      "pushed": false
+    },
+    {
+      "task": "perf(search): reuse normalized query words and unchanged labels",
+      "sha": "e168bcb3003bdd6f55e80f5d1a28f475f1c4305a",
+      "pushed": false
+    },
+    {
+      "task": "docs(auth): record a two-factor enrollment recovery drill",
+      "sha": "a93e614ab0368eee174a94a72f61b58ef8a24685",
+      "pushed": false
+    },
+    {
+      "task": "test(auth): verify response contracts and isolate deletion fixtures",
+      "sha": "d283b4e2cef3303ae086b5bf8194f6455c033628",
+      "pushed": false
+    },
+    {
+      "task": "fix(toast): resume expired hover pauses on tab return",
+      "sha": "029f3ba50c8086bcfa4e68c587690b598205aab7",
+      "pushed": false
+    },
+    {
+      "task": "test(categories): cover late responses and shared card visibility",
+      "sha": "56f69b1d94628d7aa8cec98538fc39b307841c9e",
+      "pushed": false
+    },
+    {
+      "task": "fix(collaboration): guard timeline replay and erased actors",
+      "sha": "19c3977c71f81eab0e614679fa4c6d36b35c65d6",
+      "pushed": false
+    },
+    {
+      "task": "test(realtime): cover redelivery and revoked subscriptions",
+      "sha": "25526b0060649ef97c29c29c6d618af5eb1cb1b3",
+      "pushed": false
+    },
+    {
+      "task": "fix(search): retain access checks until the palette opens",
+      "sha": "fb51119ea3f712a71210842f9184e116188038f4",
+      "pushed": false
+    },
+    {
+      "task": "fix(notifications): reconcile reads on redelivery without alerts",
+      "sha": "a105620c7959eaa1e850178ce27d54b750228114",
+      "pushed": false
+    },
+    {
+      "task": "test(auth): connect the Redis double in Todo API fixtures",
+      "sha": "238207f6bfabf9ddc69bacb5a26efc7cb59b8cc2",
+      "pushed": false
+    },
+    {
+      "task": "build(containers): restore API projects with shared warning rules",
+      "sha": "833f5916b8e68169c2f0cdd4dc7d16c936724727",
+      "pushed": false
+    },
+    {
+      "task": "docs(search): record all 48 timing checks on the combined build",
+      "sha": "2b8e24efc9aea88be90d515ac74011c9bcfa0023",
+      "pushed": false
+    },
+    {
+      "task": "docs(audit): reconcile dependency locks and history scan results",
+      "sha": "9a6ba77529dd729b5cb65b3e95f9b392497db1af",
+      "pushed": false
+    },
+    {
+      "task": "fix(auth): keep sibling tabs signed in on cold restore outages",
+      "sha": "c8321691c28881a9cb3c503d149d973d0bc8fc9b",
+      "pushed": false
+    },
+    {
+      "task": "fix(landing): let the shared board handle the initial card entrance",
+      "sha": "8106a72a75f03ea663886df9925dee08cc7f12cc",
+      "pushed": false
     }
   ],
   "disposable_resources": [
@@ -4051,16 +4244,16 @@
     "T14": "Verify predecessor results before CI changes. Deployment gates include the recovery checkpoint, operational restore, retention dry run, actual route and listener inventory, event delivery and archive checks. No production authorization is implied.",
     "T01": "DIST-009 authoritative deployment exclusivity closure in T14",
     "T05": "Working topology migration/historical replay pending T14+owner approval; complete erasure T02/T03/T04",
-    "T12": "OPS-003 historical provenance and owner decisions remain open. Local OPS-004 passed. Refresh inventory for the final revision and verify published image provenance and integration of scanner policy.",
+    "T12": "Review the 132 history findings with the owner, including historical provenance. Verify published image provenance and integration of scanner policy. No actual credentials changed.",
     "T08": "T14: inventory deployed schemas, verify full operational restore and controlled apply with owner approval",
-    "T09": "T02/T14: dedicated Data Protection key storage design, backup/capacity/OOM and synthetic decrypt-after-restore before authorized switch",
-    "T02": "Verify previously issued access tokens during Redis failure, remaining erasure boundaries and operational key-ring migration.",
-    "T03": "Reconcile the dated BE-006, BE-021 and DIST-012 evidence. Verify remaining cancellation, concurrency, replay, crash, acknowledgement and HTTP boundaries.",
-    "T06": "Reconcile the DIST-004 through DIST-006 and DIST-012 evidence with the merged build. Preserve the deployment and redelivery limitations.",
+    "T09": "Synthetic 2FA enrollment restored and verified across PostgreSQL and Redis recovery. Deployment of dedicated key storage, operational backup, capacity and OOM checks remain T02/T14.",
+    "T02": "Local pre-issued JWT outage and synthetic account deletion checks passed. Resolve the erasure boundaries in T03 and T06 and the operational key-ring migration in T09 and T14.",
+    "T03": "Local PostgreSQL cancellation, stale parent deletion, replay and crash recovery tested. Historical activity rows without actor identity and late deleted-child notifications remain unresolved. Do not infer identity from text.",
+    "T06": "DIST-012 remains partial for child-specific notification suppression. Duplicate frames on redelivery are possible. Production backplane, cluster failover and operator DLQ replay remain untested.",
     "T07": "T14: verify actual proxy chain, mounted routes and gRPC listeners in the target environment.",
-    "T10": "Recheck session and notification recovery across the final six browser groups and the outage case.",
-    "T11": "T11.3: 40/48 p95 checks passed in the December 27 comparison. Recheck search, new-task category recovery, notices, page accessibility and motion on the final build.",
-    "T13": "Complete the browser matrix including a genuine disposable Todo outage. Carry the OPS-011 trigger coverage evidence into T14.",
+    "T10": "Repeat integrated browser checks after the session and notification changes, including the deferred outage case.",
+    "T11": "T11.3 passed 48 of 48 p95 comparisons on a105620c. Verify the 1280px DPR 2 public card fix and real authenticated use on the combined build. Desktop frame gaps over 100ms remain possible.",
+    "T13": "Complete integrated browser verification after the card and session fixes. Genuine disposable Todo container outage deferred. OPS-011 trigger coverage pending T14.",
     "T15": "Reconcile maintained guides with the final code and recorded package deltas after T14.",
     "T16": "Final acceptance after T15, including E2E, performance and release evidence."
   },
@@ -4138,5 +4331,23 @@
     "search": "67239b0e: 203 palette tests, 22 New Task and late rename checks, 19 list checks, 38 motion checks and 4 cold inputs passed. Checks used synthetic responses.",
     "brand": "452a0a2f: byte check passed after updating PNG compression only. Nine brand contract cases and both SVG themes passed.",
     "proxy_and_quota": "64/64 in both merged server runs. See results/T07.md."
+  },
+  "local_recheck_20261228": {
+    "source": "8106a72a75f03ea663886df9925dee08cc7f12cc",
+    "backend": "No skipped IDs in the combined TRX comparison. Individual test runs and failed first attempts are recorded in T13.",
+    "frontend": "The 3162-test coverage run precedes the last two fixes. The later Release frontend passed its bundle budget, lint on changed sources and TypeScript.",
+    "search": "320 openings in the paired run. 48/48 p95 comparisons within tolerance. 16/16 controlled delayed reads per build showed the target before the response.",
+    "evidence": [
+      "results/T02.md",
+      "results/T03.md",
+      "results/T06.md",
+      "results/T07.md",
+      "results/T09.md",
+      "results/T10.md",
+      "results/T11.md",
+      "results/T12.md",
+      "results/T13.md"
+    ],
+    "delivery": "Chats 02 and 03 integrated. 04 candidates remain isolated. No push or live deployment."
   }
 }
