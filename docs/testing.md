@@ -329,8 +329,12 @@ script go to Playwright. It streams child stdout/stderr line by line and redacts
 tokens, JWTs and secret JSON fields in each line before printing it, so a run stopped
 by the job's time limit still shows which tests ran and how the failed ones failed.
 It used to hold the output until Playwright exited, and a cancelled job printed
-nothing. `e2e/run-ci.test.cjs`, run first, fails when a line is printed only after
-the child exits. CI uploads only failure PNGs; HTML reports, traces, video, mail bodies
+nothing. `e2e/run-ci.test.cjs`, run first, checks streaming and the completion rules.
+Even when Playwright exits successfully, the wrapper requires a readable JSON
+report with at least one test, consistent counts, no global errors and a completed
+expected outcome for every reported test. A successful retry counts and remains
+visible in the summary. Discovery, skips and interrupted runs cannot pass this gate.
+CI uploads only failure PNGs. HTML reports, traces, video, mail bodies
 and sink data are not published. Local HTML reports are private and may contain
 disposable credentials or action links, so do not upload them. The workflow cleans
 up the disposable stack and `.env.e2e` after the run.

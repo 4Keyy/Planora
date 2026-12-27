@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { run } = require('./run-ci.cjs');
+const { run, completedRun } = require('./run-ci.cjs');
 
 function sink() {
   const lines = [];
@@ -34,4 +34,36 @@ test('reports a child killed by a signal as a failure', async () => {
   const status = await run(['-e', "process.kill(process.pid, 'SIGTERM'); setTimeout(() => {}, 1000)"], { stdout: sink(), stderr: sink() });
 
   assert.notEqual(status, 0);
+});
+
+function report(...tests) {
+  const stats = { expected: 0, skipped: 0, unexpected: 0, flaky: 0 };
+  for (const test of tests) stats[test.status]++;
+  return { stats, errors: [], suites: [{ specs: [], suites: [{ specs: [{ tests }] }] }] };
+}
+
+const passed = { status: 'expected', expectedStatus: 'passed', results: [{ status: 'passed', retry: 0 }] };
+const skipped = { status: 'skipped', expectedStatus: 'skipped', results: [{ status: 'skipped', retry: 0 }] };
+
+test('requires a nonempty CI run with every selected test executed', () => {
+  assert.equal(completedRun(report(passed)), true);
+  assert.equal(completedRun(report()), false);
+  assert.equal(completedRun(report(skipped)), false);
+  assert.equal(completedRun(report(passed, skipped)), false);
+  assert.equal(completedRun(report({ ...skipped, expectedStatus: 'passed', results: [] })), false);
+  assert.equal(completedRun(report({ ...passed, results: [] })), false);
+  assert.equal(completedRun(report({ ...passed, results: [{ retry: 0, status: 'interrupted' }] })), false);
+});
+
+test('preserves expected failures and completed retries, rejects global errors and missing evidence', () => {
+  const failure = { retry: 0, status: 'failed' };
+  const retry = { retry: 1, status: 'passed' };
+  assert.equal(completedRun(report({ ...passed, expectedStatus: 'failed', results: [failure] })), true);
+  assert.equal(completedRun(report({ ...passed, status: 'flaky', results: [failure, retry] })), true);
+  assert.equal(completedRun(report({ ...passed, status: 'flaky', results: [retry] })), false);
+  assert.equal(completedRun(report({ ...passed, results: [retry] })), false);
+  assert.equal(completedRun(report({ ...passed, status: 'unexpected', results: [failure] })), false);
+  assert.equal(completedRun({ ...report(passed), errors: [{ message: 'private' }] }), false);
+  assert.equal(completedRun({ ...report(skipped), stats: report(passed).stats }), false);
+  assert.equal(completedRun(null), false);
 });

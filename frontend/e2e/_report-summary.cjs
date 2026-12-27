@@ -6,7 +6,7 @@ const invalidReport = () => { throw new Error('Invalid Playwright JSON report');
 const isCount = value => Number.isSafeInteger(value) && value >= 0;
 
 /** Only numeric aggregates may leave the private report; titles and errors can contain tokens. */
-function aggregate(report) {
+function aggregate(report, onTest) {
   if (!report?.stats || !Array.isArray(report.suites) || !Array.isArray(report.errors)) invalidReport();
   const { expected, skipped, unexpected, flaky } = report.stats;
   if (![expected, skipped, unexpected, flaky].every(isCount)) invalidReport();
@@ -23,6 +23,7 @@ function aggregate(report) {
         if (!Array.isArray(spec?.tests)) invalidReport();
         for (const test of spec.tests) {
           if (!Array.isArray(test?.results) || !test.results.every(result => isCount(result?.retry))) invalidReport();
+          onTest?.(test);
           tests += 1;
           const retries = test.results.filter(result => result.retry > 0).length;
           if (retries > 0) retried += 1;
