@@ -208,6 +208,13 @@ Gateway enforces these limits in `Planora.ApiGateway/Program.cs`. The global win
 auth window uses `Program.GatewayAuthPermitsPerMinute`. Both Ocelot maps keep their own
 per-route limiter disabled. These code-defined windows apply in every launch profile.
 
+The category API route also has a circuit breaker in both Ocelot maps. It can
+temporarily block all users of that route on a gateway instance after service
+failures. Its minimum throughput is 3, its break lasts 3 seconds and the request
+timeout is 30 seconds. The final automatic category-list retry waits 4 seconds,
+so it can reach a service that recovered during the break. This policy adds no
+write retries and does not change the rate limits.
+
 Gateway and services return `429` with matching `Retry-After` and JSON `retryAfter` seconds
 from the rejecting lease's metadata (rounded up, at least 1); missing or non-positive
 metadata uses 60. See [API rate limits](API.md#rate-limits) for the response body.

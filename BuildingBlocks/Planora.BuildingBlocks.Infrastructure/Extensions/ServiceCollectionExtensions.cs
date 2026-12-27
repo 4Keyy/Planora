@@ -191,38 +191,36 @@ public static class ServiceCollectionExtensions
     {
         // Same limits as the in-memory path, but backed by Redis so the counters are shared
         // across all replicas of one service. The scope keeps each service's counters apart.
+        var globalPrefix = $"planora:rl:{scope}:global";
         options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(
-            context => RedisRateLimitPartition.GetFixedWindowRateLimiter(
-                partitionKey: $"planora:rl:{scope}:global:{PartitionKey(context)}",
-                factory: _ => RedisOptions(context, permitLimit: GlobalPermitsPerMinute, window: TimeSpan.FromMinutes(1))));
+            context => RedisWindow(context, globalPrefix, GlobalPermitsPerMinute, TimeSpan.FromMinutes(1)));
 
         foreach (var (name, permitLimit, window) in NamedPolicies)
         {
-            AddRedisPolicy(options, name, permitLimit, $"planora:rl:{scope}:{name}", window);
+            var keyPrefix = $"planora:rl:{scope}:{name}";
+            options.AddPolicy(name, context => RedisWindow(context, keyPrefix, permitLimit, window));
         }
     }
 
     private static void AddInMemoryPolicy(RateLimiterOptions options, string name, int permitLimit, TimeSpan window) =>
         options.AddPolicy(name, context => LocalWindow(PartitionKey(context), permitLimit, window));
 
-    private static void AddRedisPolicy(RateLimiterOptions options, string name, int permitLimit, string keyPrefix, TimeSpan window) =>
-        options.AddPolicy(name, context =>
-            RedisRateLimitPartition.GetFixedWindowRateLimiter(
-                partitionKey: $"{keyPrefix}:{PartitionKey(context)}",
-                factory: _ => RedisOptions(context, permitLimit, window)));
-
-    private static RedisFixedWindowRateLimiterOptions RedisOptions(HttpContext context, int permitLimit, TimeSpan window)
+    private static RateLimitPartition<string> RedisWindow(HttpContext context, string keyPrefix, int permitLimit, TimeSpan window)
     {
-        // Resolve the singleton multiplexer once per partition. The partition is
-        // cached by the rate-limiter middleware so this lookup runs at most once
-        // per unique partition key, not per request.
-        var muxer = context.RequestServices.GetRequiredService<IConnectionMultiplexer>();
-        return new RedisFixedWindowRateLimiterOptions
-        {
-            ConnectionMultiplexerFactory = () => muxer,
-            PermitLimit = permitLimit,
-            Window = window,
-        };
+        // The middleware caches each partition. Checking inside the factory would
+        // still queue requests from existing users during a known disconnect.
+        var redis = context.RequestServices.GetRequiredService<IConnectionMultiplexer>();
+        if (!redis.IsConnected)
+            throw new RedisConnectionException(ConnectionFailureType.UnableToConnect, "Rate limit store disconnected.");
+
+        return RedisRateLimitPartition.GetFixedWindowRateLimiter(
+            partitionKey: $"{keyPrefix}:{PartitionKey(context)}",
+            factory: _ => new RedisFixedWindowRateLimiterOptions
+            {
+                ConnectionMultiplexerFactory = () => redis,
+                PermitLimit = permitLimit,
+                Window = window,
+            });
     }
 
     /// <summary>

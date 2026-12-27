@@ -468,7 +468,15 @@ Redis limiter connection failures return `503` with
 Authentication runs before the limiter and authorization after it, so a failed
 stamp lookup can be followed by `503` when that same outage prevents checking the
 rate limit. Redis server/command errors remain `500`; diagnostic details are not
-included in the public response. This mapping does not shorten Redis timeouts.
+included in the public response.
+
+When the connection multiplexer already reports a disconnect, stamp validation
+rejects the principal without queuing a lookup. The Redis limiter also checks
+connectivity on each request, including cached partitions. It returns the same
+dependency error without queuing a counter update. A disconnect after either
+check can still incur the configured timeout. The in-memory limiter does not
+depend on Redis, so a failed stamp check on a protected route can surface as
+`401`. Reconnecting restores the usual stamp and quota checks.
 
 Code:
 

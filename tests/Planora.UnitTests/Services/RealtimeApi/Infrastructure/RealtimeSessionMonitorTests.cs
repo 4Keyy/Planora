@@ -260,6 +260,7 @@ public sealed class RealtimeSessionMonitorTests
     {
         database ??= Database(() => RedisValue.Null).Object;
         var redis = new Mock<IConnectionMultiplexer>();
+        redis.SetupGet(x => x.IsConnected).Returns(true);
         redis.Setup(x => x.GetDatabase(It.IsAny<int>(), It.IsAny<object>())).Returns(database);
         hubContext ??= Mock.Of<IHubContext<NotificationHub>>(x => x.Groups == Mock.Of<IGroupManager>());
         return new RealtimeSessionMonitor(redis.Object,

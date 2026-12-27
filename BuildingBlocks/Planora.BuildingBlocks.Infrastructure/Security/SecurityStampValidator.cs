@@ -38,6 +38,11 @@ public static class SecurityStampValidator
             if (sub is null || !Guid.TryParse(sub, out var userId) || userId == Guid.Empty)
                 return true;
 
+            // A disconnected multiplexer queues reads until its backlog timeout.
+            // No authenticated request can proceed without a trusted lookup.
+            if (!redis.IsConnected)
+                return true;
+
             var raw = await redis.GetDatabase().StringGetAsync(StampKeyPrefix + userId);
             if (raw.IsNull)
                 return false;

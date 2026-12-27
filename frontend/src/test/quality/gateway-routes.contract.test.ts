@@ -2,6 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
+import { createListRetryPolicy } from "@/lib/list-retry"
 
 // Every path the client calls must have a route through the API gateway, in both gateway
 // configurations: a call without one answers 404 at the gateway and works nowhere but in tests,
@@ -11,12 +12,18 @@ import { describe, expect, it } from "vitest"
 const frontend = process.cwd()
 const repoRoot = path.resolve(frontend, "..")
 
-type Route = { UpstreamPathTemplate: string; UpstreamHttpMethod?: string[]; DownstreamScheme: string }
+type Route = {
+  UpstreamPathTemplate: string
+  UpstreamHttpMethod?: string[]
+  DownstreamScheme: string
+  QoSOptions?: { BreakDuration: number }
+}
 
 function routes(file: string) {
   const config = JSON.parse(fs.readFileSync(path.join(repoRoot, "Planora.ApiGateway", file), "utf8")) as { Routes: Route[] }
   return config.Routes.map((route) => ({
     template: route.UpstreamPathTemplate,
+    breakMs: route.QoSOptions?.BreakDuration,
     websocket: /^wss?$/i.test(route.DownstreamScheme),
     // `{everything}` takes one or more segments; any other placeholder takes exactly one.
     pattern: new RegExp(`^${route.UpstreamPathTemplate
@@ -88,6 +95,16 @@ describe("every client call has a gateway route", () => {
     expect(calls).toContain("GET /realtime/api/v1/notifications/summary")
     expect(calls).toContain("POST /realtime/api/v1/notifications/read")
     expect(calls).toContain("GET /todos/api/v1/todos/x/subtasks")
+  })
+
+  it.each(["ocelot.json", "ocelot.Docker.json"])("%s lets New task retry after a category circuit break", (file) => {
+    const category = routes(file).find(route => route.pattern.test("/categories/api/v1/categories"))
+    // The breaker can open on the third failed read. The last automatic GET
+    // must still have a chance to reach a recovered service.
+    const unavailable = { isAxiosError: true, response: { status: 503 } }
+    const lastDelay = createListRetryPolicy().delay(unavailable, 2)
+    expect(category?.breakMs).toBeGreaterThan(0)
+    expect(category?.breakMs).toBeLessThan(lastDelay ?? 0)
   })
 
   it.each(["ocelot.json", "ocelot.Docker.json"])("%s routes them all", (file) => {

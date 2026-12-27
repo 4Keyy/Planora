@@ -62,7 +62,43 @@ public sealed class RedisRateLimitFailureHttpTests
         Assert.Equal(retry, body.RootElement.GetProperty("retryAfter").GetInt32());
     }
 
+    [Fact]
+    public async Task CachedPartition_SkipsDisconnectedCommandsAndResumesOnTheSameConnection()
+    {
+        var database = new Mock<IDatabase>();
+        database.Setup(db => db.ScriptEvaluateAsync(It.IsAny<LuaScript>(), It.IsAny<object>(),
+            It.IsAny<CommandFlags>())).ReturnsAsync(() => RedisResult.Create(new RedisValue[]
+            {
+                1, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 60, 1
+            }));
+        var redis = new Mock<IConnectionMultiplexer>();
+        var connected = true;
+        redis.SetupGet(connection => connection.IsConnected).Returns(() => connected);
+        redis.Setup(connection => connection.GetDatabase(It.IsAny<int>(), It.IsAny<object>())).Returns(database.Object);
+
+        var services = new ServiceCollection();
+        services.AddSingleton(redis.Object);
+        services.AddConfiguredRateLimiting(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["RateLimiting:Backend"] = "Redis" }).Build());
+        await using var provider = services.BuildServiceProvider();
+        using var limiter = provider.GetRequiredService<IOptions<RateLimiterOptions>>().Value.GlobalLimiter!;
+        var context = new DefaultHttpContext { RequestServices = provider };
+        using var first = await limiter.AcquireAsync(context);
+        Assert.True(first.IsAcquired);
+
+        connected = false;
+        await Assert.ThrowsAsync<RedisConnectionException>(async () => await limiter.AcquireAsync(context));
+
+        connected = true;
+        using var next = await limiter.AcquireAsync(context);
+        Assert.True(next.IsAcquired);
+        database.Verify(db => db.ScriptEvaluateAsync(It.IsAny<LuaScript>(), It.IsAny<object>(),
+            It.IsAny<CommandFlags>()), Times.Exactly(2));
+    }
+
     [Theory]
+    [InlineData("disconnected", false, HttpStatusCode.ServiceUnavailable, "INFRASTRUCTURE.EXTERNAL_SERVICE_UNAVAILABLE")]
+    [InlineData("disconnected", true, HttpStatusCode.ServiceUnavailable, "INFRASTRUCTURE.EXTERNAL_SERVICE_UNAVAILABLE")]
     [InlineData("connection", false, HttpStatusCode.ServiceUnavailable, "INFRASTRUCTURE.EXTERNAL_SERVICE_UNAVAILABLE")]
     [InlineData("connection", true, HttpStatusCode.ServiceUnavailable, "INFRASTRUCTURE.EXTERNAL_SERVICE_UNAVAILABLE")]
     [InlineData("timeout", false, HttpStatusCode.ServiceUnavailable, "INFRASTRUCTURE.TIMEOUT")]
@@ -75,7 +111,7 @@ public sealed class RedisRateLimitFailureHttpTests
         const string sensitiveDiagnostic = "synthetic-private-redis-host:6379 synthetic-private-diagnostic";
         Exception error = failure switch
         {
-            "connection" => new RedisConnectionException(ConnectionFailureType.SocketFailure, sensitiveDiagnostic),
+            "connection" or "disconnected" => new RedisConnectionException(ConnectionFailureType.SocketFailure, sensitiveDiagnostic),
             "timeout" => new RedisTimeoutException(sensitiveDiagnostic, CommandStatus.Sent),
             "server" => new RedisServerException(sensitiveDiagnostic),
             "command" => new RedisCommandException(sensitiveDiagnostic),
@@ -91,7 +127,7 @@ public sealed class RedisRateLimitFailureHttpTests
         database.Setup(db => db.ScriptEvaluateAsync(It.IsAny<LoadedLuaScript>(), It.IsAny<object>(),
                 It.IsAny<CommandFlags>())).ThrowsAsync(error);
         var redis = new Mock<IConnectionMultiplexer>();
-        redis.SetupGet(connection => connection.IsConnected).Returns(true);
+        redis.SetupGet(connection => connection.IsConnected).Returns(failure != "disconnected");
         redis.Setup(connection => connection.GetDatabase(It.IsAny<int>(), It.IsAny<object>())).Returns(database.Object);
 
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
@@ -138,7 +174,10 @@ public sealed class RedisRateLimitFailureHttpTests
             var response = await client.GetAsync("/synthetic-resource");
             var body = await response.Content.ReadAsStringAsync();
 
-            Assert.Contains(database.Invocations, invocation => invocation.Method.Name == nameof(IDatabase.ScriptEvaluateAsync));
+            if (failure == "disconnected")
+                Assert.Empty(database.Invocations);
+            else
+                Assert.Contains(database.Invocations, invocation => invocation.Method.Name == nameof(IDatabase.ScriptEvaluateAsync));
             Assert.Equal(expectedStatus, response.StatusCode);
             Assert.Equal(0, endpointCalls);
             using var json = JsonDocument.Parse(body);

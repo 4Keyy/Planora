@@ -178,7 +178,7 @@
         "email": "email"
       },
       "RateLimitOptions": { "EnableRateLimiting": false },
-      "QoSOptions": { "MinimumThroughput": 3, "BreakDuration": 30000, "Timeout": 30000 }
+      "QoSOptions": { "MinimumThroughput": 3, "BreakDuration": 3000, "Timeout": 30000 }
     },
     {
       "DownstreamPathTemplate": "/api/v1/{everything}",

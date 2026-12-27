@@ -135,6 +135,7 @@ public class SecurityStampValidatorTests
         db.Setup(d => d.StringGetAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()))
             .ThrowsAsync(new Exception("redis unavailable"));
         var redis = new Mock<IConnectionMultiplexer>();
+        redis.SetupGet(r => r.IsConnected).Returns(true);
         redis.Setup(r => r.GetDatabase(It.IsAny<int>(), It.IsAny<object>())).Returns(db.Object);
 
         Assert.True(await SecurityStampValidator.IsTokenRevokedAsync(redis.Object, principal));
@@ -180,6 +181,7 @@ public class SecurityStampValidatorTests
         db.Setup(d => d.StringGetAsync(SecurityStampValidator.StampKeyPrefix + userId, CommandFlags.None))
             .ReturnsAsync(RedisValue.Null);
         var redis = new Mock<IConnectionMultiplexer>();
+        redis.SetupGet(r => r.IsConnected).Returns(true);
         redis.Setup(r => r.GetDatabase(It.IsAny<int>(), It.IsAny<object>())).Returns(db.Object);
 
         Assert.False(await SecurityStampValidator.IsTokenRevokedAsync(redis.Object, principal));
@@ -230,9 +232,24 @@ public class SecurityStampValidatorTests
     }
 
     [Fact]
+    public async Task IsTokenRevokedAsync_Disconnected_DeniesWithoutQueuingAndRechecksAfterReconnect()
+    {
+        var principal = BuildPrincipal(Guid.NewGuid(), DateTimeOffset.UtcNow);
+        var redis = Mock.Get(BuildRedis(RedisValue.Null));
+        redis.SetupGet(r => r.IsConnected).Returns(false);
+
+        Assert.True(await SecurityStampValidator.IsTokenRevokedAsync(redis.Object, principal));
+        redis.Verify(r => r.GetDatabase(It.IsAny<int>(), It.IsAny<object>()), Times.Never);
+
+        redis.SetupGet(r => r.IsConnected).Returns(true);
+        Assert.False(await SecurityStampValidator.IsTokenRevokedAsync(redis.Object, principal));
+    }
+
+    [Fact]
     public async Task IsTokenRevokedAsync_FailsClosed_WhenRedisDatabaseUnavailable()
     {
         var redis = new Mock<IConnectionMultiplexer>();
+        redis.SetupGet(r => r.IsConnected).Returns(true);
         redis.Setup(r => r.GetDatabase(It.IsAny<int>(), It.IsAny<object>()))
             .Throws(new InvalidOperationException("redis unavailable"));
 
@@ -253,6 +270,7 @@ public class SecurityStampValidatorTests
         db.Setup(d => d.StringGetAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()))
             .ReturnsAsync(stampValue);
         var redis = new Mock<IConnectionMultiplexer>();
+        redis.SetupGet(r => r.IsConnected).Returns(true);
         redis.Setup(r => r.GetDatabase(It.IsAny<int>(), It.IsAny<object>())).Returns(db.Object);
         return redis.Object;
     }
