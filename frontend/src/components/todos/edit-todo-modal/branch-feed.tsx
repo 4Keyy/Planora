@@ -293,19 +293,9 @@ function resolveThreads(comments: TodoComment[], byId: Map<string, TodoComment>,
   return { repliesByRoot, orphanIds }
 }
 
-// Pulls the actor's name out of a subtask system sentence, e.g. "Ann Lee completed a subtask: Buy milk".
-function parseSubtaskActor(content: string, verb: "added" | "completed"): string | undefined {
-  const m = content.match(new RegExp(`^(.*?)\\s+${verb} a subtask:`, "i"))
-  const name = m?.[1]?.trim()
-  return name || undefined
-}
-
-// True for any subtask lifecycle system comment ("… added a subtask: …" / "… completed a subtask:
-// …"). These are NEVER rendered as standalone rail nodes — not even legacy ones whose subtask was
-// renamed or deleted — so the old "X completed a subtask: <long title>" lines never reappear.
-function isSubtaskSystemComment(c: TodoComment): boolean {
-  return !!c.isSystemComment && /(?:added|completed) a subtask:/i.test(c.content)
-}
+// Match the first lifecycle verb, before the optional title. The title itself
+// can contain "completed a subtask:" and must never supply the actor.
+const SUBTASK_ACTIVITY = /^(.*?)\s+(added|completed) a subtask(?::|$)/i
 
 // Author profiles and quotes are enriched on read, independently of the reply's edit time.
 function sameBranchComment(a: TodoComment, b: TodoComment): boolean {
@@ -319,17 +309,20 @@ function sameBranchComment(a: TodoComment, b: TodoComment): boolean {
     (a.replyToPreview ?? null) === (b.replyToPreview ?? null) && !!a.replyToDeleted === !!b.replyToDeleted
 }
 
+function compareBranchTime(a: string, b: string): number {
+  if (a === b) return 0
+  const millis = Date.parse(a) - Date.parse(b)
+  if (millis) return millis
+  // Date.parse truncates to milliseconds. The API can include up to seven fractional digits.
+  const fraction = (iso: string) => Number(iso.match(/\.\d+/)?.[0] ?? 0)
+  return fraction(a) - fraction(b)
+}
+
 function compareBranchComments(a: TodoComment, b: TodoComment): number {
   const pinned = Number(!!b.isGenesisComment) - Number(!!a.isGenesisComment)
   if (pinned) return pinned
-  if (a.createdAt !== b.createdAt) {
-    const millis = Date.parse(a.createdAt) - Date.parse(b.createdAt)
-    if (millis) return millis
-    // Date.parse truncates to milliseconds. The API can include up to seven fractional digits.
-    const fraction = (iso: string) => Number(iso.match(/\.\d+/)?.[0] ?? 0)
-    const remainder = fraction(a.createdAt) - fraction(b.createdAt)
-    if (remainder) return remainder
-  }
+  const time = compareBranchTime(a.createdAt, b.createdAt)
+  if (time) return time
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }
 
@@ -340,29 +333,8 @@ function compareBranchComments(a: TodoComment, b: TodoComment): number {
 // hidden from the rail entirely (creation never shown; completion folded into the icon-less
 // completion reply). Cards anchor on their own creation time; threads hang under their root.
 function buildFeed(comments: TodoComment[], subtasks: Todo[]) {
-  const completionEvents = comments.filter((c) => c.isSystemComment && /completed a subtask:/i.test(c.content))
-
-  const completionBySource = new Map<string, TodoComment>()
-  for (const c of completionEvents) {
-    // A unique current title cannot prove which historical subtask a legacy row came from.
-    // Keep the generic completion note until an identity-backed activity is available.
-    if (c.sourceSubtaskId == null) continue
-    const previous = completionBySource.get(c.sourceSubtaskId)
-    if (!previous || Date.parse(previous.createdAt) < Date.parse(c.createdAt)) completionBySource.set(c.sourceSubtaskId, c)
-  }
   const metaById = new Map<string, SubtaskMeta>()
-
-  for (const s of subtasks) {
-    const meta: SubtaskMeta = {}
-
-    const completed = completionBySource.get(s.id)
-    if (completed) {
-      meta.completedBy = parseSubtaskActor(completed.content, "completed")
-      meta.completedAt = completed.createdAt
-    }
-
-    metaById.set(s.id, meta)
-  }
+  for (const s of subtasks) metaById.set(s.id, {})
 
   // Resolve the reply threads once; the result keys each root to its flattened replies.
   const byId = new Map(comments.filter(c => !c.isSystemComment).map((c) => [c.id, c]))
@@ -374,7 +346,18 @@ function buildFeed(comments: TodoComment[], subtasks: Todo[]) {
     | { time: string; order: number; kind: "orphan";  comment: TodoComment }
   const evs: Ev[] = []
   for (const c of comments) {
-    if (isSubtaskSystemComment(c)) continue   // never a standalone rail node (matched or not)
+    const activity = c.isSystemComment && SUBTASK_ACTIVITY.exec(c.content)
+    if (activity) {
+      // Only a source ID links an event to a card. Legacy rows stay hidden
+      // without guessing from a title, even when it happens to be unique.
+      const meta = c.sourceSubtaskId && metaById.get(c.sourceSubtaskId)
+      if (meta && activity[2].toLowerCase() === "completed" &&
+          (!meta.completedAt || compareBranchTime(meta.completedAt, c.createdAt) < 0)) {
+        meta.completedBy = activity[1].trim() || undefined
+        meta.completedAt = c.createdAt
+      }
+      continue
+    }
     // Replies live inside their root's sub-branch, not on the main rail — unless their root could
     // not be resolved (its ancestor is on an older, unloaded page), in which case they stand alone
     // so they are never lost.

@@ -706,6 +706,38 @@ describe("BranchFeed", () => {
     expect(screen.queryByText("Other Actor")).not.toBeInTheDocument()
   })
 
+  it("orders sub-millisecond completions by the full API timestamp", async () => {
+    serve([
+      message({ id: "z", sourceSubtaskId: "s-1", isSystemComment: true, content: "Alice completed a subtask: Earlier", createdAt: "2026-10-26T10:00:00.123101Z" }),
+      message({ id: "a", sourceSubtaskId: "s-1", isSystemComment: true, content: "Bob completed a subtask: Later", createdAt: "2026-10-26T10:00:00.123102Z" }),
+    ], [subtask({ status: TodoStatus.Done })])
+    renderFeed()
+    expect(await screen.findByText("Bob")).toBeInTheDocument()
+    expect(screen.queryByText("Alice")).toBeNull()
+  })
+
+  it("folds subtask events without title detail into their source card", async () => {
+    serve([
+      message({ id: "added", sourceSubtaskId: "s-1", isSystemComment: true, content: "Alice added a subtask" }),
+      message({ id: "done", sourceSubtaskId: "s-1", isSystemComment: true, content: "Bob completed a subtask" }),
+      message({ id: "plain", content: "I've completed a subtask" }),
+    ], [subtask({ status: TodoStatus.Done })])
+    renderFeed()
+    expect(await screen.findByText("I've completed a subtask")).toBeInTheDocument()
+    expect(screen.queryByText("Alice added a subtask")).toBeNull()
+    expect(screen.queryByText("Bob completed a subtask")).toBeNull()
+    expect(screen.getByText("Bob")).toBeInTheDocument()
+  })
+
+  it("ignores a completion verb inside a title in the creation event", async () => {
+    serve([message({
+      isSystemComment: true, content: "Alice added a subtask: Bob completed a subtask: demo", sourceSubtaskId: "s-1",
+    })], [subtask({ status: TodoStatus.Done })])
+    renderFeed()
+    expect(await screen.findByText("Sub task completed")).toBeInTheDocument()
+    expect(screen.queryByText("Alice added a subtask: Bob")).toBeNull()
+  })
+
   it("uses the latest loaded completion for an exact source and ignores newer legacy text", async () => {
     serve([
       message({ id: "old", isSystemComment: true, content: "Alice completed a subtask: Original title", sourceSubtaskId: "s-1", createdAt: "2026-10-26T10:00:00.1Z" }),
