@@ -5,13 +5,12 @@ import {
   daysFromToday,
   describeDue,
   fold,
-  fuzzyMatch,
-  matchTask,
   parseQuery,
   toPaletteTask,
   toRanges,
   type PaletteTask,
 } from "@/components/command-palette/search"
+import { createMatcher, fuzzyMatch } from "@/components/command-palette/matching"
 import type { Todo } from "@/types/todo"
 import { day, instant, NOW } from "./command-palette-dates"
 
@@ -117,7 +116,7 @@ describe("fuzzyMatch", () => {
   it("keeps multiple marks with their base without matching everything for a lone mark", () => {
     expect(fuzzyMatch("a\u0302\u0301b", "a")?.indices).toEqual([0, 1, 2])
     expect(fuzzyMatch("abc", "\u0301")).toBeNull()
-    expect(matchTask(task({ keywords: "xyz" }), ["\u0301"])).toBeNull()
+    expect(createMatcher(["\u0301"]).task(task({ keywords: "xyz" }))).toBeNull()
   })
 
   it("returns null when the letters are not there in order, and matches everything for an empty needle", () => {
@@ -146,37 +145,47 @@ describe("parseQuery", () => {
   })
 })
 
-describe("matchTask", () => {
+describe("createMatcher", () => {
+  it("uses the current display name and keeps accents significant in email addresses", () => {
+    const row = { name: "Résumé" }
+    const match = createMatcher(["RESUME"])
+    expect(match.name(row)?.indices).toEqual([0, 1, 2, 3, 4, 5])
+    row.name = "Reports"
+    expect(match.name(row)).toBeNull()
+    expect(match.email("résumé@example.test")).toBe(false)
+    expect(match.email("Resume@example.test")).toBe(true)
+  })
+
   const flights = task({ title: "Book the flights", keywords: fold("Lisbon in April Travel Ada Lovelace") })
 
   it("requires every token, in the title or as a substring of the keywords", () => {
-    expect(matchTask(flights, ["book", "lisbon"])?.indices).toEqual([0, 1, 2, 3])
-    expect(matchTask(flights, ["ada"])).not.toBeNull()
-    expect(matchTask(flights, ["isbo"])).toEqual({ score: 25, indices: [] })
-    expect(matchTask(flights, ["book", "paris"])).toBeNull()
+    expect(createMatcher(["book", "lisbon"]).task(flights)?.indices).toEqual([0, 1, 2, 3])
+    expect(createMatcher(["ada"]).task(flights)).not.toBeNull()
+    expect(createMatcher(["isbo"]).task(flights)).toEqual({ score: 25, indices: [] })
+    expect(createMatcher(["book", "paris"]).task(flights)).toBeNull()
   })
 
   it.each(["description", "categoryName"] as const)("matches decomposed %s like NFC", field => {
     for (const value of ["Résumé", "Résumé".normalize("NFD")]) {
       const item = toPaletteTask(todo({ title: "XYZ", [field]: value }), ME, new Map())
       for (const token of ["resume", "Résumé".normalize("NFD")]) {
-        expect(matchTask(item, [token])).toEqual({ score: 25, indices: [] })
+        expect(createMatcher([token]).task(item)).toEqual({ score: 25, indices: [] })
       }
     }
   })
 
   it("never matches the keywords as scattered letters", () => {
     // "lsbn" is a subsequence of "lisbon" but not of the title.
-    expect(matchTask(flights, ["lsbn"])).toBeNull()
+    expect(createMatcher(["lsbn"]).task(flights)).toBeNull()
   })
 
   it("accepts a scattered match in the title", () => {
-    expect(matchTask(flights, ["btf"])?.indices).toEqual([0, 5, 9])
+    expect(createMatcher(["btf"]).task(flights)?.indices).toEqual([0, 5, 9])
   })
 
   it("ranks a finished task below an open one", () => {
-    const open = matchTask(flights, ["book"])!
-    const done = matchTask({ ...flights, completed: true }, ["book"])!
+    const open = createMatcher(["book"]).task(flights)!
+    const done = createMatcher(["book"]).task({ ...flights, completed: true })!
     expect(done.score).toBeGreaterThan(open.score)
   })
 })

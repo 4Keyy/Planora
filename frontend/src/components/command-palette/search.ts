@@ -3,10 +3,8 @@ import { getPriorityNumber } from "@/components/todos/edit-todo-modal/utils"
 import { calendarDayOf, daysBetween, formatDay, localDay } from "@/lib/calendar-date"
 
 /**
- * The palette's search, as plain functions: folding, fuzzy matching with the
- * positions it matched (so the row can mark them), the query's operators, the
- * smart views, and the due-date wording. Nothing here touches React or the DOM,
- * so every rule the palette ranks by is unit-tested on its own.
+ * Shared task snapshots, query parsing, highlight ranges, smart views and
+ * due dates. Matching and ranking stay in the search-only modules.
  */
 
 // ─── Folding ────────────────────────────────────────────────────────────────
@@ -20,87 +18,6 @@ export function fold(text: string): string {
   // Lowercase whole descriptions in one pass. Keep the per-letter form of
   // sigma even at the end of a word, so a standalone query still matches.
   return stripped.replaceAll("Σ", "σ").toLowerCase()
-}
-
-/**
- * Map a successful match back to whole source letters, including their marks.
- * Most labels need no mapping. Only walk changed labels after scoring.
- */
-function sourceIndices(text: string, folded: string, indices: number[]): number[] {
-  if (text === folded || (text.length === folded.length && !/\p{M}/u.test(text))) return indices
-  const result: number[] = []
-  let offset = 0
-  let next = 0
-  for (const part of text.matchAll(/\P{M}\p{M}*/gu)) {
-    offset += fold(part[0]).length
-    if (indices[next] >= offset) continue
-    for (let i = 0; i < part[0].length; i++) result.push(part.index + i)
-    while (next < indices.length && indices[next] < offset) next++
-    if (next === indices.length) break
-  }
-  return result
-}
-
-const isBoundary = (ch: string | undefined) => ch === undefined || /[\s\-_/.,:;()[\]"'«»#@]/.test(ch)
-
-// ─── Fuzzy matching ─────────────────────────────────────────────────────────
-
-export interface Match {
-  /** Lower is better. */
-  score: number
-  /** Positions in the original text that matched, ascending. */
-  indices: number[]
-}
-
-/**
- * Where `needle` occurs in `haystack`, preferring an occurrence at the start of a
- * word: "fl" should land on "FLights", not on the "fl" inside "conflict".
- */
-function findRun(haystack: string, needle: string): number {
-  let first = -1
-  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
-    if (isBoundary(haystack[at - 1])) return at
-    if (first === -1) first = at
-  }
-  return first
-}
-
-/**
- * Matches `needle` inside `haystack`, case- and accent-insensitively.
- *
- * A contiguous run wins outright, and one starting a word wins over one inside a
- * word. Failing that, the needle may be a subsequence — "bfl" finds "Book the
- * FLights" — scored by how scattered it is, so a short query still lands on the
- * obvious task first. Returns null when the letters are not there in order.
- */
-export function fuzzyMatch(haystack: string, needle: string): Match | null {
-  if (!needle) return { score: 0, indices: [] }
-  const h = fold(haystack)
-  const n = fold(needle)
-
-  const run = findRun(h, n)
-  if (run !== -1) {
-    const indices = Array.from({ length: n.length }, (_, i) => run + i)
-    return { score: (isBoundary(h[run - 1]) ? 0 : 6) + run * 0.05, indices: sourceIndices(haystack, h, indices) }
-  }
-
-  let score = 20
-  let from = 0
-  let last = -2
-  const indices: number[] = []
-  for (const ch of n) {
-    const found = h.indexOf(ch, from)
-    if (found === -1) return null
-    const adjacent = found === last + 1
-    if (!adjacent) score += 8
-    if (!adjacent && !isBoundary(h[found - 1])) score += 4
-    score += (found - from) * 0.5
-    // for…of yields a code point. String indices and slice boundaries use UTF-16 units.
-    from = found + ch.length
-    for (let i = found; i < from; i++) indices.push(i)
-    last = from - 1
-  }
-  return { score, indices: sourceIndices(haystack, h, indices) }
 }
 
 /** Merges matched positions into `[start, end)` ranges, for highlighting. */
@@ -228,39 +145,6 @@ export function toPaletteTask(todo: Todo, viewerId: string | null, names: Map<st
     hidden: Boolean(todo.hidden),
     keywords: fold([todo.description, categoryName, ...people].filter(Boolean).join(" ")),
   }
-}
-
-export interface TaskMatch {
-  score: number
-  /** Positions in the title to highlight. */
-  indices: number[]
-}
-
-/**
- * Every token has to match: in the title as a fuzzy run, or as a plain substring
- * of the task's keywords (description, category, people). Keywords never match
- * as scattered letters — a paragraph contains almost any subsequence, and a
- * search for "bfl" must not surface every task with a long description.
- */
-export function matchTask(task: PaletteTask, tokens: string[]): TaskMatch | null {
-  let score = task.completed ? 15 : 0
-  const indices: number[] = []
-  for (const token of tokens) {
-    const inTitle = fuzzyMatch(task.title, token)
-    if (inTitle && inTitle.score < 20) {
-      score += inTitle.score
-      indices.push(...inTitle.indices)
-      continue
-    }
-    if (task.keywords.includes(fold(token))) {
-      score += 25
-      continue
-    }
-    if (!inTitle) return null
-    score += inTitle.score
-    indices.push(...inTitle.indices)
-  }
-  return { score, indices }
 }
 
 // ─── Dates ──────────────────────────────────────────────────────────────────

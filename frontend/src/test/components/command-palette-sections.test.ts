@@ -222,6 +222,20 @@ describe("buildSections — searching", () => {
     expect(one[0].items).toHaveLength(9)
   })
 
+  it("updates renamed titles while keeping highlights on the original accented letters", () => {
+    const tasks = Array.from({ length: 100 }, (_, i) =>
+      task({ id: String(i), title: "Re\u0301sume\u0301 " + i, keywords: "travel" }))
+    const request = input({ q: "RÉSUMÉ travel", tasks, categories: [], people: [] })
+    const { counts, sections } = buildResults(request)
+    expect(counts?.tasks).toBe(100)
+    expect(sections[0].items[0]).toMatchObject({ key: "task:0", indices: [0, 1, 2, 3, 4, 5, 6, 7] })
+
+    tasks[0].title = "Archive"
+    const updated = buildResults(request)
+    expect(updated.counts?.tasks).toBe(99)
+    expect(updated.sections[0].items[0].key).toBe("task:1")
+  })
+
   it("uses a single keyword pass for results and totals across all tabs", () => {
     let reads = 0
     const tasks = Array.from({ length: 100 }, (_, i) => ({

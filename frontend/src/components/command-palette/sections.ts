@@ -11,15 +11,13 @@ import {
 } from "lucide-react"
 import {
   byUrgency,
-  fold,
-  fuzzyMatch,
-  matchTask,
   SMART_VIEWS,
   type PaletteTask,
   type ParsedQuery,
   type SmartView,
   type ViewId,
 } from "./search"
+import { createMatcher } from "./matching"
 import type { RecentEntry } from "./recent"
 
 /**
@@ -249,8 +247,9 @@ function buildScoped(input: BuildInput, scope: Scope): PaletteSection[] {
   const scoped = tasks.filter((t) => inScope(t, scope, now))
 
   if (query.tokens.length > 0) {
+    const matcher = createMatcher(query.tokens)
     const ranked = scoped
-      .map((task) => ({ task, match: matchTask(task, query.tokens) }))
+      .map((task) => ({ task, match: matcher.task(task) }))
       .filter((x): x is { task: PaletteTask; match: NonNullable<typeof x.match> } => x.match !== null)
       .sort((a, b) => a.match.score - b.match.score)
       .map((x) => taskItem(x.task, x.match.indices))
@@ -327,75 +326,52 @@ function buildHome(input: BuildInput): PaletteSection[] {
 
 type Scored = { item: PaletteItem; score: number }
 
-/** Every token must match `label`; the scores add up and the matched letters are kept. */
-function matchLabel(label: string, tokens: string[]): { score: number; indices: number[] } | null {
-  let score = 0
-  const indices: number[] = []
-  for (const token of tokens) {
-    const m = fuzzyMatch(label, token)
-    if (!m) return null
-    score += m.score
-    indices.push(...m.indices)
-  }
-  return { score, indices }
-}
-
-/**
- * A command matches by its label, fuzzily, or by its hint — but only as whole
- * fragments there: a sentence holds almost any scattered letters, and "trav" must
- * not find "Tasks" through the v of "Everything active".
- */
-function matchCommand(label: string, hint: string | undefined, tokens: string[]) {
-  const byLabel = matchLabel(label, tokens)
-  if (byLabel) return byLabel
-  const text = fold(`${label} ${hint ?? ""}`)
-  return tokens.every((token) => text.includes(fold(token))) ? { score: 25, indices: [] } : null
-}
-
 const byScore = (a: Scored, b: Scored) => a.score - b.score
 
-function scoreTasks(tasks: PaletteTask[], tokens: string[]): Scored[] {
+type Matcher = ReturnType<typeof createMatcher>
+
+function scoreTasks(tasks: PaletteTask[], matcher: Matcher): Scored[] {
   const scored: Scored[] = []
   for (const task of tasks) {
-    const match = matchTask(task, tokens)
+    const match = matcher.task(task)
     if (match) scored.push({ item: taskItem(task, match.indices), score: match.score })
   }
   return scored.sort(byScore)
 }
 
-function scoreCategories(categories: PaletteCategory[], tokens: string[]): Scored[] {
+function scoreCategories(categories: PaletteCategory[], matcher: Matcher): Scored[] {
   const scored: Scored[] = []
   for (const category of categories) {
-    const m = matchLabel(category.name, tokens)
+    const m = matcher.name(category)
     if (m) scored.push({ item: categoryItem(category, m.indices), score: m.score })
   }
   return scored.sort(byScore)
 }
 
-function scorePeople(people: PalettePerson[], tokens: string[]): Scored[] {
+function scorePeople(people: PalettePerson[], matcher: Matcher): Scored[] {
   const scored: Scored[] = []
   for (const person of people) {
-    const m = matchLabel(person.name, tokens)
+    const m = matcher.name(person)
     if (m) scored.push({ item: personItem(person, m.indices), score: m.score })
-    else if (person.email && tokens.every((t) => person.email!.toLowerCase().includes(t.toLowerCase()))) {
+    else if (person.email && matcher.email(person.email)) {
       scored.push({ item: personItem(person), score: 30 })
     }
   }
   return scored.sort(byScore)
 }
 
-function scoreShortcuts(views: BuildInput["views"], tokens: string[]): Scored[] {
+function scoreShortcuts(views: BuildInput["views"], matcher: Matcher): Scored[] {
   const scored: Scored[] = []
   for (const view of views) {
-    const m = matchCommand(view.label, view.hint, tokens)
+    const m = matcher.command(view.label, view.hint)
     if (m) scored.push({ item: viewItem(view, m.indices), score: m.score })
   }
   for (const action of ACTIONS) {
-    const m = matchCommand(action.label, action.hint, tokens)
+    const m = matcher.command(action.label, action.hint)
     if (m) scored.push({ item: fromStatic("action", action, m.indices), score: m.score })
   }
   for (const screen of SCREENS) {
-    const m = matchCommand(screen.label, screen.hint, tokens)
+    const m = matcher.command(screen.label, screen.hint)
     if (m) scored.push({ item: fromStatic("screen", screen, m.indices), score: m.score })
   }
   return scored.sort(byScore)
@@ -429,10 +405,11 @@ export function buildResults(input: BuildInput): { sections: PaletteSection[]; c
     ranked.push({ section: { id, title, items, total: scored.length }, best: scored[0].score, order })
   }
 
-  add("tasks", "Tasks", 0, scoreTasks(tasks, query.tokens))
-  add("categories", "Categories", 1, scoreCategories(categories, query.tokens))
-  add("people", "People", 2, scorePeople(people, query.tokens))
-  add("shortcuts", "Shortcuts", 3, scoreShortcuts(views, query.tokens))
+  const matcher = createMatcher(query.tokens)
+  add("tasks", "Tasks", 0, scoreTasks(tasks, matcher))
+  add("categories", "Categories", 1, scoreCategories(categories, matcher))
+  add("people", "People", 2, scorePeople(people, matcher))
+  add("shortcuts", "Shortcuts", 3, scoreShortcuts(views, matcher))
 
   // The group holding the single best match comes first, so Enter on a fresh
   // query always lands on the obvious result, whatever kind it is.
