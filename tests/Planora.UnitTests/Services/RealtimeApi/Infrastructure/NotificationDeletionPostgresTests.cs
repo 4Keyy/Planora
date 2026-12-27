@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Planora.BuildingBlocks.Application.Messaging;
 using Planora.BuildingBlocks.Application.Messaging.Events;
+using Planora.Realtime.Application.Features.IntegrationEvents;
 using Planora.Realtime.Application.Handlers;
 using Planora.Realtime.Application.Interfaces;
 using Planora.Realtime.Application.Response;
@@ -18,6 +19,127 @@ namespace Planora.UnitTests.Services.RealtimeApi.Infrastructure;
 [Trait("TestType", "Integration")]
 public sealed class NotificationDeletionPostgresTests
 {
+    [PostgresFact]
+    public async Task RecipientCleanupDuringSend_LateCompletionAndRedeliveryCannotRestoreDispatch()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await MigrateAsync(database);
+        var evt = Event(Guid.NewGuid(), Guid.NewGuid());
+        var other = Event(Guid.NewGuid(), evt.TaskId);
+        await DeliverAsync(database, other, Mock.Of<INotificationService>());
+        var push = new Mock<INotificationService>();
+        push.Setup(p => p.SendToUserAsync(It.IsAny<NotificationPayload>(), It.IsAny<CancellationToken>()))
+            .Returns(async (NotificationPayload payload, CancellationToken token) =>
+            {
+                await using var db = NewContext(database);
+                var pending = await db.NotificationDeliveries.AsNoTracking()
+                    .SingleAsync(d => d.NotificationId == payload.Id, token);
+                Assert.Null(pending.DeliveredAtUtc);
+                var cleanup = new UserDeletedNotificationCleanupHandler(Store(db),
+                    NullLogger<UserDeletedNotificationCleanupHandler>.Instance);
+                var deletion = new UserDeletedIntegrationEvent(evt.UserId, "synthetic@example.test");
+                await cleanup.HandleAsync(deletion, token);
+                await cleanup.HandleAsync(deletion, token);
+            });
+
+        // The first send is already in flight and can complete after the cleanup commits.
+        await DeliverAsync(database, evt, push.Object);
+        await DeliverAsync(database, evt, push.Object);
+        await DeliverAsync(database, Event(evt.UserId, evt.TaskId), push.Object);
+        Assert.Single(push.Invocations);
+        await using var check = NewContext(database);
+        var survivor = await check.Notifications.IgnoreQueryFilters().SingleAsync();
+        Assert.Equal(other.Id, survivor.SourceEventId);
+        Assert.Equal(survivor.Id, (await check.NotificationDeliveries.SingleAsync()).NotificationId);
+        var read = new NotificationReadStore(check);
+        Assert.Equal(0, (await read.GetSummaryAsync(evt.UserId)).TotalUnread);
+        Assert.Equal(1, (await read.GetSummaryAsync(other.UserId)).TotalUnread);
+    }
+
+    [PostgresFact]
+    public async Task TimeoutAfterReplayCommit_RecipientDeletedBeforeVerification_NeverSendsOrResurrects()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await MigrateAsync(database);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = timeout.Token;
+        var evt = Event(Guid.NewGuid(), Guid.NewGuid());
+        var push = new Mock<INotificationService>(MockBehavior.Strict);
+        await using (var seed = NewContext(database))
+        {
+            var pending = new Notification(evt.UserId, evt.Title, evt.Message, evt.Type,
+                evt.OccurredOn, evt.Id, evt.TaskId);
+            Assert.NotNull(await Store(seed).PreparePushAsync(pending, token));
+        }
+
+        var failure = new CommitTimeout(afterCommit: true, async () =>
+        {
+            await using var cleanup = NewContext(database);
+            Assert.Equal(1, await Store(cleanup).DeleteByUserIdAsync(evt.UserId, token));
+        });
+        var options = new DbContextOptionsBuilder<RealtimeDbContext>(database.Options<RealtimeDbContext>())
+            .AddInterceptors(failure).Options;
+        await using var db = new RealtimeDbContext(options, Mock.Of<IDomainEventDispatcher>());
+        var handler = new NotificationEventHandler(NullLogger<NotificationEventHandler>.Instance, Store(db), push.Object);
+        await handler.HandleAsync(evt, token);
+        Assert.True(failure.Triggered);
+        await DeliverAsync(database, evt, push.Object);
+        await DeliverAsync(database, Event(evt.UserId), push.Object);
+        push.VerifyNoOtherCalls();
+
+        await using var check = NewContext(database);
+        Assert.Empty(await check.Notifications.IgnoreQueryFilters().ToListAsync(token));
+        Assert.Empty(await check.NotificationDeliveries.ToListAsync(token));
+        Assert.Equal(0, (await new NotificationReadStore(check).GetSummaryAsync(evt.UserId, token)).TotalUnread);
+    }
+
+    [PostgresFact]
+    public async Task CancellationDuringSend_LeavesCommittedPendingRowAndRetriesWithCurrentReadState()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await MigrateAsync(database);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var evt = Event(Guid.NewGuid(), Guid.NewGuid());
+        var push = new Mock<INotificationService>();
+        push.Setup(p => p.SendToUserAsync(It.IsAny<NotificationPayload>(), stop.Token))
+            .Returns(async (NotificationPayload payload, CancellationToken token) =>
+            {
+                await using var observer = NewContext(database);
+                var stored = await observer.Notifications.AsNoTracking().SingleAsync(token);
+                Assert.Equal(evt.Id, stored.SourceEventId);
+                Assert.Equal(payload.Id, stored.Id);
+                Assert.False(payload.IsReplay);
+                Assert.False(payload.IsRead);
+                var delivery = await observer.NotificationDeliveries.AsNoTracking().SingleAsync(token);
+                Assert.Equal(payload.Id, delivery.NotificationId);
+                Assert.Null(delivery.DeliveredAtUtc);
+                Assert.Equal(1, delivery.AttemptCount);
+                stop.Cancel();
+                token.ThrowIfCancellationRequested();
+            });
+        await using (var db = NewContext(database))
+        {
+            var handler = new NotificationEventHandler(NullLogger<NotificationEventHandler>.Instance, Store(db), push.Object);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => handler.HandleAsync(evt, stop.Token));
+        }
+        var first = Assert.IsType<NotificationPayload>(Assert.Single(push.Invocations).Arguments[0]);
+        await using var check = NewContext(database);
+        var read = new NotificationReadStore(check);
+        Assert.Equal(1, (await read.GetSummaryAsync(evt.UserId)).TotalUnread);
+        Assert.Equal(0, (await read.MarkReadAsync(evt.UserId, false, null, [first.Id])).TotalUnread);
+        var retry = new Mock<INotificationService>();
+        await DeliverAsync(database, evt, retry.Object);
+        await DeliverAsync(database, evt, retry.Object);
+        var replay = Assert.IsType<NotificationPayload>(Assert.Single(retry.Invocations).Arguments[0]);
+        Assert.Equal(first.Id, replay.Id);
+        Assert.True(replay.IsReplay);
+        Assert.True(replay.IsRead);
+        Assert.Equal(0, (await read.GetSummaryAsync(evt.UserId)).TotalUnread);
+        var completed = await check.NotificationDeliveries.AsNoTracking().SingleAsync();
+        Assert.Equal(2, completed.AttemptCount);
+        Assert.NotNull(completed.DeliveredAtUtc);
+    }
+
     [PostgresFact]
     public Task TimeoutBeforeCommit_RetriesOnlyRolledBackReservations() =>
         CheckCommitTimeoutAsync(afterCommit: false);
