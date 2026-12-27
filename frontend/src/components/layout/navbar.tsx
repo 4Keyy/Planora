@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState, type FocusEvent } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore, type FocusEvent } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { AnimatePresence, LayoutGroup, useReducedMotion } from "framer-motion"
@@ -102,7 +102,11 @@ const FULL_PREFETCH = { kind: "full" } as unknown as Parameters<ReturnType<typeo
 // A route change may replace the navbar while its request is still in flight.
 const pendingLogouts = new WeakSet<AbortSignal>()
 
+// The phone menu works before authentication finishes, but needs its click handler.
+const subscribeToHydration = () => () => {}
+
 export function Navbar() {
+  const hydrating = useSyncExternalStore(subscribeToHydration, () => false, () => true)
   const router = useRouter()
   const pathname = usePathname() ?? ""
   // Session storage can describe a previous account until the cookie is verified.
@@ -489,6 +493,7 @@ export function Navbar() {
             {/* The phone menu's toggle: your face and a chevron that turns. */}
             <motion.button
               ref={sheetToggleRef}
+              disabled={hydrating}
               type="button"
               onClick={() => setOpen(sheetOpen ? null : "sheet")}
               whileTap={reduce ? undefined : TAP_PRESS}

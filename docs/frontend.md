@@ -144,6 +144,9 @@ from a stale count of `"use client"` directives.
 The `(app)` route group changes layout ownership, not the URL. `AppShell` keeps
 the navbar mounted across these routes and places guarded content inside `main#main`.
 `AuthGuard` waits for hydration and session restoration before rendering that content.
+The phone menu button stays disabled until the navbar has hydrated. Navigation
+is available while session restoration runs. Profile and sign-out actions wait
+for a verified session.
 
 The dashboard waits for a successful active-task read before showing zero counts
 or automatically opening the first task panel. A failed read leaves the counters

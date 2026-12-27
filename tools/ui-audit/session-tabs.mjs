@@ -72,8 +72,11 @@ async function check(browser, limited) {
     })
     for (const page of tabs) page.on('pageerror', error => errors.push(error.name))
     await Promise.all(tabs.map(page => page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })))
-    await control.waitForFunction(async name =>
-      (await navigator.locks.query()).pending.filter(entry => entry.name === name).length === 2, lock)
+    // Poll the resolved count. A promise returned from the page predicate
+    // can otherwise satisfy the wait before either tab has queued its refresh.
+    await expect.poll(() => control.evaluate(async name =>
+      (await navigator.locks.query()).pending.filter(entry => entry.name === name).length, lock),
+    { timeout: 15000 }).toBe(2)
     assert.equal(attempts.length, 0)
     const menu = page => page.getByRole('button', { name: /^User menu for / })
     await expect(menu(tabs[0])).toBeDisabled()

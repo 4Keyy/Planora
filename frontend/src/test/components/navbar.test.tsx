@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react"
+import { renderToString } from "react-dom/server"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { Navbar } from "@/components/layout/navbar"
@@ -228,6 +229,21 @@ describe("Navbar", () => {
     // The palette grows out of the button, so the request says where the button is.
     expect((received[0] as CustomEvent).detail).toEqual({ origin: { top: 22, left: 834, width: 98, height: 44 }, from: search })
     window.removeEventListener(OPEN_PALETTE_EVENT, listener)
+  })
+
+  it("enables the phone menu after hydration while the session is still pending", async () => {
+    useAuthStore.setState({ user: undefined, accessToken: undefined, isAuthenticated: false, hasRestoredSession: false })
+    const container = document.createElement("div")
+    container.innerHTML = renderToString(<Navbar />)
+    const toggle = within(container).getByRole("button", { name: "Open menu" })
+    expect(toggle).toBeDisabled()
+    document.body.appendChild(container)
+    render(<Navbar />, { container, hydrate: true })
+    expect(toggle).toBeEnabled()
+    await userEvent.setup().click(toggle)
+    const sheet = within(await screen.findByTestId("navbar-mobile"))
+    expect(sheet.getByRole("link", { name: "Tasks" })).toHaveAttribute("href", "/tasks")
+    expect(sheet.getByRole("button", { name: "Sign out" })).toBeDisabled()
   })
 
   it("opens a sheet with the destinations and account actions on a phone", async () => {
