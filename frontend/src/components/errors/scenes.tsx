@@ -135,6 +135,12 @@ export function CrashScene({
     onSelect: () => {
       setManualRetry(false)
       if (reconnected) setConnection("online")
+      // The module loader caches a rejected chunk promise for this document.
+      // Only a deliberate retry may reload the page, never a reconnect event.
+      if (error.name === "ChunkLoadError" && navigator.onLine) {
+        window.location.reload()
+        return
+      }
       reset()
     },
   }

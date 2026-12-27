@@ -51,6 +51,23 @@ describe("GlobalError document", () => {
     expect(document.body.textContent).not.toContain("internal SQL credentials")
   })
 
+  it("only reloads a rejected route chunk on an explicit Retry", async () => {
+    const reload = vi.fn()
+    const reset = vi.fn()
+    const error = Object.assign(new Error("Failed to load chunk"), { name: "ChunkLoadError" })
+    vi.stubGlobal("location", { reload })
+    try {
+      const documentElement = GlobalError({ error, reset })
+      render(documentElement.props.children.props.children)
+      expect(reload).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole("button", { name: /Retry/ }))
+      await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+      expect(reset).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("keeps its authenticated recovery destination and Retry usable after client mount", async () => {
     useAuthStore.setState({ isAuthenticated: true, hasHydrated: true })
     const reset = vi.fn()

@@ -455,6 +455,28 @@ test.describe('notices and error scenes: real-service signed-in flows', () => {
     expect(errors).toEqual([]);
   });
 
+  test('a new completion notice expires after keyboard dismissal of the previous one', async ({ browser: _browser }, info) => {
+    const next = await ownTask('Notice expiry', true);
+    await page.mouse.move(0, 0);
+    const toast = await checkCompletion('success');
+    const dismiss = toast.getByRole('button', { name: 'Dismiss notification' });
+    await dismiss.focus();
+    await expect(dismiss).toBeFocused();
+    await dismiss.press('Enter');
+    await expect(toast).toHaveCount(0);
+
+    // Keep the same mounted Toaster. Navigating here would reset a stuck focus pause.
+    const circle = cardFor(page, next.title).getByRole('button', { name: 'Mark as complete', exact: true });
+    await circle.press('Enter');
+    await expect(toast).toBeVisible();
+    const shown = await page.evaluate(() => performance.now());
+    await expect(toast).toHaveCount(0, { timeout: 6_000 });
+    const elapsedMs = await page.evaluate(() => performance.now()) - shown;
+    await evidence(info, 'completion-auto-dismiss', { elapsedMs });
+    // A normal success lives for four seconds, followed by its exit animation.
+    expect(elapsedMs).toBeGreaterThanOrEqual(3_000);
+  });
+
   test('a rejected completion PUT shows an error without announcing success', async () => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -685,7 +707,16 @@ test.describe('notices and error scenes: real-service signed-in flows', () => {
       await page.waitForFunction(c => c.times.shown > 0 && performance.timeOrigin + performance.now() - c.times.shown >= 750, clock);
       if (input === 'pointer') await undo.hover(); else await undo.focus();
       await expect(ring).toHaveCSS('animation-play-state', 'paused');
-      const offset = await ring.evaluate(element => getComputedStyle(element).strokeDashoffset);
+      // Between frames CSS can already say "paused" while the animation
+      // still has a pending pause. Its final offset is latched at the next paint.
+      const offset = await ring.evaluate(async element => {
+        const drain = element.getAnimations().find(animation =>
+          animation instanceof CSSAnimation && animation.animationName === 'toast-drain');
+        if (!drain) throw new Error('Missing countdown animation');
+        await drain.ready;
+        if (drain.playState !== 'paused') throw new Error('Countdown did not pause');
+        return getComputedStyle(element).strokeDashoffset;
+      });
       await page.waitForTimeout(8_200);
       expect(deleteCount).toBe(0);
       expect(await ring.evaluate(element => getComputedStyle(element).strokeDashoffset)).toBe(offset);
@@ -886,19 +917,27 @@ test.describe('notices and error scenes: real-service signed-in flows', () => {
     } finally { await runFile('docker', ['start', verifiedId], { timeout: 60_000 }); }
   });
 
-  test('categories chunk HTTP500 investigation records the actual fallback and verifies recovery when the segment scene appears', async ({ browser: _browser }, info) => {
+  test('categories chunk HTTP500 recovers from the segment or page error with one Retry', async ({ browser: _browser }, info) => {
     const probeContext = await context.browser()!.newContext({ baseURL: FRONTEND_BASE, storageState: owner.storage });
     const probe = await probeContext.newPage();
     let taskScripts: string[];
     let categoryScripts: string[];
     let chunks: string[];
+    // The hydrated navbar can prefetch every linked route. Compare the scripts
+    // shipped in the two original documents before those requests mix the sets.
+    const documentScripts = async (path: string, heading: string) => {
+      const response = await probe.goto(path);
+      if (!response?.ok()) throw new Error('Cannot inspect document for ' + path);
+      await expect(probe.getByRole('heading', { name: heading, exact: true, level: 1 })).toBeVisible({ timeout: 30_000 });
+      return probe.evaluate(html => {
+        const document = new DOMParser().parseFromString(html, 'text/html');
+        return Array.from(document.querySelectorAll('script[src]'), script =>
+          new URL(script.getAttribute('src')!, location.href).href);
+      }, await response.text());
+    };
     try {
-      await probe.goto('/tasks');
-      await expect(probe.getByRole('heading', { name: 'Tasks', exact: true, level: 1 })).toBeVisible({ timeout: 30_000 });
-      taskScripts = await probe.locator('script[src]').evaluateAll(elements => elements.map(element => (element as HTMLScriptElement).src));
-      await probe.goto('/categories');
-      await expect(probe.getByRole('heading', { name: 'Categories', exact: true, level: 1 })).toBeVisible({ timeout: 30_000 });
-      categoryScripts = await probe.locator('script[src]').evaluateAll(elements => elements.map(element => (element as HTMLScriptElement).src));
+      taskScripts = await documentScripts('/tasks', 'Tasks');
+      categoryScripts = await documentScripts('/categories', 'Categories');
       chunks = categoryScripts.filter(url => url.includes('/_next/static/') && !taskScripts.includes(url));
     } finally {
       try {
@@ -934,9 +973,10 @@ test.describe('notices and error scenes: real-service signed-in flows', () => {
       await categoriesLink.click({ timeout: 10_000 });
       const scene = page.getByRole('heading', { name: 'Something went wrong while loading categories.', exact: true });
       // Allow the client transition to settle, including its observed full-page fallback.
-      // Absence of this scene is an investigation result, never a claimed recovery.
+      // A failure loading the segment boundary itself can reach the page boundary.
       await Promise.race([
         scene.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => undefined),
+        page.getByRole('heading', { name: 'This screen hit a snag.', exact: true }).waitFor({ state: 'visible', timeout: 10_000 }).catch(() => undefined),
         page.getByRole('heading', { name: 'Welcome back', exact: true }).waitFor({ state: 'visible', timeout: 10_000 }).catch(() => undefined),
       ]);
       const observation = {
@@ -954,15 +994,14 @@ test.describe('notices and error scenes: real-service signed-in flows', () => {
       expect(blocked.length, 'the investigation follows at least one successfully fulfilled static HTTP500').toBeGreaterThan(0);
       if (observation.sceneVisible) {
         await expect(page.getByTestId('navbar-desktop')).toBeVisible();
-        await page.unroute('**/_next/static/**');
-        await page.getByRole('button', { name: /^Retry/ }).click();
-        await expect(page.getByRole('heading', { name: 'Categories', exact: true })).toBeVisible();
-        await evidence(info, 'segment-chunk-failure', { ...observation, recovered: true });
       } else {
-        const observedFallback = new URL(observation.actualURL).pathname === '/auth/login' ? 'Sign in' : observation.headings.join(' | ');
-        info.annotations.push({ type: 'investigation', description: 'Static HTTP500 did not render the Planora categories segment scene. Observed fallback: ' + observedFallback + '. Retry recovery was not exercised; see segment-chunk-observation.' });
-        await evidence(info, 'segment-chunk-failure', { ...observation, observedFallback, recoveryAttempted: false });
+        await expect(page.getByRole('heading', { name: 'This screen hit a snag.', exact: true })).toBeVisible();
       }
+      await page.unroute('**/_next/static/**');
+      await page.getByRole('button', { name: /^Retry/ }).click();
+      await expect(page.getByRole('heading', { name: 'Categories', exact: true, level: 1 })).toBeVisible();
+      await expect(page.getByTestId('navbar-desktop')).toBeVisible();
+      await evidence(info, 'segment-chunk-failure', { ...observation, recovered: true });
     } finally { await page.unroute('**/_next/static/**'); }
   });
 
