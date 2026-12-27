@@ -435,7 +435,10 @@ coalesces overlapping requests and reconciles the counts once pending actions se
 When the socket is down it polls the summary every 20 seconds while visible; it
 deduplicates live ids and caps the in-memory bell list at 100 items. Read actions
 are optimistic and reconcile from a later summary on failure. OS notifications
-require browser permission and a background/unfocused tab; this is not a service
+require browser permission and a background or unfocused tab. They belong to the
+session that received them. On logout, a new login or a change of account, the
+tab revokes pending clicks and asks the browser to close those notifications.
+A silent token rotation for the same account preserves them. There is no service
 worker push subsystem. The open branch merges comments/subtasks every nine seconds
 as well as reacting to room signals and short post-action catch-up timers.
 

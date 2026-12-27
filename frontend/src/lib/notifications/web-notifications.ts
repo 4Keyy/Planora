@@ -1,3 +1,4 @@
+import { sessionSignal } from "@/lib/session-epoch"
 import { isGuid } from "@/lib/utils"
 
 const ICON_URL = "/favicon.svg"
@@ -48,23 +49,48 @@ export function notifySystem(input: SystemNotificationInput): void {
   if (focused) return
 
   try {
+    const lifetime = sessionSignal()
     const notification = new Notification(input.title, {
       body: input.body,
       tag: input.tag ?? (input.taskId ? `planora-task-${input.taskId}` : "planora"),
       icon: ICON_URL,
       badge: ICON_URL,
     })
+    // The OS notification can outlive the account that received it. A click
+    // already queued by the browser must also lose permission to navigate.
+    let active = true
+    function release() {
+      active = false
+      lifetime.removeEventListener("abort", dismiss)
+      notification.onclick = notification.onclose = notification.onerror = null
+    }
+    function dismiss() {
+      if (!active) return
+      release()
+      try {
+        notification.close()
+      } catch {
+        /* native close is best-effort, the callback is already revoked */
+      }
+    }
+    notification.onclose = notification.onerror = release
     notification.onclick = () => {
+      if (!active || lifetime.aborted) return
       try {
         window.focus()
       } catch {
         /* focus may be blocked — navigation below still works */
       }
-      if (isGuid(input.taskId)) {
-        window.location.href = `/branch/${input.taskId}`
+      try {
+        if (active && !lifetime.aborted && isGuid(input.taskId)) {
+          window.location.href = `/branch/${input.taskId}`
+        }
+      } finally {
+        dismiss()
       }
-      notification.close()
     }
+    if (lifetime.aborted) dismiss()
+    else lifetime.addEventListener("abort", dismiss, { once: true })
   } catch {
     /* some browsers throw if a Notification is constructed outside a permitted context */
   }
