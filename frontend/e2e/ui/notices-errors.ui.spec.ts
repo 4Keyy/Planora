@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { API_BASE, FRONTEND_BASE, registerVerifiedUser, requireFrontendReachable, submitLoginForm, UI_PASSWORD } from './_helpers';
 import { retryRateLimited } from '../_rate-limit';
 import { GeometryRateBudget } from './_card-geometry';
+import { decodeJwt } from '../../src/lib/jwt';
 
 const runFile = promisify(execFile);
 const require = createRequire(resolve(process.cwd(), 'package.json'));
@@ -312,19 +313,26 @@ test.describe('notices and error scenes: real-service signed-in flows', () => {
       await stranger?.context.close();
     }
   });
-  test.beforeEach(async ({ browser }) => {
+  test.beforeEach(async ({ browser }, info) => {
     contextOpen = false;
     await owner.context.addCookies(owner.storage.cookies);
     const csrfResponse = await retryRateLimited(() => owner.context.request.get(API_BASE + '/auth/api/v1/auth/csrf-token'));
     expect(csrfResponse.ok(), 'fixture renewal obtains real CSRF').toBe(true);
     const csrfBody = await csrfResponse.json() as Json;
     owner.csrf = String(csrfBody.token ?? csrfBody.Token);
-    const refresh = await retryRateLimited(() => owner.context.request.post(API_BASE + '/auth/api/v1/auth/refresh', {
-      headers: { 'X-CSRF-Token': owner.csrf }, data: {},
-    }));
-    expect(refresh.ok(), 'renew fixture through the real Auth refresh endpoint').toBe(true);
-    const refreshed = await refresh.json() as Json;
-    owner.token = String(refreshed.accessToken ?? refreshed.AccessToken);
+    // The new page restores its own session. Rotate the API fixture only if
+    // its access token might expire during this test, including clock skew.
+    const exp = decodeJwt(owner.token)?.exp;
+    if (typeof exp !== 'number' || !Number.isFinite(exp) || exp * 1000 <= Date.now() + info.timeout + 30_000) {
+      const refresh = await retryRateLimited(() => owner.context.request.post(API_BASE + '/auth/api/v1/auth/refresh', {
+        headers: { 'X-CSRF-Token': owner.csrf }, data: {},
+      }));
+      expect(refresh.ok(), 'renew fixture through the real Auth refresh endpoint').toBe(true);
+      const refreshed = await refresh.json() as Json;
+      const token = refreshed.accessToken ?? refreshed.AccessToken;
+      if (typeof token !== 'string' || !token) throw new Error('Missing fixture access token');
+      owner.token = token;
+    }
     owner.storage = { ...owner.storage, cookies: await owner.context.cookies() };
     context = await browser.newContext({ baseURL: FRONTEND_BASE, storageState: owner.storage });
     contextOpen = true;
