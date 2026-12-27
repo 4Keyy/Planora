@@ -58,15 +58,10 @@ test('auth, sharing, todos and hidden viewer preferences work through the API ga
     const todoTitle = requireString(todo.title, 'todo title');
     const todoDescription = requireString(todo.description, 'todo description');
 
-    const viewerTodosResponse = await viewer.context.get('/todos/api/v1/todos?pageNumber=1&pageSize=50', {
-      headers: authHeaders(viewer),
-    });
-    await expectOk(viewerTodosResponse, 'viewer loads shared todos');
-    const viewerTodos = unwrapPagedItems(await viewerTodosResponse.json());
-    expect(
-      viewerTodos.some((item) => sameId(item.id, todoId) && item.title === todoTitle),
-      'viewer sees the shared task before hiding it',
-    ).toBe(true);
+    await expectGuestDenied(todoId);
+    await expectPrivateCategories(owner, ownerCategoryId, viewerCategoryId);
+    await expectPrivateCategories(viewer, viewerCategoryId, ownerCategoryId);
+    await expectUncategorizedTask(viewer, todoId, todoTitle);
 
     const hideResponse = await viewer.context.patch(`/todos/api/v1/todos/${todoId}/viewer-preferences`, {
       headers: authHeaders(viewer),
@@ -94,6 +89,7 @@ test('auth, sharing, todos and hidden viewer preferences work through the API ga
     expect(ownerDetail.title).toBe(todoTitle);
     expect(ownerDetail.description).toBe(todoDescription);
     expect(normalizeGuid(ownerDetail.userId)).toBe(normalizeGuid(owner.userId));
+    expect(normalizeGuid(ownerDetail.categoryId)).toBe(normalizeGuid(ownerCategoryId));
 
     const revealResponse = await viewer.context.patch(`/todos/api/v1/todos/${todoId}/viewer-preferences`, {
       headers: authHeaders(viewer),
@@ -110,10 +106,59 @@ test('auth, sharing, todos and hidden viewer preferences work through the API ga
     expect(revealedDetail.title).toBe(todoTitle);
     expect(revealedDetail.description).toBe(todoDescription);
     expect(revealedDetail.hidden).toBe(false);
+    expect(normalizeGuid(revealedDetail.categoryId)).toBe(normalizeGuid(viewerCategoryId));
+
+    const clearResponse = await viewer.context.patch(`/todos/api/v1/todos/${todoId}/viewer-preferences`, {
+      headers: authHeaders(viewer),
+      data: { viewerCategoryId: null, updateViewerCategory: true },
+    });
+    await expectOk(clearResponse, 'viewer clears only their own category');
+    await expectUncategorizedTask(viewer, todoId, todoTitle);
+    const unchangedOwner = unwrapObject(await getJson(owner.context, `/todos/api/v1/todos/${todoId}`, owner));
+    expect(normalizeGuid(unchangedOwner.categoryId)).toBe(normalizeGuid(ownerCategoryId));
   } finally {
     await Promise.all([owner.context.dispose(), viewer.context.dispose()]);
   }
 });
+
+async function expectGuestDenied(todoId: string) {
+  const guest = await newApiContext();
+  try {
+    for (const path of [
+      '/todos/api/v1/todos',
+      `/todos/api/v1/todos/${todoId}`,
+      '/categories/api/v1/categories',
+      `/collaboration/api/v1/comments/${todoId}`,
+      '/realtime/api/v1/notifications',
+      '/realtime/api/v1/notifications/summary',
+    ]) {
+      const response = await guest.get(path, { maxRedirects: 0 });
+      expect(response.status(), `anonymous GET ${path}`).toBe(401);
+    }
+  } finally {
+    await guest.dispose();
+  }
+}
+
+async function expectPrivateCategories(session: Session, ownId: string, friendId: string) {
+  const categories = unwrapArray(await getJson(session.context, '/categories/api/v1/categories', session));
+  const ids = categories.map((item) => normalizeGuid(item.id));
+  expect(ids).toContain(normalizeGuid(ownId));
+  expect(ids).not.toContain(normalizeGuid(friendId));
+}
+
+async function expectUncategorizedTask(viewer: Session, todoId: string, title: string) {
+  const todos = unwrapPagedItems(await getJson(viewer.context, '/todos/api/v1/todos?pageNumber=1&pageSize=50', viewer));
+  const row = todos.find((item) => sameId(item.id, todoId));
+  expect(row, 'viewer sees the shared task in the list').toBeDefined();
+  const detail = unwrapObject(await getJson(viewer.context, `/todos/api/v1/todos/${todoId}`, viewer));
+  for (const item of [row, detail]) {
+    expect(item?.title).toBe(title);
+    for (const field of ['categoryId', 'categoryName', 'categoryColor', 'categoryIcon']) {
+      expect(item?.[field] ?? null, `viewer has no ${field}`).toBeNull();
+    }
+  }
+}
 
 async function newApiContext() {
   return request.newContext({

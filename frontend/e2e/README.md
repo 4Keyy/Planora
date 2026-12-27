@@ -5,7 +5,7 @@ folder. The config does not start servers; prepare the stack before running test
 
 | Project | File pattern | Driver | Required service |
 |---|---|---|---|
-| `api` | `*.api.spec.ts` | `APIRequestContext`, no browser | Gateway at `E2E_API_URL`, default `http://127.0.0.1:5132`, plus backend dependencies |
+| `api` | `*.api.spec.ts` | `APIRequestContext` and Chromium for avatar decoding | Gateway at `E2E_API_URL`, default `http://127.0.0.1:5132`, plus backend dependencies and Mailpit |
 | `ui` | `*.ui.spec.ts` | Desktop Chrome / Chromium | Next.js at `E2E_FRONTEND_URL`, default `http://127.0.0.1:3000`, plus gateway/backend stack |
 
 The suite runs with one worker, `fullyParallel: false`, a 180-second test timeout,
@@ -132,13 +132,16 @@ and successful SMTP delivery. Inspect test totals and the process exit code.
 
 ## Scope of the suites
 
-The API spec covers registration, email verification, friendship creation,
-categories, shared tasks and viewer-specific hide/reveal through the gateway.
+`auth-todos-sharing-hidden.api.spec.ts` covers registration, email verification,
+friendship creation and shared tasks through the gateway. It checks anonymous
+access denial, separate category lists and the viewer's task category before
+assignment, after hide/reveal and after clearing it. The owner's category must
+survive those changes.
 Tracked UI specs cover login, registration, password recovery, email verification,
 profile rename and task-page entry/create-panel reachability. They do not cover
 every branch reply, ownership, realtime reconnect, accessibility or responsive state.
 
-`frozen-audience.api.spec.ts` creates four real verified users and covers frozen All friends snapshots, explicit refresh, child inheritance, direct/gRPC comment access, immediate revocation, cleanup and re-friending, plus retained SignalR sockets and durable notification boundaries. `avatar-native-upload.api.spec.ts` uploads a real PNG through the Linux gateway and verifies all three stored WebP variants with browser decoding and a spoofed MIME rejection. These flows require the real disposable services and never mock API access decisions.
+`frozen-audience.api.spec.ts` creates four real verified users and covers frozen All friends snapshots, explicit refresh, child inheritance, direct/gRPC comment access, immediate revocation, cleanup and re-friending, plus retained SignalR sockets and durable notification boundaries. `avatar-native-upload.api.spec.ts` uploads a real PNG through the gateway and verifies all three stored WebP variants with browser decoding and a spoofed MIME rejection. These flows require the real disposable services and never mock API access decisions.
 
 `ui/motion-geometry.ui.spec.ts` is included in the UI project and covers
 create-panel focus, task-card controls and navbar geometry in a real browser.
