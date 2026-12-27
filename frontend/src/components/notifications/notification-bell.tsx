@@ -92,9 +92,13 @@ export function NotificationBell({
   useEffect(() => {
     if (!open || !viewer) return
     void loadList()
-    return realtime.onResync(() => {
+    const unsubscribe = realtime.onResync(() => {
       if (epoch === sessionEpoch()) void loadList("resync")
     })
+    return () => {
+      unsubscribe()
+      if (epoch === sessionEpoch()) useNotificationStore.getState().cancelListWait()
+    }
   }, [open, viewer, epoch, loadList])
 
   useEffect(() => {

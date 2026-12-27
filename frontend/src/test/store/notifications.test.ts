@@ -406,6 +406,39 @@ describe("notifications store", () => {
       beforeEach(() => { vi.useFakeTimers() })
       afterEach(() => { vi.useRealTimers() })
 
+      it("drops a closed bell's retry but keeps the deadline for the next opening", async () => {
+        const get = vi.spyOn(api, "get").mockRejectedValueOnce(limited(2)).mockResolvedValueOnce(page("head"))
+        await notices().loadList()
+        const retry = notices().loadList("retry")
+        notices().cancelListWait()
+        await retry
+        expect(notices().listStatus).toBe("idle")
+        const reopened = notices().loadList()
+        await vi.advanceTimersByTimeAsync(1999)
+        expect(get).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(1)
+        await reopened
+        expect(get).toHaveBeenCalledTimes(2)
+        expect(notices().items[0].id).toBe("head")
+      })
+
+      it("keeps the summary recovery and does not cancel a dispatched read", async () => {
+        const get = vi.spyOn(api, "get").mockRejectedValueOnce(limited(2))
+          .mockResolvedValueOnce(summary(3)).mockResolvedValueOnce(page("fresh"))
+        await notices().hydrate()
+        const queued = notices().loadList()
+        notices().cancelListWait()
+        await vi.advanceTimersByTimeAsync(2000)
+        await queued
+        expect(get).toHaveBeenCalledTimes(2)
+        expect(notices().totalUnread).toBe(3)
+        expect(notices().listLoaded).toBe(false)
+        const sent = notices().loadList()
+        notices().cancelListWait()
+        await sent
+        expect(notices().items[0].id).toBe("fresh")
+      })
+
       it("waits for the summary deadline and coalesces a superseding reconnect", async () => {
         const get = vi.spyOn(api, "get").mockImplementation(async (url: string) =>
           url.endsWith("/summary") ? summary(4) : page("recent"))

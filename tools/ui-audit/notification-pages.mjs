@@ -136,8 +136,48 @@ async function checkSummary(browser, width) {
   }
 }
 
+// Closing the panel while Retry-After is active must drop the queued list
+// request without affecting the unread counter or the next opening.
+async function checkClosedBell(browser, width) {
+  const context = await browser.newContext({
+    viewport: { width, height: 844 }, hasTouch: width < 768, serviceWorkers: 'block',
+  })
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context)
+    const page = await context.newPage()
+    const pages = []
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.route('**/realtime/api/v1/notifications', async route => {
+      pages.push(performance.now())
+      if (pages.length === 1) return route.fulfill({ status: 429, headers: { 'Retry-After': '2' }, json: {} })
+      await route.fulfill({ json: [row(3)] })
+    })
+    await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
+    const bell = page.getByRole('button', { name: /^Notifications(,|$)/ }).filter({ visible: true }).first()
+    const panel = page.getByRole('dialog', { name: 'Notifications' })
+    await bell.click()
+    await panel.getByRole('button', { name: 'Retry notifications' }).click()
+    await expect(panel.getByText('Loading notifications…')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+    await page.waitForTimeout(2100)
+    assert.equal(pages.length, 1, 'Closed bell sent a delayed list read')
+    await bell.click()
+    await expect(panel.getByRole('button', { name: /Record 3/ })).toBeVisible()
+    assert.equal(pages.length, 2)
+    assert.deepEqual(errors, [])
+    console.log('PASS', width, 'cancel queued retry on Escape, reload on reopen')
+  } finally {
+    await context.close()
+  }
+}
+
 const browser = await chromium.launch({ channel: values.channel })
 try {
+  for (const width of [390, 1440]) await checkClosedBell(browser, width)
   for (const width of [390, 1440]) await checkSummary(browser, width)
   for (const width of [320, 390, 1440]) await check(browser, width)
 } finally {

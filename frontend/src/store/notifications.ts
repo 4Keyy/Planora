@@ -79,6 +79,7 @@ interface NotificationsState {
 
   hydrate: () => Promise<void>
   loadList: (direction?: "older" | "newer" | "retry" | "resync") => Promise<void>
+  cancelListWait: () => void
   ingest: (payload: NotificationPayload) => boolean
   markTaskRead: (taskId: string) => Promise<void>
   markRead: (ids: string[]) => Promise<void>
@@ -286,6 +287,18 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
     }
   },
 
+  // Closing the bell only releases work still waiting for Retry-After.
+  // Keep the shared deadline, summary recovery and any GET already on the wire.
+  cancelListWait: () => {
+    if (!owner.listWait) return
+    owner.listWait.abort()
+    owner.listWait = undefined
+    owner.listReads = null
+    owner.returningLive = null
+    owner.requestedTrail = owner.trail
+    set({ listStatus: "idle" })
+  },
+
   /** Fetch the newest notifications for the bell dropdown (lazy, on first open). */
   loadList: async (direction) => {
     const scope = owner
@@ -327,6 +340,7 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
         reads.clear()
         for (const body of scope.pendingReads) reads.add(body)
       }
+      scope.listWait = undefined
       const res = await api.get<NotificationPayload[]>(LIST_URL,
         cursor ? { ...scope.config, params: { cursor } } : scope.config)
       if (!current(scope) || reads !== scope.listReads) return
