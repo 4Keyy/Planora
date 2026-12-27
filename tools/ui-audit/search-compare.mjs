@@ -7,11 +7,30 @@ const metrics = ['visible', 'focus', 'input', 'typed', 'lastChange', 'maxGap']
 const scenarios = ['empty', 'full', 'categories', 'friends', 'unavailable']
 const methods = ['pointer', 'keyboard']
 
+export function checkDependency({ scenario, iteration, delayAfterOpenMs, dependency }) {
+  // Legacy runs started the delay at request time, possibly before sign-in settled.
+  if (delayAfterOpenMs === undefined) {
+    assert.equal(dependency, undefined, 'Unexpected dependency timing in legacy sample')
+    return
+  }
+  assert.equal(delayAfterOpenMs, 600, 'Unknown dependency delay')
+  if (iteration !== 0 || !['categories', 'friends'].includes(scenario)) {
+    assert.equal(dependency, undefined, 'Unexpected dependency timing')
+    return
+  }
+  const { start, end } = dependency ?? {}
+  // Resource Timing and timer quantization can differ by a millisecond.
+  assert.ok(Number.isFinite(start) && Number.isFinite(end) &&
+    end - Math.max(start, 0) >= delayAfterOpenMs - 2, 'Missing or early dependency response: ' + scenario)
+}
+
 function collect(rows) {
   const groups = new Map()
   const seen = new Set()
   let longTasks = 0
+  let dependencyMisses = 0
   for (const row of rows) {
+    checkDependency(row)
     const { width, scenario, method, iteration, requests, frames } = row
     assert.ok(typeof row.chrome === 'string' && row.chrome && typeof row.freshBrowser === 'boolean' && Number.isInteger(row.settleMs))
     assert.ok([390, 1440].includes(width) && scenarios.includes(scenario) && methods.includes(method))
@@ -27,6 +46,13 @@ function collect(rows) {
     seen.add(key)
     assert.deepEqual(requests, { categories: 1, friends: 1, open: iteration + 1, done: iteration + 1 }, key)
     assert.ok(metrics.every(name => Number.isFinite(row[name]) && row[name] >= 0), key)
+    if (row.dependency) {
+      if (row.match !== undefined) {
+        assert.ok(Number.isFinite(row.match) && row.match >= row.typed && frames.includes(row.match),
+          'Invalid match frame ' + key)
+      }
+      if (row.match === undefined || row.match >= row.dependency.end) dependencyMisses++
+    }
     assert.equal(row.lastChange, row.rows.at(-1), key)
     assert.ok(frames.at(-1) >= 1000, 'Truncated frame sample ' + key)
     assert.equal(row.maxGap, Math.max(...frames.map((t, i) => t - (frames[i - 1] ?? 0))), key)
@@ -36,7 +62,7 @@ function collect(rows) {
     groups.get(group).push(row)
   }
   assert.equal(seen.size, 80, 'Expected both viewport widths, all five scenarios, both methods and four iterations')
-  return { groups, longTasks }
+  return { groups, longTasks, dependencyMisses }
 }
 
 function stats(rows, metric) {
@@ -50,6 +76,7 @@ function pool(series) {
   const groups = new Map()
   const signatures = new Set()
   let longTasks = 0
+  let dependencyMisses = 0
   for (const rows of series) {
     const run = collect(rows)
     // Relabelling or reordering the same measurements must not double the sample size.
@@ -58,12 +85,13 @@ function pool(series) {
     assert.ok(!signatures.has(signature), 'Repeated series')
     signatures.add(signature)
     longTasks += run.longTasks
+    dependencyMisses += run.dependencyMisses
     for (const [group, samples] of run.groups) {
       if (!groups.has(group)) groups.set(group, [])
       groups.get(group).push(...samples)
     }
   }
-  return { groups, longTasks }
+  return { groups, longTasks, dependencyMisses }
 }
 
 export function compareSearch(before, after) {
@@ -73,8 +101,8 @@ export function compareSearch(before, after) {
 export function compareRuns(pairs) {
   assert.ok(pairs.length && pairs.every(pair => pair.length === 2), 'Expected pairs of complete runs')
   const settings = new Set(pairs.flat(2).map(r =>
-    JSON.stringify([r.chrome, r.freshBrowser, r.settleMs, 'keystrokes' in r, r.driver?.mode])))
-  assert.equal(settings.size, 1, 'Browser, launch options or input tracing differ')
+    JSON.stringify([r.chrome, r.freshBrowser, r.settleMs, r.delayAfterOpenMs, 'keystrokes' in r, r.driver?.mode])))
+  assert.equal(settings.size, 1, 'Browser, launch options, delayed reads or input tracing differ')
   const baseline = pool(pairs.map(([rows]) => rows))
   const candidate = pool(pairs.map(([, rows]) => rows))
   const comparisons = []
@@ -86,7 +114,8 @@ export function compareRuns(pairs) {
         over: to - from > Math.max(16, 0.1 * from) })
     }
   }
-  return { comparisons, longTasks: [baseline.longTasks, candidate.longTasks] }
+  return { comparisons, longTasks: [baseline.longTasks, candidate.longTasks],
+    dependencyMisses: [baseline.dependencyMisses, candidate.dependencyMisses] }
 }
 
 function read(file, label) {
@@ -101,8 +130,10 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   for (let i = 0; i < args.length; i += 4) {
     pairs.push([read(args[i], args[i + 1]), read(args[i + 2], args[i + 3])])
   }
-  const { comparisons, longTasks } = compareRuns(pairs)
+  const { comparisons, longTasks, dependencyMisses } = compareRuns(pairs)
   const misses = comparisons.filter(c => c.over)
-  console.log(JSON.stringify({ runs: pairs.length, total: comparisons.length, longTasks, misses }, null, 2))
-  if (misses.length) process.exitCode = 1
+  const delayed = pairs[0][0][0].delayAfterOpenMs !== undefined
+  console.log(JSON.stringify({ runs: pairs.length, total: comparisons.length, longTasks,
+    dependencyMisses: delayed ? dependencyMisses : undefined, misses }, null, 2))
+  if (misses.length || dependencyMisses[1]) process.exitCode = 1
 }

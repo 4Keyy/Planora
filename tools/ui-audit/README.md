@@ -235,10 +235,29 @@ key events. The `driver` field uses milliseconds.
 Keep the two modes separate from each other and the standard benchmark.
 These diagnostics never reduce the reported latency or change the p95 limits.
 
-The fixture provides no tasks, a full
-search page, a 600 ms delay on the first category or friend read, or failures on
-both task reads. Hover preparation may precede the click. The test waits for
-sign-in, opens by click or Ctrl+K, types `flights`, clears and closes.
+The fixture provides no tasks, a full search page, a delayed category or
+friend read, or failures on both task reads. Hover preparation may precede
+the click. The test waits for sign-in, opens by click or Ctrl+K, types
+`flights`, clears and closes.
+
+In the two delayed cases, the first response waits 600 ms after **both**
+the request and the first opening action. A preload cannot use up that delay
+during the settling period. Each record identifies this protocol with
+`delayAfterOpenMs`. On the first opening of each delayed case, `dependency.start`
+and `dependency.end` are the browser's Resource Timing start and response end
+relative to the click or keydown. A negative start means preloading. The check
+allows 2 ms for rounding and timer resolution. The three repeat openings reuse
+the same read. Older datasets without this field delayed from request start
+alone. Compare those only with each other.
+
+`match` is the first sampled frame after the full query was entered where
+the list text contains “Book the flights” and the task loading status has
+cleared. It is absent if no such frame was seen in the sampling interval.
+For runs with the new delay, `dependencyMisses` counts first openings where
+no such frame preceded `dependency.end`, separately for baseline and candidate.
+A missing match or a match at or after the response counts as a miss. This
+measures the order of the sampled frames and responses, without inferring
+why a frame was late.
 
 Times are milliseconds relative to the click or keydown. `start` is measured
 from the page time origin. `visible` is the first animation frame with a
@@ -256,7 +275,8 @@ label after each filename, or `-` for output without a `build` field. The
 comparison requires all 80 openings in each group and the same Chrome version,
 launch mode, settling time and input tracing. It checks request counts and
 reports p95 increases over the greater of 16 ms and 10% of baseline. Exit 1
-indicates an increase above that threshold or invalid input. The first and
+indicates an increase above that threshold, a candidate dependency miss
+or invalid input. The first and
 repeat groups have five and fifteen observations respectively, so their p95s
 are maxima. For larger samples, append another four arguments per pair of runs.
 Each run is checked separately before pooling its raw times. Two pairs give

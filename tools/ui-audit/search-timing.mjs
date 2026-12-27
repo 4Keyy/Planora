@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { parseArgs } from 'node:util'
 import { installMockApi } from './mock-api.mjs'
+import { checkDependency } from './search-compare.mjs'
 import { driverModes, driverTiming } from './search-driver.mjs'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
@@ -29,6 +30,7 @@ assert.ok(mode === undefined || driverModes.includes(mode), 'Expected --trace-dr
 const traceInput = values['trace-input'] || mode !== undefined
 const settleMs = Number(values['settle-ms'])
 assert.ok(Number.isSafeInteger(settleMs) && settleMs >= 0 && settleMs <= 10000)
+const delayAfterOpenMs = 600
 const launch = () => chromium.launch({ channel: values.channel })
 
 function instrument(traceInput) {
@@ -74,9 +76,13 @@ function instrument(traceInput) {
         }
         const list = panel.querySelector('[role=listbox]')
         const status = panel.querySelector('[role=status]')?.textContent
-        if (status !== 'Loading tasks' && list && previous !== list.textContent) {
-          previous = list.textContent
-          data.rows.push(now)
+        if (status !== 'Loading tasks' && list) {
+          const text = list.textContent
+          if (previous !== text) {
+            previous = text
+            data.rows.push(now)
+          }
+          if (data.typed != null && data.match == null && text.includes('Book the flights')) data.match = now
         }
       }
       if (now < 1000) requestAnimationFrame(frame)
@@ -107,6 +113,9 @@ async function measure(browser, scenario, method) {
   const context = await browser.newContext({
     viewport: { width, height: width < 768 ? 844 : 900 }, serviceWorkers: 'block',
   })
+  const opened = Promise.withResolvers()
+  const delayedPath = scenario === 'categories' ? '/categories/api/v1/categories'
+    : scenario === 'friends' ? '/friendships' : undefined
   try {
     await context.route('**/*', route =>
       new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
@@ -123,7 +132,11 @@ async function measure(browser, scenario, method) {
       if (url.pathname === '/categories/api/v1/categories' || url.pathname === '/friendships') {
         const name = url.pathname === '/friendships' ? 'friends' : 'categories'
         requests[name]++
-        if (scenario === name) await new Promise(resolve => setTimeout(resolve, 600))
+        if (scenario === name) {
+          // A category preload can start long before the search button is pressed.
+          await opened.promise
+          await new Promise(resolve => setTimeout(resolve, delayAfterOpenMs))
+        }
       } else if (url.pathname.endsWith('/todos') && params.get('revealHidden') === 'true') {
         requests[params.get('isCompleted') === 'true' ? 'done' : 'open']++
         if (scenario === 'unavailable') return route.fulfill({ status: 503, json: { error: 'fixture' } })
@@ -138,6 +151,7 @@ async function measure(browser, scenario, method) {
     for (let iteration = 0; iteration < 4; iteration++) {
       if (method === 'pointer') await button.click()
       else await page.keyboard.press('Control+k')
+      if (iteration === 0) opened.resolve()
       const input = panel.getByRole('combobox')
       const checking = mode && performance.now()
       if (mode !== 'immediate') await expect(input).toBeFocused()
@@ -150,6 +164,18 @@ async function measure(browser, scenario, method) {
       const sample = await page.evaluate(() => window.paletteTiming)
       assert.ok([sample.focus, sample.visible, sample.input, sample.typed].every(Number.isFinite))
       assert.ok(sample.rows.length)
+      if (iteration === 0 && delayedPath) {
+        // Read the browser's own clock after frame sampling, including preloads
+        // whose start precedes the click. No URLs or request headers are saved.
+        await page.waitForFunction(path => performance.getEntriesByType('resource')
+          .some(e => new URL(e.name).pathname === path), delayedPath)
+        sample.dependency = await page.evaluate(path => {
+          const entry = performance.getEntriesByType('resource').find(e => new URL(e.name).pathname === path)
+          const origin = window.paletteTiming.start
+          return { start: Math.round(entry.startTime - origin), end: Math.round(entry.responseEnd - origin) }
+        }, delayedPath)
+      }
+      checkDependency({ scenario, iteration, delayAfterOpenMs, dependency: sample.dependency })
       if (mode) {
         const probes = []
         for (let i = 0; i < 3; i++) {
@@ -177,13 +203,14 @@ async function measure(browser, scenario, method) {
       assert.equal(requests.open, iteration + 1, 'Closing triggered an open-task prefetch')
       assert.equal(requests.done, iteration + 1, 'Closing triggered a completed-task prefetch')
       const gaps = sample.frames.map((ms, i, frames) => ms - (frames[i - 1] ?? 0))
-      console.log(JSON.stringify({ chrome: browser.version(), width, scenario, method, iteration, freshBrowser, settleMs,
+      console.log(JSON.stringify({ chrome: browser.version(), width, scenario, method, iteration, freshBrowser, settleMs, delayAfterOpenMs,
         ...sample, maxGap: Math.max(...gaps), lastChange: sample.rows.at(-1), requests }))
     }
     assert.equal(requests.categories, 1)
     assert.equal(requests.friends, 1)
     assert.deepEqual(errors, [])
   } finally {
+    opened.resolve()
     await context.close()
   }
 }

@@ -93,3 +93,33 @@ test('separates focus-check modes and rejects incomplete driver records', () => 
   const missing = checked.map(({ keystrokes, ...row }) => row)
   assert.throws(() => compareSearch(missing, missing), /driver/)
 })
+
+test('requires a delayed response after the first opening and keeps older timings separate', () => {
+  const opening = series().map(row => {
+    const sample = { ...row, delayAfterOpenMs: 600 }
+    if (row.iteration === 0 && ['categories', 'friends'].includes(row.scenario)) {
+      sample.dependency = { start: row.scenario === 'categories' ? -840 : 30, end: 650 }
+      sample.match = 500
+    }
+    return sample
+  })
+  assert.equal(compareSearch(opening, opening).comparisons.length, 48)
+  const delayed = opening.map(row => row.dependency && row.scenario === 'categories'
+    ? { ...row, match: row.width === 390 ? undefined : 1000 } : row)
+  assert.deepEqual(compareSearch(opening, delayed).dependencyMisses, [0, 4])
+  assert.deepEqual(compareSearch(delayed, opening).dependencyMisses, [4, 0])
+  for (const match of [10, 300, NaN]) {
+    const invalidFrame = opening.map(row => row.dependency ? { ...row, match } : row)
+    assert.throws(() => compareSearch(opening, invalidFrame), /match frame/)
+  }
+  assert.throws(() => compareSearch(series(), opening), /differ/)
+  const invalid = (change, iteration = 0) => opening.map(row =>
+    row.scenario === 'categories' && row.iteration === iteration ? { ...row, dependency: change } : row)
+  for (const timing of [undefined, { start: -840, end: -210 }, { start: 310, end: 450 },
+    { start: 700, end: 620 }, { start: 120, end: 670 }, { start: NaN, end: 620 }]) {
+    const rows = invalid(timing)
+    assert.throws(() => compareSearch(rows, rows), /dependency/)
+  }
+  const warm = invalid({ start: -840, end: 630 }, 1)
+  assert.throws(() => compareSearch(warm, warm), /dependency/)
+})
