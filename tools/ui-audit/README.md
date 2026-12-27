@@ -82,6 +82,12 @@ At 390 and 1440 px the check also holds a category rename across navigation
 from Categories to Tasks. It releases the save while the picker is open and
 checks the new label, selection and draft without a second list read.
 
+The notification check returns 429 with a JSON delay for the unread summary.
+It restores focus and opens the bell during that delay, then returns 429 with
+a Retry-After header for the list. Both reads must wait at least two seconds,
+including the manual retry. A separate scenario verifies cursor navigation
+and focus after a 503.
+
 The branch check uses mock data and touch input at 320, 390, 768 and 1440 CSS pixels.
 It checks the centre and edges of controls, edits and cancels, then replies to a message
 and a subtask. Delete controls receive a trial tap only. No account is needed.

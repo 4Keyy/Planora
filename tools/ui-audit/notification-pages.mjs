@@ -96,6 +96,12 @@ async function checkSummary(browser, width) {
     await installMockApi(context)
     const page = await context.newPage()
     page.on('pageerror', error => errors.push(error.message))
+    const pages = []
+    await page.route('**/realtime/api/v1/notifications', async route => {
+      pages.push(performance.now())
+      if (pages.length === 1) return route.fulfill({ status: 429, headers: { 'Retry-After': '2' }, json: {} })
+      await route.fulfill({ json: [row(3)] })
+    })
     await page.route('**/realtime/api/v1/notifications/summary', async route => {
       requests.push(performance.now())
       if (requests.length === 1) return route.fulfill({ status: 429, json: { retryAfter: 2 } })
@@ -108,6 +114,17 @@ async function checkSummary(browser, width) {
       document.dispatchEvent(new Event('visibilitychange'))
       window.dispatchEvent(new Event('focus'))
     })
+    const bell = page.getByRole('button', { name: /^Notifications(,|$)/ }).filter({ visible: true }).first()
+    await bell.click()
+    const panel = page.getByRole('dialog', { name: 'Notifications' })
+    await panel.getByRole('button', { name: 'Retry notifications' }).click()
+    await expect(panel.getByRole('button', { name: /Record 3/ })).toBeVisible()
+    const firstPage = pages[0] - requests[0]
+    const retriedPage = pages[1] - pages[0]
+    assert.ok(firstPage >= 2000, 'List bypassed summary deadline after ' + Math.round(firstPage) + ' ms')
+    assert.ok(retriedPage >= 2000, 'List retried early after ' + Math.round(retriedPage) + ' ms')
+    assert.equal(pages.length, 2)
+    console.log('PASS', width, 'list after summary and manual retry', Math.round(firstPage), Math.round(retriedPage), 'ms')
     await expect(page.getByRole('button', { name: 'Notifications, 4 unread' }).filter({ visible: true }).first()).toBeVisible()
     const elapsed = requests[1] - requests[0]
     assert.ok(elapsed >= 2000, 'Summary retried early after ' + Math.round(elapsed) + ' ms')

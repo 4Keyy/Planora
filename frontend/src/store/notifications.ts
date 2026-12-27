@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import { api } from "@/lib/api"
 import { createListRetryPolicy } from "@/lib/list-retry"
+import { waitForRetry } from "@/lib/retry-delay"
 import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
@@ -147,7 +148,9 @@ function newOwner() {
     pendingReads: new Set<ReadTarget>(),
     checkedTasks: new Set<string>(),
     hydrating: false,
-    summaryRetry: createListRetryPolicy(),
+    readRetry: createListRetryPolicy(),
+    listWait: undefined as AbortController | undefined,
+    summaryRetrySpent: false,
     summaryTimer: undefined as ReturnType<typeof setTimeout> | undefined,
     reconcile: false,
     toastIds: new Set<string>(),
@@ -159,6 +162,29 @@ type Owner = ReturnType<typeof newOwner>
 
 function current(scope: Owner) {
   return scope === owner && !!scope.userId && scope.userId === viewerId() && scope.epoch === sessionEpoch()
+}
+
+// The list and summary share the viewer's quota, but only the summary refreshes
+// in the background. A second 429 must not start a polling loop.
+function deferSummary(scope: Owner) {
+  if (scope.summaryTimer !== undefined || scope.summaryRetrySpent) return
+  let delay: number
+  try {
+    delay = scope.readRetry.remainingMs()
+  } catch {
+    scope.summaryRetrySpent = true
+    return // A long server deadline is left to the next foreground read.
+  }
+  scope.summaryTimer = setTimeout(() => {
+    if (!current(scope)) return
+    // A concurrent list response may have extended the deadline.
+    if (scope.readRetry.isWaiting()) {
+      scope.summaryTimer = undefined
+      deferSummary(scope)
+    } else {
+      void useNotificationStore.getState().hydrate()
+    }
+  }, delay)
 }
 
 function publishSummary(data: SummaryDto, read?: ReadTarget) {
@@ -221,13 +247,15 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   /** Load the compact unread summary (total + per-task). Called on login and after reconnects. */
   hydrate: async () => {
     const scope = owner
-    if (!current(scope) || scope.summaryRetry.isWaiting()) return
+    if (!current(scope)) return
+    if (scope.readRetry.isWaiting()) return deferSummary(scope)
     if (scope.hydrating || scope.pendingReads.size) {
       scope.reconcile = true
       return
     }
     // A focus or reconnect at the deadline can take the scheduled read.
     const recovering = scope.summaryTimer !== undefined
+    scope.summaryRetrySpent = false
     clearTimeout(scope.summaryTimer)
     scope.summaryTimer = undefined
     scope.hydrating = true
@@ -242,20 +270,16 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
           else scope.reconcile = true
         } catch (error) {
           if (!current(scope)) return
-          const delay = scope.summaryRetry.delay(error, 0)
-          if (scope.summaryRetry.isWaiting()) {
-            // Fold pending refreshes into a single recovery. A second 429
-            // still blocks early requests, but never starts a polling loop.
+          scope.readRetry.delay(error, 0)
+          if (scope.readRetry.isWaiting()) {
             scope.reconcile = false
-            if (!recovering && delay !== null) {
-              scope.summaryTimer = setTimeout(() => {
-                if (current(scope)) void get().hydrate()
-              }, delay)
-            }
-            return
+            scope.summaryRetrySpent = recovering
+            return deferSummary(scope)
           }
           // Other failures keep the last known indicators.
         }
+        // A list request may have been limited while this summary was in flight.
+        if (scope.reconcile && scope.readRetry.isWaiting()) return deferSummary(scope)
       } while (current(scope) && scope.reconcile && !scope.pendingReads.size)
     } finally {
       scope.hydrating = false
@@ -286,11 +310,23 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
     // Only reads overlapping this GET override its rows. A later GET must be able
     // to correct an optimistic read that the server never saved.
     const reads = new Set(scope.pendingReads)
+    scope.listWait?.abort()
     scope.listReads = reads
     scope.returningLive = !cursor && get().hasNewer ? [] : null
     const before = get().seen
     set({ listStatus: "loading" })
     try {
+      if (scope.readRetry.isWaiting()) {
+        const wait = new AbortController()
+        scope.listWait = wait
+        while (scope.readRetry.isWaiting()) {
+          await waitForRetry(scope.readRetry.remainingMs(), wait.signal)
+          if (!current(scope) || reads !== scope.listReads) return
+        }
+        // Only optimistic writes still pending when this GET starts can override it.
+        reads.clear()
+        for (const body of scope.pendingReads) reads.add(body)
+      }
       const res = await api.get<NotificationPayload[]>(LIST_URL,
         cursor ? { ...scope.config, params: { cursor } } : scope.config)
       if (!current(scope) || reads !== scope.listReads) return
@@ -308,10 +344,13 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
         ? next : undefined
       scope.trail = trail
       set({ items, listLoaded: true, listStatus: "ready", seen, hasOlder: !!scope.nextCursor, hasNewer: !!cursor })
-    } catch {
-      if (current(scope) && reads === scope.listReads) set({ listLoaded: true, listStatus: "error" })
+    } catch (error) {
+      if (!current(scope)) return
+      scope.readRetry.delay(error, 0)
+      if (reads === scope.listReads) set({ listLoaded: true, listStatus: "error" })
     } finally {
       if (scope.listReads === reads) {
+        scope.listWait = undefined
         scope.listReads = null
         scope.returningLive = null
       }
@@ -456,6 +495,7 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   reset: () => {
     const previous = owner
     clearTimeout(previous.summaryTimer)
+    previous.listWait?.abort()
     owner = newOwner()
     set({ items: [], perTask: {}, perTaskTruncated: false, totalUnread: 0, listLoaded: false, listStatus: "idle",
       hasOlder: false, hasNewer: false, seen: new Set<string>() })

@@ -398,6 +398,102 @@ describe("notifications store", () => {
       headers: cursor ? { "x-next-cursor": cursor } : {},
     })
 
+    describe("list rate limits", () => {
+      const limited = (seconds: number) => ({
+        isAxiosError: true, response: { status: 429, data: { retryAfter: seconds } },
+      })
+
+      beforeEach(() => { vi.useFakeTimers() })
+      afterEach(() => { vi.useRealTimers() })
+
+      it("waits for the summary deadline and coalesces a superseding reconnect", async () => {
+        const get = vi.spyOn(api, "get").mockImplementation(async (url: string) =>
+          url.endsWith("/summary") ? summary(4) : page("recent"))
+        get.mockRejectedValueOnce(limited(2))
+        await notices().hydrate()
+        const initial = notices().loadList()
+        const latest = notices().loadList("resync")
+        await vi.advanceTimersByTimeAsync(1999)
+        expect(get).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(1)
+        await Promise.all([initial, latest])
+        expect(get).toHaveBeenCalledTimes(3)
+        expect(notices().totalUnread).toBe(4)
+        expect(notices().items[0].id).toBe("recent")
+      })
+
+      it("preserves the older cursor and live badges while Retry waits for the server", async () => {
+        const get = vi.spyOn(api, "get").mockResolvedValueOnce(page("head", "AAA"))
+          .mockRejectedValueOnce(limited(2)).mockImplementation(async (url: string) =>
+            url.endsWith("/summary") ? summary(1) : page("older"))
+        await notices().loadList()
+        await notices().loadList("older")
+        expect(notices().listStatus).toBe("error")
+        const retry = notices().loadList("retry")
+        notices().ingest(payload({ id: "new" }))
+        await notices().loadList("resync")
+        await notices().hydrate()
+        await vi.advanceTimersByTimeAsync(1999)
+        expect(get).toHaveBeenCalledTimes(2)
+        expect(notices().items[0].id).toBe("new")
+        await vi.advanceTimersByTimeAsync(1)
+        await retry
+        expect(get.mock.calls.filter(([url]) => !url.endsWith("/summary")).map(([, config]) => config?.params)).toEqual([
+          undefined, { cursor: "AAA" }, { cursor: "AAA" },
+        ])
+        expect(get).toHaveBeenCalledTimes(4)
+        expect(notices().items[0].id).toBe("older")
+        expect(notices().totalUnread).toBe(1)
+      })
+
+      it("checks a concurrent list limit before reconciling a stale summary", async () => {
+        const stale = deferred()
+        const get = vi.spyOn(api, "get").mockReturnValueOnce(stale.promise as never)
+          .mockRejectedValueOnce(limited(2)).mockResolvedValue(summary(3))
+        const inFlight = notices().hydrate()
+        notices().ingest(payload({ id: "live" }))
+        await notices().loadList()
+        stale.resolve(summary(0))
+        await inFlight
+        await vi.advanceTimersByTimeAsync(1999)
+        expect(get).toHaveBeenCalledTimes(2)
+        expect(notices().totalUnread).toBe(1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(get).toHaveBeenCalledTimes(3)
+        expect(notices().totalUnread).toBe(3)
+      })
+
+      it("extends both reads when a superseded request reports a longer deadline", async () => {
+        const late = Promise.withResolvers<never>()
+        const get = vi.spyOn(api, "get").mockReturnValueOnce(late.promise)
+          .mockRejectedValueOnce(limited(1))
+          .mockImplementation(async (url: string) => url.endsWith("/summary") ? summary(5) : page("fresh"))
+        const old = notices().loadList()
+        await notices().hydrate()
+        const retry = notices().loadList("resync")
+        late.reject(limited(3))
+        await old
+        await vi.advanceTimersByTimeAsync(2999)
+        expect(get).toHaveBeenCalledTimes(2)
+        await vi.advanceTimersByTimeAsync(1)
+        await retry
+        expect(get).toHaveBeenCalledTimes(4)
+        expect(notices().items[0].id).toBe("fresh")
+        expect(notices().totalUnread).toBe(5)
+      })
+
+      it("cancels a delayed list read when the account changes", async () => {
+        const get = vi.spyOn(api, "get").mockRejectedValueOnce(limited(2)).mockResolvedValue(page("late"))
+        await notices().loadList()
+        const retry = notices().loadList("retry")
+        login("u2")
+        await vi.advanceTimersByTimeAsync(3000)
+        await retry
+        expect(get).toHaveBeenCalledTimes(1)
+        expect(notices().items).toEqual([])
+      })
+    })
+
     it("supersedes a stale first read on reconnect but never replaces a navigation or history page", async () => {
       const stale = deferred()
       const older = deferred()
