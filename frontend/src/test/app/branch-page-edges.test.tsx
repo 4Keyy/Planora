@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import BranchPage from "@/app/(app)/branch/[id]/page"
 import { api, fetchTaskById } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
 import { resetCategoriesCache } from "@/hooks/use-categories"
 import { advanceSessionEpoch } from "@/lib/session-epoch"
+import { realtime } from "@/lib/realtime/client"
 import { TodoPriority, TodoStatus, type Todo } from "@/types/todo"
 
 // The edges of `/branch/{id}` that `branch-page.test.tsx` leaves alone: an address without a task
@@ -67,6 +68,90 @@ beforeEach(() => {
 })
 
 describe("Branch page edges", () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it.each(["task.updated", "task.completed", "task.reopened", "reconnect"])(
+    "retires a shared editor after a denied access check on %s", async action => {
+      const feed = vi.spyOn(realtime, "on")
+      const resync = vi.spyOn(realtime, "onResync")
+      vi.mocked(fetchTaskById).mockResolvedValueOnce({ ...task, userId: "friend", isPublic: true })
+        .mockRejectedValueOnce({ response: { status: 403 } })
+      render(<BranchPage />)
+      const old = await screen.findByRole("region", { name: "Editing Plan the offsite" })
+      act(() => {
+        if (action === "reconnect") resync.mock.calls.at(-1)?.[0]()
+        else {
+          const change = feed.mock.calls.filter(([event]) => event === "TaskFeedChanged").at(-1)?.[1]
+          for (const taskId of ["T-1", "t-1"]) change?.({ action, taskId, actorId: "friend", timestamp: "" })
+        }
+      })
+      await screen.findByRole("heading", { name: "This task isn't here." })
+      expect(old).not.toBeInTheDocument()
+      expect(fetchTaskById).toHaveBeenCalledTimes(2)
+    },
+  )
+
+  it("discards a late initial read on deletion without another request", async () => {
+    const feed = vi.spyOn(realtime, "on")
+    const earlier = Promise.withResolvers<Todo>()
+    vi.mocked(fetchTaskById).mockReturnValueOnce(earlier.promise)
+    render(<BranchPage />)
+    const signal = vi.mocked(fetchTaskById).mock.calls[0][1]
+    act(() => feed.mock.calls.find(([event]) => event === "TaskFeedChanged")?.[1]({
+      action: "task.deleted", taskId: task.id, actorId: "friend", timestamp: "",
+    }))
+    expect(signal?.aborted).toBe(true)
+    await act(async () => earlier.resolve(task))
+    expect(screen.queryByRole("region", { name: "Editing Plan the offsite" })).toBeNull()
+    await waitFor(() => expect(screen.getByText("This task isn't here.")).toBeVisible())
+    expect(fetchTaskById).toHaveBeenCalledOnce()
+  })
+
+  it("ignores other tasks and owner echoes and cancels queued checks on navigation", async () => {
+    const feed = vi.spyOn(realtime, "on")
+    const { rerender } = render(<BranchPage />)
+    await screen.findByRole("region", { name: "Editing Plan the offsite" })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const update = (taskId: string) => feed.mock.calls.filter(([event]) => event === "TaskFeedChanged").at(-1)?.[1]({
+      action: "task.updated", taskId, actorId: "friend", timestamp: "",
+    })
+    act(() => update("t-1"))
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    expect(fetchTaskById).toHaveBeenCalledOnce()
+    route.params = { id: "t-2" }
+    vi.mocked(fetchTaskById).mockResolvedValueOnce({ ...task, id: "t-2", userId: "friend" })
+    await act(async () => rerender(<BranchPage />))
+    act(() => update("t-1"))
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    expect(fetchTaskById).toHaveBeenCalledTimes(2)
+    act(() => update("t-2"))
+    route.params = { id: "t-3" }
+    vi.mocked(fetchTaskById).mockResolvedValueOnce({ ...task, id: "t-3", title: "Current" })
+    await act(async () => rerender(<BranchPage />))
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    expect(fetchTaskById).toHaveBeenCalledTimes(3)
+    expect(screen.getByRole("region", { name: "Editing Current" })).toBeVisible()
+  })
+
+  it("keeps the editor on a transient reconnect failure and retries through the existing control", async () => {
+    const resync = vi.spyOn(realtime, "onResync")
+    const shared = { ...task, userId: "friend" }
+    vi.mocked(fetchTaskById).mockResolvedValueOnce(shared)
+      .mockRejectedValueOnce({ response: { status: 503 } })
+      .mockResolvedValueOnce(shared)
+    render(<BranchPage />)
+    const before = await screen.findByRole("region", { name: "Editing Plan the offsite" })
+    await act(async () => resync.mock.calls.at(-1)?.[0]())
+    expect(screen.getByRole("region")).toBe(before)
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry" })).toBeNull())
+    expect(screen.getByRole("region")).toBe(before)
+    expect(fetchTaskById).toHaveBeenCalledTimes(3)
+  })
+
   it("ignores an earlier task that finishes loading after navigation", async () => {
     let finish!: (value: Todo) => void
     vi.mocked(fetchTaskById).mockReturnValueOnce(new Promise<Todo>(resolve => { finish = resolve }))

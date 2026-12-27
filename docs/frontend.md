@@ -432,6 +432,13 @@ the first connect of a session), and the task feeds read their data again.
 | `useBranchRoom(...)` | Presence and updates inside one task's branch |
 | `useTyping(taskId, enabled)` | Ephemeral "is typing" presence |
 
+The standalone branch listens for changes to its parent task as well as messages
+in the room. When the audience can change, a viewer's page batches matching
+feed events and rechecks access after 250 ms, at most once per three seconds
+during a burst. Reconnection refreshes the task too. Deletion or a confirmed
+403/404 removes the editor. A transient failure leaves the editor and its
+draft in place with a retry action.
+
 Typing signals are throttled to two seconds, stop after three seconds of idle,
 expire after six seconds and are swept every two seconds.
 

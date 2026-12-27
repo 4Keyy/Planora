@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { fetchTaskById } from "@/lib/api"
+import { realtime } from "@/lib/realtime/client"
 import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
+import { createAudienceRefresh, mayChangeAudience } from "@/lib/task-list-visibility"
 import { useTaskActions } from "@/hooks/use-task-actions"
 import { useAuthStore } from "@/store/auth"
-import { Todo, type UpdateTodoPayload } from "@/types/todo"
+import { isTodoOwner, type Todo, type UpdateTodoPayload } from "@/types/todo"
 import { useCategories } from "@/hooks/use-categories"
 import { TodoEditor } from "@/components/todos/edit-todo-modal"
 import { Enter, SkeletonSwap } from "@/components/animated/entrance"
@@ -39,6 +41,8 @@ function BranchSession({ todoId, viewerId }: { todoId?: string; viewerId?: strin
   )
   const latestRead = useRef<AbortController | null>(null)
   const mounted = useRef(false)
+  const missing = useRef(false)
+  const [audienceRefresh] = useState(createAudienceRefresh)
 
   // A write may finish after navigation. Let it finish, but retire this editor's
   // read and prevent its callbacks from fetching the task into another session.
@@ -47,6 +51,7 @@ function BranchSession({ todoId, viewerId }: { todoId?: string; viewerId?: strin
     mounted.current = true
     const retire = () => {
       mounted.current = false
+      audienceRefresh.cancel()
       latestRead.current?.abort()
     }
     session.addEventListener("abort", retire, { once: true })
@@ -54,13 +59,22 @@ function BranchSession({ todoId, viewerId }: { todoId?: string; viewerId?: strin
       session.removeEventListener("abort", retire)
       retire()
     }
-  }, [])
+  }, [audienceRefresh])
   // Bumped after an action whose system event is materialised asynchronously, so the branch
   // catches it up without a manual refresh.
   const [refreshKey, setRefreshKey] = useState(0)
 
+  const markMissing = useCallback(() => {
+    missing.current = true
+    audienceRefresh.cancel()
+    latestRead.current?.abort()
+    setTodo(null)
+    setReadState("missing")
+  }, [audienceRefresh])
+
   const load = useCallback(async () => {
-    if (!todoId || !mounted.current) return
+    if (!todoId || !mounted.current || missing.current) return
+    audienceRefresh.cancel()
     latestRead.current?.abort()
     const request = new AbortController()
     latestRead.current = request
@@ -73,17 +87,37 @@ function BranchSession({ todoId, viewerId }: { todoId?: string; viewerId?: strin
       if (request.signal.aborted) return
       const status = (error as { response?: { status?: number } } | null)?.response?.status
       if (status === 403 || status === 404) {
-        setTodo(null)
-        setReadState("missing")
+        markMissing()
       } else {
         setReadState("failed")
       }
     } finally {
       if (latestRead.current === request) latestRead.current = null
     }
-  }, [todoId])
+  }, [todoId, audienceRefresh, markMissing])
 
   useEffect(() => { void load() }, [load])
+
+  // The branch room updates messages. The feed also reaches viewers who
+  // have just lost room access, so use it to recheck the parent task.
+  const owner = Boolean(todo && isTodoOwner(todo, viewerId))
+  useEffect(() => {
+    if (!todoId || missing.current) return
+    const id = todoId.toLowerCase()
+    const offFeed = realtime.on("TaskFeedChanged", ({ action, taskId }) => {
+      if (!mounted.current || missing.current || typeof taskId !== "string" || taskId.toLowerCase() !== id) return
+      if (action === "task.deleted") markMissing()
+      else if (!owner && mayChangeAudience(action)) {
+        latestRead.current?.abort()
+        audienceRefresh.schedule(load)
+      }
+    })
+    const offResync = realtime.onResync(load)
+    return () => {
+      offFeed()
+      offResync()
+    }
+  }, [todoId, owner, audienceRefresh, load, markMissing])
 
   // A non-owner's "done" is always their own mark here, and the server's message rides on every
   // failure notice: the editor is the whole page, with no list behind it to explain anything.
