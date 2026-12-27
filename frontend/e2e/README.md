@@ -160,7 +160,11 @@ Use a dedicated NEXT_DIST_DIR for both build and start. Start Next.js with
 outage case in the test terminal, set E2E_DISPOSABLE_PROJECT to the exact
 value of `$project` and E2E_DISPOSABLE_TODO_CONTAINER to the value of
 `$todo[0]` from the backend terminal. The test verifies ownership and running
-state before stopping the service.
+state before stopping the service. When the test restarts Todo, it waits up
+to 60 seconds for an authenticated read of the fixture through the gateway
+before attempting cleanup. An HTTP 502 during cleanup still fails the test.
+The broker health check waits for the AMQP listener on port 5672 so the
+first consumers can connect on a cold start.
 
 After stopping Next.js, use `docker @compose down` in the original backend
 terminal for this run only. The project volumes retain test data. Follow the

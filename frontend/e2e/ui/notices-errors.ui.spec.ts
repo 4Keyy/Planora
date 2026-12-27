@@ -943,7 +943,15 @@ test.describe('notices and error scenes: real-service signed-in flows', () => {
       }
       await expect(notices(page).getByRole('alert')).toHaveText(/×2/);
       await evidence(info, 'real-outage', { attempts: 2, assertiveNotices: 1, repeated: true });
-    } finally { await runFile('docker', ['start', verifiedId], { timeout: 60_000 }); }
+    } finally {
+      await runFile('docker', ['start', verifiedId], { timeout: 60_000 });
+      // Docker returns before the restarted service can answer through the gateway.
+      // Wait for this exact fixture so teardown still requires a successful delete.
+      await expect.poll(async () => {
+        const response = await api(owner, 'get', '/todos/api/v1/todos/' + task.id);
+        return response.status();
+      }, { timeout: 60_000, intervals: [500, 1_000, 2_000], message: 'Todo API recovered through the gateway' }).toBe(200);
+    }
   });
 
   test('categories chunk HTTP500 recovers from the segment or page error with one Retry', async ({ browser: _browser }, info) => {
