@@ -655,7 +655,8 @@ The repository has a root [`SECURITY.md`](../SECURITY.md) policy. The documented
 
 ## Known Security Gaps / Clarifications
 
-Backend containers use ASP.NET Core `10.0.15`, and Realtime uses
+Backend Dockerfiles build with SDK `10.0.405` and target the ASP.NET Core
+`10.0.16` runtime. Realtime uses
 `Microsoft.AspNetCore.SignalR.StackExchangeRedis` `10.0.15`. Both updates address
 the SignalR Redis group-removal denial-of-service issue described in
 [CVE-2026-114147](https://github.com/advisories/GHSA-wr8v-9x5q-ggcm). Rebuild

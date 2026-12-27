@@ -73,15 +73,18 @@ updates:
     open-pull-requests-limit: 0
 
   - package-ecosystem: "docker"
-    # docker-compose.yml at the root plus every service/gateway Dockerfile.
+    # Root Compose file, frontend, gateway, all six APIs and the database migrator.
     directories:
       - "/"
+      - "/frontend"
       - "/Planora.ApiGateway"
       - "/Services/AuthApi/Planora.Auth.Api"
       - "/Services/CategoryApi/Planora.Category.Api"
+      - "/Services/CollaborationApi/Planora.Collaboration.Api"
       - "/Services/MessagingApi/Planora.Messaging.Api"
       - "/Services/RealtimeApi/Planora.Realtime.Api"
       - "/Services/TodoApi/Planora.Todo.Api"
+      - "/tools/Planora.Migrator"
     schedule:
       interval: "weekly"
       day: "monday"

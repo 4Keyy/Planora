@@ -1,7 +1,7 @@
 # Planora.Migrator — one-shot EF Core migration runner.
 # Uses ASP.NET runtime libraries referenced by the service infrastructure projects.
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405 AS build
 WORKDIR /src
 
 COPY ["Directory.Packages.props", "."]
@@ -48,7 +48,7 @@ RUN dotnet publish "Planora.Migrator.csproj" -c Release -o /app/publish --no-res
 
 # The CLI does not serve HTTP, but its generated runtimeconfig requires
 # Microsoft.AspNetCore.App through its infrastructure project references.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16 AS final
 WORKDIR /app
 COPY --from=build /app/publish .
 
