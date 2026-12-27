@@ -11,8 +11,15 @@ public sealed class BranchTimeline(
 {
     private const int BranchLockNamespace = 742810642;
 
-    public async Task<TimelineAppendResult> AppendAsync(Comment comment, CancellationToken cancellationToken,
-        Func<CancellationToken, Task>? stageOutbox = null)
+    public Task<TimelineAppendResult> AppendAsync(Comment comment, CancellationToken cancellationToken,
+        Func<CancellationToken, Task>? stageOutbox = null) =>
+        AppendCoreAsync(comment, null, stageOutbox, cancellationToken);
+
+    public Task<TimelineAppendResult> AppendSystemAsync(Comment comment, Guid actorId, CancellationToken cancellationToken) =>
+        AppendCoreAsync(comment, actorId, null, cancellationToken);
+
+    private async Task<TimelineAppendResult> AppendCoreAsync(Comment comment, Guid? systemActor,
+        Func<CancellationToken, Task>? stageOutbox, CancellationToken cancellationToken)
     {
         var subtaskId = comment.SourceSubtaskId ??
             (comment.ReplyToType == ReplyTargetType.Subtask ? comment.ReplyToId : null);
@@ -33,6 +40,15 @@ public sealed class BranchTimeline(
                         return TimelineAppendResult.TaskDeleted;
                     if (deleted.Count != 0)
                         return TimelineAppendResult.SubtaskDeleted;
+
+                    if (systemActor is Guid actor)
+                    {
+                        // The branch lock serializes two consumers even before either bus receipt exists.
+                        if (await db.Comments.AnyAsync(row => row.Id == comment.Id, token))
+                            return TimelineAppendResult.AlreadyAdded;
+                        if (actor != Guid.Empty && await AccountErasure.IsErasedAsync(db, actor, token))
+                            return TimelineAppendResult.ActorErased;
+                    }
 
                     // Reuse the same IDs if the commit is retried. Eligibility is checked each time.
                     if (!staged)

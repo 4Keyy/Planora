@@ -39,6 +39,15 @@ internal static class AccountErasure
         db.InboxMessages.Add(receipt);
     }
 
+    public static async Task<bool> IsErasedAsync(CollaborationDbContext db, Guid accountId, CancellationToken token)
+    {
+        var id = ReceiptId(accountId);
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_catalog.pg_advisory_xact_lock_shared({LockNamespace}, {LockKey(id)})", token);
+        // READ COMMITTED must take a fresh snapshot after waiting for cleanup.
+        return await db.InboxMessages.AnyAsync(row => row.Id == id && row.Type == ReceiptType, token);
+    }
+
     public static async Task CheckWritesAsync(
         CollaborationDbContext db, IReadOnlyList<Comment> comments, CancellationToken token)
     {

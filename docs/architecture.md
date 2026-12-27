@@ -409,6 +409,17 @@ logged and processing continues without deduplication. Effects and inbox recordi
 separate commits, so concurrent deliveries and crashes can repeat side effects; this is
 not an exactly-once guarantee. Handler replay safety remains necessary.
 
+For a nonempty event ID, the Collaboration timeline derives the system comment
+ID from the task and event under a separate namespace. The task lock serializes
+checks and inserts, including a retry before the bus receipt exists. A shared
+account lock and a fresh check for a local erasure receipt prevent new activity
+for a known erased actor while that receipt exists. Previously saved system
+text has no actor link. Legacy rows with random IDs cannot be matched by text.
+
+For the five Collaboration subscriptions above, new processed bus receipts
+keep the key, type, status and timestamps with `{}` as the body. Pending and
+failed messages keep their payload. This does not rewrite existing receipts.
+
 With persistence enabled, [NotificationStore](../Services/RealtimeApi/Planora.Realtime.Infrastructure/Services/NotificationStore.cs)
 saves a unique `SourceEventId` and a pending delivery together. The
 [consumer](../Services/RealtimeApi/Planora.Realtime.Application/Handlers/NotificationEventHandler.cs)

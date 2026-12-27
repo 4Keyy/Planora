@@ -30,8 +30,8 @@ namespace Planora.Collaboration.Application.Features.IntegrationEvents
             // of truth in Todo and Collaboration synthesises the note on read (see
             // GetCommentsQueryHandler). This removes the description-duplication that left old
             // tasks with an empty branch and new tasks waiting on this event.
-            var systemComment = Comment.CreateSystem(@event.TaskId, $"{ownerName} created the task");
-            if (await _timeline.AppendAsync(systemComment, cancellationToken) != TimelineAppendResult.Added)
+            var systemComment = Comment.CreateSystem(@event.TaskId, $"{ownerName} created the task", sourceEventId: @event.Id);
+            if (await _timeline.AppendSystemAsync(systemComment, @event.OwnerId, cancellationToken) != TimelineAppendResult.Added)
                 return;
 
             _logger.LogInformation(

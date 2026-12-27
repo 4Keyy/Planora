@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Planora.BuildingBlocks.Application.Context;
@@ -40,6 +41,112 @@ public sealed class DeleteTodoOutboxPostgresTests
     [PostgresFact]
     public Task DeleteSubtaskAsync_ByCreatorCommitsOnlyTargetDeletionAndParentBranchSignal() =>
         AssertSuccessAsync(deleteSubtask: true);
+
+    [PostgresFact]
+    public async Task DeleteRootAsync_ConcurrentNewSubtaskForcesFreshTreeAndOneDeletionFact()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        var seed = await SeedTreeAsync(database, token);
+        var owner = seed.Parent.UserId;
+        var command = new DeleteTodoCommand(seed.Parent.Id);
+        var addedId = Guid.Empty;
+
+        // The deleting transaction already staged the original tree and both events.
+        // Another context commits a new child before the DELETE owner save reaches SQL.
+        async Task CommitChildAsync(CancellationToken ct)
+        {
+            await using var writer = new TodoDbContext(database.Options<TodoDbContext>());
+            var parent = await writer.TodoItems.Include(row => row.SharedWith).Include(row => row.Workers)
+                .SingleAsync(row => row.Id == seed.Parent.Id, ct);
+            var child = TodoItem.CreateSubtask(parent, owner, "Late child", null);
+            writer.Add(child);
+            await writer.SaveChangesAsync(ct);
+            addedId = child.Id;
+        }
+
+        var options = new DbContextOptionsBuilder<TodoDbContext>(database.Options<TodoDbContext>())
+            .AddInterceptors(new BeforeDeletionSave(CommitChildAsync)).Options;
+        await using (var stale = new TodoDbContext(options))
+        {
+            var handler = CreateHandler(stale, seed, owner, new OutboxRepository(stale));
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => handler.Handle(command, token));
+        }
+
+        Assert.NotEqual(Guid.Empty, addedId);
+        await using (var observer = new TodoDbContext(database.Options<TodoDbContext>()))
+        {
+            var live = await ReadTodosAsync(observer, token);
+            Assert.Equal(5, live.Count);
+            Assert.All(live, row => Assert.False(row.IsDeleted));
+            Assert.Equal(seed.Parent.Id, Assert.Single(live, row => row.Id == addedId).ParentTodoId);
+            Assert.Empty(await observer.OutboxMessages.ToListAsync(token));
+        }
+
+        await using (var retry = new TodoDbContext(database.Options<TodoDbContext>()))
+        {
+            var handler = CreateHandler(retry, seed, owner, new OutboxRepository(retry));
+            Assert.True((await handler.Handle(command, token)).IsSuccess);
+        }
+
+        await using var final = new TodoDbContext(database.Options<TodoDbContext>());
+        var rows = await ReadTodosAsync(final, token);
+        Assert.Equal(5, rows.Count);
+        Assert.Equal(seed.Unrelated.Id, Assert.Single(rows, row => !row.IsDeleted).Id);
+        Assert.All(rows.Where(row => row.IsDeleted), row => Assert.Equal(owner, row.DeletedBy));
+        var events = await final.OutboxMessages.ToListAsync(token);
+        Assert.Equal(2, events.Count);
+        var fact = Assert.Single(events, row => row.Type == typeof(TaskDeletedIntegrationEvent).AssemblyQualifiedName);
+        Assert.Equal(seed.Parent.Id, JsonSerializer.Deserialize<TaskDeletedIntegrationEvent>(fact.Content)!.TaskId);
+        Assert.Single(events, row => row.Type == typeof(RealtimeSyncIntegrationEvent).AssemblyQualifiedName);
+    }
+
+    [PostgresFact]
+    public Task DeleteRootAsync_CancellationAfterStagingRollsBackTreeAndBothEvents() =>
+        AssertCancelledDeletionAsync(deleteSubtask: false);
+
+    [PostgresFact]
+    public Task DeleteSubtaskAsync_CancellationAfterStagingPreservesSiblingAndNoEvents() =>
+        AssertCancelledDeletionAsync(deleteSubtask: true);
+
+    private static async Task AssertCancelledDeletionAsync(bool deleteSubtask)
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var seed = await SeedTreeAsync(database, timeout.Token);
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        var options = new DbContextOptionsBuilder<TodoDbContext>(database.Options<TodoDbContext>())
+            .AddInterceptors(new BeforeDeletionSave(ct =>
+            {
+                Assert.Equal(request.Token, ct);
+                request.Cancel();
+                return Task.CompletedTask;
+            })).Options;
+        await using var context = new TodoDbContext(options);
+        var actorId = deleteSubtask ? seed.CreatorId : seed.Parent.UserId;
+        var command = new DeleteTodoCommand(deleteSubtask ? seed.Target.Id : seed.Parent.Id);
+        var handler = CreateHandler(context, seed, actorId, new OutboxRepository(context));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => handler.Handle(command, request.Token));
+        Assert.False(timeout.IsCancellationRequested);
+        Assert.True(request.IsCancellationRequested);
+        await using var observer = new TodoDbContext(database.Options<TodoDbContext>());
+        await AssertStoredRowsAsync(observer, seed, Array.Empty<Guid>(), actorId, timeout.Token);
+        Assert.Empty(await observer.OutboxMessages.ToListAsync(timeout.Token));
+    }
+
+    private sealed class BeforeDeletionSave(Func<CancellationToken, Task> run) : SaveChangesInterceptor
+    {
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            var entries = eventData.Context!.ChangeTracker.Entries<OutboxMessage>();
+            Assert.Equal(2, entries.Count(entry => entry.State == EntityState.Added));
+            await run(cancellationToken);
+            return result;
+        }
+    }
 
     private static async Task AssertSecondEventFailureAsync(bool deleteSubtask)
     {

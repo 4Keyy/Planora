@@ -74,10 +74,8 @@ namespace Planora.Todo.Application.Features.Todos.Commands.CreateSubtask
 
             await _repository.AddAsync(subtask, cancellationToken);
 
-            // Subtask creation is deliberately NOT announced in the parent's branch as a system
-            // comment — there is no "created a subtask" notification. (Completion still emits
-            // SubtaskCompleted.) It IS pushed live, though, so anyone with the parent's branch open
-            // sees the new subtask card appear without a refresh.
+            // Refresh the open branch without adding a system comment. The separate
+            // recipient notifications below still announce the new step.
             await _outboxRepository.StageIntegrationEventAsync(
                 new RealtimeSyncIntegrationEvent(
                     RealtimeSyncAction.SubtaskChanged, subtask.Id, userId, branchTaskId: parent.Id),

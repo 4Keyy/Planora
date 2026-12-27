@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Planora.BuildingBlocks.Domain;
 using Planora.BuildingBlocks.Domain.Exceptions;
 using Planora.Collaboration.Domain.Enums;
@@ -165,14 +167,15 @@ namespace Planora.Collaboration.Domain.Entities
             ReplyToDeleted = false;
         }
 
-        public static Comment CreateSystem(Guid taskId, string content, Guid? sourceSubtaskId = null)
+        public static Comment CreateSystem(Guid taskId, string content, Guid? sourceSubtaskId = null,
+            Guid sourceEventId = default)
         {
             if (taskId == Guid.Empty)
                 throw new InvalidValueObjectException(nameof(Comment), "TaskId cannot be empty");
             if (string.IsNullOrWhiteSpace(content))
                 throw new InvalidValueObjectException(nameof(Comment), "Content cannot be empty");
 
-            return new Comment
+            var comment = new Comment
             {
                 TaskId = taskId,
                 AuthorId = Guid.Empty,
@@ -182,6 +185,14 @@ namespace Planora.Collaboration.Domain.Entities
                 IsGenesisComment = false,
                 SourceSubtaskId = sourceSubtaskId,
             };
+            // The bus receipt is written after the timeline commit. Give a replay the same
+            // branch-local key without exposing the broker event ID or hashing display text.
+            if (sourceEventId != Guid.Empty)
+            {
+                var seed = Encoding.UTF8.GetBytes($"Collaboration.SystemComment.v1:{taskId:N}:{sourceEventId:N}");
+                comment.Id = new Guid(SHA256.HashData(seed).AsSpan(0, 16));
+            }
+            return comment;
         }
 
         public void UpdateContent(string content, Guid editorUserId)

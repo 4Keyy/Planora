@@ -76,8 +76,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.DeleteTodo
             if (todoItem.IsSubtask)
             {
                 var parentId = todoItem.ParentTodoId!.Value;
-                // A subtask has no branch of its own — its only footprint is the announcement
-                // comments it left in the PARENT's branch. Remove exactly those, not a whole branch.
+                // Scope cleanup to this child so replies and activity for its siblings survive.
                 await _outboxRepository.StageIntegrationEventAsync(
                     new SubtaskDeletedIntegrationEvent(parentId, todoItem.Id, userId, todoItem.Title),
                     cancellationToken);

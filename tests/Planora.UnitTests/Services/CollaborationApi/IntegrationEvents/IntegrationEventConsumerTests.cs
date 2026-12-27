@@ -27,17 +27,18 @@ public sealed class IntegrationEventConsumerTests
         // a single source of truth in Todo and is synthesised on read. So task creation only ever
         // materialises the "created the task" system comment, regardless of the description.
         var taskId = Guid.NewGuid();
+        var owner = Guid.NewGuid();
         var timeline = new Mock<IBranchTimeline>();
         var added = new List<Comment>();
-        timeline.Setup(x => x.AppendAsync(It.IsAny<Comment>(), It.IsAny<CancellationToken>(), null))
-            .Callback((Comment comment, CancellationToken _, Func<CancellationToken, Task>? _) => added.Add(comment))
+        timeline.Setup(x => x.AppendSystemAsync(It.IsAny<Comment>(), owner, It.IsAny<CancellationToken>()))
+            .Callback((Comment comment, Guid _, CancellationToken _) => added.Add(comment))
             .ReturnsAsync(TimelineAppendResult.Added);
 
         var consumer = new TaskCreatedEventConsumer(timeline.Object,
             Mock.Of<ILogger<TaskCreatedEventConsumer>>());
 
         await consumer.HandleAsync(
-            new TaskCreatedIntegrationEvent(taskId, Guid.NewGuid(), "Alice", description), CancellationToken.None);
+            new TaskCreatedIntegrationEvent(taskId, owner, "Alice", description), CancellationToken.None);
 
         Assert.Single(added);
         Assert.True(added[0].IsSystemComment && !added[0].IsGenesisComment);
@@ -54,17 +55,18 @@ public sealed class IntegrationEventConsumerTests
     public async Task TaskActivity_WritesExpectedSystemComment(string activity, string expectedFragment)
     {
         var taskId = Guid.NewGuid();
+        var actor = Guid.NewGuid();
         var timeline = new Mock<IBranchTimeline>();
         Comment? captured = null;
-        timeline.Setup(x => x.AppendAsync(It.IsAny<Comment>(), It.IsAny<CancellationToken>(), null))
-            .Callback((Comment comment, CancellationToken _, Func<CancellationToken, Task>? _) => captured = comment)
+        timeline.Setup(x => x.AppendSystemAsync(It.IsAny<Comment>(), actor, It.IsAny<CancellationToken>()))
+            .Callback((Comment comment, Guid _, CancellationToken _) => captured = comment)
             .ReturnsAsync(TimelineAppendResult.Added);
 
         var consumer = new TaskActivityEventConsumer(timeline.Object,
             Mock.Of<ILogger<TaskActivityEventConsumer>>());
 
         await consumer.HandleAsync(
-            new TaskActivityIntegrationEvent(taskId, Guid.NewGuid(), "Carol", activity, sourceSubtaskId: Guid.NewGuid()), CancellationToken.None);
+            new TaskActivityIntegrationEvent(taskId, actor, "Carol", activity, sourceSubtaskId: Guid.NewGuid()), CancellationToken.None);
 
         Assert.NotNull(captured);
         Assert.True(captured!.IsSystemComment);
@@ -81,17 +83,18 @@ public sealed class IntegrationEventConsumerTests
     {
         var parentId = Guid.NewGuid();
         var sourceSubtaskId = Guid.NewGuid();
+        var actor = Guid.NewGuid();
         var timeline = new Mock<IBranchTimeline>();
         Comment? captured = null;
-        timeline.Setup(x => x.AppendAsync(It.IsAny<Comment>(), It.IsAny<CancellationToken>(), null))
-            .Callback((Comment comment, CancellationToken _, Func<CancellationToken, Task>? _) => captured = comment)
+        timeline.Setup(x => x.AppendSystemAsync(It.IsAny<Comment>(), actor, It.IsAny<CancellationToken>()))
+            .Callback((Comment comment, Guid _, CancellationToken _) => captured = comment)
             .ReturnsAsync(TimelineAppendResult.Added);
 
         var consumer = new TaskActivityEventConsumer(timeline.Object,
             Mock.Of<ILogger<TaskActivityEventConsumer>>());
 
         await consumer.HandleAsync(
-            new TaskActivityIntegrationEvent(parentId, Guid.NewGuid(), "Dave", activity, "Draft outline", sourceSubtaskId),
+            new TaskActivityIntegrationEvent(parentId, actor, "Dave", activity, "Draft outline", sourceSubtaskId),
             CancellationToken.None);
 
         Assert.NotNull(captured);
@@ -113,7 +116,7 @@ public sealed class IntegrationEventConsumerTests
         await consumer.HandleAsync(
             new TaskActivityIntegrationEvent(Guid.NewGuid(), Guid.NewGuid(), "X", "BogusType"), CancellationToken.None);
 
-        timeline.Verify(x => x.AppendAsync(It.IsAny<Comment>(), It.IsAny<CancellationToken>(), null), Times.Never);
+        timeline.VerifyNoOtherCalls();
     }
 
     // ─── TaskDeleted ────────────────────────────────────────────────────────────

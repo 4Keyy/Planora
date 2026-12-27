@@ -1,3 +1,5 @@
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Planora.BuildingBlocks.Application.Messaging.Events;
 using Planora.BuildingBlocks.Infrastructure.Inbox;
 
 namespace Planora.Collaboration.Infrastructure.Persistence.Repositories
@@ -21,14 +23,26 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Repositories
 
         public async Task AddAsync(InboxMessage message, CancellationToken cancellationToken = default)
         {
-            await _context.InboxMessages.AddAsync(message, cancellationToken);
+            var entry = await _context.InboxMessages.AddAsync(message, cancellationToken);
+            MinimizeReceipt(entry);
             await _context.SaveChangesAsync(cancellationToken);
         }
 
         public async Task UpdateAsync(InboxMessage message, CancellationToken cancellationToken = default)
         {
-            _context.InboxMessages.Update(message);
+            MinimizeReceipt(_context.InboxMessages.Update(message));
             await _context.SaveChangesAsync(cancellationToken);
+        }
+
+        private static void MinimizeReceipt(EntityEntry<InboxMessage> entry)
+        {
+            // The bus writes this receipt after the handler has finished, including after erasure.
+            // Deduplication needs the key, not another copy of a name, email or task description.
+            if (entry.Entity.Status == InboxMessageStatus.Processed && entry.Entity.Type is
+                nameof(UserDeletedIntegrationEvent) or nameof(TaskCreatedIntegrationEvent) or
+                nameof(TaskActivityIntegrationEvent) or nameof(SubtaskDeletedIntegrationEvent) or
+                nameof(TaskDeletedIntegrationEvent))
+                entry.Property(row => row.Content).CurrentValue = "{}";
         }
 
         public async Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken = default)

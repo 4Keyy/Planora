@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
@@ -5,6 +6,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -32,6 +34,117 @@ namespace Planora.UnitTests.Services.CollaborationApi.Infrastructure;
 [Trait("TestType", "Integration")]
 public sealed class CommentQuotePostgresTests
 {
+    [PostgresFact]
+    public async Task SubtaskDeletion_RejectsStaleHttpReplyAndReplayedActivityButKeepsTheParentOpen()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = new CollaborationDbContext(database.Options<CollaborationDbContext>());
+        var parent = Guid.NewGuid();
+        var child = Guid.NewGuid();
+        var sibling = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        await using var app = await StartAsync(db, parent, user);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        var path = $"/api/v1/comments/{parent}";
+        var activity = new TaskActivityIntegrationEvent(parent, user, "Editor",
+            TaskActivityType.SubtaskCompleted, "Shared title", child);
+        await ApplyAsync(activity);
+        await ApplyAsync(new TaskActivityIntegrationEvent(parent, user, "Editor",
+            TaskActivityType.SubtaskCompleted, "Shared title", sibling));
+
+        var access = Mock.Get(app.Services.GetRequiredService<ITaskAccessService>());
+        access.Setup(s => s.GetSubtaskBriefAsync(parent, child, It.IsAny<CancellationToken>()))
+            .Returns(async (Guid _, Guid _, CancellationToken token) =>
+            {
+                var snapshot = new SubtaskBrief(true, "Shared title", user);
+                await using var scope = app.Services.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<SubtaskDeletedEventConsumer>()
+                    .HandleAsync(new SubtaskDeletedIntegrationEvent(parent, child, user, "Renamed"), token);
+                return snapshot;
+            });
+        using var response = await client.PostAsJsonAsync(path, new
+        {
+            content = "Stale reply",
+            replyTo = new { type = "subtask", id = child }
+        });
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Empty(await db.OutboxMessages.ToListAsync());
+        await ApplyAsync(activity);
+        using var ordinary = await client.PostAsJsonAsync(path, new { content = "Shared title" });
+        Assert.Equal(HttpStatusCode.Created, ordinary.StatusCode);
+
+        var stored = await db.Comments.AsNoTracking().ToListAsync();
+        Assert.Equal(3, stored.Count);
+        Assert.True(Assert.Single(stored, row => row.SourceSubtaskId == child).IsDeleted);
+        var page = await client.GetFromJsonAsync<JsonElement>(path);
+        var items = page.GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(2, items.Length);
+        var system = Assert.Single(items, row => row.GetProperty("isSystemComment").GetBoolean());
+        Assert.Equal(sibling, system.GetProperty("sourceSubtaskId").GetGuid());
+        Assert.Contains(items, row => row.GetProperty("content").GetString() == "Shared title");
+
+        async Task ApplyAsync(TaskActivityIntegrationEvent evt)
+        {
+            await using var scope = app.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<TaskActivityEventConsumer>()
+                .HandleAsync(evt, CancellationToken.None);
+        }
+    }
+
+    [PostgresFact]
+    public async Task AccountDeletion_CancelBeforeCommit_RollsBackReceiptAndQuoteThenRetriesInFreshScope()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = new CollaborationDbContext(database.Options<CollaborationDbContext>());
+        var task = Guid.NewGuid();
+        var author = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        await using var app = await StartAsync(db, task, user);
+        var original = Comment.Create(task, author, "Former author", "Original");
+        var reply = Comment.CreateReply(task, user, "Editor", "Preserve", ReplyTargetType.Comment,
+            original.Id, author, original.AuthorName, original.Content);
+        db.Comments.AddRange(original, reply);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        using var stop = new CancellationTokenSource();
+        var options = new DbContextOptionsBuilder<CollaborationDbContext>(database.Options<CollaborationDbContext>())
+            .AddInterceptors(new CancelBeforeCommit(stop)).Options;
+        await using (var cleanup = new CollaborationDbContext(options))
+        {
+            var repository = new CommentRepository(cleanup);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                repository.EraseAccountCommentsAsync(author, stop.Token));
+        }
+        Assert.True(stop.IsCancellationRequested);
+        Assert.Empty(await db.InboxMessages.AsNoTracking().ToListAsync());
+        Assert.False((await db.Comments.AsNoTracking().SingleAsync(c => c.Id == original.Id)).IsDeleted);
+        var intact = await db.Comments.AsNoTracking().SingleAsync(c => c.Id == reply.Id);
+        Assert.Equal(original.Content, intact.ReplyToPreview);
+        Assert.Equal(author, intact.ReplyToAuthorId);
+
+        await DeliverAsync(app, author);
+        Assert.Single(await db.InboxMessages.AsNoTracking().ToListAsync());
+        Assert.True((await db.Comments.AsNoTracking().SingleAsync(c => c.Id == original.Id)).IsDeleted);
+        var detached = await db.Comments.AsNoTracking().SingleAsync(c => c.Id == reply.Id);
+        Assert.Equal(reply.Content, detached.Content);
+        Assert.Null(detached.ReplyToAuthorName);
+        Assert.Null(detached.ReplyToAuthorId);
+        Assert.Null(detached.ReplyToPreview);
+        Assert.False(detached.IsReply);
+    }
+
+    private sealed class CancelBeforeCommit(CancellationTokenSource stop) : DbTransactionInterceptor
+    {
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction,
+            TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            stop.Cancel();
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(result);
+        }
+    }
+
     [PostgresFact]
     public async Task Reply_AccountDeletionAfterTargetLookup_RejectsStaleQuoteAndItsEvents()
     {

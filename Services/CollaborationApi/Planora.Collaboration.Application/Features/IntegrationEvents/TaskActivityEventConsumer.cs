@@ -53,8 +53,8 @@ namespace Planora.Collaboration.Application.Features.IntegrationEvents
             var sourceSubtaskId = @event.ActivityType is TaskActivityType.SubtaskCreated or TaskActivityType.SubtaskCompleted
                 ? @event.SourceSubtaskId
                 : null;
-            var systemComment = Comment.CreateSystem(@event.TaskId, text, sourceSubtaskId);
-            if (await _timeline.AppendAsync(systemComment, cancellationToken) != TimelineAppendResult.Added)
+            var systemComment = Comment.CreateSystem(@event.TaskId, text, sourceSubtaskId, @event.Id);
+            if (await _timeline.AppendSystemAsync(systemComment, @event.ActorId, cancellationToken) != TimelineAppendResult.Added)
                 return;
 
             _logger.LogInformation(
