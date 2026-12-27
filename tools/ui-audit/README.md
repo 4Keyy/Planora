@@ -100,6 +100,7 @@ node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel ch
 node tools/ui-audit/search-timing.mjs --base http://127.0.0.1:23000 --channel chrome --width 390
 node tools/ui-audit/search-cold-input.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/search-render.mjs --base http://127.0.0.1:23000 --channel chrome
+node tools/ui-audit/search-render.mjs --base http://127.0.0.1:23000 --channel chrome --keyboard
 node tools/ui-audit/search-lists.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/profile-friends.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome
@@ -115,6 +116,8 @@ the script first, then the two task responses. Keep this separate from timing sa
 because it intercepts script downloads.
 
 `search-render.mjs` catches text that stays blurry after the surface stops growing.
+Run it once by click and once with `--keyboard` for Ctrl+K. Both paths check
+the final corner radius against the browser's computed `rounded-xl` style.
 It captures only the dialog, in memory, at 390 and 1440 px with full, empty and
 unavailable task lists. A normal entrance and a reduced-motion entrance must end
 at the same size. The check allows small raster differences. Fewer than 0.1% of

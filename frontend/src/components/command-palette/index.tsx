@@ -861,8 +861,10 @@ function SessionPalette({ pending }: HostProps) {
         const control = originElement.current?.isConnected ? originElement.current : null
         const origin = rectOf(control) ?? morph.get().origin
         originRef.current = origin
-        const { rect, radius } = measureAtRest(panel)
-        if (origin && rect) morph.set(morphFrom(origin, rect, controlRadius(control, origin), radius))
+        if (origin) {
+          const { rect, radius } = measureAtRest(panel)
+          if (rect) morph.set(morphFrom(origin, rect, controlRadius(control, origin), radius))
+        }
       }
       const grow = morph.get().grow && !reduce
       void play(0, { duration: grow ? DURATION_UI : DURATION_FAST, ease: EASE_STANDARD }).then(() => {
@@ -879,14 +881,14 @@ function SessionPalette({ pending }: HostProps) {
     // A keyboard drop scales the content with the panel. Give it a stable raster
     // layer before the first frame. The button morph already counter-scales its content.
     panel.style.willChange = origin || reduce ? "" : "transform, opacity"
-    const { rect, radius } = measureAtRest(panel)
-    morph.set(
-      reduce
-        ? dropMorph(radius, 0, 1)
-        : origin && rect
-          ? morphFrom(origin, rect, controlRadius(originElement.current, origin), radius)
-          : dropMorph(radius, -12, 0.97),
-    )
+    // Both drops use the panel's rounded-xl token. Only a button morph
+    // needs to clear the transform and synchronously measure the layout.
+    if (reduce) morph.set(dropMorph(DROP.restRadius, 0, 1))
+    else if (!origin) morph.set(DROP)
+    else {
+      const { rect, radius } = measureAtRest(panel)
+      morph.set(rect ? morphFrom(origin, rect, controlRadius(originElement.current, origin), radius) : DROP)
+    }
     void play(1, reduce ? { duration: DURATION_FAST, ease: EASE_STANDARD } : {
       ...SPRING_LAYOUT, restDelta: 0.0005, restSpeed: 0.005,
     }).then(() => {

@@ -10,6 +10,7 @@ const { chromium, expect } = require('@playwright/test')
 const { values } = parseArgs({ options: {
   base: { type: 'string', default: 'http://127.0.0.1:3200' },
   channel: { type: 'string' },
+  keyboard: { type: 'boolean', default: false },
 } })
 const base = new URL(values.base)
 assert.equal(base.protocol, 'http:')
@@ -38,7 +39,8 @@ async function capture(browser, width, scenario, reducedMotion) {
     const button = page.getByRole('button', { name: 'Search', exact: true })
     await expect(button).toBeEnabled()
     await page.waitForTimeout(750)
-    await button.click()
+    if (values.keyboard) await page.keyboard.press('Control+k')
+    else await button.click()
     const panel = page.locator('[data-command-palette]')
     await expect(panel.getByRole('combobox')).toBeFocused()
     await page.keyboard.type('flights')
@@ -49,6 +51,17 @@ async function capture(browser, width, scenario, reducedMotion) {
     await expect(panel).toHaveCSS('transform', 'none')
     await page.evaluate(() => document.fonts.ready.then(() => undefined))
     const image = await panel.screenshot({ caret: 'hide' })
+    const corners = await panel.evaluate(el => {
+      const reference = document.createElement('div')
+      reference.className = 'rounded-xl'
+      document.body.append(reference)
+      try {
+        return [getComputedStyle(el).borderRadius, getComputedStyle(reference).borderRadius]
+      } finally {
+        reference.remove()
+      }
+    })
+    assert.equal(corners[0], corners[1], 'Settled search corners differ from rounded-xl')
     assert.deepEqual(errors, [])
     return image.toString('base64')
   } finally {

@@ -284,6 +284,20 @@ describe("CommandPalette — opening and closing", () => {
     await waitFor(() => expect(dialog()).toBeNull())
   })
 
+  it("uses the keyboard drop without measuring a destination rectangle", async () => {
+    const geometry = await import("@/hooks/use-origin-morph")
+    const measure = vi.spyOn(geometry, "measureAtRest")
+    try {
+      const user = await openPalette()
+      await waitFor(() => expect(field()).toHaveFocus())
+      await user.keyboard("{Escape}")
+      await waitFor(() => expect(dialog()).toBeNull())
+      expect(measure).not.toHaveBeenCalled()
+    } finally {
+      measure.mockRestore()
+    }
+  })
+
   it("releases the keyboard entrance layer once the palette is at rest", async () => {
     const user = await openPalette()
     const panel = screen.getByRole("dialog", { name: "Command palette" })
