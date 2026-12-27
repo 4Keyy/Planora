@@ -82,6 +82,10 @@ public sealed class CategoryGrpcClient : ICategoryGrpcClient
                 string.IsNullOrEmpty(response.Category.Color) ? null : response.Category.Color,
                 string.IsNullOrEmpty(response.Category.Icon) ? null : response.Category.Icon);
         }
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.Cancelled && cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("Category lookup cancelled", ex, cancellationToken);
+        }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
         {
             _logger.LogWarning(

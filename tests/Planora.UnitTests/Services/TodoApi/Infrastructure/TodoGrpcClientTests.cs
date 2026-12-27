@@ -102,6 +102,27 @@ public class TodoGrpcClientTests
     }
 
     [Fact]
+    public async Task CategoryGrpcClient_ShouldDistinguishCallerCancellationFromRemoteCancellation()
+    {
+        using var caller = new CancellationTokenSource();
+        var rpc = new RpcException(new Status(StatusCode.Cancelled, "cancelled"));
+        var client = CreateCategoryClient(_ =>
+        {
+            caller.Cancel();
+            return rpc;
+        });
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.GetCategoryInfoAsync(Guid.NewGuid(), Guid.NewGuid(), caller.Token));
+        Assert.Equal(caller.Token, error.CancellationToken);
+        Assert.Same(rpc, error.InnerException);
+
+        var remote = await Assert.ThrowsAsync<RpcException>(() =>
+            CreateCategoryClient(_ => rpc).GetCategoryInfoAsync(Guid.NewGuid(), Guid.NewGuid(), CancellationToken.None));
+        Assert.Equal(StatusCode.Cancelled, remote.StatusCode);
+    }
+
+    [Fact]
     public async Task FriendshipGrpcService_ShouldReturnDistinctValidFriendIdsAndFriendshipStatus()
     {
         var userId = Guid.NewGuid();

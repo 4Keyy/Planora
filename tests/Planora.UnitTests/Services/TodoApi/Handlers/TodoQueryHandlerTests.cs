@@ -1327,6 +1327,38 @@ public class TodoQueryHandlerTests
         Assert.True(caller.IsCancellationRequested);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task GetTodoById_ShouldPropagateCallerCancellationDuringCategoryLookup(bool hidden, bool authorLookup)
+    {
+        using var caller = new CancellationTokenSource();
+        var owner = Guid.NewGuid();
+        var viewer = Guid.NewGuid();
+        var authorCategory = Guid.NewGuid();
+        var viewerCategory = Guid.NewGuid();
+        var fixture = new TodoQueryFixture(viewer);
+        var todo = TodoItem.Create(owner, "Shared", categoryId: authorCategory, sharedWithUserIds: [viewer]);
+        fixture.Repository.Setup(x => x.GetByIdWithIncludesAsync(todo.Id, caller.Token)).ReturnsAsync(todo);
+        fixture.FriendshipService.Setup(x => x.AreFriendsAsync(viewer, owner, caller.Token)).ReturnsAsync(true);
+        fixture.ViewerPreferences.Setup(x => x.GetAsync(viewer, todo.Id, caller.Token)).ReturnsAsync(new UserTodoViewPreference
+        {
+            ViewerId = viewer, TodoItemId = todo.Id, HiddenByViewer = hidden,
+            ViewerCategoryId = authorLookup ? null : viewerCategory
+        });
+        var category = authorLookup ? authorCategory : viewerCategory;
+        var user = authorLookup ? owner : viewer;
+        fixture.CategoryGrpcClient.Setup(x => x.GetCategoryInfoAsync(category, user, caller.Token))
+            .Callback(caller.Cancel).ThrowsAsync(new OperationCanceledException(caller.Token));
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            fixture.CreateGetTodoByIdHandler().Handle(new GetTodoByIdQuery(todo.Id), caller.Token));
+        Assert.Equal(caller.Token, error.CancellationToken);
+        Assert.True(caller.IsCancellationRequested);
+        Assert.Single(fixture.CategoryGrpcClient.Invocations);
+    }
+
     private sealed class TodoQueryFixture
     {
         public Mock<ITodoRepository> Repository { get; } = new();
