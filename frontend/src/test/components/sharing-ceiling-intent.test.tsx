@@ -81,6 +81,25 @@ describe("sharing ceiling handover", () => {
     expect(rail).toHaveAttribute("aria-valuenow", "0")
   })
 
+  it.each([false, true])("announces only the current count through rapid changes (reduce=%s)", reduce => {
+    stage.reduce = reduce
+    const rail = mountRail()
+    const live = document.querySelector('[aria-live="polite"]')!
+    const line = live.firstElementChild!
+    const animate = vi.fn(() => ({ playState: "running" }))
+    Object.assign(line, { animate })
+    for (const [key, caption] of [
+      ["End", "10 people can open it. The ring stopped widening at eight."],
+      ["Home", "Only you can open this task."],
+      ["ArrowRight", "One person can open it, and the ring opens a crack."],
+    ]) {
+      fireEvent.keyDown(rail, { key })
+      expect(live.textContent).toBe(caption)
+      expect(live.firstElementChild).toBe(line)
+    }
+    expect(animate).toHaveBeenCalledTimes(reduce ? 0 : 1)
+  })
+
   it("keeps onChange reserved for changes", () => {
     const change = vi.fn()
     render(<SeatRail value={0} friends={FIXTURE_FRIENDS} labelledBy="people" onChange={change} />)

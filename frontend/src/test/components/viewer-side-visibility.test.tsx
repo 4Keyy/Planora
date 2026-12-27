@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SHARED_TASK } from "@/app/_landing/fixtures"
 import { ViewerSide } from "@/app/_landing/viewer-side"
+import { sentenceFor } from "@/lib/landing-viewer"
 
 // Keep the actual TodoCard. Completed cards ignore todo.hidden and render the title.
 function board() {
@@ -43,6 +44,7 @@ describe("shared tasks hidden from the completed archive", () => {
 
     expectPersonalCategories()
     hide()
+    expect(document.querySelector('p[aria-live="polite"]')?.textContent).toBe(sentenceFor("viewer-hidden"))
     tick()
     expectExcluded(viewer)
     expectPersonalCategories()

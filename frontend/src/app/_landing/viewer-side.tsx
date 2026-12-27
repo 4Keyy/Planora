@@ -3,9 +3,10 @@
 import { useMemo, useReducer, type ReactNode } from "react"
 import { AnimatePresence, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
+import { LiveCaption } from "./live-caption"
 import { TodoCard } from "@/components/todos/todo-card"
 import { Button } from "@/components/ui/button"
-import { DURATION_DELIBERATE, DURATION_FAST, DURATION_UI, EASE_EXIT, EASE_OUT_EXPO, EASE_STANDARD } from "@/lib/animations"
+import { DURATION_DELIBERATE, EASE_STANDARD } from "@/lib/animations"
 import {
   INITIAL_VIEWER_STATE,
   ownerStatus,
@@ -173,7 +174,7 @@ export function ViewerSide() {
       {/* The block's one live region. Reserved at two lines so a longer sentence never
           pushes the page below it. */}
       <div className="mt-8 flex min-h-12 flex-col items-center gap-3 sm:flex-row sm:justify-between">
-        <Sentence text={sentenceFor(state.last)} seq={state.seq} />
+        <LiveCaption text={sentenceFor(state.last)} sequence={state.seq} className="relative text-body-sm font-semibold text-ink" />
         <Button
           variant="ghost"
           size="sm"
@@ -321,28 +322,5 @@ function SignalLine({ signal, seq }: { signal: Signal; seq: number }) {
         </AnimatePresence>
       )}
     </div>
-  )
-}
-
-function Sentence({ text, seq }: { text: string; seq: number }) {
-  const reduce = useReducedMotion() ?? false
-  return (
-    <p aria-live="polite" className="relative text-body-sm font-semibold text-ink">
-      <AnimatePresence mode="popLayout" initial={false}>
-        <motion.span
-          key={seq}
-          className="block"
-          initial={reduce ? { opacity: 0 } : { opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0, transition: { duration: DURATION_UI, ease: EASE_OUT_EXPO } }}
-          exit={
-            reduce
-              ? { opacity: 0, transition: { duration: DURATION_FAST } }
-              : { opacity: 0, y: -8, transition: { duration: DURATION_FAST, ease: EASE_EXIT } }
-          }
-        >
-          {text}
-        </motion.span>
-      </AnimatePresence>
-    </p>
   )
 }

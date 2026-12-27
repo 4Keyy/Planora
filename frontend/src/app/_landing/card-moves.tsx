@@ -3,13 +3,13 @@
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { AnimatePresence, useInView, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
+import { LiveCaption } from "./live-caption"
 import { AlarmClock, Check, Palette, Users, Zap } from "lucide-react"
 import { TodoCard } from "@/components/todos/todo-card"
 import { Button } from "@/components/ui/button"
 import {
   DURATION_FAST,
   DURATION_UI,
-  EASE_EXIT,
   EASE_OUT_EXPO,
   SPRING_GENTLE,
   TAP_PRESS,
@@ -267,19 +267,7 @@ export function CardMoves() {
 
       {/* The block's one live region, reserved at its longest: three lines on a phone,
           two from `sm`, so no move can push the tiles below it. */}
-      <p aria-live="polite" className="relative mx-auto mt-5 min-h-16 max-w-2xl text-pretty text-center text-body-sm font-semibold text-ink sm:min-h-12">
-        <AnimatePresence mode="popLayout" initial={false}>
-          <motion.span
-            key={sentence}
-            className="block"
-            initial={reduce ? { opacity: 0 } : { opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0, transition: { duration: DURATION_UI, ease: EASE_OUT_EXPO } }}
-            exit={{ opacity: 0, y: reduce ? 0 : -8, transition: { duration: DURATION_FAST, ease: EASE_EXIT } }}
-          >
-            {sentence}
-          </motion.span>
-        </AnimatePresence>
-      </p>
+      <LiveCaption text={sentence} className="relative mx-auto mt-5 min-h-16 max-w-2xl text-pretty text-center text-body-sm font-semibold text-ink sm:min-h-12" />
 
       {/* ── The five moves. ── */}
       <div role="group" aria-label="Moves for the card" className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">

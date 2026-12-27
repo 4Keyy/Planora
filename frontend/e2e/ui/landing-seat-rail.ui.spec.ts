@@ -167,16 +167,47 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   })
 }
 
+test('reduced motion keeps both audience marks in sync with the sharing buttons', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/', { waitUntil: 'networkidle' })
+  const demo = page.locator('#hero-share-with').locator('..')
+  const chip = demo.getByRole('button', { name: 'Share with Victoria' })
+  for (const shared of [true, false]) {
+    await chip.click()
+    await expect(chip).toHaveAttribute('aria-pressed', String(shared))
+    const state = await demo.evaluate(async el => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      return {
+        caption: el.querySelector('p[aria-live]')!.textContent,
+        arcs: Array.from(el.querySelectorAll('circle.stroke-ink'), circle =>
+          parseFloat(circle.getAttribute('stroke-dasharray')!)),
+      }
+    })
+    expect(state.arcs).toHaveLength(2)
+    for (const arc of state.arcs) expect(arc).toBeCloseTo(shared ? 0.795 : 0.88, 4)
+    expect(state.caption).toBe(shared ? 'You and Victoria can see this.' : 'Only you can see this.')
+  }
+})
+
 test('reduced motion puts the ring and fill on the selected seat immediately', async ({ page, browserName }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/', { waitUntil: 'networkidle' })
   const rail = page.getByRole('slider', { name: 'People who can see it' })
   await showRail(rail)
+  const gauge = rail.locator('xpath=../../../..').locator(':scope > div').first().locator('svg[viewBox="0 0 100 100"] circle.stroke-ink')
   await rail.focus()
   for (const key of ['End', 'Home']) {
     await page.keyboard.press(key)
     await expect(rail).toHaveAttribute('aria-valuenow', key === 'End' ? '10' : '0')
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    // Sample at the same deadline as the rail. A retrying locator assertion
+    // would let an animated SVG catch up after the selected seat already moved.
+    const arc = await gauge.evaluate(circle => ({
+      dash: parseFloat(circle.getAttribute('stroke-dasharray')!),
+      offset: parseFloat(circle.getAttribute('stroke-dashoffset')!),
+    }))
+    expect(arc.dash).toBeCloseTo(key === 'End' ? 0.5 : 0.88, 4)
+    expect(arc.offset).toBeCloseTo(key === 'End' ? -0.25 : -0.06, 4)
     const { fill, span, distance } = await rail.evaluate((el, endSelected) => {
       const ring = el.lastElementChild!.getBoundingClientRect()
       const seats = el.children[3]

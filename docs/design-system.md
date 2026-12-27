@@ -1563,6 +1563,13 @@ attributes of one SVG element — no layout, no reflow of the label beside it.
 `initial={false}`: the badge must be correct on its first paint. Animating in from a
 closed ring would show every task as private for 220ms on load.
 
+With reduced motion, both the badge and the larger `AudienceRing` change the
+SVG dash and offset immediately. The landing page's interactive examples keep
+one sentence in each polite live region. A new selection replaces the text
+in place so the previous reading cannot overlap it. With motion enabled,
+the sentence rises 8px as it appears. Rapid changes share the same entrance
+until it finishes. With reduced motion the text is immediately visible.
+
 ### `UpdatePill` — an `aria-live` region that stays silent
 
 `aria-live` fires on every mutation inside the region. A region wrapped around a

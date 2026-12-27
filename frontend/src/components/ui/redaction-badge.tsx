@@ -1,5 +1,6 @@
 "use client"
 
+import { useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { NumberRoll } from "@/components/ui/number-roll"
 import { DURATION_UI, EASE_OUT_EXPO } from "@/lib/animations"
@@ -150,6 +151,7 @@ export function RedactionBadge({
   showLabel = true,
   className,
 }: RedactionBadgeProps) {
+  const reduce = useReducedMotion()
   const { dash, gap } = redactionArc(audience, viewerCount)
   const sentence = describeAudience(audience, viewerCount)
   const viewers = audience === "shared" ? normaliseCount(viewerCount) : undefined
@@ -186,7 +188,7 @@ export function RedactionBadge({
           // `pathOffset` is half the gap, so the cut sits centred on twelve o'clock
           // rather than growing off one edge.
           animate={{ pathLength: dash, pathOffset: gap / 2 }}
-          transition={{ duration: DURATION_UI, ease: EASE_OUT_EXPO }}
+          transition={{ duration: reduce ? 0 : DURATION_UI, ease: EASE_OUT_EXPO }}
         />
       </g>
       {/* You, at the centre, when you are the only one: the other half of what tells

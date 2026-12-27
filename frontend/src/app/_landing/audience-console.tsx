@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { AnimatePresence, useMotionValue, useReducedMotion, useTransform, type MotionValue } from "framer-motion"
 import { motion } from "@/components/ui/motion"
+import { LiveCaption } from "./live-caption"
 import { Check, Minus, Plus } from "lucide-react"
 import { RedactionBadge } from "@/components/ui/redaction-badge"
 import { Avatar } from "@/components/ui/avatar"
@@ -18,8 +19,6 @@ import {
 } from "@/lib/landing-circle"
 import {
   DURATION_FAST,
-  DURATION_UI,
-  EASE_EXIT,
   EASE_OUT_EXPO,
   SPRING_GENTLE,
   TAP_PRESS,
@@ -122,26 +121,7 @@ export function AudienceConsole() {
         onHintDone={() => setHint(false)}
       />
 
-      <p
-        aria-live="polite"
-        className="relative mt-5 min-h-14 text-title-sm font-bold tracking-tight text-ink"
-      >
-        <AnimatePresence mode="popLayout" initial={false}>
-          <motion.span
-            key={sentence}
-            className="block"
-            initial={reduce ? { opacity: 0 } : { opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0, transition: { duration: DURATION_UI, ease: EASE_OUT_EXPO } }}
-            exit={
-              reduce
-                ? { opacity: 0, transition: { duration: DURATION_FAST } }
-                : { opacity: 0, y: -8, transition: { duration: DURATION_FAST, ease: EASE_EXIT } }
-            }
-          >
-            {sentence}
-          </motion.span>
-        </AnimatePresence>
-      </p>
+      <LiveCaption text={sentence} className="relative mt-5 min-h-14 text-title-sm font-bold tracking-tight text-ink" />
 
       <p id="hero-share-with" className={cn(FIELD_LABEL_CLASS, "mt-4")}>
         Share with

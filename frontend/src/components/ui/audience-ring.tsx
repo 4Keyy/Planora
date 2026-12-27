@@ -50,6 +50,7 @@ export function AudienceRing({
   const reduce = useReducedMotion() ?? false
   // The slow first draw happens once; after it every change moves at the badge's pace.
   const [drawn, setDrawn] = useState(false)
+  const firstDraw = drawIn && !reduce && !drawn
   const { dash, gap } = redactionArc(audience, viewerCount)
   const r = 50 - stroke / 2 - 1
 
@@ -73,9 +74,9 @@ export function AudienceRing({
             className="stroke-ink"
             initial={drawIn && !reduce ? { pathLength: 0, pathOffset: gap / 2 } : false}
             animate={{ pathLength: dash, pathOffset: gap / 2 }}
-            onAnimationComplete={() => setDrawn(true)}
+            onAnimationComplete={firstDraw ? () => setDrawn(true) : undefined}
             transition={{
-              duration: drawIn && !reduce && !drawn ? DURATION_DELIBERATE : DURATION_UI,
+              duration: reduce ? 0 : firstDraw ? DURATION_DELIBERATE : DURATION_UI,
               ease: EASE_OUT_EXPO,
             }}
           />

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { AnimatePresence, useInView, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
+import { LiveCaption } from "./live-caption"
 import { ShieldCheck } from "lucide-react"
 import { RedactionBadge } from "@/components/ui/redaction-badge"
 import { NumberRoll } from "@/components/ui/number-roll"
@@ -15,7 +16,7 @@ import {
   ringReading,
   type RingReading,
 } from "@/lib/landing-audience"
-import { DURATION_FAST, DURATION_UI, EASE_EXIT, EASE_OUT_EXPO, SPRING_STANDARD } from "@/lib/animations"
+import { DURATION_UI, EASE_OUT_EXPO, SPRING_STANDARD } from "@/lib/animations"
 import { cn } from "@/lib/utils"
 import { AudienceRing } from "./audience-ring"
 import { FIXTURE_FRIENDS } from "./fixtures"
@@ -161,20 +162,8 @@ export function SharingCeiling() {
           </li>
         </ul>
 
-        {/* The block's one live region, reserved at two lines. */}
-        <p aria-live="polite" className="relative mt-6 min-h-12 text-pretty text-body-sm font-semibold text-ink">
-          <AnimatePresence mode="popLayout" initial={false}>
-            <motion.span
-              key={caption}
-              className="block"
-              initial={reduce ? { opacity: 0 } : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0, transition: { duration: DURATION_UI, ease: EASE_OUT_EXPO } }}
-              exit={{ opacity: 0, y: reduce ? 0 : -8, transition: { duration: DURATION_FAST, ease: EASE_EXIT } }}
-            >
-              {caption}
-            </motion.span>
-          </AnimatePresence>
-        </p>
+        {/* Reserve two lines for the reading. */}
+        <LiveCaption text={caption} className="relative mt-6 min-h-12 text-pretty text-body-sm font-semibold text-ink" />
 
         <p className="mt-3 text-body-sm text-ink-muted">
           Not built yet: showing different people different parts of the same task. Today a

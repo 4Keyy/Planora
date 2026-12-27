@@ -58,6 +58,7 @@ describe("the hero's circle", () => {
     await user.click(seat as HTMLButtonElement)
     expect(screen.getByRole("button", { name: "Share with Victoria" })).toHaveAttribute("aria-pressed", "true")
     expect(screen.getByText("You and Victoria can see this.")).toBeInTheDocument()
+    expect(container.querySelector('p[aria-live="polite"]')?.textContent).toBe("You and Victoria can see this.")
 
     await user.click(seat as HTMLButtonElement)
     expect(screen.getByRole("button", { name: "Share with Victoria" })).toHaveAttribute("aria-pressed", "false")
@@ -115,6 +116,7 @@ describe("one card, five moves", () => {
     await user.click(share)
     expect(share).toHaveAttribute("aria-pressed", "true")
     expect(card().className).toContain("border-accent")
+    expect(document.querySelector('p[aria-live="polite"]')?.textContent).toMatch(/^Shared with Victoria and Tom:/)
     expect(screen.getByText(/a blue frame, the ring opens for two/)).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "Urgency: Calm. Press for the next one." }))
