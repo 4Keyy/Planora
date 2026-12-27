@@ -1041,6 +1041,33 @@ describe("CommandPalette — searching", () => {
     expect(screen.queryByRole("option", { name: /Book the flights/ })).toBeNull()
   })
 
+  it.each(["update", "reconnect"])("keeps listening for a feed %s between the opening request and mount", async mode => {
+    const offFeed = vi.fn()
+    const offResync = vi.fn()
+    const feed = vi.spyOn(realtime, "on").mockReturnValueOnce(offFeed)
+    const resync = vi.spyOn(realtime, "onResync").mockReturnValueOnce(offResync)
+    serve({ open: [todo({ id: "shared", userId: "ada", title: "Revoked gift" })] })
+    render(<CommandPalette />)
+    await act(async () => preparePalette())
+    serve({ open: [], done: [] })
+
+    await act(async () => {
+      requestPalette()
+      // React has queued the opening. The connection can still deliver a signal before commit.
+      if (mode === "reconnect") {
+        if (!offResync.mock.calls.length) resync.mock.calls[0][0]()
+      } else if (!offFeed.mock.calls.length) {
+        feed.mock.calls[0][1]({ action: "task.updated", taskId: "shared", actorId: "ada", timestamp: "" })
+      }
+    })
+
+    expect(field()).toHaveFocus()
+    expect(screen.queryByRole("option", { name: /Revoked gift/ })).toBeNull()
+    expect(get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")).toHaveLength(4)
+    expect(offFeed).toHaveBeenCalledOnce()
+    expect(offResync).toHaveBeenCalledOnce()
+  })
+
   it("releases speculative feed listeners on handoff and the active listener on close", async () => {
     const offPrepared = vi.fn()
     const offReconnect = vi.fn()

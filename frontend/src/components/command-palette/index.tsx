@@ -159,16 +159,15 @@ export function preparePalette(): void {
   visibility.addEventListener("abort", discard, { once: true })
 }
 
-/** The prepared read for `viewer` if it is fresh, taken so that no later opening reuses it. */
-function takePrepared(viewer: string | null | undefined) {
+/** Keep invalidation listeners attached until the opening commits. */
+function freshPrepared(viewer: string | null | undefined) {
   const entry = prepared
   if (!entry) return null
   if (entry.session.aborted || !viewer || entry.viewer !== viewer || performance.now() - entry.at >= PREPARED_MAX_AGE_MS) {
     entry.discard()
     return null
   }
-  entry.release()
-  return entry.read
+  return entry
 }
 
 // ─── Data ───────────────────────────────────────────────────────────────────
@@ -412,7 +411,7 @@ function SessionPalette({ pending }: HostProps) {
   const panelRef = useRef<HTMLDivElement | null>(null)
   const originRef = useRef<OriginRect | null>(null)
   const originElement = useRef<HTMLElement | null>(null)
-  const pendingRead = useRef<TaskRead | null>(null)
+  const pendingRead = useRef<PreparedRead | null>(null)
   const activeRead = useRef<TaskRead | null>(null)
   const changedTasks = useRef(new Set<string>())
   const [audienceRefresh] = useState(createAudienceRefresh)
@@ -442,7 +441,7 @@ function SessionPalette({ pending }: HostProps) {
       originRef.current = origin
       originElement.current = from
     }
-    const ready = takePrepared(viewerId)
+    const ready = freshPrepared(viewerId)
     pendingRead.current = ready
     changedTasks.current.clear()
     setDeleted(null)
@@ -455,7 +454,7 @@ function SessionPalette({ pending }: HostProps) {
     setHighlight(TOP)
     setNow(new Date())
     setRecent(readRecent(viewerId))
-    setSnapshot(ready?.snapshot ?? {})
+    setSnapshot(ready?.read.snapshot ?? {})
     setOpen(true)
   }, [viewerId])
 
@@ -481,11 +480,16 @@ function SessionPalette({ pending }: HostProps) {
 
   // A transition: the rows that arrive while the palette is still opening render between the
   // entrance's frames instead of holding one of them.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return
-    const handedOff = pendingRead.current
-    const read = handedOff ?? readSnapshot(retry)
+    // A feed event or reconnect can arrive after show() but before React commits.
+    // Replace any invalidated preview before paint, then listen on the active read.
+    const preview = pendingRead.current
     pendingRead.current = null
+    const handedOff = preview && preview === freshPrepared(viewerId) ? preview.read : null
+    if (handedOff) preview?.release()
+    else if (preview) setSnapshot({})
+    const read = handedOff ?? readSnapshot(retry)
     activeRead.current = read
     const reload = () => {
       audienceRefresh.cancel()
