@@ -76,8 +76,8 @@ test.describe('real-service card height and layout motion', () => {
 
   async function collect(card: Locator, toggle: 'Collapse task card' | 'Expand task card') {
     return card.evaluate((element, label) => new Promise<Frame[]>(resolve => {
-      // The grid places every card absolutely in one box (7532703): a column is the placed cards
-      // that share a left edge, top to bottom, and its height runs from its first top to its last bottom.
+      // Cards sharing a left edge form a column. During a horizontal spring a moving
+      // card can temporarily be the only card at its x, well below the grid's top.
       const placed = element.closest('[data-masonry-card]');
       if (!placed?.parentElement) throw new Error('A real masonry card is required');
       const grid = placed.parentElement;
@@ -89,8 +89,7 @@ test.describe('real-service card height and layout motion', () => {
         }
         return Array.from(byLeft.values()).map(column => column.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top));
       };
-      const columnHeight = (column: Element[]) =>
-        Math.max(...column.map(child => child.getBoundingClientRect().bottom)) - Math.min(...column.map(child => child.getBoundingClientRect().top));
+      const columnBottom = (column: Element[]) => Math.max(...column.map(child => child.getBoundingClientRect().bottom));
       const own = columns().find(column => column.includes(placed))!;
       const following = own.map(child => child.querySelector('[data-task-card]'));
       const next = following[following.indexOf(element) + 1];
@@ -101,14 +100,17 @@ test.describe('real-service card height and layout motion', () => {
       const read = (time: number, replace = false) => {
         const all = columns();
         const currentColumn = all.find(column => column.includes(placed)) ?? [placed];
-        const ownHeight = columnHeight(currentColumn);
+        // Compare in one coordinate system. Subtracting each column's first top
+        // would disqualify the moving bottom card even while it alone drives the pager.
+        const ownBottom = columnBottom(currentColumn);
+        const tallestBottom = Math.max(...all.map(columnBottom));
         const nextPlaced = currentColumn[currentColumn.indexOf(placed) + 1];
         const frame = {
           time: time - start, height: element.getBoundingClientRect().height,
           nextTop: next ? next.getBoundingClientRect().top + window.scrollY : null,
           pagerTop: pager?.isConnected ? pager.getBoundingClientRect().top + window.scrollY : null,
-          tallestBottom: Math.max(...all.flat().map(child => child.getBoundingClientRect().bottom)) + window.scrollY,
-          controlsPager: all.every(column => columnHeight(column) <= ownHeight + 1),
+          tallestBottom: tallestBottom + window.scrollY,
+          controlsPager: tallestBottom <= ownBottom + 1,
           animations: element.getAnimations().length,
           pending: element.querySelector('button[aria-busy="true"]') !== null,
           samePlacement: element.isConnected && Math.abs(placed.getBoundingClientRect().top + window.scrollY - ownPosition) <= 1

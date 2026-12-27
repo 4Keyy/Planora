@@ -302,6 +302,8 @@ export function MasonryColumns<T>({
       // Following, a card that has to change column still glides there: it never skips.
       const moved = columnOf.current.get(key) !== undefined && columnOf.current.get(key) !== column
       const way: Glide = !place.placed || still ? "jump" : how === "follow" && moved ? "glide" : how
+      // During a height glide the other columns usually stay put.
+      if (way === "follow" && place.tx === x && place.ty === y) return
       const node = nodes.current.get(key)
       const write = () => {
         if (node) node.style.transform = `translateX(${place.x.get()}px) translateY(${place.y.get()}px)`
@@ -320,7 +322,9 @@ export function MasonryColumns<T>({
     const writeBox = () => {
       if (boxNode) boxNode.style.height = `${boxHeight.get()}px`
     }
-    moveValue(boxHeight, total, glides && !still ? how : "jump", writeBox)
+    if (how !== "follow" || boxHeight.get() !== total || boxHeight.isAnimating()) {
+      moveValue(boxHeight, total, glides && !still ? how : "jump", writeBox)
+    }
     // Everything else it reads is a ref or `live`, this render's values.
   }, [boxHeight])
 
@@ -337,8 +341,10 @@ export function MasonryColumns<T>({
         }
         const key = keyOfNode.current.get(entry.target)
         if (key === undefined || !nodes.current.has(key)) continue
-        const h = (entry.target as HTMLElement).offsetHeight
-        if (Math.abs((heights.current.get(key) ?? -1) - h) > 0.5) {
+        // offsetHeight rounds each card to a whole pixel. Follow the untransformed
+        // border box so the next row and pager move by the actual fractional delta.
+        const h = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect?.height ?? (entry.target as HTMLElement).offsetHeight
+        if (heights.current.get(key) !== h) {
           heights.current.set(key, h)
           heightChanged = true
         }
@@ -469,6 +475,10 @@ const MasonryItem = forwardRef<HTMLDivElement, MasonryItemProps>(function Masonr
   const present = useIsPresent()
   const entrance = useEnter("card", { at: entranceAt ?? 0, index: order })
   const arrives = entranceAt !== undefined && entrance.className !== undefined
+  // Moving a keyed node to the end of the grid restarts its CSS animations.
+  // Retire only the completed timeline's class, keeping the child and its context mounted.
+  const [finished, setFinished] = useState<CSSProperties | null>(null)
+  const entering = arrives && finished !== entrance.style
   const ref = useCallback(
     (node: HTMLDivElement | null) => {
       register(id, node)
@@ -502,7 +512,15 @@ const MasonryItem = forwardRef<HTMLDivElement, MasonryItemProps>(function Masonr
       {/* Only the row owns its exit. A control unmounting mid-transition must
           not keep an invisible row registered in the outer AnimatePresence. */}
       <PresenceContext.Provider value={null}>
-        <div className={cn(arrives && entrance.className)} style={arrives ? entrance.style : undefined}>
+        <div
+          className={entering ? entrance.className : undefined}
+          style={entering ? entrance.style : undefined}
+          onAnimationEnd={entering ? (event) => {
+            if (event.target === event.currentTarget && event.animationName === "enter-rise" && entrance.style) {
+              setFinished(entrance.style)
+            }
+          } : undefined}
+        >
           {arrives ? <ArrivalHandled>{children}</ArrivalHandled> : children}
         </div>
       </PresenceContext.Provider>

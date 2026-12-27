@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { usePresence } from "framer-motion"
+import { EntranceTimeline } from "@/components/animated/entrance"
 import { Avatar } from "@/components/ui/avatar"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Input } from "@/components/ui/input"
@@ -277,6 +278,54 @@ describe("MasonryColumns", () => {
   const box = (container: HTMLElement) => container.firstElementChild as HTMLElement
   const placed = (container: HTMLElement) =>
     [...box(container).children].map((el) => `${el.querySelector("[data-card]")?.getAttribute("data-card")}@${(el as HTMLElement).dataset.column}`)
+
+  it("does not replay a finished entrance when a folded card moves to the end", () => {
+    const list = (order: string) => (
+      <EntranceTimeline>
+        <MasonryColumns items={cards(order)} {...props} entranceAt={0} />
+      </EntranceTimeline>
+    )
+    const { container, rerender } = render(list("a b"))
+    const card = container.querySelector('[data-card="a"]')!
+    const wrapper = card.parentElement!
+    const finish = (target: Element, animationName: string) => {
+      // React listens for the prefixed event when jsdom lacks AnimationEvent.
+      const type = "AnimationEvent" in window ? "animationend" : "webkitAnimationEnd"
+      fireEvent(target, Object.assign(new Event(type, { bubbles: true }), { animationName }))
+    }
+    expect(wrapper).toHaveClass("enter")
+    finish(card, "enter-rise")
+    finish(wrapper, "enter-fade")
+    expect(wrapper).toHaveClass("enter")
+    finish(wrapper, "enter-rise")
+    rerender(list("b a c"))
+    expect(container.querySelector('[data-card="a"]')).toBe(card)
+    expect(wrapper).not.toHaveClass("enter")
+    expect(container.querySelector('[data-card="c"]')!.parentElement).toHaveClass("enter")
+  })
+
+  it("follows fractional height changes in the same frame without rounding the pager", () => {
+    let notify: ResizeObserverCallback | undefined
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) { notify = callback }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+    try {
+      const { container } = render(<MasonryColumns items={cards("a b")} {...props} columns={1} />)
+      const grid = box(container)
+      const target = grid.children[0]
+      for (const blockSize of [100.25, 100.625]) {
+        const entry = { target, borderBoxSize: [{ blockSize }] } as unknown as ResizeObserverEntry
+        act(() => notify!([entry], {} as ResizeObserver))
+        expect(grid.style.height).toBe(`${116 + blockSize}px`)
+        expect((grid.children[1] as HTMLElement).style.transform).toContain(`translateY(${16 + blockSize}px)`)
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 
   it("deals every card to the shortest column, in list order, as children of one box", () => {
     Object.defineProperty(window, "innerWidth", { value: 1200, configurable: true })
