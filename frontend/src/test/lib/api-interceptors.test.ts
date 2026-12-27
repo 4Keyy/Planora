@@ -51,6 +51,17 @@ const responseFulfilled = () =>
 const responseRejected = () =>
   (api.interceptors.response as any).handlers.find((handler: any) => handler.rejected)?.rejected
 
+// jsdom cannot follow a document navigation. Record the requested destination
+// so a second redirect or a lost session during backoff fails the test.
+function captureNavigation(pathname = window.location.pathname) {
+  const navigate = vi.fn<(target: string) => void>()
+  vi.stubGlobal("location", {
+    pathname,
+    set href(target: string) { navigate(target) },
+  })
+  return navigate
+}
+
 const resetAuthState = () => {
   useAuthStore.setState({
     user: undefined,
@@ -77,6 +88,7 @@ describe("api interceptors", () => {
   afterEach(() => {
     // Resetting fields alone leaves the refresh timer and the epoch's 429 window alive.
     useAuthStore.getState().clearAuth(true)
+    vi.unstubAllGlobals()
     vi.useRealTimers()
     vi.restoreAllMocks()
   })
@@ -206,6 +218,7 @@ describe("api interceptors", () => {
     "/auth/api/v1/auth/reset-password",
     "/auth/api/v1/auth/request-password-reset",
   ])("does not refresh or redirect-loop for auth endpoint 401 responses from %s", async (url) => {
+    const navigate = captureNavigation()
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
     const error = {
       response: { status: 401 },
@@ -217,6 +230,7 @@ describe("api interceptors", () => {
     expect(refreshAccessToken).not.toHaveBeenCalled()
     expect(clearCsrfToken).not.toHaveBeenCalled()
     expect(errorSpy).not.toHaveBeenCalledWith("[API Error]", expect.anything())
+    expect(navigate).not.toHaveBeenCalled()
   })
 
   it("keeps a signed-in session when an expired reset link answers 401", async () => {
@@ -336,6 +350,7 @@ describe("api interceptors", () => {
   })
 
   it.each(["expiry", "new session"])("preserves the session on a 429 and resumes after %s", async resume => {
+    const navigate = captureNavigation()
     const start = Date.UTC(2026, 9, 20, 10)
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(start)
@@ -382,6 +397,7 @@ describe("api interceptors", () => {
     expect(adapter.mock.calls[0][0].headers.Authorization).toBe(`Bearer ${refreshed}`)
     expect(useAuthStore.getState().accessToken).toBe(refreshed)
     expect(clearCsrfToken).not.toHaveBeenCalled()
+    expect(navigate).not.toHaveBeenCalled()
   })
 
   it("refreshes once on protected 401 responses and retries the original request", async () => {
@@ -417,6 +433,7 @@ describe("api interceptors", () => {
   })
 
   it("preserves auth and backs off on a confirmed pre-rotation failure", async () => {
+    const navigate = captureNavigation()
     vi.useFakeTimers({ toFake: ["Date"] })
     useAuthStore.getState().setAuth({ accessToken: token() })
     vi.mocked(refreshAccessToken).mockRejectedValue({
@@ -436,9 +453,11 @@ describe("api interceptors", () => {
     vi.setSystemTime(Date.now() + 1)
     await fail()
     expect(refreshAccessToken).toHaveBeenCalledTimes(2)
+    expect(navigate).not.toHaveBeenCalled()
   })
 
   it("clears auth and CSRF state when protected 401 refresh fails", async () => {
+    const navigate = captureNavigation()
     useAuthStore.setState({
       accessToken: "expired-token",
       isAuthenticated: true,
@@ -457,6 +476,7 @@ describe("api interceptors", () => {
 
     expect(useAuthStore.getState().isAuthenticated).toBe(false)
     expect(clearCsrfToken).toHaveBeenCalledOnce()
+    expect(navigate.mock.calls).toEqual([["/auth/login"]])
     // The rejected token cannot report its own failure: the event waits for the next session (FE-17).
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(JSON.parse(sessionStorage.getItem("planora:pending-product-events") ?? "[]")).toEqual([
@@ -564,7 +584,8 @@ describe("api interceptors", () => {
     expect(refreshAccessToken).not.toHaveBeenCalled()
   })
 
-  it("clears auth on repeated protected 401 responses", async () => {
+  it.each(["/dashboard", "/auth/login"])("clears auth on repeated protected 401 responses from %s", async pathname => {
+    const navigate = captureNavigation(pathname)
     useAuthStore.setState({
       accessToken: "expired-token",
       isAuthenticated: true,
@@ -581,6 +602,7 @@ describe("api interceptors", () => {
     expect(warnSpy).toHaveBeenCalledWith("[API] Unauthorized - clearing auth")
     expect(useAuthStore.getState().isAuthenticated).toBe(false)
     expect(clearCsrfToken).toHaveBeenCalledOnce()
+    expect(navigate.mock.calls).toEqual(pathname === "/dashboard" ? [["/auth/login"]] : [])
   })
 
   // A best-effort background poll (notification summary while the WebSocket is down) is marked

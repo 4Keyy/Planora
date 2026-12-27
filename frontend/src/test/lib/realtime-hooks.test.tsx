@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react"
+import { act, cleanup, renderHook } from "@testing-library/react"
 import { StrictMode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useAuthStore } from "@/store/auth"
@@ -93,6 +93,8 @@ describe("useBranchRoom", () => {
     useAuthStore.setState({ isAuthenticated: true, accessToken: "tok" })
   })
   afterEach(() => {
+    // Unsubscribe the room before resetting auth for the next test.
+    cleanup()
     useAuthStore.setState({ isAuthenticated: false, accessToken: undefined })
   })
 
