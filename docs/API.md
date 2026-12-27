@@ -1678,7 +1678,9 @@ uses the timestamp and ID to preserve ties. The header is absent on the last pag
 `before` excludes every row at the supplied timestamp. Combining the two modes returns HTTP 400.
 
 Both summary and mark-read return the exact `totalUnread` and a breakdown of the newest
-1,000 unread task rows. If `perTaskTruncated` is true, counts can be partial and tasks can be
+1,000 unread task rows from the same database snapshot. Mark-read takes that snapshot
+after updating matching rows, so a concurrent delivery can leave a nonzero total even
+after marking everything read. If `perTaskTruncated` is true, counts can be partial and tasks can be
 absent from the breakdown. Send a task-scoped read on viewing such a branch and use the returned
 total. General notifications contribute to the total without affecting the truncation flag.
 

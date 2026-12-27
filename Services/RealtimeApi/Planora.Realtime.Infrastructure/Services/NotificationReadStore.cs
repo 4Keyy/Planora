@@ -24,23 +24,29 @@ public sealed class NotificationReadStore : INotificationReadStore
 
     public async Task<NotificationSummary> GetSummaryAsync(Guid userId, CancellationToken cancellationToken = default)
     {
-        var totalUnread = await _db.Notifications.AsNoTracking()
-            .CountAsync(n => n.UserId == userId && !n.IsRead, cancellationToken);
-
-        if (totalUnread == 0)
-            return NotificationSummary.Empty;
-
-        // Group the (small) unread set by task in memory: newest-first, so the first Type seen per
-        // task is its latest — which drives the card's glyph (e.g. review vs. plain dot).
-        var unread = await _db.Notifications.AsNoTracking()
-            .Where(n => n.UserId == userId && !n.IsRead && n.TaskId != Guid.Empty)
+        var recipient = _db.Notifications.AsNoTracking().Where(n => n.UserId == userId && !n.IsRead);
+        // The uncorrelated count and the bounded task window must share one PostgreSQL
+        // statement snapshot. Keep the count even for a recipient with only general notices.
+        var unread = await recipient
+            .Where(n => n.TaskId != Guid.Empty)
             .OrderByDescending(n => n.OccurredOnUtc)
             .ThenByDescending(n => n.Id)
-            .Select(n => new { n.TaskId, n.Type, n.OccurredOnUtc })
-            // General notifications are included in totalUnread, so it cannot tell us
-            // whether a task row is missing. Fetch exactly one lookahead row instead.
             .Take(SummaryScanCap + 1)
+            .DefaultIfEmpty()
+            .Select(n => new
+            {
+                Total = recipient.Count(),
+                TaskId = n == null ? Guid.Empty : n.TaskId,
+                Type = n == null ? string.Empty : n.Type,
+                OccurredOnUtc = n == null ? DateTime.UnixEpoch : n.OccurredOnUtc
+            })
             .ToListAsync(cancellationToken);
+
+        var totalUnread = unread[0].Total;
+        if (totalUnread == 0)
+            return NotificationSummary.Empty;
+        if (unread[0].TaskId == Guid.Empty)
+            return new NotificationSummary(totalUnread, []);
 
         var truncated = unread.Count > SummaryScanCap;
         if (truncated)

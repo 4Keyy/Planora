@@ -1,4 +1,6 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Moq;
 using Planora.BuildingBlocks.Application.Messaging;
 using Planora.Realtime.Domain.Entities;
@@ -10,6 +12,73 @@ namespace Planora.UnitTests.Services.RealtimeApi.Infrastructure;
 
 public sealed class NotificationReadStoreTests
 {
+    [PostgresFact]
+    public async Task Summary_CountAndBadgesShareOneSnapshotDuringConcurrentDelivery()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var writer = new RealtimeDbContext(database.Options<RealtimeDbContext>(), Mock.Of<IDomainEventDispatcher>());
+        await writer.Database.EnsureCreatedAsync();
+        var recipient = Guid.NewGuid();
+        var task = Guid.NewGuid();
+        var stamp = new DateTime(2026, 12, 27, 8, 0, 0, DateTimeKind.Utc);
+        writer.Notifications.Add(Note(recipient, task, "comment.added", stamp));
+        await writer.SaveChangesAsync();
+
+        var delivery = new AfterFirstRead(async ct =>
+        {
+            writer.Notifications.Add(Note(recipient, task, "task.review", stamp.AddSeconds(1)));
+            await writer.SaveChangesAsync(ct);
+        });
+        var options = new DbContextOptionsBuilder<RealtimeDbContext>(database.Options<RealtimeDbContext>())
+            .AddInterceptors(delivery).Options;
+        await using var reader = new RealtimeDbContext(options, Mock.Of<IDomainEventDispatcher>());
+        var store = new NotificationReadStore(reader);
+
+        var before = await store.GetSummaryAsync(recipient);
+        Assert.Equal(1, before.TotalUnread);
+        var first = Assert.Single(before.PerTask);
+        Assert.Equal(1, first.Count);
+        Assert.Equal("comment.added", first.LatestType);
+        Assert.Equal(1, delivery.Commands);
+
+        var after = await store.GetSummaryAsync(recipient);
+        Assert.Equal(2, after.TotalUnread);
+        var both = Assert.Single(after.PerTask);
+        Assert.Equal(2, both.Count);
+        Assert.Equal("task.review", both.LatestType);
+        Assert.Equal(2, delivery.Commands);
+        Assert.Empty(reader.ChangeTracker.Entries());
+    }
+
+    [PostgresFact]
+    public async Task Summary_GeneralOnlyCountsWithoutCreatingATaskBadge()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = new RealtimeDbContext(database.Options<RealtimeDbContext>(), Mock.Of<IDomainEventDispatcher>());
+        await db.Database.EnsureCreatedAsync();
+        var recipient = Guid.NewGuid();
+        db.Notifications.Add(Note(recipient, Guid.Empty, "notice", DateTime.UtcNow));
+        await db.SaveChangesAsync();
+
+        var summary = await new NotificationReadStore(db).GetSummaryAsync(recipient);
+        Assert.Equal(1, summary.TotalUnread);
+        Assert.Empty(summary.PerTask);
+        Assert.False(summary.PerTaskTruncated);
+    }
+
+    private sealed class AfterFirstRead(Func<CancellationToken, Task> deliver) : DbCommandInterceptor
+    {
+        public int Commands { get; private set; }
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
+            DbCommand command, CommandExecutedEventData eventData, DbDataReader result,
+            CancellationToken cancellationToken = default)
+        {
+            if (++Commands == 1) await deliver(cancellationToken);
+            return result;
+        }
+    }
+
     [PostgresFact]
     public async Task MarkRead_MixedIdsAndMarkAllStayWithinRecipientAndPreserveFirstReadTime()
     {
