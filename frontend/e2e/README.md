@@ -201,6 +201,12 @@ Tracked UI specs cover login, registration, password recovery, email verificatio
 profile rename and task-page entry/create-panel reachability. They do not cover
 every branch reply, ownership, realtime reconnect, accessibility or responsive state.
 
+[The task-page test](ui/tasks-page.ui.spec.ts) saves a category through the API
+after login, navigates to a fresh tasks document and opens New task immediately.
+It selects the saved category on the first opening, checks that the title and
+selection survive Escape, and expects one successful category read in that document.
+The fixture keeps login data in memory and uses the existing Retry-After helper.
+
 `frozen-audience.api.spec.ts` creates four real verified users and covers frozen All friends snapshots, explicit refresh, child inheritance, direct/gRPC comment access, immediate revocation, cleanup and re-friending, plus retained SignalR sockets and durable notification boundaries. `avatar-native-upload.api.spec.ts` uploads a real PNG through the gateway and verifies all three stored WebP variants with browser decoding and a spoofed MIME rejection. These flows require the real disposable services and never mock API access decisions.
 
 `ui/motion-geometry.ui.spec.ts` is included in the UI project and covers

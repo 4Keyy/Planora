@@ -136,14 +136,14 @@ export async function requestPasswordResetAndCaptureToken(email: string): Promis
 /**
  * Drive the login form. Leaves the page at whatever route the application
  * navigates to (typically `/dashboard` on success). Callers can then assert on
- * post-login state.
+ * post-login state. Keep the returned login response in memory only.
  */
 export async function submitLoginForm(page: Page, email: string, password: string) {
   await page.goto('/auth/login');
   // Fields are accessible by their visible label text.
   await page.getByPlaceholder('you@example.com').fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
-  await submitAuthForm(page, '/auth/api/v1/auth/login', /sign in/i);
+  return submitAuthForm(page, '/auth/api/v1/auth/login', /sign in/i);
 }
 
 /** Observe the real browser response before retrying a rate-limited submit. */
