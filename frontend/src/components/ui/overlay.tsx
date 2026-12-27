@@ -124,11 +124,17 @@ function OriginDialog({
       const run = ++animationRun.current
       const start = morph.get()
       const grow = !reduce && start.grow
+      const control = source.current
+      let live = control?.isConnected ? control.getBoundingClientRect() : null
+      // Reflow can move the trigger entirely offscreen. Returning focus would
+      // start a smooth page scroll *after* we measured the landing rectangle.
+      if (control && live && live.height > 0 && (live.bottom <= 0 || live.top >= window.innerHeight)) {
+        control.scrollIntoView({ block: "center", behavior: "instant" })
+        live = control.getBoundingClientRect()
+      }
       // The grid may have reflowed or the sheet changed height while open.
       // Use the last known rectangle when the original control went away.
       if (grow && start.origin) {
-        const control = source.current
-        const live = control?.isConnected ? control.getBoundingClientRect() : null
         const origin = live && live.width > 0 && live.height > 0 ? live : start.origin
         const { rect, radius } = measureAtRest(node)
         const corners = cornerRadius(control)

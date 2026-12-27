@@ -43,6 +43,33 @@ function watch(panel, trigger) {
   tick()
 }
 
+async function checkOffscreenCard(page, reduce) {
+  const trigger = page.getByRole('button', { name: 'Edit category Group 16', exact: true })
+  const card = page.locator('[data-category-card]').filter({ has: trigger })
+  const dialog = page.getByRole('dialog')
+  await trigger.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await trigger.click()
+  await expect(dialog).toHaveCSS('transform', 'none')
+  await expect(dialog).toHaveCSS('opacity', '1')
+  await page.setViewportSize({ width: 640, height: 754 })
+  await page.mouse.move(620, 12)
+  await page.waitForTimeout(650)
+  await expect(trigger).not.toBeInViewport()
+  await dialog.evaluate(watch, await card.elementHandle())
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  await expect(trigger).toBeFocused()
+  await expect(trigger).toBeInViewport({ ratio: 1 })
+  const rows = await page.evaluate(() => window.categoryExit)
+  const last = rows.at(-1)
+  const positions = new Set(rows.filter(r => r.scroll > 0).map(r => r.scroll))
+  console.log('OFFSCREEN', { reduce, positions: positions.size, center: last.center, scroll: last.scroll })
+  assert.equal(positions.size, 1, 'Focus moved the card during exit')
+  assert.equal(last.opacity, 0)
+  if (reduce) assert.ok(rows.every(r => r.drift < 1))
+  else assert.ok(last.center < 1 && last.size < 1, 'Missed the revealed card')
+}
+
 async function checkPendingDelete(page) {
   const button = name => page.getByRole('button', { name, exact: true })
   const prompt = page.getByRole('dialog', { name: 'Delete Category?' })
@@ -66,6 +93,7 @@ async function checkPendingDelete(page) {
     await expect(page.locator('[aria-label="Edit category Group 2"]')).toHaveCount(0)
     await expect(prompt).toHaveAccessibleDescription(/"Group 1"/)
     await prompt.getByRole('button', { name: 'Cancel' }).click()
+    await expect(prompt).toHaveCount(0)
     await expect(button('Edit category Group 1')).toBeVisible()
     assert.equal(writes, 1)
   } finally {
@@ -163,6 +191,7 @@ async function check(browser, width, height, reduce) {
       await checkPendingDelete(page)
       console.log('PASS', width, 'one pending delete, second confirmation preserved')
     }
+    if (width === 390) await checkOffscreenCard(page, reduce)
     assert.deepEqual(errors, [])
     for (const { mode, last, fading, scrolled, drift } of measurements) {
       assert.equal(last.opacity, 0, mode + ': detached before the fade finished')

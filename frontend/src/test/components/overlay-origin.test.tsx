@@ -238,6 +238,36 @@ describe("Overlay opening from a card", () => {
     expect(document.documentElement.style.overflow).toBe("")
   })
 
+  it.each([false, true])("settles an offscreen card before focus returns (reduced motion: %s)", async reduce => {
+    motion.reduce = reduce
+    const card = document.createElement("button")
+    document.body.append(card)
+    try {
+      let top = 120
+      card.getBoundingClientRect = () => new DOMRect(100, top, 200, 100)
+      card.scrollIntoView = vi.fn(() => { top = 200 })
+      card.focus()
+      rememberOrigin(card)
+      const sheet = (open: boolean) => <Overlay open={open} animateFromOrigin onClose={vi.fn()} title="Edit">body</Overlay>
+      const view = render(sheet(true))
+      act(() => opens()[0].value.set(1))
+      const panel = dialog()
+      await waitFor(() => expect(panel).toHaveFocus())
+      panel.getBoundingClientRect = () => new DOMRect(50, 80, 400, 400)
+      top = -620
+      motion.holdExits = true
+      view.rerender(sheet(false))
+      expect(card.scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: "center", behavior: "instant" })
+      expect(card).toHaveFocus()
+      act(() => exits()[0].value.set(0))
+      if (reduce) expect(panel.style.transform).toBe("none")
+      else await waitFor(() => expect(panel.style.transform).toContain("translateX(-50px) translateY(-30px)"))
+      await act(async () => motion.exitResolvers.at(-1)!())
+    } finally {
+      card.remove()
+    }
+  })
+
   it("uses the current card and panel after a responsive layout change", async () => {
     const card = document.createElement("button")
     document.body.append(card)
