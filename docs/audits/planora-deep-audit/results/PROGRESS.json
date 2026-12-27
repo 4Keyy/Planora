@@ -36,7 +36,7 @@
   },
   "baseline_sha": "dc6b1781a24d43d967c418de30acda10fcafb8f9",
   "session_start_sha": "915a430547e7138027704adb976bb9394ab78ffe",
-  "current_sha": "8106a72a75f03ea663886df9925dee08cc7f12cc",
+  "current_sha": "a807fd3f702461c87f0fd75dc49732cb52695771",
   "status": "in_progress",
   "current_task": "T13",
   "completed_tasks": [
@@ -337,7 +337,33 @@
     "tests/Planora.UnitTests/Services/RealtimeApi/Infrastructure/RealtimeSessionMonitorTests.cs",
     "tools/ui-audit/README.md",
     "tools/ui-audit/notification-reconnect.mjs",
-    "tools/ui-audit/session-isolation.mjs"
+    "tools/ui-audit/session-isolation.mjs",
+    "BuildingBlocks/Planora.BuildingBlocks.Application/Messaging/Events/NotificationEvent.cs",
+    "Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20261227231557_TrackSystemActivityActor.Designer.cs",
+    "Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20261227231557_TrackSystemActivityActor.cs",
+    "Services/CollaborationApi/Planora.Collaboration.Infrastructure/Persistence/Configurations/CommentConfiguration.cs",
+    "Services/CollaborationApi/Planora.Collaboration.Infrastructure/Persistence/Repositories/CommentRepository.cs",
+    "Services/RealtimeApi/Planora.Realtime.Application/Features/IntegrationEvents/SubtaskDeletedNotificationCleanupHandler.cs",
+    "Services/RealtimeApi/Planora.Realtime.Application/Handlers/NotificationEventHandler.cs",
+    "Services/RealtimeApi/Planora.Realtime.Application/Interfaces/INotificationStore.cs",
+    "Services/RealtimeApi/Planora.Realtime.Domain/Entities/Notification.cs",
+    "Services/RealtimeApi/Planora.Realtime.Infrastructure/DependencyInjection.cs",
+    "Services/RealtimeApi/Planora.Realtime.Infrastructure/Migrations/20261227232228_TrackNotificationSubtask.Designer.cs",
+    "Services/RealtimeApi/Planora.Realtime.Infrastructure/Migrations/20261227232228_TrackNotificationSubtask.cs",
+    "Services/RealtimeApi/Planora.Realtime.Infrastructure/Migrations/RealtimeDbContextModelSnapshot.cs",
+    "Services/RealtimeApi/Planora.Realtime.Infrastructure/Persistence/Configurations/NotificationConfiguration.cs",
+    "Services/RealtimeApi/Planora.Realtime.Infrastructure/Persistence/NotificationDeletion.cs",
+    "Services/RealtimeApi/Planora.Realtime.Infrastructure/Services/NotificationStore.cs",
+    "docker-compose.yml",
+    "docs/database.md",
+    "frontend/e2e/README.md",
+    "frontend/e2e/ui/notices-errors.ui.spec.ts",
+    "frontend/src/test/lib/notification-summary-recovery.test.tsx",
+    "tests/Planora.UnitTests/Services/CollaborationApi/Infrastructure/CommentNameMigrationPostgresTests.cs",
+    "tests/Planora.UnitTests/Services/Infrastructure/PreSubtaskActivityIdentityFactory.cs",
+    "tests/Planora.UnitTests/Services/RealtimeApi/Infrastructure/RealtimeDatabaseStartupTests.cs",
+    "tools/ui-audit/notification-pages.mjs",
+    "tools/ui-audit/search-motion.mjs"
   ],
   "decisions": [
     "Local implementation and scoped commits authorized by user; no push, branch operations, production operations or credential rotation.",
@@ -401,9 +427,10 @@
     "2026-12-27: Merge 012fa88d reconciled the remote main at 860b994b, including the Category atomic save. Confirmed the Collaboration migration chain on PostgreSQL. Actions and frontend dependencies integrated through 235e6026. The 12 image-only proposals target .NET 11. Keep net10.0 and use the paired runtime and SDK in 31865e86. See T08, T12 and T13 for evidence.",
     "2026-12-27: The earlier note about the pending T04 PostgreSQL rollback check is superseded. The same HTTP regression failed on d9aeb4f2 and passed after the merge. See results/T04.md.",
     "2026-12-27: Finished the seven remaining inventory entries after inspecting the original assets and verifying the generated declaration without modifying it. Historical command IDs and decisions describe their own runs. Consult remaining_gates for the current boundaries.",
-    "2026-12-28: Keep account protection limits separate from ordinary activity. Preserve other tabs during a cold restore outage. Let the landing section own the initial shared-card entrance and preserve later remounts. The deferred Docker startup and proposed EF migration exceptions remain undecided."
+    "2026-12-28: Keep account protection limits separate from ordinary activity. Preserve other tabs during a cold restore outage. Let the landing section own the initial shared-card entrance and preserve later remounts. The deferred Docker startup and proposed EF migration exceptions remain undecided.",
+    "2026-12-28: Docker Desktop and the two local EF migration source pairs were approved. Use only synthetic data. Keep historical activity and legacy notifications without inferred links. Never delete or migrate operational data from test instructions."
   ],
-  "next_step": "Verify the combined build in the browser, monitor authenticated usage and reconcile the remaining package gates. Review isolated CI candidates and refresh remote branch inventory before the requested single final push. Docker start remains deferred. No authority for production changes or real credential handling.",
+  "next_step": "Verify fresh service images, browser suites and coverage. Reconcile T12 and T13 with the isolated workflow candidates. Keep T14 operational checks separate from local tests. Refresh remote inventory before the agreed final main push.",
   "commands": [
     {
       "id": "http-logging-be036-be037-20261120",
@@ -3637,6 +3664,34 @@
       "passed": 82,
       "files": 9,
       "evidence": "results/T11.md"
+    },
+    {
+      "id": "erasure-and-deletion-20261228",
+      "command": "Release selection from T03 and T06 against temporary PostgreSQL 16",
+      "passed": 357,
+      "skipped": 0,
+      "exit_code": 0,
+      "evidence": "results/T06.md"
+    },
+    {
+      "id": "search-geometry-20261228",
+      "command": "search-motion.mjs, ordinary mode and separate --resize, --stall and --interrupt runs",
+      "exit_code": 0,
+      "evidence": "results/T11.md"
+    },
+    {
+      "id": "docker-todo-outage-20261228",
+      "command": "node e2e/run-ci.cjs --grep \"genuine disposable todo-service outage\" --workers=1 --retries=0",
+      "exit_code": 0,
+      "passed": 1,
+      "evidence": "results/T13.md"
+    },
+    {
+      "id": "ef-six-stores-20261228",
+      "command": "EF idempotent render and no-connect manifest, PostgreSQL 16 apply twice, pg_dump -Fc and pg_restore to new databases",
+      "passed": 6,
+      "exit_code": 0,
+      "evidence": "results/T14.md"
     }
   ],
   "audit_coverage": {
@@ -4220,6 +4275,61 @@
       "task": "fix(landing): let the shared board handle the initial card entrance",
       "sha": "8106a72a75f03ea663886df9925dee08cc7f12cc",
       "pushed": false
+    },
+    {
+      "task": "docs(audit): reconcile merged tests and outstanding release checks",
+      "sha": "e4d4d5857041bca4b54f659de4b59a2d07de0c35",
+      "pushed": false
+    },
+    {
+      "task": "docs(qa): record card geometry and published CI status",
+      "sha": "1f064dbd9d03ebfba481f6295ae0e623f7c29d67",
+      "pushed": false
+    },
+    {
+      "task": "docs(rate-limit): measure signed-in activity through the gateway",
+      "sha": "1dd41d788e982f684f98f2663abdc6a9f2f1eccd",
+      "pushed": false
+    },
+    {
+      "task": "fix(notifications): share summary reads on foreground return",
+      "sha": "e0f74a9696567f921b5749968e272e515a4bd88a",
+      "pushed": false
+    },
+    {
+      "task": "docs(audit): verify the proposed CI dependency inventory",
+      "sha": "ece707cb442e464353d5cdb6c97d0b32a8d6cedf",
+      "pushed": false
+    },
+    {
+      "task": "chore(ci): allow the reviewed tools lockfile path",
+      "sha": "fc380065e0a73b103f2ad24a7a85d063523ab543",
+      "pushed": false
+    },
+    {
+      "task": "fix(notifications): reuse pending reads on fallback poll ticks",
+      "sha": "735848657566e87cd003abfdd2b83a377350c9ae",
+      "pushed": false
+    },
+    {
+      "task": "fix(collaboration): redact linked system actors on account erasure",
+      "sha": "0b35865320135dd4785c862f53501a0e9c80b509",
+      "pushed": false
+    },
+    {
+      "task": "fix(e2e): wait for AMQP and the recovered Todo endpoint",
+      "sha": "b98760804d1cf0720e20f5995839be3b22aefb71",
+      "pushed": false
+    },
+    {
+      "task": "fix(search): anchor opening results and retarget exit on resize",
+      "sha": "9ebf492ac3c086e4c8791121708743e35c434a0b",
+      "pushed": false
+    },
+    {
+      "task": "fix(realtime): scope notification cleanup to the deleted subtask",
+      "sha": "a807fd3f702461c87f0fd75dc49732cb52695771",
+      "pushed": false
     }
   ],
   "disposable_resources": [
@@ -4247,13 +4357,13 @@
     "T12": "Review the 132 history findings with the owner, including historical provenance. Verify published image provenance and integration of scanner policy. No actual credentials changed.",
     "T08": "T14: inventory deployed schemas, verify full operational restore and controlled apply with owner approval",
     "T09": "Synthetic 2FA enrollment restored and verified across PostgreSQL and Redis recovery. Deployment of dedicated key storage, operational backup, capacity and OOM checks remain T02/T14.",
-    "T02": "Local pre-issued JWT outage and synthetic account deletion checks passed. Resolve the erasure boundaries in T03 and T06 and the operational key-ring migration in T09 and T14.",
-    "T03": "Local PostgreSQL cancellation, stale parent deletion, replay and crash recovery tested. Historical activity rows without actor identity and late deleted-child notifications remain unresolved. Do not infer identity from text.",
-    "T06": "DIST-012 remains partial for child-specific notification suppression. Duplicate frames on redelivery are possible. Production backplane, cluster failover and operator DLQ replay remain untested.",
+    "T02": "Local actor erasure now covers linked system activity. Historical rows without identity, operational key storage, and the real data retention plan require review.",
+    "T03": "Linked system activity now supports erasure. No unsafe name backfill. Verify mixed consumer rollout, preserved history and operational recovery in T14.",
+    "T06": "Deletion of linked child notifications is guarded on PostgreSQL. Remaining limits are legacy events without IDs, mixed versions, in-flight pushes, backplane failover and operator DLQ replay.",
     "T07": "T14: verify actual proxy chain, mounted routes and gRPC listeners in the target environment.",
-    "T10": "Repeat integrated browser checks after the session and notification changes, including the deferred outage case.",
-    "T11": "T11.3 passed 48 of 48 p95 comparisons on a105620c. Verify the 1280px DPR 2 public card fix and real authenticated use on the combined build. Desktop frame gaps over 100ms remain possible.",
-    "T13": "Complete integrated browser verification after the card and session fixes. Genuine disposable Todo container outage deferred. OPS-011 trigger coverage pending T14.",
+    "T10": "The original genuine outage passed on isolated Docker. Repeat the browser suite on the new service builds.",
+    "T11": "DPR 2 card and search resize verified. A cold desktop frame over 100ms remains possible. Inspect aborted reads separately from HTTP failures and repeat after the final changes.",
+    "T13": "120 non-outage cases and one real outage passed on successive builds. Verify one combined revision after the database and search changes. OPS-011 trigger coverage pending T14.",
     "T15": "Reconcile maintained guides with the final code and recorded package deltas after T14.",
     "T16": "Final acceptance after T15, including E2E, performance and release evidence."
   },
@@ -4349,5 +4459,15 @@
       "results/T13.md"
     ],
     "delivery": "Chats 02 and 03 integrated. 04 candidates remain isolated. No push or live deployment."
+  },
+  "integrated_20261228": {
+    "source": "a807fd3f702461c87f0fd75dc49732cb52695771",
+    "backend": "357 selected Release tests on disposable PostgreSQL 16, zero skipped. Both EF snapshots matched. Generated guarded rollback and upgrade SQL inspected.",
+    "frontend": "Search geometry, interruption, stalled frames and resize passed on the updated production build. 216 focused tests, ESLint, TypeScript and bundle budget passed.",
+    "e2e": "Six groups plus targeted rerun covered all 120 non-outage IDs. A genuine Docker Todo stop and restart passed separately. These browser results span multiple builds.",
+    "usage": "Two repeated 72-second sessions after search retargeting. 24 task creations, 24 searches, 162 successful HTTP responses, 19 aborted GETs, no 429.",
+    "ci": "Additional 06B candidate integrated only in an isolated CI export with 04, 04B and 06. 50 Python and 16 Node checks passed there. No live CI result inferred.",
+    "delivery": "05 and 05B integrated. Docker and two local EF migrations approved. No operational database changed. One final main push remains pending.",
+    "recovery": "21 migration IDs across six services. Two independent SQL renders, second apply and transactionally restored disposable databases matched on migration history, schema and the synthetic outbox row. Working data and infrastructure recovery are outside that result."
   }
 }
