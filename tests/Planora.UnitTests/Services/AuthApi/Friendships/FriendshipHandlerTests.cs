@@ -208,6 +208,8 @@ public class FriendshipHandlerTests
             CancellationToken.None);
         Assert.True(rejected.IsSuccess);
         Assert.Equal(FriendshipStatus.Rejected, pendingToReject.Status);
+        fixture.Friendships.Verify(x => x.Update(pendingToReject), Times.Once);
+        fixture.DbContext.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
 
         var removeFixture = new FriendshipFixture(requesterId);
         removeFixture.Friendships

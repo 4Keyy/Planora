@@ -68,6 +68,26 @@ public sealed class LoginHistoryPaginationTests
             Assert.Empty(page.Items);
         }
 
+        // Insert equal timestamps in the opposite order to the ID tie-breaker.
+        var tied = new[]
+        {
+            new LoginHistory(owner.Id, "192.0.2.10", "First tie", true),
+            new LoginHistory(owner.Id, "192.0.2.10", "Second tie", true)
+        }.OrderByDescending(entry => entry.Id).ToArray();
+        var sharedTime = DateTime.UtcNow;
+        foreach (var entry in tied)
+            RetentionTestKit.Set(entry, nameof(LoginHistory.LoginAt), sharedTime);
+        db.LoginHistory.AddRange(tied);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var tiedFirst = await repository.GetPagedByUserIdAsync(owner.Id, 1, 1);
+        var tiedSecond = await repository.GetPagedByUserIdAsync(owner.Id, 2, 1);
+        Assert.Equal(4, tiedFirst.TotalCount);
+        Assert.Equal(4, tiedSecond.TotalCount);
+        Assert.Equal(tied[1].Id, Assert.Single(tiedFirst.Items).Id);
+        Assert.Equal(tied[0].Id, Assert.Single(tiedSecond.Items).Id);
+
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>

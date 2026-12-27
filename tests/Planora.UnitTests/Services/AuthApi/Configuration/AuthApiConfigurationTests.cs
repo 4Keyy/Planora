@@ -30,34 +30,18 @@ public sealed class AuthApiConfigurationTests
         services.AddLogging();
         services.AddRouting();
         services.AddTestHostingEnvironment(Environments.Development);
-        var xmlPath = Path.Combine(AppContext.BaseDirectory, "Planora.Auth.Api.xml");
-        var hadExistingXml = File.Exists(xmlPath);
-        var existingXml = hadExistingXml ? File.ReadAllText(xmlPath) : null;
-        File.WriteAllText(
-            xmlPath,
-            "<?xml version=\"1.0\"?><doc><assembly><name>Planora.Auth.Api</name></assembly><members /></doc>");
 
-        try
-        {
-            var returned = services.AddSwaggerDocumentation();
+        var returned = services.AddSwaggerDocumentation();
 
-            using var provider = services.BuildServiceProvider();
-            var swaggerProvider = provider.GetRequiredService<ISwaggerProvider>();
-            var document = swaggerProvider.GetSwagger("v1");
+        using var provider = services.BuildServiceProvider();
+        var swaggerProvider = provider.GetRequiredService<ISwaggerProvider>();
+        var document = swaggerProvider.GetSwagger("v1");
 
-            Assert.Same(services, returned);
-            Assert.Equal("Planora Auth API", document.Info.Title);
-            Assert.Equal("v1.0.0", document.Info.Version);
-            Assert.True(document.Components.SecuritySchemes.ContainsKey("Bearer"));
-            Assert.Single(document.SecurityRequirements);
-        }
-        finally
-        {
-            if (hadExistingXml)
-                File.WriteAllText(xmlPath, existingXml!);
-            else
-                File.Delete(xmlPath);
-        }
+        Assert.Same(services, returned);
+        Assert.Equal("Planora Auth API", document.Info.Title);
+        Assert.Equal("v1.0.0", document.Info.Version);
+        Assert.True(document.Components.SecuritySchemes.ContainsKey("Bearer"));
+        Assert.Single(document.SecurityRequirements);
     }
 
     [Theory]

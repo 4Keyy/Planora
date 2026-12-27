@@ -45,10 +45,15 @@ public sealed class AuthAuditAndBlacklistServiceTests
     public async Task AuditService_ShouldSwallowPersistenceErrorsAfterLogging()
     {
         var context = CreateContext();
-        var service = new AuditService(context, Mock.Of<ILogger<AuditService>>());
+        var logger = new Mock<ILogger<AuditService>>();
+        var service = new AuditService(context, logger.Object);
         await context.DisposeAsync();
 
         await service.LogAuditEventAsync(Guid.NewGuid(), "DELETE_ACCOUNT", "disposed context");
+
+        var error = Assert.Single(logger.Invocations, call => call.Method.Name == nameof(ILogger.Log));
+        Assert.Equal(LogLevel.Error, error.Arguments[0]);
+        Assert.IsType<ObjectDisposedException>(error.Arguments[3]);
     }
 
     [Fact]
@@ -75,7 +80,7 @@ public sealed class AuthAuditAndBlacklistServiceTests
     [Fact]
     [Trait("TestType", "Resilience")]
     [Trait("TestType", "Regression")]
-    public async Task TokenBlacklistService_ShouldRethrowSetFailuresAndFailClosedOnReadFailures()
+    public async Task TokenBlacklistService_ShouldRethrowSetFailuresAndReturnFalseOnReadFailures()
     {
         var cache = new Mock<IDistributedCache>();
         cache

@@ -111,25 +111,25 @@ public class FriendshipsControllerTests
         var friendId = Guid.NewGuid();
 
         var success = await GetFriendIdsWith(Result.Success(new List<Guid> { friendId }), userId);
-        Assert.Contains(friendId.ToString(), JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(success.Result).Value), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(friendId, Assert.Single(ReadValue(success).EnumerateArray()).GetGuid());
 
         var failure = await GetFriendIdsWith(Result.Failure<List<Guid>>("BAD", "bad"), userId);
         Assert.IsType<BadRequestResult>(failure.Result);
 
         var exception = await GetFriendIdsThrowing(userId);
-        Assert.Contains("value", Assert.IsType<OkObjectResult>(exception.Result).Value!.ToString(), StringComparison.Ordinal);
+        Assert.Empty(ReadValue(exception).EnumerateArray());
 
         var areFriends = await AreFriendsWith(Result.Success(new List<Guid> { friendId }), userId, friendId);
-        Assert.Contains("True", Assert.IsType<OkObjectResult>(areFriends.Result).Value!.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.True(ReadValue(areFriends).GetBoolean());
 
         var notFriends = await AreFriendsWith(Result.Success(new List<Guid>()), userId, friendId);
-        Assert.Contains("False", Assert.IsType<OkObjectResult>(notFriends.Result).Value!.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.False(ReadValue(notFriends).GetBoolean());
 
         var failedCheck = await AreFriendsWith(Result.Failure<List<Guid>>("BAD", "bad"), userId, friendId);
-        Assert.Contains("False", Assert.IsType<OkObjectResult>(failedCheck.Result).Value!.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.False(ReadValue(failedCheck).GetBoolean());
 
         var exceptionCheck = await AreFriendsThrowing(userId, friendId);
-        Assert.Contains("False", Assert.IsType<OkObjectResult>(exceptionCheck.Result).Value!.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.False(ReadValue(exceptionCheck).GetBoolean());
     }
 
     // REGRESSION: the real JWT pipeline remaps the token's "sub" to ClaimTypes.NameIdentifier, so
@@ -149,17 +149,11 @@ public class FriendshipsControllerTests
 
         var friendIds = await CreateControllerWithUser(mediator, userId, ClaimTypes.NameIdentifier)
             .GetFriendIds(userId, CancellationToken.None);
-        Assert.Contains(
-            friendId.ToString(),
-            JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(friendIds.Result).Value),
-            StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(friendId, Assert.Single(ReadValue(friendIds).EnumerateArray()).GetGuid());
 
         var areFriends = await CreateControllerWithUser(mediator, userId, ClaimTypes.NameIdentifier)
             .AreFriends(userId, friendId, CancellationToken.None);
-        Assert.Contains(
-            "True",
-            Assert.IsType<OkObjectResult>(areFriends.Result).Value!.ToString(),
-            StringComparison.OrdinalIgnoreCase);
+        Assert.True(ReadValue(areFriends).GetBoolean());
     }
 
     private static async Task<IActionResult> SendRequestWith(Result result)
@@ -233,6 +227,13 @@ public class FriendshipsControllerTests
 
         Assert.Equal(friendId, sentCommand!.FriendId);
         return response;
+    }
+
+    private static JsonElement ReadValue<T>(ActionResult<T> response)
+    {
+        var result = Assert.IsType<OkObjectResult>(response.Result);
+        var body = JsonSerializer.SerializeToElement(result.Value);
+        return body.GetProperty("value");
     }
 
     private static Task<ActionResult<List<Guid>>> GetFriendIdsWith(Result<List<Guid>> result, Guid userId)

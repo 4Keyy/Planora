@@ -106,17 +106,14 @@ public sealed class GetFriendsPagingTests
             return friendship;
         }).ToList();
         var expected = friends.Select(f => f.Id).ToList();
-        if (shuffle)
-        {
-            // The repository has no ORDER BY: hand the rows over in another order every time.
-            friendships.Reverse();
-            (friendships[0], friendships[^1]) = (friendships[^1], friendships[0]);
-        }
-
+        // A new snapshot on every read. With tied timestamps the first
+        // page arrives in reverse ID order, even for randomly assigned IDs.
+        var ordered = sameTime ? friendships.OrderBy(row => row.AddresseeId).ToList() : friendships;
+        var reads = 0;
         var repository = new Mock<IFriendshipRepository>();
         repository
             .Setup(x => x.GetFriendshipsForUserAsync(userId, FriendshipStatus.Accepted, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(friendships);
+            .ReturnsAsync(() => shuffle && reads++ % 2 == 0 ? ordered.AsEnumerable().Reverse().ToList() : ordered.ToList());
         var users = new Mock<IUserRepository>();
         users
             .Setup(x => x.GetByIdsAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))

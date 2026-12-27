@@ -50,7 +50,9 @@ public sealed class AuthDeletionOutboxTests
     [PostgresFact]
     public async Task SecurityStampFailure_RollsBackDeletionAndCleanupEvent_AndRetainsAvatar()
     {
-        await using var fixture = await Fixture.CreateAsync();
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var fixture = new Fixture(database);
+        await fixture.SeedAsync();
         fixture.SecurityStamp.Setup(x => x.SetStampAsync(fixture.UserId, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new IOException("Redis unavailable"));
 
@@ -77,7 +79,9 @@ public sealed class AuthDeletionOutboxTests
     [PostgresFact]
     public async Task CancellationDuringStampWrite_RollsBackDeletionWithoutAvatarCleanup()
     {
-        await using var fixture = await Fixture.CreateAsync();
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var fixture = new Fixture(database);
+        await fixture.SeedAsync();
         using var request = new CancellationTokenSource();
         fixture.SecurityStamp.Setup(x => x.SetStampAsync(fixture.UserId, request.Token))
             .Callback(request.Cancel)
@@ -100,7 +104,9 @@ public sealed class AuthDeletionOutboxTests
     [PostgresFact]
     public async Task CancellationAfterDeletionCommit_DoesNotCancelAvatarCleanup()
     {
-        await using var fixture = await Fixture.CreateAsync();
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var fixture = new Fixture(database);
+        await fixture.SeedAsync();
         using var request = new CancellationTokenSource();
         fixture.DomainEvents.Setup(x => x.DispatchAsync(It.IsAny<IDomainEvent>(), It.IsAny<CancellationToken>()))
             .Callback(request.Cancel).Returns(Task.CompletedTask);
@@ -129,7 +135,9 @@ public sealed class AuthDeletionOutboxTests
     [PostgresFact]
     public async Task BrokerFailure_DoesNotFailDeletion_AndProcessorRetriesPersistedCleanupEvent()
     {
-        await using var fixture = await Fixture.CreateAsync();
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var fixture = new Fixture(database);
+        await fixture.SeedAsync();
         fixture.EventBus.Setup(x => x.PublishAsync(It.IsAny<UserDeletedIntegrationEvent>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new IOException("Broker unavailable"));
 
@@ -150,7 +158,12 @@ public sealed class AuthDeletionOutboxTests
             var context = verification.ServiceProvider.GetRequiredService<AuthDbContext>();
             var message = await context.OutboxMessages.SingleAsync();
             messageId = message.Id;
-            eventId = JsonSerializer.Deserialize<UserDeletedIntegrationEvent>(message.Content)!.Id;
+            Assert.Equal(typeof(UserDeletedIntegrationEvent).AssemblyQualifiedName, message.Type);
+            var payload = JsonSerializer.Deserialize<UserDeletedIntegrationEvent>(message.Content)!;
+            eventId = payload.Id;
+            Assert.NotEqual(Guid.Empty, eventId);
+            Assert.Equal(fixture.UserId, payload.UserId);
+            Assert.Equal(fixture.UserEmail, payload.Email);
             Assert.Equal(OutboxMessageStatus.Pending, message.Status);
             Assert.Equal(1, message.RetryCount);
             Assert.NotNull(message.NextRetryUtc);
@@ -178,14 +191,16 @@ public sealed class AuthDeletionOutboxTests
         Assert.Equal(OutboxMessageStatus.Processed, delivered.Status);
         Assert.NotNull(delivered.ProcessedOnUtc);
         fixture.EventBus.Verify(x => x.PublishAsync(
-            It.Is<UserDeletedIntegrationEvent>(e => e.Id == eventId && e.UserId == fixture.UserId),
+            It.Is<UserDeletedIntegrationEvent>(e => e.Id == eventId && e.UserId == fixture.UserId && e.Email == fixture.UserEmail),
             It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
 
     [PostgresFact]
     public async Task RejectedOutboxInsert_RollsBackDeletion_WithoutExternalSideEffects()
     {
-        await using var fixture = await Fixture.CreateAsync();
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var fixture = new Fixture(database);
+        await fixture.SeedAsync();
         await using (var scope = fixture.Services.CreateAsyncScope())
         {
             var context = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
@@ -211,7 +226,9 @@ public sealed class AuthDeletionOutboxTests
     [PostgresFact]
     public async Task RemovalCommitsBothDirectionsAndRetriesOneCleanupAfterBrokerFailure()
     {
-        await using var fixture = await Fixture.CreateAsync();
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var fixture = new Fixture(database);
+        await fixture.SeedAsync();
         var friendId = await SeedReciprocalFriendsAsync(fixture);
         fixture.EventBus.Setup(x => x.PublishAsync(It.IsAny<FriendshipRemovedIntegrationEvent>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new IOException("Broker unavailable"));
@@ -268,7 +285,9 @@ public sealed class AuthDeletionOutboxTests
     [PostgresFact]
     public async Task ConcurrentReciprocalRemovalsCommitOnlyOneCleanup()
     {
-        await using var fixture = await Fixture.CreateAsync();
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var fixture = new Fixture(database);
+        await fixture.SeedAsync();
         var friendId = await SeedReciprocalFriendsAsync(fixture);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var bothStaged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -309,7 +328,9 @@ public sealed class AuthDeletionOutboxTests
     [PostgresFact]
     public async Task RejectedFriendshipOutboxInsertRollsBackBothDirections()
     {
-        await using var fixture = await Fixture.CreateAsync();
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var fixture = new Fixture(database);
+        await fixture.SeedAsync();
         var friendId = await SeedReciprocalFriendsAsync(fixture);
         await using (var scope = fixture.Services.CreateAsyncScope())
         {
@@ -364,26 +385,27 @@ public sealed class AuthDeletionOutboxTests
     // separate hosted connection manager or waiting for its five-second background polling loop.
     private static async Task ProcessOnePassAsync(IServiceProvider services)
     {
-        var processor = new OutboxProcessor(services, NullLogger<OutboxProcessor>.Instance);
+        using var processor = new OutboxProcessor(services, NullLogger<OutboxProcessor>.Instance);
         var method = typeof(OutboxProcessor).GetMethod("ProcessOutboxMessagesAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
         await (Task<int>)method.Invoke(processor, [CancellationToken.None])!;
-        processor.Dispose();
     }
 
     private sealed class Fixture : IAsyncDisposable
     {
-        private readonly TemporaryDatabase _database;
+        private readonly User _user;
         public ServiceProvider Services { get; }
-        public Guid UserId { get; }
+        public Guid UserId => _user.Id;
+        public string UserEmail => _user.Email.Value;
         public Mock<ISecurityStampService> SecurityStamp { get; } = new();
         public Mock<IAvatarStorage> Avatars { get; } = new();
         public Mock<IEventBus> EventBus { get; } = new();
         public Mock<IDomainEventDispatcher> DomainEvents { get; } = new();
 
-        private Fixture(TemporaryDatabase database, User user)
+        public Fixture(TemporaryDatabase database)
         {
-            _database = database;
-            UserId = user.Id;
+            _user = User.Create(Email.Create($"outbox-{Guid.NewGuid():N}@example.test"), "test-hash", "Outbox", "Test");
+            _user.VerifyEmail();
+            _user.ClearDomainEvents();
             var configuration = Configuration(database.ConnectionString);
             var services = new ServiceCollection();
             services.AddLogging();
@@ -393,24 +415,18 @@ public sealed class AuthDeletionOutboxTests
             services.AddSingleton(SecurityStamp.Object);
             services.AddSingleton(Avatars.Object);
             services.AddSingleton(EventBus.Object);
-            services.AddSingleton(Mock.Of<ICurrentUserService>(x => x.UserId == user.Id));
-            services.AddSingleton(Mock.Of<IPasswordHasher>(x => x.VerifyPassword("valid-test-password", user.PasswordHash) == true));
+            services.AddSingleton(Mock.Of<ICurrentUserService>(x => x.UserId == _user.Id));
+            services.AddSingleton(Mock.Of<IPasswordHasher>(x => x.VerifyPassword("valid-test-password", _user.PasswordHash) == true));
             Services = services.BuildServiceProvider(validateScopes: true);
         }
 
-        public static async Task<Fixture> CreateAsync()
+        public async Task SeedAsync()
         {
-            var database = await TemporaryDatabase.CreateAsync();
-            var user = User.Create(Email.Create($"outbox-{Guid.NewGuid():N}@example.test"), "test-hash", "Outbox", "Test");
-            user.VerifyEmail();
-            user.ClearDomainEvents();
-            var fixture = new Fixture(database, user);
-            await using var scope = fixture.Services.CreateAsyncScope();
+            await using var scope = Services.CreateAsyncScope();
             var context = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
             await context.Database.EnsureCreatedAsync();
-            context.Users.Add(user);
+            context.Users.Add(_user);
             await context.SaveChangesAsync();
-            return fixture;
         }
 
         public DeleteUserCommandHandler Handler(IServiceProvider services) => new(
@@ -422,10 +438,6 @@ public sealed class AuthDeletionOutboxTests
             Avatars.Object,
             NullLogger<DeleteUserCommandHandler>.Instance);
 
-        public async ValueTask DisposeAsync()
-        {
-            await Services.DisposeAsync();
-            await _database.DisposeAsync();
-        }
+        public ValueTask DisposeAsync() => Services.DisposeAsync();
     }
 }
