@@ -42,6 +42,35 @@ public class RuntimeContractTests
         Assert.Contains("127.0.0.1:15672:15672", compose, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Planora.ApiGateway/Dockerfile")]
+    [InlineData("Services/AuthApi/Planora.Auth.Api/Dockerfile")]
+    [InlineData("Services/CategoryApi/Planora.Category.Api/Dockerfile")]
+    [InlineData("Services/CollaborationApi/Planora.Collaboration.Api/Dockerfile")]
+    [InlineData("Services/MessagingApi/Planora.Messaging.Api/Dockerfile")]
+    [InlineData("Services/RealtimeApi/Planora.Realtime.Api/Dockerfile")]
+    [InlineData("Services/TodoApi/Planora.Todo.Api/Dockerfile")]
+    [InlineData("tools/Planora.Migrator/Dockerfile")]
+    [Trait("TestType", "System")]
+    [Trait("TestType", "Regression")]
+    public void DotNetImages_RestoreWithSharedBuildAndPackageRules(string dockerfile)
+    {
+        // These SDK stages use JSON COPY instructions relative to the source root.
+        var lines = File.ReadAllLines(Path.Combine(FindRepositoryRoot(), dockerfile))
+            .Select(line => line.Trim()).ToList();
+        var restore = lines.FindIndex(line => line.StartsWith("RUN dotnet restore ", StringComparison.Ordinal));
+        Assert.True(restore > 0, $"Missing restore in {dockerfile}");
+        var copied = lines.Take(restore)
+            .Where(line => line.StartsWith("COPY [", StringComparison.Ordinal))
+            .Select(line => JsonSerializer.Deserialize<string[]>(line["COPY ".Length..])!)
+            .Where(parts => parts[^1] is "." or "./")
+            .SelectMany(parts => parts.SkipLast(1))
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.Contains("Directory.Packages.props", copied);
+        Assert.Contains("Directory.Build.props", copied);
+    }
+
     [Fact]
     [Trait("TestType", "System")]
     [Trait("TestType", "Acceptance")]
