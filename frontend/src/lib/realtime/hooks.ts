@@ -84,8 +84,9 @@ export function useNotificationsLifecycle(): void {
     const off = realtime.on("ReceiveNotification", (payload) => {
       if (!current() || payload.userId !== userId) return
       const store = useNotificationStore.getState()
-      // Dedupe up front so a redelivered push never double-toasts or double-OS-notifies.
-      if (store.seen.has(payload.id) || !store.ingest(payload)) return
+      // A replay can confirm a read. The store merges it without issuing another alert.
+      if (!payload.isReplay && store.seen.has(payload.id)) return
+      if (!store.ingest(payload)) return
       // High-signal kinds also raise a native OS notification — but only while the tab is
       // backgrounded (notifySystem guards focus + permission internally).
       if (current() && !payload.isRead && isSystemNotification(payload.type)) {

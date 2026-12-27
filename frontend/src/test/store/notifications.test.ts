@@ -76,6 +76,32 @@ describe("notifications store", () => {
       expect(notices().perTask[TASK].count).toBe(2)
     })
 
+    it("accepts a read confirmation on a seen replay without repeating the toast or the write", async () => {
+      const row = payload({ id: "original" })
+      const refresh = deferred()
+      const get = vi.spyOn(api, "get").mockReturnValueOnce(refresh.promise as never).mockResolvedValueOnce(summary(0))
+      const post = vi.spyOn(api, "post")
+      expect(notices().ingest(row)).toBe(true)
+      const list = notices().loadList()
+      const replay = { ...row, isReplay: true, isRead: true }
+      expect(notices().ingest({ ...replay, userId: "other" })).toBe(false)
+      expect(notices().ingest({ ...row, isReplay: true })).toBe(false)
+      expect(notices().items[0].isRead).toBe(false)
+      expect(get).toHaveBeenCalledOnce()
+
+      expect(notices().ingest(replay)).toBe(false)
+      expect(notices().items[0].isRead).toBe(true)
+      expect(notices().ingest(replay)).toBe(false)
+      expect(notices().ingest({ ...row, isReplay: true })).toBe(false)
+      refresh.resolve({ data: [row] })
+      await list
+      expect(notices().items).toMatchObject([{ id: "original", isRead: true }])
+      expect(notices().totalUnread).toBe(0)
+      expect(get).toHaveBeenCalledTimes(2)
+      expect(post).not.toHaveBeenCalled()
+      expect(useToastStore.getState().addToast).toHaveBeenCalledOnce()
+    })
+
     it("dismisses only notification toasts at account change", () => {
       vi.mocked(useToastStore.getState().addToast).mockRestore()
       const unrelated = useToastStore.getState().addToast({ type: "success", title: "Saved" })
@@ -635,6 +661,25 @@ describe("notifications store", () => {
       expect(get.mock.calls.map(([, config]) => config?.params)).toEqual([
         undefined, { cursor: "AAA" }, { cursor: "BBB" }, { cursor: "AAA" }, undefined,
       ])
+    })
+
+    it("applies a seen replay read confirmation while returning from history", async () => {
+      const latest = deferred()
+      const get = vi.spyOn(api, "get").mockResolvedValueOnce(page("a", "AAA")).mockResolvedValueOnce(page("b"))
+        .mockReturnValueOnce(latest.promise as never).mockResolvedValueOnce(summary(0))
+      await notices().loadList()
+      await notices().loadList("older")
+      const request = notices().loadList("newer")
+      const row = payload({ id: "live", occurredOnUtc: "2026-12-25T10:01:00Z" })
+      expect(notices().ingest(row)).toBe(true)
+      expect(notices().ingest({ ...row, isRead: true, isReplay: true })).toBe(false)
+      expect(notices().items.map(n => n.id)).toEqual(["b"])
+      latest.resolve(page("a"))
+      await request
+      expect(notices().items).toMatchObject([{ id: "live", isRead: true }, { id: "a" }])
+      expect(notices().totalUnread).toBe(0)
+      expect(get).toHaveBeenCalledTimes(4)
+      expect(useToastStore.getState().addToast).toHaveBeenCalledOnce()
     })
 
     it("keeps history intact if a live event races a failed return to the newest page", async () => {

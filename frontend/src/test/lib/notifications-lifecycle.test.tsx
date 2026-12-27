@@ -79,6 +79,18 @@ describe("useNotificationsLifecycle", () => {
     expect(notifySystem).not.toHaveBeenCalled()
   })
 
+  it("applies a seen replay read confirmation without another native alert", () => {
+    renderHook(() => useNotificationsLifecycle())
+    const receive = receiveHandler()
+    receive(push)
+    receive({ ...push, isReplay: true, isRead: true })
+    receive({ ...push, isReplay: true, isRead: true })
+    expect(useNotificationStore.getState().items).toMatchObject([{ id: push.id, isRead: true }])
+    expect(useNotificationStore.getState().hydrate).toHaveBeenCalledTimes(2)
+    expect(useToastStore.getState().addToast).toHaveBeenCalledOnce()
+    expect(notifySystem).toHaveBeenCalledOnce()
+  })
+
   it("skips a duplicate push entirely", () => {
     useAuthStore.setState({ isAuthenticated: true })
     useNotificationStore.setState({ seen: new Set<string>(["dup"]) })

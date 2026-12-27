@@ -42,6 +42,7 @@ async function check(browser, width) {
   const errors = []
   const reads = { summary: 0, list: 0 }
   const writes = []
+  let confirmed = false
   try {
     await context.route('**/*', route =>
       new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
@@ -70,6 +71,7 @@ async function check(browser, width) {
       const rows = feeds.length < 2 ? [middle] : [latest, middle]
       if (path.endsWith('/summary')) {
         reads.summary++
+        if (confirmed) return route.fulfill({ json: { totalUnread: 0, perTask: [] } })
         return route.fulfill({ json: summary(writes.length ? [concurrent] : rows) })
       }
       reads.list++
@@ -77,7 +79,7 @@ async function check(browser, width) {
       return route.fulfill({ json: reads.list > 2 ? [...rows, late] : rows })
     })
     await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
-    const bell = page.getByRole('button', { name: /^Notifications,/ }).filter({ visible: true }).first()
+    const bell = page.getByRole('button', { name: /^Notifications(?:,|$)/ }).filter({ visible: true }).first()
     await expect(bell).toHaveAccessibleName('Notifications, 1 unread')
     await expect.poll(() => feeds.length).toBe(1)
     await bell.click()
@@ -120,10 +122,25 @@ async function check(browser, width) {
     await expect(records.first()).toContainText('Record 4')
     await expect.poll(() => reads.summary).toBe(3)
     await expect(bell).toHaveAccessibleName('Notifications, 1 unread')
-    await page.keyboard.press('Escape')
-    await expect(bell).toBeFocused()
     assert.deepEqual({ reads, errors }, { reads: { summary: 3, list: 3 }, errors: [] })
     console.log('PASS', width, 'delivery between clear and response, repeated push counted once')
+
+    // Another device read this notification before the broker retried the same delivery.
+    await expect(records.first()).toHaveAccessibleDescription('Unread')
+    confirmed = true
+    const replay = JSON.stringify({
+      type: 1, target: 'ReceiveNotification', arguments: [{ ...concurrent, isRead: true, isReplay: true }],
+    }) + '\x1e'
+    feeds[1].send(replay)
+    feeds[1].send(replay)
+    await expect(bell).toHaveAccessibleName('Notifications')
+    await expect(records).toHaveCount(4)
+    await expect(records.first()).toContainText('Record 4')
+    await expect(records.first()).toHaveAccessibleDescription('')
+    await page.keyboard.press('Escape')
+    await expect(bell).toBeFocused()
+    assert.deepEqual({ reads, writes, errors }, { reads: { summary: 4, list: 3 }, writes: [{ all: true }], errors: [] })
+    console.log('PASS', width, 'confirmed read on redelivery, one summary, no extra write')
   } finally {
     head.resolve(false)
     await context.close()

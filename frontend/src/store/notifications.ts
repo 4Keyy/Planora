@@ -239,6 +239,14 @@ function publishSummary(data: SummaryDto, read?: ReadTarget) {
   useNotificationStore.setState({ perTask, totalUnread, perTaskTruncated: truncated })
 }
 
+// Protect overlapping GETs and live arrivals buffered while leaving history.
+function trackListRead(scope: Owner, body: ReadTarget) {
+  scope.listReads?.add(body)
+  if (scope.returningLive) {
+    scope.returningLive = scope.returningLive.map(it => matchesRead(it, body) ? { ...it, isRead: true } : it)
+  }
+}
+
 /** Reconcile concurrent writes once they have all settled, regardless of response order. */
 async function mark(
   body: ReadTarget,
@@ -248,10 +256,7 @@ async function mark(
   if (!current(scope)) return
   const revision = ++scope.revision
   scope.pendingReads.add(body)
-  scope.listReads?.add(body)
-  if (scope.returningLive) {
-    scope.returningLive = scope.returningLive.map(it => matchesRead(it, body) ? { ...it, isRead: true } : it)
-  }
+  trackListRead(scope, body)
   useNotificationStore.setState(optimistic)
   try {
     if (!current(scope)) return
@@ -415,7 +420,22 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   ingest: (payload) => {
     const scope = owner
     const id = payload.id
-    if (!current(scope) || payload.userId !== scope.userId || !id || get().seen.has(id)) return false
+    if (!current(scope) || payload.userId !== scope.userId || !id) return false
+    if (get().seen.has(id)) {
+      // Delivery can be retried after another device has read the stored notification.
+      // Only advance the read bit. The summary may already account for this change.
+      if (payload.isReplay && payload.isRead) {
+        const unread = (it: AppNotification) => it.id === id && !it.isRead
+        const visible = get().items.some(unread)
+        if (visible || scope.returningLive?.some(unread)) {
+          scope.revision++
+          trackListRead(scope, { ids: [id] })
+          if (visible) set(state => ({ items: state.items.map(it => unread(it) ? { ...it, isRead: true } : it) }))
+          if (current(scope)) void get().hydrate()
+        }
+      }
+      return false
+    }
 
     const n = normalize(payload)
     if (!n.isRead) scope.checkedTasks.delete(n.taskId)

@@ -144,6 +144,18 @@ describe("NotificationBell", () => {
     expect(push).toHaveBeenCalledWith(`/branch/${TASK}`)
   })
 
+  it("exposes the unread dot as a description until the row is read", () => {
+    const row = item({ title: "Shared with you" })
+    seed({ totalUnread: 1, items: [row] })
+    render(<NotificationBell />)
+    fireEvent.click(screen.getByRole("button", { name: /1 unread/ }))
+    const button = screen.getByRole("button", { name: /Shared with you/ })
+    expect(button).toHaveAccessibleDescription("Unread")
+    act(() => seed({ items: [{ ...row, isRead: true }] }))
+    expect(button).toBeInTheDocument()
+    expect(button).not.toHaveAccessibleDescription()
+  })
+
   it("marks everything read from the header", async () => {
     seed({ totalUnread: 2, items: [item(), item()] })
     render(<NotificationBell />)

@@ -72,6 +72,7 @@ export function NotificationBell({
   const requestedPage = useRef(false)
   useDismissHiddenAnchor(open, triggerRef, () => setOpen(false))
   const headingId = useId()
+  const unreadId = useId()
   // The listeners below are attached once per opening; they read the latest setter
   // through this ref instead of re-subscribing on every render.
   const setOpenRef = useRef(setOpen)
@@ -202,6 +203,7 @@ export function NotificationBell({
         >
           <div className="flex h-12 items-center justify-between border-b border-line pl-4 pr-2">
             <h2 id={headingId} className="text-body-sm font-bold text-ink">Notifications</h2>
+            <span id={unreadId} hidden>Unread</span>
             {totalUnread > 0 && (
               <button
                 type="button"
@@ -249,6 +251,7 @@ export function NotificationBell({
                 <button
                   key={n.id}
                   type="button"
+                  aria-describedby={n.isRead ? undefined : unreadId}
                   onClick={() => openItem(n)}
                   className={cn(
                     "flex w-full items-start gap-3 border-b border-line px-4 py-3 text-left transition-colors duration-fast last:border-b-0 hover:bg-paper-sunken",
