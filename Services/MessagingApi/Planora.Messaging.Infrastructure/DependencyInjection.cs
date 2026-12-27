@@ -8,6 +8,7 @@ using Planora.Messaging.Application.Services;
 using Planora.Messaging.Domain;
 using Planora.Messaging.Infrastructure.Persistence;
 using Planora.Messaging.Infrastructure.Services;
+using Planora.BuildingBlocks.Infrastructure.Extensions;
 using Planora.BuildingBlocks.Infrastructure.Retention;
 using Planora.BuildingBlocks.Infrastructure.Retention.Policies;
 
@@ -63,7 +64,8 @@ namespace Planora.Messaging.Infrastructure
             services.AddScoped<IFriendshipService, FriendshipGrpcService>();
 
             services.AddHealthChecks()
-                .AddDbContextCheck<MessagingDbContext>("messaging-dbcontext");
+                .AddDbContextCheck<MessagingDbContext>(
+                    "messaging-dbcontext", tags: new[] { HealthCheckExtensions.ReadyTag });
 
             return services;
         }

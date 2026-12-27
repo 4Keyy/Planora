@@ -4,6 +4,7 @@ using Planora.BuildingBlocks.Application.Outbox;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
+using Planora.BuildingBlocks.Infrastructure.Extensions;
 using Planora.BuildingBlocks.Infrastructure.Retention;
 using Planora.BuildingBlocks.Infrastructure.Retention.Policies;
 
@@ -56,7 +57,8 @@ namespace Planora.Category.Infrastructure
                 .AddRetentionPolicy<SoftDeletedPurgePolicy<Planora.Category.Domain.Entities.Category>>();
 
             services.AddHealthChecks()
-                .AddDbContextCheck<CategoryDbContext>("category-dbcontext");
+                .AddDbContextCheck<CategoryDbContext>(
+                    "category-dbcontext", tags: new[] { HealthCheckExtensions.ReadyTag });
 
             return services;
         }

@@ -10,6 +10,7 @@ using Planora.Todo.Application.Interfaces;
 using Planora.Todo.Application.Services;
 using Planora.Todo.Infrastructure.Grpc;
 using Planora.GrpcContracts;
+using Planora.BuildingBlocks.Infrastructure.Extensions;
 using Planora.BuildingBlocks.Infrastructure.Retention;
 using Planora.BuildingBlocks.Infrastructure.Retention.Policies;
 
@@ -102,7 +103,8 @@ namespace Planora.Todo.Infrastructure
             services.AddScoped<ICategoryGrpcClient, CategoryGrpcClient>();
 
             services.AddHealthChecks()
-                .AddDbContextCheck<TodoDbContext>("todo-dbcontext");
+                .AddDbContextCheck<TodoDbContext>(
+                    "todo-dbcontext", tags: new[] { HealthCheckExtensions.ReadyTag });
 
             return services;
         }

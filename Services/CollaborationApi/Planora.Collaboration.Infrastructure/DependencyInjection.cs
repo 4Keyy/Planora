@@ -5,6 +5,7 @@ using Planora.Collaboration.Application.Services;
 using Planora.Collaboration.Infrastructure.Grpc;
 using Planora.Collaboration.Infrastructure.Persistence.Repositories;
 using Microsoft.Extensions.Caching.Memory;
+using Planora.BuildingBlocks.Infrastructure.Extensions;
 using Planora.BuildingBlocks.Infrastructure.Retention;
 using Planora.BuildingBlocks.Infrastructure.Retention.Policies;
 
@@ -81,7 +82,8 @@ namespace Planora.Collaboration.Infrastructure
                 sp.GetRequiredService<ILogger<CachingUserService>>()));
 
             services.AddHealthChecks()
-                .AddDbContextCheck<CollaborationDbContext>("collaboration-dbcontext");
+                .AddDbContextCheck<CollaborationDbContext>(
+                    "collaboration-dbcontext", tags: new[] { HealthCheckExtensions.ReadyTag });
 
             return services;
         }

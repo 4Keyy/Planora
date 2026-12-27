@@ -10,11 +10,45 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Planora.BuildingBlocks.Infrastructure;
 using Planora.BuildingBlocks.Infrastructure.Extensions;
+using Planora.Category.Infrastructure;
+using Planora.Collaboration.Infrastructure;
+using Planora.Messaging.Infrastructure;
+using Planora.Todo.Infrastructure;
 
 namespace Planora.UnitTests.Services.Infrastructure;
 
 public sealed class ReadinessContractTests
 {
+    [Theory]
+    [InlineData("Category", true)]
+    [InlineData("Category", false)]
+    [InlineData("Todo", true)]
+    [InlineData("Messaging", true)]
+    [InlineData("Collaboration", true)]
+    public void ReadinessIncludesTheServicesOwnDbContext(string service, bool configured)
+    {
+        var key = service + "Database";
+        var configuration = configured ? Configuration(key) : new ConfigurationBuilder().Build();
+        var services = new ServiceCollection();
+        services.AddBuildingBlocksInfrastructure(configuration, key);
+        _ = service switch
+        {
+            "Category" => services.AddCategoryInfrastructure(configuration),
+            "Todo" => services.AddTodoInfrastructure(configuration),
+            "Messaging" => services.AddMessagingInfrastructure(configuration),
+            "Collaboration" => services.AddCollaborationInfrastructure(configuration),
+            _ => throw new ArgumentOutOfRangeException(nameof(service))
+        };
+        using var provider = services.BuildServiceProvider();
+        var checks = provider.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value.Registrations;
+        var database = Assert.Single(checks, check => check.Name == service.ToLowerInvariant() + "-dbcontext");
+        Assert.Contains(HealthCheckExtensions.ReadyTag, database.Tags);
+        Assert.DoesNotContain(HealthCheckExtensions.LiveTag, database.Tags);
+        Assert.Equal(HealthStatus.Unhealthy, database.FailureStatus);
+        // Category can use its own local fallback without the shared PostgreSQL registration.
+        Assert.Equal(configured, checks.Any(check => check.Name == "Database"));
+    }
+
     [Theory]
     [InlineData("AuthDatabase")]
     [InlineData("TodoDatabase")]

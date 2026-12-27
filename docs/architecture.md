@@ -581,10 +581,12 @@ It reuses the event bus connection. A broker outage reports **`Degraded`** on
 the aggregate `/health` endpoint. Services with an outbox can buffer outgoing
 events while delivery is interrupted. Neither split probe checks the broker.
 
-The shared PostgreSQL check carries the `ready` tag and reports `Unhealthy`
-on failure. Realtime tags its own `realtime-dbcontext` check when
-`RealtimeDatabase` is configured. An unreachable required database therefore
-holds readiness at HTTP 503 while liveness remains process-only.
+Auth, Todo, Category, Collaboration and Messaging tag both the shared PostgreSQL
+probe (when configured) and their own EF connectivity check with `ready`. The
+EF check uses the application's connection, including Category's local fallback
+when no named connection string is set. Realtime tags its own `realtime-dbcontext`
+check when `RealtimeDatabase` is configured. A failed database check holds
+readiness at HTTP 503 while liveness remains process-only.
 Redis checks retain their service-specific/aggregate role; this registration does not prove
 that every consumer subscription, schema upgrade or deployment precondition is ready.
 
