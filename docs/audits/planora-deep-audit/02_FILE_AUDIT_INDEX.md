@@ -73,10 +73,16 @@
 [READ-001/004/007/048/049](results/evidence/read-001-004-007-048-049-review.md),
 [READ-005/008/009](results/evidence/read-005-008-009-review.md),
 [READ-010](results/evidence/read-010-review.md),
-[READ-015](results/evidence/read-015-review.md).
-Суммарно прочитано или проверено 1551 из исходных 1558 файлов (99,55%).
-Осталось пачек: 0. Runtime-проверки учитываются отдельно.
-Исходная таблица ниже сохраняет исторический baseline, а не текущий прогресс.
+[READ-015](results/evidence/read-015-review.md),
+[шесть ресурсов и декларация Next.js](results/evidence/brand-and-types-20261227.md).
+
+На 27 декабря 2026 года в исходной выборке 1558 файлов. Из них 1515 имеют
+статус REVIEWED и 43 статус READ. Необработанных пачек не осталось.
+В отдельных строках проверены указанные диапазоны. Список не охватывает
+файлы, добавленные после исходной инвентаризации. Приёмка приложения и
+проверки окружения учитываются отдельно.
+
+## Исходное состояние до выполнения пачек
 
 [CSV — каждый tracked файл](02_FILE_AUDIT_INDEX.csv), [исходная инвентаризация](evidence/inventory.json), [пачки продолжения](evidence/continuation-batches.json).
 
@@ -94,4 +100,4 @@ NEEDS_DEEP_REVIEW включает inventory-only и частично прочи
 
 У всех исходных файлов сохранён SHA256; foreign dirty next-env отражает working tree, baseline HEAD для сравнения отдельно. Значимые untracked источники на старте не обнаружены; локальные инструкции и codex-protocol прочитаны, в published inventory не включены. .env и credentials не читались. Ignored bin/obj/node_modules/.next/logs — runtime artifacts, не исходный audit scope. Поиск ignored service migrations не выявил дополнительных файлов.
 
-Продолжить 80 пачек максимум по25 файлов; сначала privacy/transactions/broker, затем остальные handlers/validators/DTO, migrations, tests, UI, tooling. Для каждого файла записать callers, trust boundary, errors/cancellation, concurrency, tests и точное доказательство. Наличие task или passing suite не меняет статус файла автоматически.
+Первоначальный план предусматривал 80 пачек максимум по 25 файлов, сначала privacy/transactions/broker, затем остальные handlers/validators/DTO, migrations, tests, UI, tooling. Для каждого файла записать callers, trust boundary, errors/cancellation, concurrency, tests и точное доказательство. Наличие task или passing suite не меняет статус файла автоматически.
