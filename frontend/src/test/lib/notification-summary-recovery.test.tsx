@@ -1,13 +1,14 @@
 import { act, renderHook } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { api } from "@/lib/api"
+import { realtime } from "@/lib/realtime/client"
 import { useNotificationsLifecycle } from "@/lib/realtime/hooks"
 import { useAuthStore } from "@/store/auth"
 import { useNotificationStore } from "@/store/notifications"
 
 const onResync = vi.hoisted(() => vi.fn<(handler: () => void) => () => void>())
 vi.mock("@/lib/realtime/client", () => ({
-  realtime: { on: () => () => {}, onResync, isConnected: true },
+  realtime: { on: () => () => {}, onResync, get isConnected() { return true } },
 }))
 
 describe("notification summary on foreground return", () => {
@@ -116,6 +117,59 @@ describe("notification summary on foreground return", () => {
     await settle()
     expect(useNotificationStore.getState().totalUnread).toBe(2)
     expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  it("shares the foreground read with the disconnected poll and keeps the next poll and reconnect", async () => {
+    const connected = vi.spyOn(realtime, "isConnected", "get").mockReturnValue(false)
+    const pending = Promise.withResolvers<ReturnType<typeof summary>>()
+    const get = vi.spyOn(api, "get").mockResolvedValueOnce(summary(1))
+      .mockReturnValueOnce(pending.promise).mockResolvedValueOnce(summary(5)).mockResolvedValue(summary(6))
+    renderHook(() => useNotificationsLifecycle())
+
+    await vi.advanceTimersByTimeAsync(19_990)
+    focus()
+    await vi.advanceTimersByTimeAsync(10)
+    pending.resolve(summary(3))
+    await settle()
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(useNotificationStore.getState().totalUnread).toBe(3)
+
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(get).toHaveBeenCalledTimes(3)
+    expect(useNotificationStore.getState().totalUnread).toBe(5)
+    connected.mockReturnValue(true)
+    reconnect()
+    await settle()
+    expect(get).toHaveBeenCalledTimes(4)
+    expect(useNotificationStore.getState().totalUnread).toBe(6)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(get).toHaveBeenCalledTimes(4)
+  })
+
+  it("respects the summary cooldown when the disconnected poll joins a limited request", async () => {
+    vi.spyOn(realtime, "isConnected", "get").mockReturnValue(false)
+    const pending = Promise.withResolvers<ReturnType<typeof summary>>()
+    const refusal = { isAxiosError: true, response: { status: 429, headers: { "retry-after": "25" } } }
+    const get = vi.spyOn(api, "get").mockResolvedValueOnce(summary(1))
+      .mockReturnValueOnce(pending.promise).mockRejectedValueOnce(refusal).mockResolvedValue(summary(5))
+    renderHook(() => useNotificationsLifecycle())
+
+    await vi.advanceTimersByTimeAsync(19_990)
+    focus()
+    await vi.advanceTimersByTimeAsync(10)
+    pending.reject(refusal)
+    await settle()
+    await vi.advanceTimersByTimeAsync(24_999)
+    expect(get).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(get).toHaveBeenCalledTimes(3)
+    // The second 429 holds the next tick at 60 s and does not schedule another automatic retry.
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(get).toHaveBeenCalledTimes(3)
+    expect(useNotificationStore.getState().totalUnread).toBe(1)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(get).toHaveBeenCalledTimes(4)
+    expect(useNotificationStore.getState().totalUnread).toBe(5)
   })
 
   it.each(["failure", "reconnect", "hidden tab"])("still reconciles after %s during an older read", async reason => {

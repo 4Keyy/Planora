@@ -106,7 +106,7 @@ interface NotificationsState {
   /** Ids ever ingested live — guards against a double count on a redelivered push. */
   seen: Set<string>
 
-  hydrate: (trigger?: "focus") => Promise<void>
+  hydrate: (trigger?: "focus" | "poll") => Promise<void>
   loadList: (direction?: "older" | "newer" | "retry" | "resync") => Promise<void>
   cancelListWait: () => void
   ingest: (payload: NotificationPayload) => boolean
@@ -290,9 +290,9 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
     const scope = owner
     if (!current(scope)) return
     if (scope.readRetry.isWaiting()) return deferSummary(scope)
-    // Focus and visibility can both report the same return. Share a successful
-    // read, but retain the chance to recover if that request fails.
-    if (trigger === "focus" && scope.summaryRead) {
+    // Repeated focus signals and the fallback timer can reuse the current
+    // read. A reconnect or a first return from the background cannot.
+    if (trigger !== undefined && scope.summaryRead) {
       scope.summaryRead.retryOnFailure = true
       return
     }

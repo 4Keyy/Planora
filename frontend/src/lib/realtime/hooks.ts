@@ -96,7 +96,7 @@ export function useNotificationsLifecycle(): void {
 
     // Catch up on anything missed while hidden/disconnected — the summary is the source of truth.
     // A read started before or during a background visit may predate a change
-    // on another device. Only additional focus events can join that visit's read.
+    // on another device. Additional focus events can reuse the new read.
     let away = document.visibilityState !== "visible"
     const onFocusChange = (event: Event) => {
       if (!current()) return
@@ -123,7 +123,8 @@ export function useNotificationsLifecycle(): void {
     const poll = setInterval(() => {
       if (realtime.isConnected) return
       if (document.visibilityState !== "visible") return
-      refresh()
+      // A timer tick can share the foreground GET. A real reconnect still needs a fresh snapshot.
+      if (current()) void useNotificationStore.getState().hydrate("poll")
     }, POLL_MS)
 
     return () => {

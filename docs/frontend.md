@@ -475,8 +475,12 @@ in the background may already be stale. On return the client schedules one
 fresh read after it settles. A reconnect or live delivery still triggers
 reconciliation, and all reads respect the session's 429 deadline.
 
-When the socket is down it polls the summary every 20 seconds while visible; it
-deduplicates live ids and caps the in-memory bell list at 100 items. The latest
+While the socket is down and the tab is visible, the client polls every
+20 seconds. A tick during a pending summary request shares that read.
+The next tick still runs on schedule. A second 429 defers further reads
+until the server deadline without starting another automatic retry.
+
+The bell deduplicates live IDs and keeps up to 100 items in memory. The latest
 page merges concurrent pushes by descending event time, then descending ID,
 matching the server cursor even within a millisecond. A late unread event adds
 to its type count without moving that type's last event backwards. Browsing
