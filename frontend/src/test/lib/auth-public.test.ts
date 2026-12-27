@@ -26,6 +26,7 @@ vi.mock("@/lib/csrf", async () => {
 
 import { getAuthRetryAfterMs, refreshAccessToken, validateAccessToken } from "@/lib/auth-public"
 import { useAuthStore } from "@/store/auth"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
 
 // The client is created once, when the module is imported. Vitest clears mock history before
 // every test (clearMocks), so keep the options axios.create received at import time.
@@ -36,8 +37,13 @@ const limited = (header?: string) => new AxiosError("rate limited", undefined, u
   config: { headers: new axios.AxiosHeaders() }, data: undefined,
 })
 
+const unavailable = (seconds: string) => new AxiosError("Unavailable", undefined, undefined, undefined, {
+  status: 503, statusText: "Unavailable", headers: { "retry-after": seconds },
+  config: { headers: new axios.AxiosHeaders() }, data: { code: "REFRESH_UNAVAILABLE" },
+})
+
 describe("auth public client", () => {
-  afterEach(() => { vi.useRealTimers() })
+  afterEach(() => { advanceSessionEpoch(); vi.useRealTimers() })
   beforeEach(() => {
     mocks.post.mockReset()
     mocks.getCsrfToken.mockReset()
@@ -191,11 +197,7 @@ describe("auth public client", () => {
 
   it("shares one delayed retry when Auth confirms rotation has not started", async () => {
     vi.useFakeTimers()
-    const unavailable = new AxiosError("Unavailable", undefined, undefined, undefined, {
-      status: 503, statusText: "Unavailable", headers: { "retry-after": "5" },
-      config: { headers: new axios.AxiosHeaders() }, data: { code: "REFRESH_UNAVAILABLE" },
-    })
-    mocks.post.mockRejectedValueOnce(unavailable).mockResolvedValueOnce({ data: { accessToken: "restored" } })
+    mocks.post.mockRejectedValueOnce(unavailable("5")).mockResolvedValueOnce({ data: { accessToken: "restored" } })
     const pending = Promise.all([refreshAccessToken(), refreshAccessToken()]).catch(error => error)
     await vi.advanceTimersByTimeAsync(4999)
     expect(mocks.post).toHaveBeenCalledOnce()
@@ -248,6 +250,48 @@ describe("auth public client", () => {
     await vi.advanceTimersByTimeAsync(1100)
     expect(await result).toBe(error)
     expect(mocks.post).toHaveBeenCalledTimes(2)
+  })
+
+  it("shares only a bounded deadline and discards it on a new login", async () => {
+    vi.useFakeTimers()
+    const key = "planora:auth-refresh-until"
+    const start = Date.now()
+    window.localStorage.setItem(key, String(start + 300_001))
+    mocks.post.mockRejectedValueOnce(limited("1")).mockRejectedValueOnce(limited("2.0005"))
+      .mockResolvedValueOnce({ data: { accessToken: "new-session" } })
+    const result = refreshAccessToken().catch(error => error)
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(mocks.post).toHaveBeenCalledTimes(2)
+    expect(await result).toMatchObject({ response: { status: 429 } })
+    expect(window.localStorage.getItem(key)).toBe(String(start + 1100 + 2001))
+    advanceSessionEpoch()
+    expect(window.localStorage.getItem(key)).toBeNull()
+    await expect(refreshAccessToken()).resolves.toEqual({ accessToken: "new-session" })
+  })
+
+  it("observes a second cooldown in memory when storage is denied, until the session changes", async () => {
+    vi.useFakeTimers()
+    const storage = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+      throw new DOMException("Storage denied", "SecurityError")
+    })
+    try {
+      const error = limited("2")
+      mocks.post.mockRejectedValueOnce(limited("1")).mockRejectedValueOnce(error)
+        .mockResolvedValue({ data: { accessToken: "new-session" } })
+      const first = refreshAccessToken().catch(value => value)
+      await vi.advanceTimersByTimeAsync(1100)
+      expect(await first).toBe(error)
+      const delayed = refreshAccessToken().catch(value => value)
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(mocks.post).toHaveBeenCalledTimes(2)
+      advanceSessionEpoch()
+      await expect(delayed).resolves.toMatchObject({ name: "AbortError" })
+      await expect(refreshAccessToken()).resolves.toEqual({ accessToken: "new-session" })
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(mocks.post).toHaveBeenCalledTimes(3)
+    } finally {
+      storage.mockRestore()
+    }
   })
 
   it.each([401, 503])("does not retry refresh after HTTP %s", async (status) => {
@@ -315,6 +359,8 @@ describe("refresh across tabs", () => {
   })
 
   afterEach(() => {
+    advanceSessionEpoch()
+    vi.useRealTimers()
     delete (window.navigator as { locks?: unknown }).locks
   })
 
@@ -353,6 +399,28 @@ describe("refresh across tabs", () => {
     await expect(first).resolves.toEqual({ accessToken: "first-tab-token" })
     await expect(second).resolves.toEqual({ accessToken: "second-tab-token" })
     expect(mocks.post).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([429, 503])("respects the second Retry-After (%i) before a queued tab prepares its request", async status => {
+    vi.useFakeTimers()
+    defineLocks(fifoLocks())
+    vi.resetModules()
+    const firstTab = await import("@/lib/auth-public")
+    vi.resetModules()
+    const secondTab = await import("@/lib/auth-public")
+    const repeated = status === 503 ? unavailable("3") : limited("3")
+    mocks.post.mockRejectedValueOnce(limited("1")).mockRejectedValueOnce(repeated)
+      .mockResolvedValue({ data: { accessToken: "other-tab" } })
+    const first = firstTab.refreshAccessToken().catch(error => error)
+    const second = secondTab.refreshAccessToken()
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(await first).toBe(repeated)
+    await vi.advanceTimersByTimeAsync(2999)
+    expect(mocks.getCsrfToken).toHaveBeenCalledTimes(2)
+    expect(mocks.post).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(101)
+    await expect(second).resolves.toEqual({ accessToken: "other-tab" })
+    expect(mocks.post).toHaveBeenCalledTimes(3)
   })
 
   it("refreshes directly where Web Locks are unavailable", async () => {

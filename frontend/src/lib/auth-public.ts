@@ -3,7 +3,7 @@ import type { AuthTokenDto, TokenValidationDto } from "@/types/auth"
 import { getApiBaseUrl } from "@/lib/config"
 import { sessionSignal } from "@/lib/session-epoch"
 import { waitForRetry } from "@/lib/retry-delay"
-import { canRetryRefresh, getAuthRetryAfterMs } from "@/lib/refresh-retry"
+import { canRetryRefresh, getAuthRetryAfterMs, refreshDelayMs, rememberRefreshDelay } from "@/lib/refresh-retry"
 export { getAuthRetryAfterMs } from "@/lib/refresh-retry"
 import { clearCsrfToken, CSRF_HEADER_NAME, getCsrfToken, isCsrfRejection } from "@/lib/csrf"
 
@@ -97,22 +97,30 @@ const postWithCsrfRetry = async <T,>(
 }
 
 const requestAccessTokenRefresh = async (signal: AbortSignal): Promise<AuthTokenDto> => {
-  let res
-  try {
-    res = await postWithCsrfRetry("/auth/api/v1/auth/refresh", {}, {}, signal)
-  } catch (error) {
-    signal.throwIfAborted()
-    if (!axios.isAxiosError(error) || !canRetryRefresh(error)) throw error
-    // The shared refresh remains pending, so a cold AuthGuard cannot redirect before a token
-    // is obtained. Retry once; repeated limits and genuine auth failures remain visible.
-    await waitForRetry(getAuthRetryAfterMs(error) + 100, signal)
-    res = await postWithCsrfRetry("/auth/api/v1/auth/refresh", {}, {}, signal)
-  }
+  // Check after acquiring the lock: the previous tab may have exhausted
+  // its retry while we were queued. Do not fetch CSRF before that deadline.
   signal.throwIfAborted()
-  if (res.status === 204) {
-    throw new Error("No refresh session is available")
+  const delay = refreshDelayMs()
+  if (delay) await waitForRetry(delay, signal)
+  for (let attempt = 0; ; attempt++) {
+    let res
+    try {
+      res = await postWithCsrfRetry("/auth/api/v1/auth/refresh", {}, {}, signal)
+    } catch (error) {
+      signal.throwIfAborted()
+      if (!axios.isAxiosError(error) || !canRetryRefresh(error)) throw error
+      if (attempt > 0) {
+        rememberRefreshDelay(error)
+        throw error
+      }
+      // Keep the cold guard pending through exactly one safe retry.
+      await waitForRetry(getAuthRetryAfterMs(error) + 100, signal)
+      continue
+    }
+    signal.throwIfAborted()
+    if (res.status === 204) throw new Error("No refresh session is available")
+    return unwrap<AuthTokenDto>(res.data)
   }
-  return unwrap<AuthTokenDto>(res.data)
 }
 
 /**

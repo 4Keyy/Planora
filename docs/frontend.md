@@ -246,8 +246,20 @@ API judges "due today" by the viewer's day. A foreground 401 may share one
 refresh request and retry once, preserving the trace id with a new span id.
 Auth/login/register/logout/refresh/password-reset failures remain with their forms.
 Best-effort calls marked `suppressErrorLog` do not drive the global 401-refresh flow.
-A refresh 429 preserves state and backs off using a numeric `Retry-After`, clamped
-to 1–300 seconds, with a 60-second fallback. Only a CSRF rejection — a 403 carrying
+A refresh 429 preserves the session. The client reads `Retry-After` in seconds or
+as an HTTP date, then the gateway's numeric `retryAfter` on 429. The delay is
+bounded to 1–300 seconds with a 60-second fallback. A 503 is retryable only with
+`REFRESH_UNAVAILABLE`, which defaults to five seconds. The client retries once.
+
+If the retry is also rate-limited or explicitly unavailable, the next caller
+checks the new deadline after acquiring the refresh lock and before preparing
+CSRF. Tabs share only a millisecond timestamp in `localStorage` under
+`planora:auth-refresh-until`. The client discards expired or invalid values,
+including deadlines over five minutes ahead. Without storage the deadline
+applies within the tab. A new session lifetime resets the delay and cancels
+the previous session's wait.
+
+Only a CSRF rejection — a 403 carrying
 the middleware's `CSRF_VALIDATION_FAILED` code (`isCsrfRejection` in `lib/csrf.ts`) — clears
 the readable CSRF cookie and gets one retry, on a mutating request or in the public auth
 client's refresh; any other 403 (a denied action, a locked account on sign-in) surfaces at once,

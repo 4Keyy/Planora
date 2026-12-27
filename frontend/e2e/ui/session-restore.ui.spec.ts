@@ -70,20 +70,19 @@ test('restores a cold session after the real gateway Retry-After window', async 
 });
 
 for (const status of [429, 503]) {
-  test(`cold restore stays pending through Retry-After and until the one retry succeeds (${status})`, async ({ page, context, baseURL }) => {
-    await checkColdRestore(page, context, baseURL, status);
+  test(`cold restore stays pending through Retry-After and until the one retry succeeds (${status})`, async ({ page, baseURL }) => {
+    await checkColdRestore(page, baseURL, status);
   });
 }
 
-async function checkColdRestore(page: Page, context: import('@playwright/test').BrowserContext, baseURL: string | undefined, status: number) {
+async function prepareColdRestore(page: Page, baseURL: string | undefined) {
   if (!baseURL) throw new Error('The UI project requires a frontend baseURL');
   const headers = {
     'Access-Control-Allow-Origin': new URL(baseURL).origin,
     'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Expose-Headers': 'Retry-After',
   };
-  await context.addCookies([{ name: 'XSRF-TOKEN', value: 'restore-fixture', url: baseURL }]);
-  await page.clock.install();
+  await page.context().addCookies([{ name: 'XSRF-TOKEN', value: 'restore-fixture', url: baseURL }]);
   const attempts: Route[] = [];
   const user = {
     id: '11111111-1111-4111-8111-111111111111', email: 'restore@example.test', firstName: 'Restore', lastName: 'Fixture',
@@ -109,6 +108,46 @@ async function checkColdRestore(page: Page, context: import('@playwright/test').
     await route.fulfill({ json, headers });
   });
 
+  const claims = { sub: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName, email_verified: true };
+  const accessToken = 'fixture.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.fixture';
+  return { headers, attempts, accessToken };
+}
+
+test('a queued tab respects the next Retry-After when the first tab exhausts its retry', async ({ page, context, baseURL }) => {
+  const other = await context.newPage();
+  const first = await prepareColdRestore(page, baseURL);
+  const second = await prepareColdRestore(other, baseURL);
+  await page.goto('/tasks', { waitUntil: 'commit' });
+  await expect.poll(() => first.attempts.length).toBe(1);
+  await other.goto('/tasks', { waitUntil: 'domcontentloaded' });
+  await expect.poll(() => other.evaluate(async () =>
+    (await navigator.locks.query()).pending?.some(lock => lock.name === 'planora:auth-refresh'),
+  )).toBe(true);
+
+  const headers = { ...first.headers, 'Retry-After': '1' };
+  await first.attempts[0].fulfill({ status: 429, headers, json: {} });
+  await expect.poll(() => first.attempts.length).toBe(2);
+  await first.attempts[1].fulfill({ status: 429, headers: { ...headers, 'Retry-After': '2' }, json: {} });
+  await expect(page.getByText("We couldn't check your session")).toBeVisible();
+  await expect.poll(() => second.attempts.length).toBe(1);
+  await second.attempts[0].fulfill({ status: 200, headers: second.headers, json: { accessToken: second.accessToken } });
+  await expect(editor(other)).toBeVisible();
+  // Playwright fills request timing only after the response has arrived.
+  const last = first.attempts[1].request().timing();
+  expect(last.responseStart).toBeGreaterThanOrEqual(0);
+  const started = second.attempts[0].request().timing().startTime;
+  expect(started).toBeGreaterThan(0);
+  const elapsed = started - (last.startTime + last.responseStart);
+  await test.info().attach('queued-refresh-ms', { body: String(elapsed), contentType: 'text/plain' });
+  expect(elapsed, 'queued refresh waits for the repeated limit').toBeGreaterThanOrEqual(2_000);
+  await expectPending(page);
+  expect(first.attempts).toHaveLength(2);
+  expect(second.attempts).toHaveLength(1);
+});
+
+async function checkColdRestore(page: Page, baseURL: string | undefined, status: number) {
+  await page.clock.install();
+  const { headers, attempts, accessToken } = await prepareColdRestore(page, baseURL);
   await page.goto('/tasks', { waitUntil: 'commit' });
   await expect.poll(() => attempts.length).toBe(1);
   // Pause only after hydration. The first request is still in flight, so the retry clock has not started.
@@ -137,8 +176,6 @@ async function checkColdRestore(page: Page, context: import('@playwright/test').
   await page.clock.runFor(1);
   await expect.poll(() => attempts.length).toBe(2);
   await expectPending(page);
-  const claims = { sub: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName, email_verified: true };
-  const accessToken = 'fixture.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.fixture';
   await attempts[1].fulfill({ status: 200, headers, json: { accessToken } });
   await page.clock.resume();
   await expect(editor(page)).toBeVisible();

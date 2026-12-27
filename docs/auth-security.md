@@ -157,7 +157,7 @@ Frontend startup uses `getCsrfToken()` instead of unconditional token fetch so r
 **Client-side refresh discipline (anti-storm).** The axios interceptor in `api.ts` enforces two rules so background traffic cannot stampede `/auth/refresh` into its `20/min` rate limit (which would otherwise cascade into spurious logouts):
 
 1. **Best-effort background calls never drive refresh or logout.** A request marked `suppressErrorLog` (the notification-summary poll that runs while the WebSocket is down, and the subtask/comment polls) that receives a `401` rejects silently. The caller already keeps its last-known value; the access token is renewed by the scheduled refresh or the next foreground request — never by a background tick.
-2. **A `429` on refresh is transient, not an invalid session.** A rate-limited refresh does **not** clear auth or redirect (the httpOnly refresh cookie is still valid). The interceptor backs off for the `Retry-After` window (default 60s, clamped to 1–300s) before any further refresh, and `restoreSession` applies the same rule at startup so a `429` cannot hard-log-out every open tab. Genuine `401`/cookie-expiry failures still clear auth and redirect as before.
+2. **Refresh limits preserve the session.** A 429 allows one delayed retry. A repeated limit publishes a bounded deadline for subsequent refreshes, including other tabs queued on the Web Lock. The [client retry rules](frontend.md#4-data-access) also distinguish an explicit pre-rotation outage from an ambiguous 503. Genuine invalid-session failures retain their existing handling.
 
 Code:
 
