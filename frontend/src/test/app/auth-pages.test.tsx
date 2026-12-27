@@ -99,6 +99,8 @@ describe("sign in", () => {
     await user.click(screen.getByLabelText("Keep me signed in for 30 days"))
     await user.click(screen.getByRole("button", { name: "Sign in" }))
     await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/dashboard"))
+    expect(nav.push).toHaveBeenCalledOnce()
+    expect(nav.replace).not.toHaveBeenCalled()
     expect(post).toHaveBeenCalledWith("/auth/api/v1/auth/login", {
       email: "alex@example.com",
       password: "Correct1!horse",
@@ -146,6 +148,8 @@ describe("sign in", () => {
     fireEvent.change(code, { target: { value: "123 456" } })
 
     await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/dashboard"))
+    expect(nav.push).toHaveBeenCalledOnce()
+    expect(nav.replace).not.toHaveBeenCalled()
     expect(post).toHaveBeenLastCalledWith(
       "/auth/api/v1/auth/login",
       expect.objectContaining({ email: "alex@example.com", twoFactorCode: "123456" }),
@@ -198,6 +202,14 @@ describe("sign in", () => {
 })
 
 describe("create account", () => {
+  it("only replaces the route once when the session is restored", () => {
+    const { rerender } = render(<RegisterPage />)
+    act(() => useAuthStore.setState({ isAuthenticated: true }))
+    rerender(<RegisterPage />)
+    expect(nav.replace).toHaveBeenCalledExactlyOnceWith("/dashboard")
+    expect(nav.push).not.toHaveBeenCalled()
+  })
+
   async function fill(user: ReturnType<typeof userEvent.setup>, confirm = "Correct1!horse") {
     await user.type(screen.getByLabelText("First name"), "Alex")
     await user.type(screen.getByLabelText("Last name"), "Morgan")
@@ -216,6 +228,8 @@ describe("create account", () => {
 
     await user.click(screen.getByRole("button", { name: "Create account" }))
     await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/dashboard"))
+    expect(nav.push).toHaveBeenCalledOnce()
+    expect(nav.replace).not.toHaveBeenCalled()
     expect(post).toHaveBeenCalledWith("/auth/api/v1/auth/register", {
       firstName: "Alex",
       lastName: "Morgan",

@@ -1,7 +1,7 @@
 "use client"
 
-import { useEffect, useState } from "react"
-import { useRouter } from "next/navigation"
+import { useState } from "react"
+import { useDashboardRedirect } from "../use-dashboard-redirect"
 import { useForm } from "react-hook-form"
 import { z } from "zod/mini"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -57,21 +57,12 @@ type FormData = z.infer<typeof schema>
 const CHECKLIST_ID = "register-password-rules"
 
 export default function RegisterPage() {
-  const router = useRouter()
+  const openDashboard = useDashboardRedirect()
   const setAuth = useAuthStore((s) => s.setAuth)
   const addToast = useToastStore((s) => s.addToast)
-  const hasHydrated = useAuthStore((s) => s.hasHydrated)
-  const hasRestoredSession = useAuthStore((s) => s.hasRestoredSession)
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [blurredEmail, setBlurredEmail] = useState("")
-
-  useEffect(() => {
-    if (hasHydrated && hasRestoredSession && isAuthenticated) {
-      router.replace("/dashboard")
-    }
-  }, [hasHydrated, hasRestoredSession, isAuthenticated, router])
 
   const {
     register,
@@ -116,7 +107,7 @@ export default function RegisterPage() {
         title: "Account created",
         description: "Start by adding your first task.",
       })
-      router.push("/dashboard")
+      openDashboard()
     } catch (err: unknown) {
       const status =
         typeof err === "object" && err !== null && "response" in err

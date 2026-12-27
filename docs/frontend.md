@@ -173,6 +173,11 @@ Identity is derived from the token's claims by `store/auth.ts` decoding it with
 job. This is also why the audit harness can reach an authenticated state by stubbing a
 single refresh response.
 
+Login and registration share one dashboard redirect per mounted form.
+Submitting successfully adds the dashboard to browser history. Restoring
+an existing session on either form replaces the current entry. The state
+change caused by a successful submit cannot start a second navigation.
+
 `SecurityInitializer` listens for cross-tab logout, restores the session after
 Zustand hydration and enriches a missing avatar. It prefetches CSRF immediately
 unless an earlier response requires waiting. In that case the restore request

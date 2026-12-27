@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { useRouter } from "next/navigation"
+import { useDashboardRedirect } from "../use-dashboard-redirect"
 import { useForm } from "react-hook-form"
 import { z } from "zod/mini"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -57,12 +57,9 @@ type FormData = z.infer<typeof schema>
 type CodeMode = "app" | "recovery"
 
 export default function LoginPage() {
-  const router = useRouter()
+  const openDashboard = useDashboardRedirect()
   const setAuth = useAuthStore((s) => s.setAuth)
   const addToast = useToastStore((s) => s.addToast)
-  const hasHydrated = useAuthStore((s) => s.hasHydrated)
-  const hasRestoredSession = useAuthStore((s) => s.hasRestoredSession)
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const reduce = useReducedMotion() ?? false
 
   const [submitting, setSubmitting] = useState(false)
@@ -74,12 +71,6 @@ export default function LoginPage() {
   const [code, setCode] = useState("")
   const [codeError, setCodeError] = useState<string | null>(null)
   const returnedToCredentials = useRef(false)
-
-  useEffect(() => {
-    if (hasHydrated && hasRestoredSession && isAuthenticated) {
-      router.replace("/dashboard")
-    }
-  }, [hasHydrated, hasRestoredSession, isAuthenticated, router])
 
   const {
     register,
@@ -133,7 +124,7 @@ export default function LoginPage() {
       // A toast is for something the user started that has already happened, and this
       // one lands on a route change where it is the only trace of the event.
       addToast({ type: "success", title: "Welcome back" })
-      router.push("/dashboard")
+      openDashboard()
     } catch (err: unknown) {
       if (isTwoFactorChallenge(err)) {
         if (stage === "credentials") {
