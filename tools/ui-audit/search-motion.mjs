@@ -195,6 +195,30 @@ async function check(browser, width, height, reduce) {
       assert.deepEqual(errors, [])
       return
     }
+    // On desktop, returning focus with Escape can expand a condensed bar
+    // while the panel is still travelling to its old position.
+    if (width >= 768 && !reduce) {
+      await page.waitForFunction(() => document.documentElement.scrollHeight > innerHeight + 370)
+      await page.evaluate(() => window.scrollTo(0, 370))
+      const shortcut = button.locator('kbd')
+      await expect(shortcut).toHaveCount(0)
+      await button.click()
+      await expect(panel.getByRole('combobox')).toBeFocused()
+      await expect(panel).toHaveCSS('transform', 'none')
+      await expect(shortcut).toHaveCount(0)
+      await panel.evaluate(watchExit, await button.elementHandle())
+      await page.keyboard.press('Escape')
+      await panel.waitFor({ state: 'detached' })
+      await expect(button).toBeFocused()
+      const last = await page.evaluate(() => window.exitSamples.at(-1))
+      console.log(JSON.stringify({ width, condensed: true, last }))
+      assert.equal(last.scrollY, 370)
+      assert.ok(last.center < 1 && last.size < 1, 'Missed condensed search control')
+      await page.keyboard.press('Shift+Tab')
+      await expect(shortcut).toHaveCount(1)
+      await page.evaluate(() => window.scrollTo(0, 0))
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
+    }
     for (const moved of [false, true]) {
       await button.click()
       await expect(panel.getByRole('combobox')).toBeFocused()

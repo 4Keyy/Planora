@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState, type FocusEvent } from "react"
+import { useEffect, useRef, useState, type FocusEvent } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { AnimatePresence, LayoutGroup, useReducedMotion } from "framer-motion"
@@ -69,8 +69,7 @@ if (typeof window !== "undefined") void preloadPalette().catch(() => undefined)
 
 /** The hover drop's exit: instant when it hands over to the next tab, a fade when the pointer leaves. */
 const HOVER_DROP = {
-  gone: (handingOver: boolean) =>
-    handingOver ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, transition: TWEEN_FAST },
+  gone: (handingOver: boolean) => ({ opacity: 0, transition: handingOver ? { duration: 0 } : TWEEN_FAST }),
 }
 
 /** How long the pointer rests on the mark or the tabs before a condensed droplet opens. */
@@ -126,11 +125,11 @@ export function Navbar() {
   // Both stay mounted through their fold-away; the motion itself is CSS (`.dropdown-surface`).
   const menu = useExitPresence(menuOpen)
   const sheet = useExitPresence(sheetOpen)
-  const [mounted, setMounted] = useState(false)
   const scroll = useDropletScroll()
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
   const [hoverTab, setHoverTab] = useState<string | null>(null)
+  const searchRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const menuTriggerRef = useRef<HTMLButtonElement>(null)
   const sheetToggleRef = useRef<HTMLButtonElement>(null)
@@ -146,17 +145,11 @@ export function Navbar() {
 
   // Hover expands only after a short dwell, so a pointer crossing the bar on its way to the
   // page does not set it springing.
-  const clearDwell = useCallback(() => {
+  function clearDwell() {
     if (dwell.current) clearTimeout(dwell.current)
     dwell.current = null
-  }, [])
-  const startDwell = useCallback(() => {
-    clearDwell()
-    dwell.current = setTimeout(() => setHovered(true), HOVER_DWELL_MS)
-  }, [clearDwell])
-  useEffect(() => clearDwell, [clearDwell])
-
-  useEffect(() => setMounted(true), [])
+  }
+  useEffect(() => clearDwell, [])
 
   // A route change closes whatever was open — the menu's links navigate, and the menu must
   // not still be covering the page they lead to — and forgets any focus a click left behind.
@@ -198,17 +191,17 @@ export function Navbar() {
     return () => document.removeEventListener("keydown", onKey)
   }, [sheetOpen])
 
-  const displayName =
-    mounted && user?.firstName
-      ? `${user.firstName}${user.lastName ? " " + user.lastName : ""}`
-      : mounted && user?.email
-        ? user.email.split("@")[0]
-        : "User"
-
-  const isActive = useCallback(
-    (href: string) => pathname === href || pathname.startsWith(`${href}/`),
-    [pathname],
-  )
+  const displayName = user?.firstName
+    ? user.firstName + (user.lastName ? ` ${user.lastName}` : "")
+    : user?.email?.split("@")[0] || "User"
+  const avatar = {
+    src: user?.profilePictureUrl,
+    firstName: user?.firstName,
+    lastName: user?.lastName,
+    email: user?.email,
+    size: 36,
+  }
+  const activeTab = NAV_TABS.find(({ href }) => pathname === href || pathname.startsWith(`${href}/`))
 
   const goToProfile = () => {
     setOpen(null)
@@ -247,7 +240,6 @@ export function Navbar() {
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false)
   }
 
-  const onTab = NAV_TABS.some((tab) => isActive(tab.href))
 
   return (
     <>
@@ -272,6 +264,9 @@ export function Navbar() {
         // and the bar outlives the navigation it starts, so pointer focus used to pin the
         // droplet whole on every page after the first click.
         onFocus={(e) => {
+          // Escape restores focus before the palette lands. Keep its target
+          // still until the user actually tabs to another control.
+          if (condensed && e.target === searchRef.current && document.querySelector("[data-command-palette]")) return
           if (isKeyboardFocus(e.target)) setFocused(true)
         }}
         onBlur={onBlur}
@@ -285,7 +280,9 @@ export function Navbar() {
           // `relative` is load-bearing: it is the offset parent the leaving name is pinned to.
           className="relative flex items-center gap-1"
           onPointerEnter={(e) => {
-            if (e.pointerType === "mouse") startDwell()
+            if (e.pointerType !== "mouse") return
+            clearDwell()
+            dwell.current = setTimeout(() => setHovered(true), HOVER_DWELL_MS)
           }}
           onPointerLeave={clearDwell}
         >
@@ -335,7 +332,7 @@ export function Navbar() {
               onPointerLeave={() => setHoverTab(null)}
             >
               {NAV_TABS.map((tab) => {
-                const active = isActive(tab.href)
+                const active = tab === activeTab
                 const tucked = condensed && !active
                 return (
                   <motion.div
@@ -391,7 +388,7 @@ export function Navbar() {
 
         {/* A second hairline only when a tab is showing: on a page that is not a tab
             (profile, a branch) the condensed droplet would otherwise read "mark | | ...". */}
-        {!condensed || onTab ? (
+        {!condensed || activeTab ? (
           <motion.span
             layout="position"
             transition={{ layout: morph }}
@@ -408,6 +405,7 @@ export function Navbar() {
           >
             {/* Search: the ⌘K palette, which also creates tasks. Labelled from lg while whole. */}
             <motion.button
+              ref={searchRef}
               type="button"
               // The palette grows out of this button and folds back into it. Its reads start on
               // the way in, so the rows are there with its first frame.
@@ -457,14 +455,7 @@ export function Navbar() {
                   menuOpen ? "ring-2 ring-ink" : "hover:ring-2 hover:ring-line-strong",
                 )}
               >
-                <Avatar
-                  src={user?.profilePictureUrl}
-                  firstName={user?.firstName}
-                  lastName={user?.lastName}
-                  email={user?.email}
-                  size={36}
-                  priority
-                />
+                <Avatar {...avatar} priority />
               </motion.button>
 
               {menu.mounted ? (
@@ -476,13 +467,7 @@ export function Navbar() {
                   className={cn(POPOVER_SURFACE, "dropdown-surface absolute right-0 top-full z-dropdown mt-3.5 w-64 origin-top-right rounded-xl p-1.5")}
                 >
                   <div className="flex items-center gap-3 px-3 pb-2.5 pt-2">
-                    <Avatar
-                      src={user?.profilePictureUrl}
-                      firstName={user?.firstName}
-                      lastName={user?.lastName}
-                      email={user?.email}
-                      size={36}
-                    />
+                    <Avatar {...avatar} />
                     <div className="min-w-0">
                       <p className="truncate text-body-sm font-semibold text-ink">{displayName}</p>
                       <p className="mt-0.5 truncate text-caption text-ink-muted">{user?.email}</p>
@@ -512,14 +497,7 @@ export function Navbar() {
               aria-controls="navbar-sheet"
               className="flex h-11 items-center gap-1 rounded-full pl-1 pr-2 transition-colors duration-fast hover:bg-ink/5 sm:hidden"
             >
-              <Avatar
-                src={user?.profilePictureUrl}
-                firstName={user?.firstName}
-                lastName={user?.lastName}
-                email={user?.email}
-                size={36}
-                priority
-              />
+              <Avatar {...avatar} priority />
               <motion.span
                 aria-hidden="true"
                 className="flex text-ink-muted"
@@ -545,7 +523,7 @@ export function Navbar() {
             >
               <nav aria-label="Main" data-cascade className="space-y-1">
                 {NAV_TABS.map((tab) => {
-                  const active = isActive(tab.href)
+                  const active = tab === activeTab
                   return (
                     <Link
                       key={tab.href}
@@ -567,13 +545,7 @@ export function Navbar() {
 
               <div className="mt-2 border-t border-line pt-2">
                 <div className="flex items-center gap-3 px-4 py-2">
-                  <Avatar
-                    src={user?.profilePictureUrl}
-                    firstName={user?.firstName}
-                    lastName={user?.lastName}
-                    email={user?.email}
-                    size={36}
-                  />
+                  <Avatar {...avatar} />
                   <div className="min-w-0">
                     <p className="truncate text-body-sm font-semibold text-ink">{displayName}</p>
                     {user?.email ? <p className="truncate text-caption text-ink-muted">{user.email}</p> : null}
