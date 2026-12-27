@@ -161,7 +161,7 @@ test.describe('real-service card height and layout motion', () => {
       if (previous.samePlacement && frame.samePlacement && frame.controlsPager && previous.controlsPager && frame.pagerTop !== null && previous.pagerTop !== null) expect(Math.abs(frame.pagerTop - previous.pagerTop - delta), 'pager tracks highest column').toBeLessThanOrEqual(1);
     }
     if (requireFollowing && frames[0].nextTop !== null) {
-      expect(followingSteps, 'Reveal measures the following card while height actually changes').toBeGreaterThan(0);
+      expect(followingSteps, 'Measure the following card while height actually changes').toBeGreaterThan(0);
     }
     expect(frames.at(-1)!.animations).toBe(0);
     const tail = frames.slice(-12);
@@ -369,6 +369,42 @@ test.describe('real-service card height and layout motion', () => {
       await finishRecording(failures, async () => {
         fixtures.storage = await context.storageState();
       }, () => context.close());
+    }
+  });
+
+  test('a stable neighbour follows the entire fold and reveal on both lists', async ({ browser }, info) => {
+    test.setTimeout(300_000);
+    await hideRevealFixture(fixtures);
+    // The only urgent card stays above the other bands even when hidden. The
+    // ordinary cases above intentionally exercise a reorder that swaps neighbours.
+    const title = 'Urgent motion fixture with enough text to span multiple lines on mobile';
+    const response = await retryRateLimited(() => fixtures.owner.context.request.post(API_BASE + '/todos/api/v1/todos', {
+      headers: { Authorization: 'Bearer ' + fixtures.owner.token, 'X-CSRF-Token': fixtures.owner.csrf },
+      data: { title, priority: 5, isPublic: false, sharedWithUserIds: [] },
+    }));
+    expect(response.ok(), 'create the urgent fixture').toBe(true);
+    const context = await browser.newContext({ baseURL: FRONTEND_BASE, storageState: fixtures.storage, viewport: { width: 390, height: 1000 } });
+    try {
+      const page = await context.newPage();
+      const budget = new GeometryRateBudget(page);
+      for (const surface of ['tasks', 'dashboard']) {
+        await page.goto('/' + surface);
+        const row = page.locator('[data-task-card]').filter({ has: page.getByRole('heading', { name: title }) });
+        await budget.loaded(async () => await row.isVisible());
+        await row.evaluate(element => element.setAttribute('data-stable-fixture', ''));
+        const card = page.locator('[data-stable-fixture]');
+        await card.scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        await page.waitForTimeout(900);
+        for (const label of ['Collapse task card', 'Expand task card'] as const) {
+          const frames = await collect(card, label);
+          await persistJsonEvidence(info, surface + '-' + label.split(' ')[0], { body: JSON.stringify(frames), contentType: 'application/json' });
+          expect(frames.every(frame => frame.samePlacement && frame.nextTop !== null), 'same following row throughout').toBe(true);
+          assertFrames(frames, true);
+        }
+      }
+    } finally {
+      await context.close();
     }
   });
 });
