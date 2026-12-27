@@ -106,6 +106,7 @@ node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel ch
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --interrupt
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --stall
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome
+node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --grid
 ```
 
 `search-cold-input.mjs` holds the search chunk by matching the dialog and input labels
@@ -140,7 +141,9 @@ original size and position. It then opens the second card and measures
 the editor and the source card together while closing normally, after a viewport resize
 and during a wheel event. The final rectangle must match the current card within one CSS
 pixel. Reduced motion must fade in place. It also checks focus and scroll restoration.
-The output includes gaps between samples and Chrome's long animation frames. In
+The output includes gaps between samples and Chrome's long animation frames.
+`tailGap` measures milliseconds from the last sample until the portal disappears,
+including any wait for the fallback timer when no further frame arrives. In
 normal motion the script confirms the same fixture deletion twice, holds the
 response until another confirmation opens and checks that only one DELETE was
 sent and that the second category's dialog stays open.
@@ -149,6 +152,12 @@ one repositioning before the fold, stable geometry and a fully visible focus
 target. At 1440 px two quick renames precede deletion. A late 404 for the first
 save must leave the deleted category gone without another PUT or error toast.
 Run separately from timing measurements because the geometry reads force layout.
+
+The separate `--grid` run counts layout reads on the 48 card wrappers during
+five open/close cycles per width. The measured interval starts on click or Escape
+and ends when the dialog enters the matching state. The measurements exclude
+the source surface inside the wrapper, which the editor needs for its trajectory.
+Stable cards should require no layout reads during this interval.
 
 Each timing run emits 40 JSON lines. Each scenario and input method starts in a fresh
 browser context. Iteration 0 is cold for that context. Iterations 1–3 reuse it.

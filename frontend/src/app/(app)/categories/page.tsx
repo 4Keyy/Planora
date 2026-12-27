@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState, useCallback } from "react"
+import { useEffect, useMemo, useRef, useState, useCallback } from "react"
 import { useRouter } from "next/navigation"
 import { AnimatePresence } from "framer-motion"
 import { Plus, Folder } from "lucide-react"
@@ -222,6 +222,28 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
     router.refresh()
   }
 
+  // Keep the grid stable while a dialog opens or closes. Otherwise Motion
+  // measures every card for a layout change even though none has moved.
+  const grid = useMemo(() => (
+    // The presence wraps the cards, not the grid: wrapped round the grid it had one child
+    // that never left, so a deleted category vanished in a frame while its neighbours
+    // glided. `relative` is the offset parent a leaving card is pinned to.
+    <div className="relative grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      <AnimatePresence mode="popLayout">
+        {categories.map((category, index) => (
+          <CategoryCard
+            key={category.id}
+            category={category}
+            taskCount={counts.ready ? counts.byId.get(category.id) ?? 0 : undefined}
+            onEdit={() => setEditingCategory(category)}
+            onDelete={() => setDeletingCategory(category)}
+            entrance={{ at: CATEGORIES_AT.cards, index: hasLoadedGrid.current ? 0 : index }}
+          />
+        ))}
+      </AnimatePresence>
+    </div>
+  ), [categories, counts])
+
   return (
     <div className="space-y-6">
       {/* Stacked on phones rather than wrapped: as a `flex-wrap` row at 390px the action
@@ -274,23 +296,7 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
             />
           </Enter>
         ) : (
-          // The presence wraps the cards, not the grid: wrapped round the grid it had one child
-          // that never left, so a deleted category vanished in a frame while its neighbours
-          // glided. `relative` is the offset parent a leaving card is pinned to.
-          <div className="relative grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            <AnimatePresence mode="popLayout">
-              {categories.map((category, index) => (
-                <CategoryCard
-                  key={category.id}
-                  category={category}
-                  taskCount={counts.ready ? counts.byId.get(category.id) ?? 0 : undefined}
-                  onEdit={() => setEditingCategory(category)}
-                  onDelete={() => setDeletingCategory(category)}
-                  entrance={{ at: CATEGORIES_AT.cards, index: hasLoadedGrid.current ? 0 : index }}
-                />
-              ))}
-            </AnimatePresence>
-          </div>
+          grid
         )}
       </SkeletonSwap>
 
@@ -311,7 +317,9 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
         onDelete={() => editingCategory && setDeletingCategory(editingCategory)}
         onOpenCount={(id, openCount) =>
           setCounts(prev => {
-            if (prev.byId.get(id) === openCount) return prev
+            // Only a completed snapshot can imply zero for an absent ID.
+            const known = prev.byId.get(id) ?? (prev.ready ? 0 : undefined)
+            if (known === openCount) return prev
             return { ...prev, byId: new Map(prev.byId).set(id, openCount) }
           })
         }

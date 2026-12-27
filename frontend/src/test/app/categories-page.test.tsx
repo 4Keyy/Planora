@@ -128,6 +128,25 @@ describe("Category motion parity", () => {
     expect(takeOrigin()).toBeNull()
   })
 
+  it("does not render unchanged sibling cards when opening or closing the editor", async () => {
+    const readIcon = vi.fn(() => "Home")
+    const sibling = { ...category, id: "home", name: "Home", get icon() { return readIcon() } }
+    vi.mocked(api.get).mockImplementation(async url => {
+      if (url.endsWith("/categories")) return { data: [category, sibling] }
+      if (url.endsWith("/category-counts")) return { data: [] }
+      return { data: { items: [], totalCount: 0 } }
+    })
+    render(<CategoriesPage />)
+    const trigger = await screen.findByRole("button", { name: "Edit category Work" })
+    await waitFor(() => expect(trigger).toHaveAccessibleDescription("0 open tasks"))
+    expect(readIcon).toHaveBeenCalled()
+    readIcon.mockClear()
+    await userEvent.click(trigger)
+    await userEvent.click(await screen.findByRole("button", { name: "Done" }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(readIcon).not.toHaveBeenCalled()
+  })
+
   it("keeps typed category data while autosave updates the card, then seeds the next opening", async () => {
     render(<CategoriesPage />)
     await userEvent.click(await screen.findByRole("button", { name: "Edit category Work" }))
@@ -416,12 +435,12 @@ describe("Category task counts", () => {
       return { data: [category, { ...category, id: "home", name: "Home", description: null }] }
     })
 
-  it("lets the viewer edit a loaded category before optional counts arrive", async () => {
+  it.each([4, 0])("keeps the editor's count of %i when optional counts arrive late", async totalCount => {
     const counts = Promise.withResolvers<{ data: { categoryId: string; openCount: number }[] }>()
     vi.mocked(api.get).mockImplementation(async (url: string) => {
       if (url.endsWith("/category-counts")) return counts.promise
       if (url.endsWith("/categories")) return { data: [category, { ...category, id: "home", name: "Home" }] }
-      return { data: { items: [], totalCount: 4 } }
+      return { data: { items: [], totalCount } }
     })
     render(<CategoriesPage />)
     const edit = await screen.findByRole("button", { name: "Edit category Work" })
@@ -430,11 +449,11 @@ describe("Category task counts", () => {
     expect(screen.queryByRole("img", { name: /open task/ })).toBeNull()
     await userEvent.click(edit)
     const dialog = await screen.findByRole("dialog")
-    expect(await within(dialog).findByText(/^4 open/)).toBeInTheDocument()
+    expect(await within(dialog).findByText(new RegExp(`^${totalCount} open`))).toBeInTheDocument()
     expect(home).not.toHaveAttribute("aria-describedby")
     await act(async () => counts.resolve({ data: [{ categoryId: "work", openCount: 2 }] }))
     expect(dialog).toBeInTheDocument()
-    expect(edit).toHaveAccessibleDescription("4 open tasks")
+    expect(edit).toHaveAccessibleDescription(`${totalCount} open tasks`)
     expect(home).toHaveAccessibleDescription("0 open tasks")
   })
 

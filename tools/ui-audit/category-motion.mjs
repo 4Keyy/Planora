@@ -10,6 +10,7 @@ const { chromium, expect } = require('@playwright/test')
 const { values } = parseArgs({ options: {
   base: { type: 'string', default: 'http://127.0.0.1:3200' },
   channel: { type: 'string' },
+  grid: { type: 'boolean', default: false },
 } })
 const base = new URL(values.base)
 assert.equal(base.protocol, 'http:')
@@ -35,12 +36,31 @@ function watch(panel, trigger) {
   }
   const observer = new MutationObserver(measure)
   observer.observe(panel, { attributes: true, attributeFilter: ['style'] })
+  // The timer can unmount the portal without another animation frame.
+  // Measure that blind interval independently of Playwright's polling.
+  window.categoryDetachedAt = null
+  const removal = new MutationObserver(() => {
+    if (panel.isConnected) return
+    window.categoryDetachedAt = performance.now()
+    removal.disconnect()
+    observer.disconnect()
+  })
+  removal.observe(document.body, { childList: true })
   function tick() {
     if (!panel.isConnected) return observer.disconnect()
     measure()
     requestAnimationFrame(tick)
   }
   tick()
+}
+
+async function exitTrace(page) {
+  const { rows, detachedAt } = await page.evaluate(() => ({
+    rows: window.categoryExit, detachedAt: window.categoryDetachedAt,
+  }))
+  const last = rows.at(-1)
+  assert.ok(Number.isFinite(detachedAt) && detachedAt >= last.at, 'Missing portal removal timestamp')
+  return { rows, last, detachedAt, tailGap: detachedAt - last.at }
 }
 
 async function checkOffscreenCard(page, reduce) {
@@ -60,10 +80,9 @@ async function checkOffscreenCard(page, reduce) {
   await dialog.waitFor({ state: 'detached' })
   await expect(trigger).toBeFocused()
   await expect(trigger).toBeInViewport({ ratio: 1 })
-  const rows = await page.evaluate(() => window.categoryExit)
-  const last = rows.at(-1)
+  const { rows, last, tailGap } = await exitTrace(page)
   const positions = new Set(rows.filter(r => r.scroll > 0).map(r => r.scroll))
-  console.log('OFFSCREEN', { reduce, positions: positions.size, center: last.center, scroll: last.scroll })
+  console.log('OFFSCREEN', { reduce, positions: positions.size, center: last.center, scroll: last.scroll, tailGap })
   assert.equal(positions.size, 1, 'Focus moved the card during exit')
   assert.equal(last.opacity, 0)
   if (reduce) assert.ok(rows.every(r => r.drift < 1))
@@ -141,6 +160,55 @@ async function checkPendingDelete(page) {
   }
 }
 
+// Count reads of Motion's card wrappers separately from the editor's legitimate
+// measurement of the source surface. This context closes after the probe.
+async function checkGrid(page, trigger, dialog, width) {
+  await trigger.evaluate(button => {
+    const wrappers = new Set([...document.querySelectorAll('[data-category-card]')].map(el => el.parentElement))
+    const read = Element.prototype.getBoundingClientRect
+    const events = window.gridEvents = []
+    let current
+    Element.prototype.getBoundingClientRect = function (...args) {
+      if (current && wrappers.has(this)) current.calls++
+      return read.apply(this, args)
+    }
+    const start = state => {
+      current = { time: performance.now(), calls: 0, state }
+      events.push(current)
+    }
+    button.addEventListener('click', () => start('open'), true)
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') start('closed')
+    }, true)
+    const observer = new MutationObserver(() => {
+      if (!current) return
+      const panel = document.querySelector('[role=dialog]')
+      if (panel?.dataset.state !== current.state) return
+      current.duration = performance.now() - current.time
+      current = null
+    })
+    observer.observe(document.body, { attributes: true, attributeFilter: ['data-state'], childList: true, subtree: true })
+  })
+  for (let i = 0; i < 5; i++) {
+    await trigger.click()
+    await expect(dialog).toHaveCSS('opacity', '1')
+    await expect(dialog).toHaveCSS('transform', 'none')
+    await page.mouse.move(width - 10, 15)
+    await page.waitForTimeout(300)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached' })
+    await expect(trigger).toBeFocused()
+  }
+  const events = await page.evaluate(() => window.gridEvents)
+  console.log(JSON.stringify({ width, events }))
+  assert.equal(events.length, 10)
+  for (const [i, sample] of events.entries()) {
+    assert.equal(sample.state, i % 2 ? 'closed' : 'open')
+    assert.ok(Number.isFinite(sample.duration))
+    assert.equal(sample.calls, 0, 'Unchanged category grid measured on ' + sample.state)
+  }
+}
+
 async function check(browser, width, height, reduce) {
   const context = await browser.newContext({
     viewport: { width, height }, serviceWorkers: 'block',
@@ -189,6 +257,11 @@ async function check(browser, width, height, reduce) {
     assert.equal(after.length, before.length)
     const shift = Math.max(...after.map((value, i) => Math.abs(value - before[i])))
     assert.ok(shift < 1, 'Grid moved when optional counts arrived')
+    if (values.grid) {
+      await checkGrid(page, trigger, dialog, width)
+      assert.deepEqual(errors, [])
+      return
+    }
     const measurements = []
     for (const mode of ['still', 'resize', 'wheel']) {
       await trigger.click()
@@ -204,8 +277,7 @@ async function check(browser, width, height, reduce) {
       await dialog.waitFor({ state: 'detached' })
       await expect(trigger).toBeFocused()
       await expect.poll(() => page.evaluate(() => document.documentElement.style.overflow)).toBe('')
-      const rows = await page.evaluate(() => window.categoryExit)
-      const last = rows.at(-1)
+      const { rows, last, detachedAt, tailGap } = await exitTrace(page)
       const drift = Math.max(...rows.map(r => r.drift))
       const scrolled = Math.max(...rows.map(r => r.scroll))
       const gap = Math.max(...rows.slice(1).map((r, i) => r.at - rows[i].at))
@@ -217,8 +289,8 @@ async function check(browser, width, height, reduce) {
             duration: frame.duration, blocking: frame.blockingDuration,
             beforeRender: frame.renderStart > 0 ? frame.renderStart - frame.startTime : null,
             scripts: frame.scripts.map(script => [script.sourceFunctionName, script.duration]),
-          })), [rows[0].at, last.at])
-      console.log(JSON.stringify({ width, reduce, mode, shift, samples: rows.length, gap, fading, last, drift, scrolled, slowFrames }))
+          })), [rows[0].at, detachedAt])
+      console.log(JSON.stringify({ width, reduce, mode, shift, samples: rows.length, gap, tailGap, fading, last, drift, scrolled, slowFrames }))
       measurements.push({ mode, last, fading, scrolled, drift })
       if (mode === 'resize') {
         await page.setViewportSize({ width, height })
@@ -250,8 +322,9 @@ async function check(browser, width, height, reduce) {
 const browser = await chromium.launch({ channel: values.channel })
 const failures = []
 try {
-  for (const [width, height] of [[1440, 900], [390, 844], [768, 1024]]) {
-    for (const reduce of [false, true]) {
+  const sizes = [[1440, 900], [390, 844], [768, 1024]]
+  for (const [width, height] of sizes) {
+    for (const reduce of values.grid ? [false] : [false, true]) {
       try {
         await check(browser, width, height, reduce)
       } catch (error) {
