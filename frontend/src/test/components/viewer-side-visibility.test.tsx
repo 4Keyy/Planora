@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { fireEvent, isInaccessible, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SHARED_TASK } from "@/app/_landing/fixtures"
 import { ViewerSide } from "@/app/_landing/viewer-side"
@@ -34,6 +34,48 @@ describe("shared tasks hidden from the completed archive", () => {
     })
   })
   afterEach(() => { vi.unstubAllGlobals() })
+
+  it("keeps the accessible category personal when returning to the same shared card", async () => {
+    const { owner, viewer } = board()
+    const yourList = screen.getByRole("region", { name: "Your list" })
+    const accessible = (list: typeof viewer, name: string) =>
+      list.queryAllByText(name).filter(node => !isInaccessible(node))
+
+    function check(viewerCollapsed: boolean) {
+      expect(accessible(owner, "Home")).toHaveLength(1)
+      expect(yourList).not.toHaveTextContent(/Home/i)
+      expect(viewer.queryByLabelText(/Home/i)).toBeNull()
+      for (const control of viewer.getAllByRole("button")) {
+        expect(control).not.toHaveAccessibleName(/Home/i)
+        expect(control).not.toHaveAccessibleDescription(/Home/i)
+      }
+      expect(accessible(viewer, "No category")).toHaveLength(viewerCollapsed ? 1 : 0)
+    }
+
+    async function toggle(list: typeof viewer, collapse: boolean) {
+      const from = collapse ? "Collapse task card" : "Expand task card"
+      const to = collapse ? "Expand task card" : "Collapse task card"
+      fireEvent.click(list.getByRole("button", { name: from }))
+      // Even the outgoing shape must not carry the owner's category.
+      expect(yourList).not.toHaveTextContent(/Home/i)
+      await waitFor(() => expect(list.queryByRole("button", { name: from })).toBeNull())
+      expect(list.getByRole("button", { name: to })).toHaveAttribute("aria-expanded", String(!collapse))
+    }
+
+    check(false)
+    await waitFor(() => expect(viewer.getByRole("heading", { name: SHARED_TASK.title })).toBeVisible())
+    await toggle(viewer, true)
+    check(true)
+    await toggle(owner, true)
+    check(true)
+    await toggle(owner, false)
+    check(true)
+    await toggle(viewer, false)
+    check(false)
+    await waitFor(() => expect(viewer.getByRole("heading", { name: SHARED_TASK.title })).toBeVisible())
+    await toggle(viewer, true)
+    check(true)
+  })
 
   it("keeps Home on Victoria's side across both hidden completions, reveal and reset", () => {
     const { owner, viewer, hide, tick, untick, finish, reopen } = board()
