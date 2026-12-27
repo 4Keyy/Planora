@@ -141,10 +141,26 @@ test("demo arrows navigate rows and scroll the page once the last row is gone", 
   }
   await expect(page.getByText("Everything is done", { exact: true })).toBeVisible()
   await page.getByText("Everything is done", { exact: true }).scrollIntoViewIfNeeded()
-  const before = await page.evaluate(() => window.scrollY)
-  await page.keyboard.press("ArrowDown")
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before)
-  const down = await page.evaluate(() => window.scrollY)
-  await page.keyboard.press("ArrowUp")
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(down)
+  // A single key scrolls over several frames. Check each direction from rest
+  // so a partially completed downward scroll cannot mask the upward step.
+  for (const key of ["ArrowDown", "ArrowUp"]) {
+    const scroll = await page.evaluateHandle(() => {
+      const state = { key: null as KeyboardEvent | null, start: window.scrollY, end: null as number | null }
+      window.addEventListener("keydown", event => { state.key = event }, { once: true, capture: true })
+      const settled = () => {
+        if (!state.key || window.scrollY === state.start) return
+        state.end = window.scrollY
+        document.removeEventListener("scrollend", settled)
+      }
+      document.addEventListener("scrollend", settled)
+      return state
+    })
+    await page.keyboard.press(key)
+    expect(await scroll.evaluate(s => [s.key?.key, s.key?.defaultPrevented])).toEqual([key, false])
+    await expect.poll(() => scroll.evaluate(s => s.end)).not.toBeNull()
+    const distance = await scroll.evaluate(s => s.end! - s.start)
+    if (key === "ArrowDown") expect(distance).toBeGreaterThan(0)
+    else expect(distance).toBeLessThan(0)
+    await scroll.dispose()
+  }
 })
