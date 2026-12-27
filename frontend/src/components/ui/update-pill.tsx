@@ -282,6 +282,15 @@ export function useDeferredUpdates<T>(options: DeferredUpdatesOptions<T> = {}) {
     flush(false)
   }, [flush])
 
+  // An immediate removal supersedes queued changes to just this item.
+  const discard = useCallback((item: T) => {
+    const queued = pendingRef.current
+    if (!queued.includes(item)) return
+    const next = queued.filter(value => !Object.is(value, item))
+    pendingRef.current = next
+    setPending(next)
+  }, [])
+
   /**
    * Reaching the top does NOT drain the queue on its own. The user scrolling up
    * to re-read something has not asked for the list to change under them, and a
@@ -289,6 +298,7 @@ export function useDeferredUpdates<T>(options: DeferredUpdatesOptions<T> = {}) {
    */
   return {
     push,
+    discard,
     pending,
     count: pending.length,
     show,

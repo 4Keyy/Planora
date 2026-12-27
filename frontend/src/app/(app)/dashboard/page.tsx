@@ -50,6 +50,7 @@ import { useListCompletion } from "../tasks/use-list-completion"
 import { useListNavigation } from "@/hooks/use-list-navigation"
 import { usePriorityWriter } from "@/hooks/use-priority-writer"
 import { useAuthorNames } from "@/hooks/use-author-names"
+import { useTaskModalAccess } from "@/hooks/use-task-modal-access"
 import { useTaskActions } from "@/hooks/use-task-actions"
 import { useTaskVisibility } from "@/hooks/use-task-visibility"
 import { useWarmEditor } from "@/hooks/use-warm-editor"
@@ -165,6 +166,7 @@ export default function DashboardPage() {
   // Only edits that overlap the current page read need protecting. A later
   // read starts with no overrides, including after a page or session change.
   const pageEdits = useRef<{
+    unavailable: Set<string>
     visibility: Set<string>
     priorities: Map<string, Partial<Todo>>
   } | null>(null)
@@ -231,7 +233,7 @@ export default function DashboardPage() {
     const { signal } = state
     if (signal?.aborted) return
     const seq = ++state.seq
-    const edits = { visibility: new Set<string>(), priorities: new Map<string, Partial<Todo>>() }
+    const edits = { unavailable: new Set<string>(), visibility: new Set<string>(), priorities: new Map<string, Partial<Todo>>() }
     pageEdits.current = edits
     const latest = () => seq === state.seq && !signal?.aborted
     state.page = page
@@ -267,7 +269,7 @@ export default function DashboardPage() {
           state.deleting.set(id, 0)
         } else if (origin && origin !== page) hidden++
       }
-      const visible = items.filter(t => !state.deleting.has(t.id))
+      const visible = items.filter(t => !state.deleting.has(t.id) && !edits.unavailable.has(t.id))
       if (!edits.visibility.size && !edits.priorities.size) {
         setTodos(visible)
       } else {
@@ -337,6 +339,13 @@ export default function DashboardPage() {
       void Promise.all([fetchTodos(), fetchStats()])
     }, 400)
   }, [fetchTodos, fetchStats])
+  useTaskModalAccess(editingTodo, user?.userId, id => {
+    pageEdits.current?.unavailable.add(id)
+    setEditingTodo(null)
+    setTodos(prev => prev.filter(t => t.id !== id))
+    setStatsTodos(prev => prev.filter(t => t.id !== id))
+    scheduleLiveSync()
+  })
   useFeedSync(useCallback((signal) => {
     if (sameUserId(signal.actorId, user?.userId)) return
     scheduleLiveSync()

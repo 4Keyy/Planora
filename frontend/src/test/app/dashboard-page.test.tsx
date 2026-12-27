@@ -1,3 +1,5 @@
+import { resetCategoriesCache } from "@/hooks/use-categories"
+import { realtime } from "@/lib/realtime/client"
 import { act, fireEvent, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { HTMLAttributes, ReactNode } from "react"
@@ -162,6 +164,7 @@ function deferPage(queue = answers) {
 }
 
 beforeEach(() => {
+  resetCategoriesCache()
   active = []
   completed = []
   failActive = false
@@ -209,11 +212,31 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
 })
 
 const toastTitles = () => useToastStore.getState().toasts.map((t) => t.title)
 
 describe("Dashboard", () => {
+  it("removes the open shared task and card when access is revoked", async () => {
+    const feed = vi.spyOn(realtime, "on")
+    active = [task({ id: "f-1", userId: FRIEND, title: "Their task", isPublic: true })]
+    vi.mocked(fetchTaskById).mockRejectedValueOnce({ response: { status: 403 } })
+    render(<DashboardPage />)
+    const row = await screen.findByRole("article", { name: "Their task" })
+    await userEvent.setup().click(within(row).getByRole("button", { name: "Edit" }))
+    const modal = await screen.findByRole("dialog", { name: "Editing Their task" })
+    active = []
+    act(() => {
+      for (const [event, notify] of feed.mock.calls) {
+        if (event === "TaskFeedChanged") notify({ taskId: "f-1", actorId: "user-friend", action: "task.updated", timestamp: "" })
+      }
+    })
+    await waitFor(() => expect(modal).not.toBeInTheDocument())
+    expect(row).not.toBeInTheDocument()
+    expect(fetchTaskById).toHaveBeenCalledOnce()
+  })
+
   it("reads the active page, the week's completed tasks and the categories", async () => {
     active = [task()]
     render(<DashboardPage />)

@@ -57,6 +57,7 @@ import { useListCompletion } from "./use-list-completion"
 import { useListNavigation } from "@/hooks/use-list-navigation"
 import { usePriorityWriter } from "@/hooks/use-priority-writer"
 import { useAuthorNames } from "@/hooks/use-author-names"
+import { useTaskModalAccess } from "@/hooks/use-task-modal-access"
 import { useTaskActions } from "@/hooks/use-task-actions"
 import { useTaskVisibility } from "@/hooks/use-task-visibility"
 import { useWarmEditor } from "@/hooks/use-warm-editor"
@@ -374,6 +375,14 @@ function ViewerTasks() {
     }
   }, [isAuthenticated, hasHydrated, router, fetchActiveTodos, fetchCompletedPreview, clearAuth])
 
+  const removeUnavailable = useCallback((id: string) => {
+    markChanged(id)
+    setEditingTodo(prev => prev?.id === id ? null : prev)
+    setTodos(prev => prev.filter(t => t.id !== id))
+    setCompletedPreview(prev => prev.filter(t => t.id !== id))
+    void fetchCompletedPreview()
+  }, [markChanged, fetchCompletedPreview])
+
   // ── Live cross-user sync ──────────────────────────────────────────────────
   // A friend created/updated/deleted/completed a task we can see. Reconcile the single affected
   // task against the authoritative endpoint so the feed updates instantly — no full refetch, no
@@ -395,10 +404,7 @@ function ViewerTasks() {
         return
       }
       // Only a confirmed loss of access or deletion can remove the task.
-      markChanged(taskId)
-      setTodos((prev) => prev.filter((t) => t.id !== taskId))
-      setCompletedPreview((prev) => prev.filter((t) => t.id !== taskId))
-      void fetchCompletedPreview()
+      removeUnavailable(taskId)
       return
     }
 
@@ -446,7 +452,7 @@ function ViewerTasks() {
       setTodos(upsert)
       if (completedPreviewRef.current.some(t => t.id === taskId)) void fetchCompletedPreview()
     }
-  }, [enrichTodosWithAuthorNames, authorNameOf, fetchActiveTodos, fetchCompletedPreview, markChanged])
+  }, [enrichTodosWithAuthorNames, authorNameOf, fetchActiveTodos, fetchCompletedPreview, markChanged, removeUnavailable])
 
   /**
    * Somebody else's change, offered rather than applied.
@@ -474,6 +480,11 @@ function ViewerTasks() {
     }, [reconcileTaskById, fetchActiveTodos, fetchCompletedPreview]),
   })
 
+  useTaskModalAccess(editingTodo, user?.userId, id => {
+    incoming.discard(id)
+    removeUnavailable(id)
+  })
+
   // Signals missed while the socket was down are not replayed. When it comes back (and every 30 s
   // while it stays down) the whole list is read again — through the same queue as a friend's edit,
   // so it applies at once at the top of an idle list and otherwise waits behind the pill.
@@ -489,15 +500,15 @@ function ViewerTasks() {
       // that no longer exists earns them a 404 for doing the obvious thing;
       // removal also only ever shortens the list, so nothing slides under the
       // pointer the way an insert does.
-      markChanged(signal.taskId)
-      setTodos((prev) => prev.filter((t) => t.id !== signal.taskId))
-      setCompletedPreview((prev) => prev.filter((t) => t.id !== signal.taskId))
-      // Keep the completed count badge honest after a remote delete.
-      void fetchCompletedPreview()
+      // The modal already handles its own deletion, including same-user signals.
+      if (editingTodo?.id !== signal.taskId) {
+        incoming.discard(signal.taskId)
+        removeUnavailable(signal.taskId)
+      }
       return
     }
     incoming.push(signal.taskId)
-  }, [incoming, fetchCompletedPreview, user?.userId, markChanged]))
+  }, [incoming, editingTodo?.id, user?.userId, removeUnavailable]))
 
   /*
    * What the press sends and says is `useTaskActions`'s. Here: a completed card leaves the active

@@ -1,3 +1,4 @@
+import { realtime } from "@/lib/realtime/client"
 import { act, fireEvent, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { ComponentProps, ReactNode } from "react"
@@ -192,6 +193,73 @@ const openEditor = async (title: string) => {
 }
 
 describe("Tasks page actions", () => {
+  it("removes the open shared task and card when access is revoked", async () => {
+    const feed = vi.spyOn(realtime, "on")
+    active = [friendsTask()]
+    vi.mocked(fetchTaskById).mockRejectedValueOnce({ response: { status: 403 } })
+    render(<TodosPage />)
+    const row = await screen.findByRole("article", { name: "Their task" })
+    await userEvent.setup().click(within(row).getByRole("button", { name: "Edit" }))
+    const modal = await screen.findByRole("dialog", { name: "Editing Their task" })
+    active = []
+    act(() => {
+      for (const [event, notify] of feed.mock.calls) {
+        if (event === "TaskFeedChanged") notify({ taskId: "f-1", actorId: "user-friend", action: "task.updated", timestamp: "" })
+      }
+    })
+    await waitFor(() => expect(modal).not.toBeInTheDocument())
+    expect(row).not.toBeInTheDocument()
+    expect(fetchTaskById).toHaveBeenCalledOnce()
+  })
+
+  it("rechecks a missed update without dismissing the draft for a transient failure", async () => {
+    const resync = vi.spyOn(realtime, "onResync")
+    active = [friendsTask()]
+    vi.mocked(fetchTaskById)
+      .mockRejectedValueOnce({ response: { status: 503 } })
+      .mockResolvedValueOnce(friendsTask({ title: "Remote edit" }))
+      .mockRejectedValueOnce({ response: { status: 404 } })
+    render(<TodosPage />)
+    const modal = await openEditor("Their task")
+    const refresh = resync.mock.calls.at(-1)![0]
+    await act(async () => refresh())
+    await act(async () => refresh())
+    expect(await screen.findByRole("dialog", { name: "Editing Their task" })).toBe(modal)
+    await act(async () => refresh())
+    expect(modal).not.toBeInTheDocument()
+    expect(fetchTaskById).toHaveBeenCalledTimes(3)
+  })
+
+  it("cancels a superseded check and retires the editor immediately on deletion", async () => {
+    const feed = vi.spyOn(realtime, "on")
+    active = [friendsTask()]
+    const earlier = Promise.withResolvers<Todo>()
+    vi.mocked(fetchTaskById).mockReturnValueOnce(earlier.promise)
+    render(<TodosPage />)
+    const modal = await openEditor("Their task")
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const signal = (action: string, taskId = "f-1") => act(() => {
+      for (const [event, notify] of feed.mock.calls) {
+        if (event === "TaskFeedChanged") notify({ taskId, actorId: FRIEND, action, timestamp: "" })
+      }
+    })
+    signal("task.updated", "unrelated")
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    expect(fetchTaskById).not.toHaveBeenCalled()
+    signal("task.updated")
+    signal("task.completed")
+    await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+    expect(fetchTaskById).toHaveBeenCalledOnce()
+    signal("task.reopened")
+    expect(vi.mocked(fetchTaskById).mock.calls[0][1]?.aborted).toBe(true)
+    await act(async () => earlier.reject({ response: { status: 403 } }))
+    expect(modal).toBeInTheDocument()
+    signal("task.deleted")
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+    expect(modal).not.toBeInTheDocument()
+    expect(fetchTaskById).toHaveBeenCalledOnce()
+  })
+
   it.each(["button", "Space", "join"])("shares the real card lock with the cursor, starting with %s", async (first) => {
     realCards = true
     active = [task({ status: first === "join" ? TodoStatus.Pending : TodoStatus.InProgress })]

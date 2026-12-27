@@ -142,6 +142,18 @@ describe("useDeferredUpdates", () => {
     expect(result.current.count).toBe(2)
   })
 
+  it("discards all queued changes to a removed row while retaining the other rows", () => {
+    const onApply = vi.fn()
+    const { result } = renderHook(() => useDeferredUpdates<string>({ busy: true, onApply }))
+    act(() => {
+      for (const id of ["gone", "keep", "gone"]) result.current.push(id)
+      result.current.discard("gone")
+    })
+    expect(result.current.pending).toEqual(["keep"])
+    act(() => result.current.show())
+    expect(onApply).toHaveBeenCalledExactlyOnceWith(["keep"])
+  })
+
   it("queues while busy even at the very top", () => {
     // A half-typed composer must never be disturbed, however safe the scroll
     // position looks.

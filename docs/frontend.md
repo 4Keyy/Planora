@@ -439,6 +439,12 @@ during a burst. Reconnection refreshes the task too. Deletion or a confirmed
 403/404 removes the editor. A transient failure leaves the editor and its
 draft in place with a retry action.
 
+Dashboard, Tasks and Completed check access to an open task dialog separately
+from list refreshes. An item can still be accessible even if a filter or a
+page boundary removes its row. Only a deletion or a confirmed 403/404 closes
+the dialog and removes the card. Other tasks keep their queued updates.
+A successful access check never overwrites an open draft.
+
 Typing signals are throttled to two seconds, stop after three seconds of idle,
 expire after six seconds and are swept every two seconds.
 

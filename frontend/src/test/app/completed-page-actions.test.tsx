@@ -1,3 +1,4 @@
+import { realtime } from "@/lib/realtime/client"
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import axios from "axios"
@@ -130,6 +131,25 @@ const press = async (title: string, button: string) =>
 const archiveReads = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === "/todos/api/v1/todos").length
 
 describe("Completed page actions", () => {
+  it("removes the open shared task and card when access is revoked", async () => {
+    const feed = vi.spyOn(realtime, "on")
+    archive = [friends()]
+    vi.mocked(fetchTaskById).mockRejectedValueOnce({ response: { status: 403 } })
+    render(<CompletedTasksPage />)
+    const row = await screen.findByRole("article", { name: "Their task" })
+    await userEvent.setup().click(within(row).getByRole("button", { name: "Edit" }))
+    const modal = await screen.findByRole("dialog", { name: "Editing Their task" })
+    archive = []
+    act(() => {
+      for (const [event, notify] of feed.mock.calls) {
+        if (event === "TaskFeedChanged") notify({ taskId: "f-1", actorId: "user-friend", action: "task.updated", timestamp: "" })
+      }
+    })
+    await waitFor(() => expect(modal).not.toBeInTheDocument())
+    expect(row).not.toBeInTheDocument()
+    expect(fetchTaskById).toHaveBeenCalledOnce()
+  })
+
   it.each(["owner", "viewer"])("reconciles a filtered page after the %s edits the category", async role => {
     localStorage.setItem("todos-cat-filter:" + ME, '["cat-1"]')
     const original = role === "owner" ? done({ categoryId: "cat-1" }) : friends({ categoryId: "cat-1" })

@@ -36,6 +36,7 @@ import { Enter, SkeletonSwap } from "@/components/animated/entrance"
 import { useTaskActionLock } from "../use-list-completion"
 import { useListNavigation } from "@/hooks/use-list-navigation"
 import { useAuthorNames } from "@/hooks/use-author-names"
+import { useTaskModalAccess } from "@/hooks/use-task-modal-access"
 import { useTaskActions } from "@/hooks/use-task-actions"
 import { useTaskVisibility } from "@/hooks/use-task-visibility"
 import { useWarmEditor } from "@/hooks/use-warm-editor"
@@ -279,6 +280,12 @@ export default function CompletedTasksPage() {
       setCurrentPage(currentPage - 1)
     }
   }, [loading, error, query, loaded, totalCount, currentPage, todos.length])
+
+  useTaskModalAccess(editingTodo, user?.userId, id => {
+    setEditingTodo(null)
+    setTodos(prev => prev.filter(t => t.id !== id))
+    void fetchCompletedTodos(true)
+  })
 
   const reconcile = (id: string) => {
     setAwaitingRefresh(previous => new Set(previous).add(id))
