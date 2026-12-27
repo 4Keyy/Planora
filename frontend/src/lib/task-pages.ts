@@ -31,13 +31,13 @@ type PageRequest = {
 }
 
 export function readTaskPage(config: PageRequest, current?: () => boolean) {
-  return readTasks<PagedTodosResponse>("/todos/api/v1/todos", config, current)
+  return readTasks(() => api.get<PagedTodosResponse>("/todos/api/v1/todos", config), config.signal, current)
 }
 
 type CategoryTaskCount = { categoryId: string; openCount: number }
 
 export function readCategoryCounts(signal: AbortSignal) {
-  return readTasks<CategoryTaskCount[]>("/todos/api/v1/todos/category-counts", { signal })
+  return readTasks(() => api.get<CategoryTaskCount[]>("/todos/api/v1/todos/category-counts", { signal }), signal)
 }
 
 /**
@@ -45,10 +45,9 @@ export function readCategoryCounts(signal: AbortSignal) {
  * only the deadline. Each view retains its parameters and its own response,
  * particularly when a search explicitly asks for unredacted results.
  */
-async function readTasks<T>(url: string, config: Partial<PageRequest>, current?: () => boolean) {
+async function readTasks<T>(request: () => Promise<T>, signal?: AbortSignal, current?: () => boolean) {
   const retry = currentPolicy()
   const session = sessionSignal()
-  const { signal } = config
   while (retry.isWaiting()) {
     const wait = retry.remainingMs()
     const lifetime = signal && typeof AbortSignal.any === "function"
@@ -62,7 +61,7 @@ async function readTasks<T>(url: string, config: Partial<PageRequest>, current?:
   }
 
   try {
-    return await api.get<T>(url, config)
+    return await request()
   } catch (error) {
     // Record a 429 for the next request without replaying this one.
     if (!signal?.aborted && !session.aborted) retry.delay(error, 0)
