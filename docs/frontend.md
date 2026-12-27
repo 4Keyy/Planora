@@ -654,7 +654,9 @@ the landing page or in a test renders as before. Three things to keep: a plain i
 element does not move (the rise needs a block, an inline-block or a flex item); never put
 an entrance on an ancestor of a `position: fixed` control (design-system § 9.11); and a
 component that animates its own arrival must stand down inside one that does
-(`useArrivalHandled`). The choreography is design-system § 9.13.
+(`useArrivalHandled`). On the landing page the shared board enters as one section.
+Both list cards keep their full size on first render. A card returning from the
+hidden archive runs its own entrance. The choreography is design-system § 9.13.
 
 ### Icons
 

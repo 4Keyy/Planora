@@ -4,6 +4,7 @@ import { useMemo, useReducer, type ReactNode } from "react"
 import { AnimatePresence, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { LiveCaption } from "./live-caption"
+import { ArrivalHandled } from "@/components/animated/entrance"
 import { TodoCard } from "@/components/todos/todo-card"
 import { Button } from "@/components/ui/button"
 import { DURATION_DELIBERATE, EASE_STANDARD } from "@/lib/animations"
@@ -103,6 +104,7 @@ export function ViewerSide() {
       <div className="grid grid-cols-1 items-stretch gap-3 lg:grid-cols-[minmax(0,1fr)_96px_minmax(0,1fr)] lg:gap-0">
         <Screen
           who="Victoria's list"
+          sectionArrival={state.seq === 0}
           initial="V"
           status={ownerStatus(state)}
           hiddenFromArchive={ownerHidden && ownerDone}
@@ -132,6 +134,7 @@ export function ViewerSide() {
 
         <Screen
           who="Your list"
+          sectionArrival={state.seq === 0}
           initial="Y"
           status={viewerStatus(state)}
           hiddenFromArchive={viewerHidden && viewerDone}
@@ -194,6 +197,7 @@ function Screen({
   initial,
   status,
   hiddenFromArchive,
+  sectionArrival,
   card,
   actions,
 }: {
@@ -201,6 +205,7 @@ function Screen({
   initial: string
   status: StatusLabel
   hiddenFromArchive: boolean
+  sectionArrival: boolean
   card: ReactNode
   actions: ReactNode
 }) {
@@ -228,7 +233,10 @@ function Screen({
           <p className="rounded-lg border border-dashed border-line-strong p-4 text-body-sm text-ink-muted">
             Hidden shared tasks stay out of the completed list.
           </p>
-        ) : card}
+        ) : (
+          // StaggerItem brings the board in once. A card returning from the archive enters on its own.
+          <ArrivalHandled active={sectionArrival}>{card}</ArrivalHandled>
+        )}
       </div>
       <div className="mt-4 flex flex-wrap gap-2">{actions}</div>
     </section>

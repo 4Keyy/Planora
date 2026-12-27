@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
+import { useArrivalHandled } from "@/components/animated/entrance"
 import type { Todo } from "@/types/todo"
 import { CATEGORY_COLOR_SWATCHES } from "@/components/todos/edit-todo-modal/utils"
 
@@ -7,6 +8,7 @@ vi.mock("@/components/todos/todo-card", () => ({
   TodoCard: ({ todo }: { todo: Todo }) => (
     <article
       data-testid="task"
+      data-arrival={useArrivalHandled() ? "section" : "card"}
       data-category-id={todo.categoryId ?? ""}
       data-category={todo.categoryName ?? ""}
       data-icon={todo.categoryIcon ?? ""}
@@ -27,6 +29,20 @@ describe("landing sharing category projection", () => {
       categoryIcon: "Home",
       categoryColor: CATEGORY_COLOR_SWATCHES[1],
     })
+  })
+
+  it("lets the section animate both initial cards and a restored card enter on its own", () => {
+    render(<ViewerSide />)
+    const owner = within(screen.getByRole("region", { name: "Victoria's list" }))
+    const viewer = within(screen.getByRole("region", { name: "Your list" }))
+    expect(owner.getByTestId("task")).toHaveAttribute("data-arrival", "section")
+    expect(viewer.getByTestId("task")).toHaveAttribute("data-arrival", "section")
+
+    fireEvent.click(viewer.getByRole("button", { name: "Hide it from your list" }))
+    fireEvent.click(viewer.getByRole("button", { name: "Tick it off for yourself" }))
+    expect(viewer.queryByTestId("task")).toBeNull()
+    fireEvent.click(viewer.getByRole("button", { name: "Reopen it for yourself" }))
+    expect(viewer.getByTestId("task")).toHaveAttribute("data-arrival", "card")
   })
 
   it("keeps categories personal through completion, hiding, revealing and reset", () => {
