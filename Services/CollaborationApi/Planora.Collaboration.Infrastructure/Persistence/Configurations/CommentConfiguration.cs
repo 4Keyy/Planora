@@ -63,6 +63,7 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Configurations
             // subtask") and any per-target fan-in are both keyed by (TaskId, ReplyToId).
             builder.HasIndex(x => new { x.TaskId, x.ReplyToId });
             builder.HasIndex(x => new { x.TaskId, x.SourceSubtaskId });
+            builder.HasIndex(x => x.SystemActorId).HasFilter("\"SystemActorId\" IS NOT NULL");
 
             // Optimised for timeline reads (ordered by creation per task).
             builder.HasIndex(x => new { x.TaskId, x.CreatedAt });

@@ -109,7 +109,8 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Repositories
                          all.Any(target => target.Id == c.ReplyToId && target.TaskId == c.TaskId &&
                                            target.AuthorId == authorId))
                 })
-                .Where(row => (row.Comment.AuthorId == authorId && !row.Comment.IsDeleted) || row.RemoveQuote)
+                .Where(row => (row.Comment.AuthorId == authorId && !row.Comment.IsDeleted) ||
+                              row.Comment.SystemActorId == authorId || row.RemoveQuote)
                 .ToListAsync(ct);
 
             foreach (var row in comments)
@@ -117,6 +118,8 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Repositories
                 var comment = row.Comment;
                 if (comment.AuthorId == authorId && !comment.IsDeleted)
                     comment.MarkAsDeleted(authorId);
+                if (comment.SystemActorId == authorId)
+                    comment.RemoveSystemActor(authorId);
                 if (row.RemoveQuote)
                     comment.RemoveQuoteForDeletedAccount();
             }

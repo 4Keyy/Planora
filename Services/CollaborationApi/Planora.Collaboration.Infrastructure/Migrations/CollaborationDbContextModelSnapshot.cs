@@ -224,6 +224,12 @@ namespace Planora.Collaboration.Infrastructure.Migrations
                     b.Property<Guid?>("SourceSubtaskId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("SystemActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("SystemActorNameLength")
+                        .HasColumnType("integer");
+
                     b.Property<Guid>("TaskId")
                         .HasColumnType("uuid");
 
@@ -242,6 +248,9 @@ namespace Planora.Collaboration.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("AuthorId");
+
+                    b.HasIndex("SystemActorId")
+                        .HasFilter("\"SystemActorId\" IS NOT NULL");
 
                     b.HasIndex("IsDeleted", "DeletedAt")
                         .HasDatabaseName("ix_comments_isdeleted_deletedat");

@@ -65,6 +65,47 @@ public sealed class ActivityReplayPostgresTests
     }
 
     [PostgresFact]
+    public async Task Erasure_RedactsOnlyLinkedSystemActors_IncludingRetainedActivity()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = new CollaborationDbContext(database.Options<CollaborationDbContext>());
+        await CollaborationDatabaseStartup.EnsureReadyAsync(db, NullLogger.Instance, CancellationToken.None);
+        var task = Guid.NewGuid();
+        var actor = Guid.NewGuid();
+        const string name = "Renée 🎻";
+        var creation = new TaskCreatedIntegrationEvent(task, actor, name, null);
+        var child = Guid.NewGuid();
+        var activity = new TaskActivityIntegrationEvent(task, actor, name,
+            TaskActivityType.SubtaskCompleted, "Review: design", child);
+        await CreateAsync(database, creation);
+        await ApplyAsync(database, activity);
+        await ApplyAsync(database, new TaskActivityIntegrationEvent(task, Guid.NewGuid(), name, TaskActivityType.Left));
+
+        var repository = new CommentRepository(db);
+        var legacy = Planora.Collaboration.Domain.Entities.Comment.CreateSystem(task, $"{name} started working on the task");
+        db.Comments.Add(legacy);
+        await repository.SoftDeleteSubtaskActivityAsync(task, child, Guid.NewGuid());
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        Assert.Equal(2, await repository.EraseAccountCommentsAsync(actor));
+        Assert.Equal(0, await repository.EraseAccountCommentsAsync(actor));
+        await ApplyAsync(database, activity);
+        await CreateAsync(database, creation);
+
+        var rows = await db.Comments.IgnoreQueryFilters().AsNoTracking().ToListAsync();
+        Assert.Equal(4, rows.Count);
+        Assert.Contains(rows, row => row.Content == "Someone created the task" && !row.IsDeleted);
+        Assert.Contains(rows, row => row.Content == "Someone completed a subtask: Review: design" &&
+            row.SourceSubtaskId == child && row.IsDeleted);
+        Assert.Contains(rows, row => row.Content == $"{name} left the task");
+        Assert.Contains(rows, row => row.Id == legacy.Id && row.Content == legacy.Content);
+        Assert.All(rows, row => Assert.Equal(Guid.Empty, row.AuthorId));
+        Assert.DoesNotContain(rows, row => row.SystemActorId == actor);
+        Assert.All(rows.Where(row => row.SystemActorId == null), row => Assert.Null(row.SystemActorNameLength));
+    }
+
+    [PostgresFact]
     public async Task LateActivity_AfterErasure_MustNotReintroduceActorName()
     {
         await using var database = await TemporaryDatabase.CreateAsync();

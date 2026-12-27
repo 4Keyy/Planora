@@ -25,20 +25,19 @@ namespace Planora.Collaboration.Application.Features.IntegrationEvents
 
         public async Task HandleAsync(TaskActivityIntegrationEvent @event, CancellationToken cancellationToken)
         {
-            var actorName = string.IsNullOrWhiteSpace(@event.ActorName) ? "Someone" : @event.ActorName;
             var detail = @event.Detail?.Trim();
 
             var text = @event.ActivityType switch
             {
-                TaskActivityType.Completed => $"{actorName} completed the task",
-                TaskActivityType.StartedWorking => $"{actorName} started working on the task",
-                TaskActivityType.Left => $"{actorName} left the task",
+                TaskActivityType.Completed => "completed the task",
+                TaskActivityType.StartedWorking => "started working on the task",
+                TaskActivityType.Left => "left the task",
                 TaskActivityType.SubtaskCreated => string.IsNullOrWhiteSpace(detail)
-                    ? $"{actorName} added a subtask"
-                    : $"{actorName} added a subtask: {detail}",
+                    ? "added a subtask"
+                    : $"added a subtask: {detail}",
                 TaskActivityType.SubtaskCompleted => string.IsNullOrWhiteSpace(detail)
-                    ? $"{actorName} completed a subtask"
-                    : $"{actorName} completed a subtask: {detail}",
+                    ? "completed a subtask"
+                    : $"completed a subtask: {detail}",
                 _ => null
             };
 
@@ -53,7 +52,8 @@ namespace Planora.Collaboration.Application.Features.IntegrationEvents
             var sourceSubtaskId = @event.ActivityType is TaskActivityType.SubtaskCreated or TaskActivityType.SubtaskCompleted
                 ? @event.SourceSubtaskId
                 : null;
-            var systemComment = Comment.CreateSystem(@event.TaskId, text, sourceSubtaskId, @event.Id);
+            var systemComment = Comment.CreateSystemActivity(
+                @event.TaskId, @event.ActorId, @event.ActorName, text, @event.Id, sourceSubtaskId);
             if (await _timeline.AppendSystemAsync(systemComment, @event.ActorId, cancellationToken) != TimelineAppendResult.Added)
                 return;
 

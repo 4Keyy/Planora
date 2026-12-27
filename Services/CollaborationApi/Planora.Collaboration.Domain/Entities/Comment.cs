@@ -30,6 +30,11 @@ namespace Planora.Collaboration.Domain.Entities
         public bool IsGenesisComment { get; private set; }
         public Guid? SourceSubtaskId { get; private set; }
 
+        // System comments have no author. These fields are private to persistence and
+        // identify the exact name prefix written by the event consumer, even for namesakes.
+        public Guid? SystemActorId { get; private set; }
+        public int? SystemActorNameLength { get; private set; }
+
         // ── Reply reference (all null/false on a plain comment) ─────────────────────────────
         // The reference is a SNAPSHOT taken server-side at reply time: the preview and author
         // are captured from the validated target, never trusted from the client. Author
@@ -193,6 +198,34 @@ namespace Planora.Collaboration.Domain.Entities
                 comment.Id = new Guid(SHA256.HashData(seed).AsSpan(0, 16));
             }
             return comment;
+        }
+
+        public static Comment CreateSystemActivity(Guid taskId, Guid actorId, string? actorName,
+            string activity, Guid sourceEventId, Guid? sourceSubtaskId = null)
+        {
+            var name = string.IsNullOrWhiteSpace(actorName) ? "Someone" : actorName.Trim();
+            var comment = CreateSystem(taskId, $"{name} {activity}", sourceSubtaskId, sourceEventId);
+            if (actorId != Guid.Empty && !string.IsNullOrWhiteSpace(actorName))
+            {
+                comment.SystemActorId = actorId;
+                comment.SystemActorNameLength = name.Length;
+            }
+            return comment;
+        }
+
+        public void RemoveSystemActor(Guid accountId)
+        {
+            if (!IsSystemComment || SystemActorId != accountId)
+                return;
+
+            // Both the offset and the slice use UTF-16. Never parse names or replace text
+            // inside a subtask title. Fail closed if retained metadata is inconsistent.
+            Content = SystemActorNameLength is int length && length > 0 &&
+                      length < Content.Length && Content[length] == ' '
+                ? "Someone" + Content[length..]
+                : "Someone";
+            SystemActorId = null;
+            SystemActorNameLength = null;
         }
 
         public void UpdateContent(string content, Guid editorUserId)

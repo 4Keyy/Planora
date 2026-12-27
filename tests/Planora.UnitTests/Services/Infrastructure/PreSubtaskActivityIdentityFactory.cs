@@ -45,6 +45,8 @@ public sealed class PreSubtaskActivityIdentityModelCustomizer(ModelCustomizerDep
         if (sourceIndex is not null)
             comment.Metadata.RemoveIndex(sourceIndex);
         comment.Ignore(value => value.SourceSubtaskId);
+        comment.Ignore(value => value.SystemActorId);
+        comment.Ignore(value => value.SystemActorNameLength);
     }
 }
 

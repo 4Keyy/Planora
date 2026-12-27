@@ -69,7 +69,8 @@ in [Realtime Persistence](#realtime-persistence):
 Reviewed migration chains are tracked for all six stores and explicitly admitted to Docker
 build contexts. Auth, Category and Messaging use `InitialReviewedBaseline` migrations;
 Collaboration has a pre-replies baseline followed by `AddReplyReferences`,
-`AddSubtaskActivityIdentity`, `AddBranchDeletionMarkers` and `ExpandCommentNameSnapshots`. Their helpers use
+`AddSubtaskActivityIdentity`, `AddBranchDeletionMarkers`, `ExpandCommentNameSnapshots` and
+`TrackSystemActivityActor`. Their helpers use
 `VersionedDatabaseStartup`: a session advisory lock serializes preparation, history must be a
 chronological prefix of the compiled chain, and mapped types, nullability, defaults, keys and
 indexes are checked before adoption and after migration. Auth's role seeds have stable IDs;
@@ -333,7 +334,8 @@ is **not** stored here: it is the single source of truth on the task (Todo) and 
 read from `TodoService.CheckTaskCommentAccess` (which now also returns the live `description` +
 `taskCreatedAt`). The service never reads the Todo database (INV-OWN-1) and resolves author identity
 (name + avatar) live through Auth's `GetUserProfilesBatch` gRPC (60 s in-memory cache via
-`CachingUserService`) — no stored copy of the name.
+`CachingUserService`). Messages and quotes retain fallback names. Generated system
+activity contains a display name in the sentence.
 
 ### Tables / DbSets
 
@@ -365,7 +367,8 @@ read from `TodoService.CheckTaskCommentAccess` (which now also returns the live 
 `CollaborationDatabaseStartup` uses the tracked
 `20261104053345_InitialPreReplyBaseline`, `20261104053426_AddReplyReferences`,
 `20261106182312_AddSubtaskActivityIdentity`,
-`20261119213424_AddBranchDeletionMarkers` and `20261226094932_ExpandCommentNameSnapshots` chain.
+`20261119213424_AddBranchDeletionMarkers`, `20261226094932_ExpandCommentNameSnapshots`
+and `20261227231557_TrackSystemActivityActor` chain.
 Preparation can adopt an equivalent unmanaged schema up to the reviewed subtask identity
 migration, preserving comments, then apply the remaining migrations. A partial
 reply or identity schema or unknown or gapped history is rejected. The dependency waiter
@@ -377,6 +380,19 @@ their separator. Apply before enabling the longer writes. Both ALTER operations
 require an exclusive table lock. Downgrade checks both fields under the same lock
 and refuses to shrink either column if a stored name exceeds 200 characters.
 Retain the wider schema in that case and coordinate a roll-forward.
+
+The system actor migration adds nullable `SystemActorId` and `SystemActorNameLength`
+to `collaboration.comments` and a partial index on the actor ID. New creation and
+activity events keep the exact display-name length in UTF-16 code units. Account
+erasure replaces only that prefix with `Someone` and clears both fields, including
+on retained soft-deleted activity. The action, title, source subtask and replay key
+survive. The API still reports an empty author ID for system comments. A historical
+sentence without a link cannot be assigned safely by display name and remains intact.
+
+Apply the schema before switching all consumers. Allow for the index build and the
+exclusive table lock during schema changes. Downgrade refuses to drop either column
+while an actor link or name length remains. Keep the expanded schema and roll forward
+in that case. No backfill or deletion of historical rows is part of this migration.
 
 The compatibility CLI flag below selects this guarded chain; it no longer performs a separate
 unverified `ALTER TABLE ... IF NOT EXISTS` patch. Review the target and backup before applying:
