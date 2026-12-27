@@ -5,7 +5,7 @@ import { AnimatePresence, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { Folder, ListTodo, Trash2 } from "lucide-react"
 import { useEnter } from "@/components/animated/entrance"
-import { Card } from "@/components/ui/card"
+import { Card } from "@/components/ui/card-frame"
 import {
   HOVER_LIFT, SPRING_LAYOUT, SPRING_RESPONSIVE, TAP_CARD, TAP_PRESS,
   TWEEN_EXIT, TWEEN_UI, VARIANTS_CARD,

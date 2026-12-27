@@ -29,66 +29,33 @@ function isLocalNetworkHost(hostname: string): boolean {
     (first === 192 && second === 168)
 }
 
-function normalizeApiBaseUrl(value: string | undefined): string | undefined {
+function normalizeApiBaseUrl(value: string | undefined) {
   if (!value) return undefined
 
   try {
     const url = new URL(value)
     if (url.protocol !== "http:" && url.protocol !== "https:") return undefined
     if (url.pathname !== "/" || url.search || url.hash) return undefined
-    return url.origin
+    return url
   } catch {
     return undefined
   }
 }
 
-function getBrowserSameHostApiBaseUrl(configured: string | undefined): string | undefined {
-  if (typeof window === "undefined") return undefined
-
-  const browserHost = window.location.hostname
-  if (!isLocalNetworkHost(browserHost)) return undefined
-
-  if (!configured) {
-    return `${window.location.protocol}//${browserHost}:5132`
-  }
-
-  const configuredUrl = new URL(configured)
-  if (!isLocalNetworkHost(configuredUrl.hostname)) return undefined
-  if (configuredUrl.hostname === browserHost) return undefined
-
-  return `${configuredUrl.protocol}//${browserHost}:5132`
-}
+// The build setting is constant. Read the browser location at call time.
+const configured = normalizeApiBaseUrl(configuredApiBaseUrl)
 
 export function getApiBaseUrl(): string {
-  if (forceSameOriginApi && typeof window !== "undefined") {
-    return window.location.origin
+  if (typeof window === "undefined") return configured?.origin ?? DEFAULT_API_BASE_URL
+  if (forceSameOriginApi) return window.location.origin
+
+  const { hostname, protocol, origin } = window.location
+  if (!configured) return `${protocol}//${hostname}:5132`
+  if (configured.hostname === hostname || !isLocalNetworkHost(configured.hostname)) {
+    return configured.origin
   }
 
-  const configured = normalizeApiBaseUrl(configuredApiBaseUrl)
-  const browserSameHost = getBrowserSameHostApiBaseUrl(configured)
-  if (browserSameHost) return browserSameHost
-
-  // Tunnel / single-forwarded-port access. When the dev server is opened from a
-  // non-local host (a tunnel domain, or a phone reaching only :3000) but the API is
-  // still configured for localhost (or unset), the gateway's own port isn't reachable
-  // from that client. Route API + realtime through the frontend's OWN origin instead;
-  // the Next rewrites in next.config.js proxy those paths to the gateway, so a single
-  // exposed port is enough. Deliberately scoped: it triggers only for a non-local
-  // browser host paired with a local/absent API config, so localhost, LAN-IP (handled
-  // above) and production (a public, non-local API host) are all left untouched.
-  if (typeof window !== "undefined" && configured) {
-    const configuredIsLocal = isLocalNetworkHost(new URL(configured).hostname)
-    if (configuredIsLocal && !isLocalNetworkHost(window.location.hostname)) {
-      return window.location.origin
-    }
-  }
-
-  if (configured) return configured
-
-  if (typeof window !== "undefined") {
-    const { hostname, protocol } = window.location
-    return `${protocol}//${hostname}:5132`
-  }
-
-  return DEFAULT_API_BASE_URL
+  // Match a LAN viewer's host for CSRF cookies. A public tunnel reaches a local
+  // gateway through Next rewrites on its own origin instead.
+  return isLocalNetworkHost(hostname) ? `${configured.protocol}//${hostname}:5132` : origin
 }

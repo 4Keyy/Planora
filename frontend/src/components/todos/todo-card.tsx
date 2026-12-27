@@ -7,7 +7,7 @@ import {
   Trash, Check, Calendar, AlertTriangle, Share2, Eye, Clock, Zap, Users,
 } from "lucide-react"
 import { ICON_MAP } from "@/lib/icon-map"
-import { Card, CardContent } from "@/components/ui/card"
+import { Card, CardContent } from "@/components/ui/card-frame"
 import { isTodoOwner, type Todo } from "@/types/todo"
 import { truncateText, formatPublicName, cn } from "@/lib/utils"
 import { calendarDayOf, formatDay, localDay } from "@/lib/calendar-date"
