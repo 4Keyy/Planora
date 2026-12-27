@@ -51,7 +51,26 @@ export function Popover({ open, onClose, children, width = 300, align = "left", 
   const ref = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const { mounted, presenceProps } = useExitPresence(open)
-  useDismissHiddenAnchor(open, containerRef, onClose)
+  // A keyboard user can open a picker while the New task grid is still
+  // clipping its trigger. Show the picker immediately. Start observing
+  // clipping after the row settles, including a cancelled transition.
+  const [watchPortal, setWatchPortal] = useState(false)
+  useEffect(() => {
+    if (!portal || !open) return
+    const panel = containerRef?.current?.closest('[data-popover-reveal][aria-hidden="false"]')
+    const reveal = panel?.getAnimations?.().find(animation =>
+      "transitionProperty" in animation && animation.transitionProperty === "grid-template-rows"
+      && animation.playState === "running")
+    let active = true
+    const watch = () => { if (active) setWatchPortal(true) }
+    if (reveal) void reveal.finished.then(watch, watch)
+    else watch()
+    return () => {
+      active = false
+      setWatchPortal(false)
+    }
+  }, [open, portal, containerRef])
+  useDismissHiddenAnchor(open && (!portal || watchPortal), containerRef, onClose)
   const pos = useFixedPopoverPosition(portal && open, containerRef, ref, width, align, 8, contentRef)
   const wrapperRef = useRef<HTMLDivElement>(null)
   const [nudge, setNudge] = useState(0)

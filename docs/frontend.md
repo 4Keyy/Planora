@@ -342,6 +342,12 @@ responses from an old viewer or an invalidated generation are discarded before c
 paging further. `invalidateFriends()` is called after relevant profile mutations. Category-filter preferences in `localStorage` are separately
 keyed by user id. Lightweight warning preferences use `planora:pref:*`.
 
+New task keeps its field pickers usable during the opening transition. The
+form marks the expanding grid row with `data-popover-reveal`. Keyboard
+activation opens a picker immediately. Visibility tracking for its trigger
+starts once that row finishes opening or the transition is cancelled.
+Escape and outside clicks remain active throughout the transition.
+
 `useFriendAffinity` shares a separate module-level 60-second cache and one in-flight
 request across audience maps. `invalidateFriendAffinity()` clears its cached result
 and request reference; it does not cancel an ongoing request or update already mounted

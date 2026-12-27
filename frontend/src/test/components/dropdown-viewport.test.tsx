@@ -63,6 +63,41 @@ describe("dropdowns follow their visible trigger", () => {
     expect(screen.queryByRole("dialog")).toBeNull()
   })
 
+  function openingPicker() {
+    const motion = Promise.withResolvers<void>()
+    const { unmount } = render(
+      <div data-popover-reveal aria-hidden="false" ref={element => {
+        if (element) Object.defineProperty(element, "getAnimations", {
+          configurable: true,
+          value: () => [{ transitionProperty: "grid-template-rows", playState: "running", finished: motion.promise }],
+        })
+      }}>
+        <Picker portal />
+      </div>,
+    )
+    return { motion, unmount }
+  }
+
+  it.each(["finished", "cancelled"])("checks an opening form after its grid transition is %s", async outcome => {
+    const { motion } = openingPicker()
+    intersection(false)
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-state", "open")
+    await act(async () => {
+      if (outcome === "cancelled") motion.reject(new Error("cancelled"))
+      else motion.resolve()
+    })
+    intersection(false)
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-state", "closed")
+  })
+
+  it("does not reattach after a picker is closed during the reveal", async () => {
+    const { motion, unmount } = openingPicker()
+    intersection(false)
+    unmount()
+    await act(async () => { motion.resolve() })
+    expect(observers.size).toBe(0)
+  })
+
   it("closes even when the trigger merely touches the viewport edge with zero visible area", () => {
     render(<Picker />)
     intersection(true, 0)

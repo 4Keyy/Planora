@@ -39,6 +39,16 @@ test.describe('tasks page (browser, post-login)', () => {
     await titleField.fill('E2E smoke task');
     await expect(titleField).toHaveValue('E2E smoke task');
 
+    // A keyboard user can open the picker before the form finishes expanding.
+    // Wait for an actionable choice so a one-frame appearance cannot pass.
+    const category = page.getByRole('button', { name: 'Category', exact: true });
+    await category.press('Enter');
+    await page.getByRole('button', { name: 'Create new category', exact: true }).click({ trial: true, timeout: 5_000 });
+    await expect(category).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(category).toHaveAttribute('aria-expanded', 'false');
+    await expect(titleField).toHaveValue('E2E smoke task');
+
     // Closing the panel via the same affordance returns it to the collapsed
     // state — keeps the spec idempotent and proves the toggle round-trips.
     const closePanel = page.getByRole('button', { name: /close create task panel/i });

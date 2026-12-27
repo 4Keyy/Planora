@@ -614,6 +614,7 @@ export function CreateTodoPanel({
       */}
       <div
         ref={bodyRef}
+        data-popover-reveal
         aria-hidden={!isOpen}
         // Not only hidden from assistive tech but out of the tab order: collapsed, the form
         // is a 0px row, and Tab used to walk eight invisible stops through it.
