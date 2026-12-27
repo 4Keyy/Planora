@@ -76,8 +76,11 @@ async function signIn(page: Page, user: UiUser) {
   await expect(page).toHaveURL(/\/(dashboard|tasks)(\/|$|\?)/, { timeout: 20_000 });
 }
 
-// One registration and one sign-in for the whole file: the Auth API allows three registrations
-// and five sign-ins a minute per address, and every test here only reads the signed-in pages.
+// Shard the two independent fixtures separately. Each serial suite still owns
+// its accounts, setup and teardown. Each CI shard runs with one worker.
+test.describe.configure({ mode: 'parallel' });
+
+// The signed-in page is shared by this suite only.
 test.describe.serial('motion and geometry contracts (browser, post-login)', () => {
   let page: Page;
 

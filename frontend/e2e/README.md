@@ -203,6 +203,14 @@ Each shard stops with a failed status after its first definitive failed test
 (`--max-failures=1`, retries retained); the other shards continue. A successful
 run still executes every assigned test. A failed early run leaves later tests
 unexecuted and cannot establish a complete pass.
+
+The two serial geometry suites can land on separate shards. The public
+notice tests can also run separately from the authenticated notice suite,
+which keeps its actors and cleanup together. Each shard still has one worker.
+After changing suite boundaries, run `npx playwright test --list --reporter=json`
+and compare the IDs with the union of the six `--shard=N/6` lists.
+Each shard should contain tests and each ID should appear exactly once.
+
 CI generates no HTML report, trace or video. It uploads failure PNG screenshots
 (one artifact per shard) and, for failed stack startup, a separate bounded diagnostic
 artifact with Compose state, container health and startup logs. Generated disposable

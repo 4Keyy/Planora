@@ -125,7 +125,12 @@ async function swipe(page: Page, notice: Locator, direction: -1 | 1) {
   return positions;
 }
 
+// Allow sharding between the public and authenticated suites. Keep every
+// suite together so the signed-in actors and cleanup run once per worker.
+test.describe.configure({ mode: 'parallel' });
+
 test.describe('notices and error scenes: public production routes', () => {
+  test.describe.configure({ mode: 'default' });
   test.beforeAll(async () => { await requireFrontendReachable(); });
 
   test('anonymous 404: status, metadata, exits, keyboard, mobile and axe', async ({ page }, info) => {
@@ -288,6 +293,7 @@ async function createTask(session: Actor, label: string) {
 }
 
 test.describe('notices and error scenes: real-service signed-in flows', () => {
+  test.describe.configure({ mode: 'default' });
   let owner: Actor;
   let stranger: Actor;
   let context: BrowserContext;
