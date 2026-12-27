@@ -40,7 +40,7 @@ import { mergeTaskPages, pendingHides, visibilitySignal } from "@/lib/task-list-
 import type { FriendDto } from "@/types/auth"
 import { ensureCategories, peekCategories, useCategories } from "@/hooks/use-categories"
 import type { Category } from "@/types/category"
-import type { Todo } from "@/types/todo"
+import { isTodoOwner, type Todo } from "@/types/todo"
 import { applyCategoryPatch } from "@/utils/todo-utils"
 import { EmptyState, Footer, RollingHint, ScopeBar, ScopeChip, SkeletonRows, TabBar, ViewChips } from "./chrome"
 import { PreviewPane } from "./preview"
@@ -179,8 +179,14 @@ const CREATE_ROUTES = new Set(["/dashboard", "/tasks"])
 /** Rows PageUp and PageDown jump. */
 const PAGE = 5
 
+// Batch a single change quickly. Sustained activity from another user must
+// leave room for the rest of the app in the shared task-list quota.
+const AUDIENCE_BATCH_MS = 250
+const AUDIENCE_INTERVAL_MS = 3_000
+
 // Undefined is pending, null is a failed page. An empty array is a successful read.
 interface Snapshot {
+  checkingAccess?: boolean
   initialCatalog?: readonly Category[]
   hiding?: ReadonlySet<string>
   open?: Todo[] | null
@@ -190,7 +196,7 @@ interface Snapshot {
 interface TaskRead {
   snapshot: Snapshot
   cancel: () => void
-  publish?: (snapshot: Snapshot) => void
+  publish?: (snapshot: Snapshot, fromFeed?: boolean) => void
 }
 
 const TASK_ERRORS = {
@@ -412,6 +418,9 @@ function SessionPalette({ pending }: HostProps) {
   const originRef = useRef<OriginRect | null>(null)
   const originElement = useRef<HTMLElement | null>(null)
   const pendingRead = useRef<TaskRead | null>(null)
+  const activeRead = useRef<TaskRead | null>(null)
+  const changedTasks = useRef(new Set<string>())
+  const nextAudienceRead = useRef(0)
   const openRef = useRef(open)
   openRef.current = open
   const keyboardMove = useRef(false)
@@ -440,6 +449,7 @@ function SessionPalette({ pending }: HostProps) {
     }
     const ready = takePrepared(viewerId)
     pendingRead.current = ready
+    changedTasks.current.clear()
     setDeleted(null)
     setRetry(undefined)
     setHandoff(!!field)
@@ -481,17 +491,45 @@ function SessionPalette({ pending }: HostProps) {
     const handedOff = pendingRead.current
     const read = handedOff ?? readSnapshot(retry)
     pendingRead.current = null
-    read.publish = fresh => startTransition(() => setSnapshot(fresh))
+    activeRead.current = read
+    let refresh: ReturnType<typeof setTimeout> | undefined
+    const reload = () => {
+      clearTimeout(refresh)
+      read.cancel()
+      changedTasks.current.clear()
+      setSnapshot({})
+      setRetry({})
+    }
+    read.publish = (fresh, fromFeed) => {
+      // An update can also be an unshare. Never display an affected foreign
+      // row from a request that predates the signal, even if it arrives late.
+      const changed = changedTasks.current
+      if (changed.size) {
+        const keep = (task: Todo) => !task?.id || !changed.has(task.id.toLowerCase()) || isTodoOwner(task, viewerId)
+        const open = fresh.open?.filter(keep) ?? fresh.open
+        const done = fresh.done?.filter(keep) ?? fresh.done
+        if (open?.length !== fresh.open?.length || done?.length !== fresh.done?.length) {
+          setSnapshot({ ...fresh, open, done, checkingAccess: true })
+          // One read pair for a burst of audience changes, e.g. losing a friendship.
+          refresh ??= setTimeout(() => {
+            nextAudienceRead.current = performance.now() + AUDIENCE_INTERVAL_MS
+            reload()
+          }, Math.max(AUDIENCE_BATCH_MS, nextAudienceRead.current - performance.now()))
+          return
+        }
+        // Once both reads have settled no late row can match an unrelated signal.
+        if (open !== undefined && done !== undefined) changed.clear()
+      }
+      if (!fromFeed) startTransition(() => setSnapshot(fresh))
+    }
     // A prepared page may have settled between the opening event and this effect.
     if (handedOff || retry) read.publish(read.snapshot)
     // Missed feed events may have revoked access. Retire both pages immediately,
     // including late responses, while preserving the query and the reached key.
-    const unsubscribe = realtime.onResync(() => {
-      read.cancel()
-      setSnapshot({})
-      setRetry({})
-    })
+    const unsubscribe = realtime.onResync(reload)
     return () => {
+      clearTimeout(refresh)
+      activeRead.current = null
       unsubscribe()
       read.cancel()
     }
@@ -505,9 +543,16 @@ function SessionPalette({ pending }: HostProps) {
   useLayoutEffect(() => {
     if (!open) return
     return realtime.on("TaskFeedChanged", ({ action, taskId }) => {
-      if (action !== "task.deleted" || !taskId) return
+      if (typeof taskId !== "string" || !taskId) return
       const id = taskId.toLowerCase()
-      setDeleted(previous => previous?.has(id) ? previous : new Set(previous).add(id))
+      if (action === "task.deleted") {
+        setDeleted(previous => previous?.has(id) ? previous : new Set(previous).add(id))
+      } else if (action === "task.updated" || action === "task.completed" || action === "task.reopened") {
+        const read = activeRead.current
+        if (changedTasks.current.has(id)) return
+        changedTasks.current.add(id)
+        read?.publish?.(read.snapshot, true)
+      }
     })
   }, [open])
 
@@ -616,7 +661,7 @@ function SessionPalette({ pending }: HostProps) {
   const current = highlight.reached !== null && (!items[active] || selectionKey(items[active]) !== highlight.reached)
     ? items.findIndex(item => selectionKey(item) === highlight.reached)
     : active
-  const loading = snapshot.open === undefined || snapshot.done === undefined
+  const loading = snapshot.checkingAccess || snapshot.open === undefined || snapshot.done === undefined
   const missingTasks = loading ? null : snapshot.open === null
     ? snapshot.done === null ? "both" : "open"
     : snapshot.done === null ? "completed" : null

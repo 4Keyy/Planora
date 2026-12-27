@@ -541,6 +541,13 @@ the query and focus in place. If the selected task is gone, Enter waits for
 a new selection. A failed page can be retried on its own. A closed palette
 only discards any prepared results and waits for the next search.
 
+An update, completion or reopening can also change who may see the task.
+If the viewer does not own it, search removes the affected match immediately,
+including copies that arrive late. It checks access by reloading both pages
+after a 250 ms batching window. During sustained edits these checks start
+at least three seconds apart. Unrelated signals and updates to the viewer's
+own tasks do not trigger this check. Closing search cancels the pending check.
+
 On desktop, Details joins the Tab order when its content needs scrolling.
 Tab and Shift+Tab check the latest height before focus moves, even if the
 browser has yet to report a size change for the new selection.

@@ -1104,6 +1104,87 @@ describe("CommandPalette — searching", () => {
     expect(get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")).toHaveLength(5)
   })
 
+  it.each([false, true])("rechecks a changed audience once, including a late task (pending %s)", async pending => {
+    const feed = vi.spyOn(realtime, "on")
+    const shared = todo({ id: "shared", userId: "ada", title: "Gift for Ada" })
+    const mine = todo({ id: "mine", title: "Gift for Ben" })
+    serve({ open: [shared, mine] })
+    const finish = pending ? holdTasks() : null
+    render(<CommandPalette />)
+    await act(async () => requestPalette())
+    fireEvent.change(field(), { target: { value: "gift" } })
+    const change = feed.mock.calls.find(([event]) => event === "TaskFeedChanged")![1]
+    const update = (taskId: string) => change({ action: "task.updated", taskId, actorId: "ada", timestamp: "" })
+    if (!pending) {
+      fireEvent.pointerMove(screen.getByRole("option", { name: /Gift for Ada/ }))
+    }
+    serve({ open: [mine] })
+    act(() => {
+      update("SHARED")
+      update("shared")
+      update("mine")
+      update("unrelated")
+    })
+    await act(async () => finish?.([shared, mine]))
+    expect(screen.queryByRole("option", { name: /Gift for Ada/ })).toBeNull()
+    expect(screen.getByRole("option", { name: /Gift for Ben/ })).toBeVisible()
+    expect(field()).toHaveValue("gift")
+    if (!pending) {
+      fireEvent.keyDown(field(), { key: "Enter" })
+      expect(push).not.toHaveBeenCalled()
+    }
+    const reads = () => get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")
+    await waitFor(() => expect(reads()).toHaveLength(4), { timeout: 2000 })
+    await waitFor(() => expect(screen.getByRole("status")).not.toHaveTextContent("Loading tasks"))
+    expect(screen.queryByRole("option", { name: /Gift for Ada/ })).toBeNull()
+    expect(screen.getByRole("option", { name: /Gift for Ben/ })).toBeVisible()
+  })
+
+  it("restores authorized matches and spaces out checks during sustained editing", async () => {
+    const feed = vi.spyOn(realtime, "on")
+    render(<CommandPalette />)
+    await act(async () => requestPalette())
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] })
+    fireEvent.change(field(), { target: { value: "report" } })
+    const change = feed.mock.calls.find(([event]) => event === "TaskFeedChanged")![1]
+    const edit = () => act(() => change({ action: "task.updated", taskId: "t4", actorId: "ada", timestamp: "" }))
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    const reads = () => get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")
+    edit()
+    await advance(250)
+    expect(reads()).toHaveLength(4)
+    expect(activeOption()).toHaveTextContent("Quarterly report")
+    edit()
+    await advance(2999)
+    expect(reads()).toHaveLength(4)
+    expect(activeOption()).toBeNull()
+    await advance(1)
+    expect(reads()).toHaveLength(6)
+    expect(activeOption()).toHaveTextContent("Quarterly report")
+  })
+
+  it("ignores unrelated and owned updates and cancels the audience check on close", async () => {
+    const feed = vi.spyOn(realtime, "on")
+    render(<CommandPalette />)
+    await act(async () => requestPalette())
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const change = feed.mock.calls.find(([event]) => event === "TaskFeedChanged")![1]
+    const update = (taskId: string) => change({ action: "task.updated", taskId, actorId: "ada", timestamp: "" })
+    act(() => { update("t1"); update("unrelated") })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")).toHaveLength(2)
+    fireEvent.change(field(), { target: { value: "report" } })
+    expect(activeOption()).toHaveTextContent("Quarterly report")
+    act(() => update("t4"))
+    expect(activeOption()).toBeNull()
+    fireEvent.keyDown(field(), { key: "Enter" })
+    expect(takeCreateTaskRequest()).toBeNull()
+    fireEvent.keyDown(field(), { key: "Escape" })
+    fireEvent.keyDown(field(), { key: "Escape" })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")).toHaveLength(2)
+  })
+
   it("removes a deleted choice and ignores its late archive copy without redirecting Enter", async () => {
     const feed = vi.spyOn(realtime, "on")
     const task = todo({ id: "gift", title: "Gift for Ada" })

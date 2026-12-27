@@ -40,6 +40,9 @@ async function checkReconnect(browser, width) {
     page.setDefaultTimeout(10000)
     page.on('pageerror', error => errors.push(error.name))
     const feeds = await interceptFeed(page)
+    const otherId = MOCK_TASK_ID.slice(0, -1) + '3'
+    const owner = '22222222-2222-4222-8222-222222222222'
+    let revoked = false
     await page.route('**/todos?**', async route => {
       const params = new URL(route.request().url()).searchParams
       if (params.get('revealHidden') !== 'true') return route.fallback()
@@ -47,10 +50,10 @@ async function checkReconnect(browser, width) {
       reads[done ? 'done' : 'open']++
       const initial = feeds.length < 2
       if (!initial && !done && !await fresh.promise) return route.abort()
-      const items = done ? [] : [{
-        id: initial ? MOCK_TASK_ID : MOCK_TASK_ID.slice(0, -1) + '3',
+      const items = done || revoked ? [] : [{
+        id: initial ? MOCK_TASK_ID : otherId,
         title: initial ? 'Shared flights' : 'Other flights',
-        userId: initial ? '22222222-2222-4222-8222-222222222222' : MOCK_USER.userId,
+        userId: owner,
         status: 'Todo', isCompleted: false, priority: 'Medium', createdAt: '2026-03-01T10:00:00Z', tags: [],
       }]
       return route.fulfill({ json: { items, totalCount: items.length } })
@@ -78,11 +81,24 @@ async function checkReconnect(browser, width) {
     await expect(input).toBeFocused()
     await input.press('Enter')
     await expect(input).toBeFocused()
+    // The old audience receives a generic update even when the socket stays up.
+    revoked = true
+    const push = JSON.stringify({ type: 1, target: 'TaskFeedChanged', arguments: [{
+      action: 'task.updated', taskId: otherId, actorId: owner, timestamp: new Date().toISOString(),
+    }] }) + '\x1e'
+    feeds[1].send(push)
+    feeds[1].send(push)
+    await expect(panel.getByRole('option', { name: /Other flights/ })).toHaveCount(0)
+    await expect.poll(() => reads).toEqual({ open: 3, done: 3 })
+    await expect(panel.getByRole('status')).not.toHaveText(/loading|incomplete/i)
+    await expect(panel).not.toContainText('Other flights')
+    await expect(input).toHaveValue('flights')
+    await expect(input).toBeFocused()
     await input.press('Escape')
     await input.press('Escape')
     await expect(panel).toHaveCount(0)
     await expect(page).toHaveURL(base.origin + '/tasks')
-    assert.deepEqual({ reads, errors }, { reads: { open: 2, done: 2 }, errors: [] })
+    assert.deepEqual({ reads, errors }, { reads: { open: 3, done: 3 }, errors: [] })
     console.log('PASS reconnect', width, reads)
   } finally {
     fresh.resolve(false)
