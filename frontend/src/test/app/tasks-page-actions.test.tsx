@@ -1,4 +1,3 @@
-import { realtime } from "@/lib/realtime/client"
 import { act, fireEvent, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { ComponentProps, ReactNode } from "react"
@@ -9,6 +8,8 @@ import { api, duplicateTodo, fetchTaskById, joinTodo, leaveTodo, setTaskHidden, 
 import { PRIORITY_SETTLE_MS } from "@/hooks/use-priority-writer"
 import { REVEAL_WAIT_MS } from "@/hooks/use-task-visibility"
 import { getBoolPreference, setBoolPreference, SUPPRESS_INCOMPLETE_SUBTASK_WARNING } from "@/lib/ui-preferences"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
+import { realtime } from "@/lib/realtime/client"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
 import { TodoPriority, TodoStatus, type CreateTodoPayload, type Todo, type UpdateTodoPayload } from "@/types/todo"
@@ -257,6 +258,53 @@ describe("Tasks page actions", () => {
     signal("task.deleted")
     await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
     expect(modal).not.toBeInTheDocument()
+    expect(fetchTaskById).toHaveBeenCalledOnce()
+  })
+
+  it.each(["session", "unmount"])("retires queued and pending editor reads on %s", async reason => {
+    const feed = vi.spyOn(realtime, "on")
+    const resync = vi.spyOn(realtime, "onResync")
+    const earlier = Promise.withResolvers<Todo>()
+    vi.mocked(fetchTaskById).mockReturnValueOnce(earlier.promise)
+    active = [friendsTask()]
+    const first = render(<TodosPage />)
+    await openEditor("Their task")
+    const change = feed.mock.calls.filter(([event]) => event === "TaskFeedChanged").at(-1)![1]
+    const reconnect = resync.mock.calls.at(-1)![0]
+    const update = () => change({ taskId: "f-1", actorId: ME, action: "task.updated", timestamp: "" })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const before = vi.getTimerCount()
+    act(update)
+    expect(vi.getTimerCount()).toBe(before + 1)
+    if (reason === "session") {
+      act(advanceSessionEpoch)
+      expect(vi.getTimerCount()).toBe(before)
+    }
+    first.unmount()
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(before)
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+    expect(fetchTaskById).not.toHaveBeenCalled()
+
+    // A fresh instance can show the same id. Even a captured old handler is inert.
+    vi.useRealTimers()
+    const second = render(<TodosPage />)
+    await openEditor("Their task")
+    act(update)
+    await act(async () => reconnect())
+    expect(fetchTaskById).not.toHaveBeenCalled()
+    act(() => { void resync.mock.calls.at(-1)![0]() })
+    const signal = vi.mocked(fetchTaskById).mock.calls[0][1]
+    expect(signal?.aborted).toBe(false)
+    if (reason === "session") {
+      act(advanceSessionEpoch)
+      expect(signal?.aborted).toBe(true)
+    }
+    second.unmount()
+    expect(signal?.aborted).toBe(true)
+    render(<TodosPage />)
+    const current = await openEditor("Their task")
+    await act(async () => earlier.reject({ response: { status: 403 } }))
+    expect(current).toBeInTheDocument()
     expect(fetchTaskById).toHaveBeenCalledOnce()
   })
 
