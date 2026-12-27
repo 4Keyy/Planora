@@ -106,6 +106,66 @@ Remove-Item Env:E2E_SMTP_PASSWORD
 The suite does not delete every fixture account/task. Keep its remaining data
 inside the disposable environment.
 
+### Isolated local ports and container names
+
+For a separate local project use the third file
+[`docker-compose.isolated.yml`](docker-compose.isolated.yml) with the two
+files above. Use Compose with support for `!reset` and `!override`. From the
+repository root run `node --test frontend/e2e/compose-isolation.test.cjs`
+first. It renders two projects and four invalid configurations without a
+daemon. It uses generated settings in temporary directories. The test only
+checks the configuration.
+
+Use a disposable checkout, a clean terminal and fresh fixture credentials as
+above. Keep all three files in the order shown for every Compose command.
+Choose three distinct, free ports. Keep the same run ID until teardown.
+The following replaces the backend startup commands.
+
+```powershell
+$env:E2E_RUN_ID = [guid]::NewGuid().ToString('N')
+$project = "planora-e2e-$env:E2E_RUN_ID"
+$env:E2E_FRONTEND_PORT = '42130'
+$env:E2E_GATEWAY_PORT = '42132'
+$env:E2E_MAILPIT_PORT = '42134'
+$compose = @('compose', '-p', $project, '--env-file', '.env.e2e',
+    '-f', 'docker-compose.yml', '-f', 'frontend/e2e/docker-compose.http.yml',
+    '-f', 'frontend/e2e/docker-compose.isolated.yml')
+docker @compose config --quiet
+if ($LASTEXITCODE) { throw 'Compose configuration rejected' }
+docker @compose up -d --build --wait
+if ($LASTEXITCODE) { throw 'Check the disposable services before testing' }
+$todo = @(docker @compose ps -q todo-api)
+if ($LASTEXITCODE -or $todo.Count -ne 1 -or $todo[0] -notmatch '^[a-f0-9]{12,64}$') {
+    throw 'Expected one running disposable Todo container'
+}
+```
+
+Only Gateway and Mailpit publish host ports, both on IPv4 loopback.
+Compose owns the names of the containers, network and volumes. The overlay
+disables automatic restarts. Never print or publish the resolved configuration
+with credentials. In the frontend and test terminals use the matching URLs.
+Set the frontend variables before building and keep them for startup.
+
+```powershell
+$env:E2E_FRONTEND_URL = 'http://127.0.0.1:42130'
+$env:E2E_API_URL = 'http://127.0.0.1:42132'
+$env:E2E_MAILPIT_URL = 'http://127.0.0.1:42134'
+$env:NEXT_PUBLIC_API_URL = $env:E2E_API_URL
+$env:API_GATEWAY_INTERNAL_URL = $env:E2E_API_URL
+$env:NEXT_PUBLIC_API_SAME_ORIGIN = '1'
+```
+
+Use a dedicated NEXT_DIST_DIR for both build and start. Start Next.js with
+`npm --prefix frontend run start -- -H 127.0.0.1 -p 42130`. To exercise the
+outage case in the test terminal, set E2E_DISPOSABLE_PROJECT to the exact
+value of `$project` and E2E_DISPOSABLE_TODO_CONTAINER to the value of
+`$todo[0]` from the backend terminal. The test verifies ownership and running
+state before stopping the service.
+
+After stopping Next.js, use `docker @compose down` in the original backend
+terminal for this run only. The project volumes retain test data. Follow the
+credential cleanup above. The default CI workflow uses its own two-file setup.
+
 ## Authentication fixtures and prerequisite failures
 
 [`ui/_helpers.ts`](ui/_helpers.ts) registers users through the API, obtains a CSRF

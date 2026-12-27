@@ -1,0 +1,58 @@
+# Third file for a local disposable run, after docker-compose.http.yml.
+# Always use a new project ID and three free, distinct host ports.
+name: planora-e2e-${E2E_RUN_ID:?Set a unique disposable run ID}
+
+services:
+  postgres:
+    container_name: !reset null
+    ports: !reset []
+    restart: "no"
+  redis:
+    container_name: !reset null
+    ports: !reset []
+    restart: "no"
+  rabbitmq:
+    container_name: !reset null
+    ports: !reset []
+    restart: "no"
+  api-gateway:
+    container_name: !reset null
+    restart: "no"
+    ports: !override
+      - target: 80
+        host_ip: 127.0.0.1
+        published: "${E2E_GATEWAY_PORT:?Set the local Gateway port}"
+    environment:
+      Cors__AllowedOrigins__0: "http://127.0.0.1:${E2E_FRONTEND_PORT:?Set the local Next.js port}"
+      Cors__AllowedOrigins__1: "http://localhost:${E2E_FRONTEND_PORT:?Set the local Next.js port}"
+  auth-api:
+    container_name: !reset null
+    ports: !reset []
+    restart: "no"
+    environment:
+      Frontend__BaseUrl: "http://127.0.0.1:${E2E_FRONTEND_PORT:?Set the local Next.js port}"
+  category-api:
+    container_name: !reset null
+    ports: !reset []
+    restart: "no"
+  todo-api:
+    container_name: !reset null
+    ports: !reset []
+    restart: "no"
+  collaboration-api:
+    container_name: !reset null
+    ports: !reset []
+    restart: "no"
+  realtime-api:
+    container_name: !reset null
+    ports: !reset []
+    restart: "no"
+  messaging-api:
+    container_name: !reset null
+    ports: !reset []
+    restart: "no"
+  mailpit:
+    ports: !override
+      - target: 8025
+        host_ip: 127.0.0.1
+        published: "${E2E_MAILPIT_PORT:?Set the local Mailpit port}"
