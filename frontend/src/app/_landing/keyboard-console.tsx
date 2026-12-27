@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { ArrivalHandled } from "@/components/animated/entrance"
 import { LazyEditTodoModal as EditTodoModal } from "@/components/todos/edit-todo-modal/lazy"
 import { TodoCard } from "@/components/todos/todo-card"
 import { UndoBar, useUndoableAction } from "@/components/ui/undo-bar"
@@ -56,6 +57,8 @@ export function KeyboardConsole() {
   const [tasks, setTasks] = useState<Todo[]>([])
   const [categories, setCategories] = useState<Category[]>([])
   const [loading, setLoading] = useState(true)
+  // StaggerItem brings the whole console in. A row restored later enters on its own.
+  const [sectionArrival, setSectionArrival] = useState(true)
   const [failed, setFailed] = useState(false)
   const [editing, setEditing] = useState<Todo | null>(null)
   const [openInTitleEdit, setOpenInTitleEdit] = useState(false)
@@ -157,6 +160,7 @@ export function KeyboardConsole() {
       },
       restore: (victim) => {
         removed.current.delete(id)
+        setSectionArrival(false)
         setTasks((prev) => putBack(prev, victim, index))
       },
     })
@@ -215,20 +219,22 @@ export function KeyboardConsole() {
             as="p"
           />
         ) : (
-          <div className="flex flex-col gap-3">
-            {tasks.map((task) => (
-              <TodoCard
-                key={task.id}
-                todo={task}
-                viewerId={DEMO_USER.userId}
-                rowProps={nav.getRowProps(task.id)}
-                onComplete={() => toggleComplete(task.id)}
-                onDelete={() => remove(task.id)}
-                onEdit={() => openEditor(task, false)}
-                onPriority={(level) => setPriority(task.id, level)}
-              />
-            ))}
-          </div>
+          <ArrivalHandled active={sectionArrival}>
+            <div className="flex flex-col gap-3">
+              {tasks.map((task) => (
+                <TodoCard
+                  key={task.id}
+                  todo={task}
+                  viewerId={DEMO_USER.userId}
+                  rowProps={nav.getRowProps(task.id)}
+                  onComplete={() => toggleComplete(task.id)}
+                  onDelete={() => remove(task.id)}
+                  onEdit={() => openEditor(task, false)}
+                  onPriority={(level) => setPriority(task.id, level)}
+                />
+              ))}
+            </div>
+          </ArrivalHandled>
         )}
       </div>
 

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import type { HTMLAttributes } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { KeyboardConsole } from "@/app/_landing/keyboard-console"
+import { useArrivalHandled } from "@/components/animated/entrance"
 import { api } from "@/lib/api"
 import { DEMO_USER } from "@/lib/demo/state"
 import { PRIORITY_SETTLE_MS } from "@/hooks/use-priority-writer"
@@ -14,7 +15,7 @@ import { TodoPriority, TodoStatus, type Todo, type UpdateTodoPayload } from "@/t
 // `/tasks` sends. Cards and the editor are stand-ins; the list navigation is the real one.
 vi.mock("@/components/todos/todo-card", () => ({
   TodoCard: ({ todo, rowProps, onComplete }: { todo: Todo; rowProps?: HTMLAttributes<HTMLElement>; onComplete: () => void }) => (
-    <article aria-label={todo.title} data-priority={todo.priority} {...rowProps}>
+    <article aria-label={todo.title} data-priority={todo.priority} data-arrival={useArrivalHandled() ? "section" : "card"} {...rowProps}>
       <button type="button" onClick={onComplete}>Complete</button>
     </article>
   ),
@@ -157,7 +158,7 @@ describe("Landing keyboard console", () => {
   it("deletes with Delete behind the undo window, which Undo closes without a request", async () => {
     const user = userEvent.setup()
     render(<KeyboardConsole />)
-    await loaded()
+    expect(await loaded()).toHaveAttribute("data-arrival", "section")
 
     await user.keyboard("j")
     await user.keyboard("{Delete}")
@@ -165,7 +166,7 @@ describe("Landing keyboard console", () => {
 
     const offer = useToastStore.getState().toasts.find((t) => t.title === "Task deleted")
     act(() => offer!.action!.onClick())
-    expect(await loaded()).toBeInTheDocument()
+    expect(await loaded()).toHaveAttribute("data-arrival", "card")
     expect(api.delete).not.toHaveBeenCalled()
   })
 

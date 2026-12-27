@@ -288,8 +288,8 @@ export const EnterInView = forwardRef<HTMLElement, HTMLAttributes<HTMLElement> &
  */
 const ArrivalContext = createContext(false)
 
-export function ArrivalHandled({ children }: { children: ReactNode }) {
-  return <ArrivalContext.Provider value>{children}</ArrivalContext.Provider>
+export function ArrivalHandled({ children, active = true }: { children: ReactNode; active?: boolean }) {
+  return <ArrivalContext.Provider value={active}>{children}</ArrivalContext.Provider>
 }
 
 export function useArrivalHandled(): boolean {
