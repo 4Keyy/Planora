@@ -15,6 +15,81 @@ const base = new URL(values.base)
 assert.equal(base.protocol, 'http:')
 assert.equal(base.hostname, '127.0.0.1')
 
+async function interceptFeed(page) {
+  const feeds = []
+  await page.routeWebSocket('**/realtime/hubs/notifications*', socket => {
+    socket.onMessage(message => {
+      if (typeof message !== 'string' || !message.includes('"protocol"')) return
+      socket.send('{}\x1e')
+      feeds.push(socket)
+    })
+  })
+  return feeds
+}
+
+async function checkReconnect(browser, width) {
+  const context = await browser.newContext({ viewport: { width, height: 844 }, serviceWorkers: 'block' })
+  const fresh = Promise.withResolvers()
+  const reads = { open: 0, done: 0 }
+  const errors = []
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context)
+    const page = await context.newPage()
+    page.setDefaultTimeout(10000)
+    page.on('pageerror', error => errors.push(error.name))
+    const feeds = await interceptFeed(page)
+    await page.route('**/todos?**', async route => {
+      const params = new URL(route.request().url()).searchParams
+      if (params.get('revealHidden') !== 'true') return route.fallback()
+      const done = params.get('isCompleted') === 'true'
+      reads[done ? 'done' : 'open']++
+      const initial = feeds.length < 2
+      if (!initial && !done && !await fresh.promise) return route.abort()
+      const items = done ? [] : [{
+        id: initial ? MOCK_TASK_ID : MOCK_TASK_ID.slice(0, -1) + '3',
+        title: initial ? 'Shared flights' : 'Other flights',
+        userId: initial ? '22222222-2222-4222-8222-222222222222' : MOCK_USER.userId,
+        status: 'Todo', isCompleted: false, priority: 'Medium', createdAt: '2026-03-01T10:00:00Z', tags: [],
+      }]
+      return route.fulfill({ json: { items, totalCount: items.length } })
+    })
+    await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
+    await expect.poll(() => feeds.length).toBe(1)
+    await page.keyboard.press('Control+k')
+    const panel = page.locator('[data-command-palette]')
+    const input = panel.getByRole('combobox')
+    await expect(input).toBeFocused()
+    await input.fill('flights')
+    const selected = panel.getByRole('option', { name: /Shared flights/ })
+    await expect(selected).toBeVisible()
+    await input.press('PageUp')
+    await expect(selected).toHaveAttribute('aria-selected', 'true')
+    await expect.poll(() => reads).toEqual({ open: 1, done: 1 })
+    await feeds[0].close({ code: 1001, reason: 'fixture' })
+    await expect.poll(() => feeds.length).toBe(2)
+    await expect(selected).toHaveCount(0)
+    await expect(panel).not.toContainText('Shared flights')
+    await expect.poll(() => reads).toEqual({ open: 2, done: 2 })
+    fresh.resolve(true)
+    await expect(panel.getByRole('option', { name: /Other flights/ })).toBeVisible()
+    await expect(input).toHaveValue('flights')
+    await expect(input).toBeFocused()
+    await input.press('Enter')
+    await expect(input).toBeFocused()
+    await input.press('Escape')
+    await input.press('Escape')
+    await expect(panel).toHaveCount(0)
+    await expect(page).toHaveURL(base.origin + '/tasks')
+    assert.deepEqual({ reads, errors }, { reads: { open: 2, done: 2 }, errors: [] })
+    console.log('PASS reconnect', width, reads)
+  } finally {
+    fresh.resolve(false)
+    await context.close()
+  }
+}
+
 async function check(browser, width, method) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' })
   const archive = Promise.withResolvers()
@@ -26,14 +101,7 @@ async function check(browser, width, method) {
     const page = await context.newPage()
     // Keep the handshake and feed entirely local. Deliver the deletion through
     // the same SignalR handler used by the running application.
-    let feed
-    await page.routeWebSocket('**/realtime/hubs/notifications*', socket => {
-      socket.onMessage(message => {
-        if (typeof message !== 'string' || !message.includes('"protocol"')) return
-        socket.send('{}\x1e')
-        feed = socket
-      })
-    })
+    const feeds = await interceptFeed(page)
     page.setDefaultTimeout(10000)
     const errors = []
     const requests = { open: 0, done: 0 }
@@ -125,8 +193,8 @@ async function check(browser, width, method) {
     await expect(chosen).toHaveAttribute('aria-selected', 'true')
     await expect(panel.getByRole('option', { name: /Buy gift/ })).toHaveCount(0)
     await expect(panel.getByRole('option', { name: /Hidden task/ })).toHaveCount(1)
-    await expect.poll(() => Boolean(feed)).toBe(true)
-    feed.send(JSON.stringify({
+    await expect.poll(() => feeds.length).toBeGreaterThan(0)
+    feeds.at(-1).send(JSON.stringify({
       type: 1, target: 'TaskFeedChanged', arguments: [{
         action: 'task.deleted', taskId: duplicate,
         actorId: '22222222-2222-4222-8222-222222222222', timestamp: new Date().toISOString(),
@@ -434,6 +502,7 @@ async function checkTabs(browser, width, reduce) {
 
 const browser = await chromium.launch({ channel: values.channel })
 try {
+  for (const width of [390, 1440]) await checkReconnect(browser, width)
   for (const width of [320, 390, 1440]) {
     for (const reduce of [false, true]) await checkTabs(browser, width, reduce)
   }

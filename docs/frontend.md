@@ -535,6 +535,16 @@ The command palette shows the shortcut for every command it lists, so it teaches
 rest of the keyboard rather than replacing it; its footer shows the keys for the row under
 the highlight, and `?` shows the whole map, the palette's own keys included.
 
+When the hub reports missed events, an open palette cancels both task reads,
+clears the old rows and fetches open and completed tasks again. This keeps
+the query and focus in place. If the selected task is gone, Enter waits for
+a new selection. A failed page can be retried on its own. A closed palette
+only discards any prepared results and waits for the next search.
+
+On desktop, Details joins the Tab order when its content needs scrolling.
+Tab and Shift+Tab check the latest height before focus moves, even if the
+browser has yet to report a size change for the new selection.
+
 ### The list cursor is an id, not an index
 
 `useListNavigation` keys the cursor on the task's id. An index survives nothing the

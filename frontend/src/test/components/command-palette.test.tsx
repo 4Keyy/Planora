@@ -1044,17 +1044,64 @@ describe("CommandPalette — searching", () => {
   it("releases speculative feed listeners on handoff and the active listener on close", async () => {
     const offPrepared = vi.fn()
     const offReconnect = vi.fn()
+    const offActiveReconnect = vi.fn()
     const offOpen = vi.fn()
     vi.spyOn(realtime, "on").mockReturnValueOnce(offPrepared).mockReturnValueOnce(offOpen)
-    vi.spyOn(realtime, "onResync").mockReturnValueOnce(offReconnect)
+    vi.spyOn(realtime, "onResync").mockReturnValueOnce(offReconnect).mockReturnValueOnce(offActiveReconnect)
     render(<CommandPalette />)
     await act(async () => preparePalette())
     await act(async () => requestPalette())
     expect(offPrepared).toHaveBeenCalledOnce()
     expect(offReconnect).toHaveBeenCalledOnce()
+    expect(offActiveReconnect).not.toHaveBeenCalled()
     expect(offOpen).not.toHaveBeenCalled()
     fireEvent.keyDown(field(), { key: "Escape" })
     expect(offOpen).toHaveBeenCalledOnce()
+    expect(offActiveReconnect).toHaveBeenCalledOnce()
+  })
+
+  it("retires visible and pending results after missed events without redirecting Enter", async () => {
+    const resync = vi.spyOn(realtime, "onResync")
+    const shared = todo({ id: "gift", userId: "ada", title: "Gift for Ada" })
+    serve({ open: [shared] })
+    const finishOld = holdTasks(true)
+    render(<CommandPalette />)
+    await act(async () => requestPalette())
+    fireEvent.change(field(), { target: { value: "gift" } })
+    fireEvent.pointerMove(screen.getByRole("option", { name: /Gift for Ada/ }))
+
+    serve({ done: [] })
+    const finishNew = holdTasks()
+    await act(async () => resync.mock.calls.at(-1)?.[0]())
+    expect(screen.queryByRole("option", { name: /Gift for Ada/ })).toBeNull()
+    await act(async () => finishOld([{ ...shared, isCompleted: true, status: "Done" }]))
+    expect(screen.queryByRole("option", { name: /Gift for Ada/ })).toBeNull()
+    await act(async () => finishNew([todo({ id: "other", title: "Gift for Ben" })]))
+    expect(screen.getByRole("option", { name: /Gift for Ben/ })).toBeVisible()
+    expect(field()).toHaveValue("gift")
+    expect(field()).toHaveFocus()
+    expect(activeOption()).toBeNull()
+    fireEvent.keyDown(field(), { key: "Enter" })
+    expect(push).not.toHaveBeenCalled()
+    expect(get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")).toHaveLength(4)
+  })
+
+  it("keeps handed-off results retired if the reconnect read fails and retries only the missing page", async () => {
+    const resync = vi.spyOn(realtime, "onResync")
+    render(<CommandPalette />)
+    await act(async () => preparePalette())
+    await act(async () => requestPalette())
+    fireEvent.change(field(), { target: { value: "flights" } })
+    expect(activeOption()).toHaveTextContent("Book the flights")
+    serve({ failTasks: true })
+    await act(async () => resync.mock.calls.at(-1)?.[0]())
+    expect(screen.queryByRole("option", { name: /Book the flights/ })).toBeNull()
+    expect(screen.getByRole("status")).toHaveTextContent(/incomplete/i)
+    serve({ open: [todo({ id: "new", title: "New flights" })] })
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Try again" })))
+    expect(activeOption()).toHaveTextContent("New flights")
+    expect(field()).toHaveValue("flights")
+    expect(get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")).toHaveLength(5)
   })
 
   it("removes a deleted choice and ignores its late archive copy without redirecting Enter", async () => {
@@ -1172,6 +1219,24 @@ describe("CommandPalette — searching", () => {
 
 describe("CommandPalette — responsive preview", () => {
   const details = () => screen.getByRole("complementary", { name: "Details" })
+
+  it("updates the details tab stop before the next resize notification in either direction", async () => {
+    await openPalette()
+    const pane = details()
+    let height = 600
+    const measure = vi.fn(() => height)
+    Object.defineProperties(pane, {
+      clientHeight: { value: 300 },
+      scrollHeight: { get: measure },
+    })
+    fireEvent.keyDown(field(), { key: "a" })
+    expect(measure).not.toHaveBeenCalled()
+    fireEvent.keyDown(field(), { key: "Tab", shiftKey: true })
+    expect(pane).toHaveAttribute("tabindex", "0")
+    height = 300
+    fireEvent.keyDown(field(), { key: "Tab" })
+    expect(pane).not.toHaveAttribute("tabindex")
+  })
 
   it("omits hidden details, mounts the current match at tablet width and returns focus on shrink", async () => {
     const changes = new EventTarget()

@@ -484,7 +484,17 @@ function SessionPalette({ pending }: HostProps) {
     read.publish = fresh => startTransition(() => setSnapshot(fresh))
     // A prepared page may have settled between the opening event and this effect.
     if (handedOff || retry) read.publish(read.snapshot)
-    return read.cancel
+    // Missed feed events may have revoked access. Retire both pages immediately,
+    // including late responses, while preserving the query and the reached key.
+    const unsubscribe = realtime.onResync(() => {
+      read.cancel()
+      setSnapshot({})
+      setRetry({})
+    })
+    return () => {
+      unsubscribe()
+      read.cancel()
+    }
   }, [open, viewerId, retry])
 
   const { friends, friendStatus, retryFriends } = useFriendList(mounted)

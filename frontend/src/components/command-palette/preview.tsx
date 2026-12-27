@@ -254,14 +254,27 @@ export function PreviewPane({ inputRef, ...props }: PreviewProps & { inputRef: R
   // Measure after layout, including changes to the text and the viewport.
   useEffect(() => {
     const node = pane.current
-    if (!node || typeof ResizeObserver === "undefined") return
-    const observer = new ResizeObserver(() => {
-      if (node.clientHeight && node.scrollHeight > node.clientHeight) node.tabIndex = 0
+    if (!node) return
+    const syncTabStop = () => {
+      const height = node.clientHeight
+      if (height && node.scrollHeight > height) node.tabIndex = 0
       else node.removeAttribute("tabindex")
-    })
-    observer.observe(node)
-    if (node.firstElementChild) observer.observe(node.firstElementChild)
-    return () => observer.disconnect()
+    }
+    // A new match can arrive just before Tab, ahead of ResizeObserver. Update
+    // the stop before the document's focus trap collects the dialog controls.
+    const beforeTab = (event: KeyboardEvent) => {
+      if (event.key === "Tab" && event.target instanceof Node && node.closest('[role="dialog"]')?.contains(event.target)) {
+        syncTabStop()
+      }
+    }
+    window.addEventListener("keydown", beforeTab, true)
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(syncTabStop)
+    observer?.observe(node)
+    if (node.firstElementChild) observer?.observe(node.firstElementChild)
+    return () => {
+      window.removeEventListener("keydown", beforeTab, true)
+      observer?.disconnect()
+    }
   }, [compact])
 
   if (compact) return null
