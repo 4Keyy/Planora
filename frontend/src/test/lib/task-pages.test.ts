@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { advanceSessionEpoch } from "@/lib/session-epoch"
-import { readTaskPage, taskPagesLimited } from "@/lib/task-pages"
+import { readCategoryCounts, readTaskPage, taskPagesLimited } from "@/lib/task-pages"
 
 const get = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api", () => ({ api: { get } }))
@@ -27,6 +27,36 @@ describe("task list quota", () => {
   afterEach(() => {
     advanceSessionEpoch()
     vi.useRealTimers()
+  })
+
+  it("observes the category-count deadline when opening the editor", async () => {
+    const error = limited(2)
+    const { signal } = new AbortController()
+    get.mockRejectedValueOnce(error)
+    await expect(readCategoryCounts(signal)).rejects.toBe(error)
+    const editor = readTaskPage(page)
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(get).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    await editor
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(get).toHaveBeenLastCalledWith("/todos/api/v1/todos", page)
+  })
+
+  it("holds optional counts behind a task deadline and cancels abandoned reads", async () => {
+    await hitLimit()
+    const old = new AbortController()
+    const dropped = expect(readCategoryCounts(old.signal)).rejects.toMatchObject({ name: "AbortError" })
+    old.abort()
+    await dropped
+    const { signal } = new AbortController()
+    const counts = readCategoryCounts(signal)
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(get).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    await counts
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(get).toHaveBeenLastCalledWith("/todos/api/v1/todos/category-counts", { signal })
   })
 
   it("rechecks the deadline if another page extends it while waiting", async () => {

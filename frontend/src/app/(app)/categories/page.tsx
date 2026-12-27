@@ -6,6 +6,7 @@ import { AnimatePresence } from "framer-motion"
 import { Plus, Folder } from "lucide-react"
 import { api, parseApiResponse, type ApiResponse } from "@/lib/api"
 import { sessionSignal } from "@/lib/session-epoch"
+import { readCategoryCounts } from "@/lib/task-pages"
 import { useAuthStore } from "@/store/auth"
 import { Button } from "@/components/ui/button"
 import { useToastStore } from "@/store/toast"
@@ -30,8 +31,6 @@ const CATEGORIES_AT = {
   header: 0,
   cards: 230,
 } as const
-
-type CategoryTaskCount = { categoryId: string; openCount: number }
 
 export default function CategoriesPage() {
   const viewerId = useAuthStore(s => s.user?.userId ?? null)
@@ -111,7 +110,7 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
 
     const controller = new AbortController()
     // Counts are optional. A slow or failed request must not block editing.
-    void api.get<CategoryTaskCount[]>("/todos/api/v1/todos/category-counts", { signal: controller.signal })
+    void readCategoryCounts(controller.signal)
       .then(({ data }) => {
         if (controller.signal.aborted) return
         const snapshot = new Map(data.map(c => [c.categoryId, c.openCount]))

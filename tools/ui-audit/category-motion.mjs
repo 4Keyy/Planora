@@ -12,8 +12,10 @@ const { values } = parseArgs({ options: {
   channel: { type: 'string' },
   grid: { type: 'boolean', default: false },
   search: { type: 'boolean', default: false },
+  quota: { type: 'boolean', default: false },
 } })
 const base = new URL(values.base)
+assert.ok([values.grid, values.search, values.quota].filter(Boolean).length <= 1, 'Run one category check at a time')
 assert.equal(base.protocol, 'http:')
 assert.equal(base.hostname, '127.0.0.1')
 
@@ -189,6 +191,28 @@ async function checkSearchEdit(page, width, mode) {
   }
 }
 
+async function checkCountLimit(page, width, trigger, dialog, counts, denied) {
+  const pages = []
+  let deniedAt = 0
+  await page.route('**/todos/api/v1/todos?**', async route => {
+    const params = new URL(route.request().url()).searchParams
+    if (!params.has('categoryId')) return route.fallback()
+    pages.push({ completed: params.get('isCompleted'), after: Date.now() - deniedAt })
+    await route.fulfill({ json: { items: [], totalCount: 0 } })
+  })
+  counts.resolve()
+  deniedAt = await denied
+  await page.waitForTimeout(100)
+  await trigger.click()
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toBeVisible()
+  const opened = Date.now() - deniedAt
+  assert.ok(opened < 2000, 'Editor waited for the quota window')
+  await expect.poll(() => pages.length).toBe(2)
+  assert.deepEqual(pages.map(p => p.completed).sort(), ['false', 'true'])
+  console.log(JSON.stringify({ width, opened, pages }))
+  assert.ok(pages.every(p => p.after >= 2000), 'Editor bypassed Retry-After')
+}
+
 async function checkPendingDelete(page) {
   const button = name => page.getByRole('button', { name, exact: true })
   const prompt = page.getByRole('dialog', { name: 'Delete Category?' })
@@ -290,10 +314,15 @@ async function check(browser, width, height, reduce, edit) {
         description: i % 2 ? null : 'Description',
       })),
     } }))
+    const denied = Promise.withResolvers()
     let requested = false
     await page.route('**/todos/api/v1/todos/category-counts', async route => {
       requested = true
       await counts.promise
+      if (values.quota) {
+        denied.resolve(Date.now())
+        return route.fulfill({ status: 429, headers: { 'Retry-After': '2' }, json: {} })
+      }
       await route.fulfill({ json: [{ categoryId: '20000000-0000-4000-8000-000000000002', openCount: 3 }] })
     })
     await page.goto(base.origin + '/categories', { waitUntil: 'domcontentloaded' })
@@ -310,6 +339,11 @@ async function check(browser, width, height, reduce, edit) {
     await expect(trigger).toBeVisible({ timeout: 2000 })
     await page.waitForTimeout(800)
     await expect(trigger).not.toHaveAttribute('aria-describedby', /./)
+    if (values.quota) {
+      await checkCountLimit(page, width, trigger, dialog, counts, denied.promise)
+      assert.deepEqual(errors, [])
+      return
+    }
     const grid = () => page.locator('[data-category-card]').evaluateAll(cards => cards.slice(0, 4).flatMap(el => {
       const { x, y, width, height } = el.getBoundingClientRect()
       return [x, y, width, height]
@@ -392,7 +426,7 @@ try {
   for (const [width, height] of sizes) {
     const cases = values.search
       ? [{ reduce: false, edit: 'rename' }, { reduce: false, edit: 'delete' }]
-      : (values.grid ? [false] : [false, true]).map(reduce => ({ reduce }))
+      : (values.grid || values.quota ? [false] : [false, true]).map(reduce => ({ reduce }))
     for (const { reduce, edit } of cases) {
       try {
         await check(browser, width, height, reduce, edit)

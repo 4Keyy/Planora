@@ -109,6 +109,7 @@ node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel ch
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --grid
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --search
+node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --quota
 ```
 
 `search-cold-input.mjs` holds the search chunk by matching the dialog and input labels
@@ -167,6 +168,10 @@ The separate `--search` run holds a rename or deletion until a shared task
 appears in search at each width. After the write succeeds, the row and its
 search keywords must reflect the viewer's edit. Only the two original search
 pages may be requested. The category editor's own filtered reads are separate.
+
+The `--quota` run returns a 429 with a two-second Retry-After for the optional
+category counts. The editor must appear during that interval. Both task pages
+must wait for the deadline even though they use a different TodoApi URL.
 
 Each timing run emits 40 JSON lines. Each scenario and input method starts in a fresh
 browser context. Iteration 0 is cold for that context. Iterations 1–3 reuse it.

@@ -30,12 +30,22 @@ type PageRequest = {
   suppressErrorLog?: boolean
 }
 
+export function readTaskPage(config: PageRequest, current?: () => boolean) {
+  return readTasks<PagedTodosResponse>("/todos/api/v1/todos", config, current)
+}
+
+type CategoryTaskCount = { categoryId: string; openCount: number }
+
+export function readCategoryCounts(signal: AbortSignal) {
+  return readTasks<CategoryTaskCount[]>("/todos/api/v1/todos/category-counts", { signal })
+}
+
 /**
- * The same GET quota covers dashboard, lists, categories and search. Share
+ * The same GET quota covers dashboard, lists, category counts and search. Share
  * only the deadline. Each view retains its parameters and its own response,
  * particularly when a search explicitly asks for unredacted results.
  */
-export async function readTaskPage(config: PageRequest, current?: () => boolean) {
+async function readTasks<T>(url: string, config: Partial<PageRequest>, current?: () => boolean) {
   const retry = currentPolicy()
   const session = sessionSignal()
   const { signal } = config
@@ -52,7 +62,7 @@ export async function readTaskPage(config: PageRequest, current?: () => boolean)
   }
 
   try {
-    return await api.get<PagedTodosResponse>("/todos/api/v1/todos", config)
+    return await api.get<T>(url, config)
   } catch (error) {
     // Record a 429 for the next request without replaying this one.
     if (!signal?.aborted && !session.aborted) retry.delay(error, 0)
