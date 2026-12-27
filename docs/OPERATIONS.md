@@ -70,7 +70,7 @@ Invoke-WebRequest http://localhost:5132/messaging/health
 Invoke-WebRequest http://localhost:5132/realtime/health
 ```
 
-A `503` on `/health/ready` indicates a registered ready-tagged check failed. Gateway and Realtime have empty check sets, so their `200` says nothing about broker/cache/database readiness. See "Incident Pointers" below for the matching playbook.
+A `503` on `/health/ready` indicates a registered ready-tagged check failed. Gateway has no dependency checks. Realtime checks the notification database when configured. Inspect the aggregate `/health` body for broker degradation even on HTTP 200. See "Incident Pointers" below for the matching playbook.
 
 ## Logs
 

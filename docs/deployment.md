@@ -176,10 +176,16 @@ All seven HTTP hosts map `/health/live`, `/health/ready`, and `/health` through
 | `/health/ready` | Checks tagged `ready` | Only registered/tagged dependencies; not an end-to-end business test |
 | `/health` | All registered health checks | Aggregate status, default plaintext response |
 
-`AddDatabaseHealthCheck` tags Npgsql as ready. Gateway and Realtime register
-empty health-check sets, so their ready response cannot establish downstream,
-Redis, broker, or notification-schema health. Inspect service registrations
-before treating any probe as a dependency check.
+| Host | What gates traffic on `/health/ready` |
+| --- | --- |
+| Gateway | No downstream dependencies |
+| Auth | Auth PostgreSQL. The `redis-blacklist` check can report `Degraded` with HTTP 200 |
+| Todo, Category, Collaboration, Messaging | The service's configured PostgreSQL database |
+| Realtime | Connectivity to `RealtimeDatabase` when configured. Ephemeral mode has no database check |
+
+On every API, inspect the aggregate body for RabbitMQ degradation even if
+the HTTP status is 200. Database connectivity alone cannot verify the schema
+or consumer subscriptions.
 
 Gateway aggregate aliases include `/auth/health`, `/categories/health`,
 `/todos/health`, `/collaboration/health`, `/messaging/health`, `/realtime/health`.

@@ -575,11 +575,16 @@ Every service and the Gateway publish three health-probe endpoints through a sin
 
 Liveness and readiness are deliberately distinct: an aggregate `/health` cannot distinguish "process dead — restart me" from "process alive but Postgres is slow — do not route to me yet". Fly.io's `[[http_service.checks]]` blocks point at the two split endpoints (`deploy/fly/*.fly.toml`).
 
-The shared RabbitMQ broker probe (`BuildingBlocks.Infrastructure.HealthChecks.RabbitMqHealthCheck`, registered by `AddBuildingBlocksInfrastructure` in Auth, Todo, Category, Messaging and Collaboration; Realtime currently has an empty health-check registration) is tagged `messaging` and reports **`Degraded`** rather than `Unhealthy` on an outage: outgoing events buffer durably in the outbox while the broker is down, so a broker blip must surface on the aggregate `/health` for dashboards without pulling the instance out of rotation via `/health/ready`. The probe reuses the application's own `IRabbitMqConnectionManager` (the connection the event bus already holds) instead of opening a throwaway connection.
+All six APIs register `RabbitMqHealthCheck` with the `messaging` tag. Realtime
+registers it directly and the other APIs use `AddBuildingBlocksInfrastructure`.
+It reuses the event bus connection. A broker outage reports **`Degraded`** on
+the aggregate `/health` endpoint. Services with an outbox can buffer outgoing
+events while delivery is interrupted. Neither split probe checks the broker.
 
-The database probe registered by shared infrastructure carries the `ready` tag and reports
-`Unhealthy` on failure. `AddDatabaseHealthCheck` has the same failure default. An unreachable
-required database therefore holds readiness at HTTP 503 while liveness remains process-only.
+The shared PostgreSQL check carries the `ready` tag and reports `Unhealthy`
+on failure. Realtime tags its own `realtime-dbcontext` check when
+`RealtimeDatabase` is configured. An unreachable required database therefore
+holds readiness at HTTP 503 while liveness remains process-only.
 Redis checks retain their service-specific/aggregate role; this registration does not prove
 that every consumer subscription, schema upgrade or deployment precondition is ready.
 

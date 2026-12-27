@@ -161,7 +161,7 @@ Expected local URLs:
 | Realtime aggregate health via gateway | `http://localhost:5132/realtime/health` |
 | RabbitMQ UI | `http://localhost:15672` |
 
-A `503` on `/health/ready` means a registered ready-tagged check failed. The gateway and Realtime have empty probe registrations, so their `200` cannot prove dependency/schema readiness. Probe the relevant service and exercise a real API flow. See
+A `503` on `/health/ready` means a registered ready-tagged check failed. Gateway has no dependency checks. Realtime checks connectivity to its configured database. Without `RealtimeDatabase`, a healthy Realtime process can still have an empty notification history. Probe the relevant service and exercise a real API flow. See
 [`docs/architecture.md`](architecture.md) "Health Probe Architecture".
 
 The frontend calls the gateway through `NEXT_PUBLIC_API_URL`, defaulting to `http://localhost:5132` in `frontend/next.config.js`.

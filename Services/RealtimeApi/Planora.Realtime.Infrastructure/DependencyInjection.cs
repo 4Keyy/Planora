@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Planora.BuildingBlocks.Application.Messaging;
 using Planora.BuildingBlocks.Application.Outbox;
 using Planora.BuildingBlocks.Domain.Interfaces;
+using Planora.BuildingBlocks.Infrastructure.Extensions;
 using Planora.BuildingBlocks.Infrastructure.Grpc;
 using Planora.BuildingBlocks.Infrastructure.HealthChecks;
 using Planora.BuildingBlocks.Infrastructure.Persistence;
@@ -132,7 +133,8 @@ public static class DependencyInjection
             services.AddScoped<INotificationReadStore, NotificationReadStore>();
 
             services.AddHealthChecks()
-                .AddDbContextCheck<RealtimeDbContext>("realtime-dbcontext");
+                .AddDbContextCheck<RealtimeDbContext>(
+                    "realtime-dbcontext", tags: new[] { HealthCheckExtensions.ReadyTag });
 
             // Retention: notification-log housekeeping (read 3d / unread 90d / deliveries 30d) plus the
             // processed outbox purge. Registered only when a database is configured; safety-gated
