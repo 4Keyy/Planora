@@ -106,7 +106,7 @@ interface NotificationsState {
   /** Ids ever ingested live — guards against a double count on a redelivered push. */
   seen: Set<string>
 
-  hydrate: () => Promise<void>
+  hydrate: (trigger?: "focus") => Promise<void>
   loadList: (direction?: "older" | "newer" | "retry" | "resync") => Promise<void>
   cancelListWait: () => void
   ingest: (payload: NotificationPayload) => boolean
@@ -178,7 +178,7 @@ function newOwner() {
     pendingReads: new Set<ReadTarget>(),
     checkedTasks: new Set<string>(),
     pendingClearDeliveries: 0,
-    hydrating: false,
+    summaryRead: null as { retryOnFailure: boolean } | null,
     readRetry: createListRetryPolicy(),
     listWait: undefined as AbortController | undefined,
     summaryRetrySpent: false,
@@ -286,11 +286,17 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   seen: new Set<string>(),
 
   /** Load the compact unread summary (total + per-task). Called on login and after reconnects. */
-  hydrate: async () => {
+  hydrate: async trigger => {
     const scope = owner
     if (!current(scope)) return
     if (scope.readRetry.isWaiting()) return deferSummary(scope)
-    if (scope.hydrating || scope.pendingReads.size) {
+    // Focus and visibility can both report the same return. Share a successful
+    // read, but retain the chance to recover if that request fails.
+    if (trigger === "focus" && scope.summaryRead) {
+      scope.summaryRead.retryOnFailure = true
+      return
+    }
+    if (scope.summaryRead || scope.pendingReads.size) {
       scope.reconcile = true
       return
     }
@@ -299,9 +305,10 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
     scope.summaryRetrySpent = false
     clearTimeout(scope.summaryTimer)
     scope.summaryTimer = undefined
-    scope.hydrating = true
     try {
       do {
+        const read = { retryOnFailure: false }
+        scope.summaryRead = read
         scope.reconcile = false
         const revision = scope.revision
         try {
@@ -317,13 +324,13 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
             scope.summaryRetrySpent = recovering
             return deferSummary(scope)
           }
-          // Other failures keep the last known indicators.
+          if (read.retryOnFailure) scope.reconcile = true
         }
         // A list request may have been limited while this summary was in flight.
         if (scope.reconcile && scope.readRetry.isWaiting()) return deferSummary(scope)
       } while (current(scope) && scope.reconcile && !scope.pendingReads.size)
     } finally {
-      scope.hydrating = false
+      scope.summaryRead = null
     }
   },
 

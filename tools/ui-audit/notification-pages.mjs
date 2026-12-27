@@ -192,8 +192,59 @@ async function checkClosedBell(browser, width) {
   }
 }
 
+// The same return can produce visibility and focus events before the pending
+// summary arrives. A summary that began while hidden still needs a fresh read.
+async function checkReturn(browser, width, hidden) {
+  const context = await browser.newContext({ viewport: { width, height: 844 }, serviceWorkers: 'block' })
+  const held = Promise.withResolvers()
+  let reads = 0
+  try {
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
+    await installMockApi(context)
+    const page = await context.newPage()
+    await page.route('**/realtime/api/v1/notifications/summary', async route => {
+      const index = ++reads
+      if (index === 1 && hidden) return route.fulfill({ status: 429, headers: { 'Retry-After': '2' }, json: {} })
+      if (index === 2) await held.promise
+      await route.fulfill({ json: { totalUnread: index, perTask: [] } })
+    })
+    await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
+    const bell = page.getByRole('button', { name: /^Notifications(,|$)/ }).filter({ visible: true }).first()
+    await expect(bell).toBeEnabled()
+    await expect.poll(() => reads).toBe(1)
+    if (!hidden) await expect(bell).toHaveAccessibleName('Notifications, 1 unread')
+    await page.evaluate(hide => {
+      if (hide) Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, hidden)
+    await expect.poll(() => reads).toBe(2)
+    await page.evaluate(wasHidden => {
+      if (wasHidden) {
+        delete document.visibilityState
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+      window.dispatchEvent(new Event('focus'))
+      window.dispatchEvent(new Event('focus'))
+    }, hidden)
+    held.resolve()
+    const expected = hidden ? 3 : 2
+    await expect(bell).toHaveAccessibleName('Notifications, ' + expected + ' unread')
+    await page.waitForTimeout(300)
+    assert.equal(reads, expected)
+    console.log('PASS', width, hidden ? 'refresh a background snapshot on return' : 'share one foreground read')
+  } finally {
+    held.resolve()
+    await context.close()
+  }
+}
+
 const browser = await chromium.launch({ channel: values.channel })
 try {
+  for (const width of [390, 1440]) {
+    await checkReturn(browser, width, false)
+    await checkReturn(browser, width, true)
+  }
   for (const width of [390, 1440]) await checkClosedBell(browser, width)
   for (const width of [390, 1440]) await checkSummary(browser, width)
   for (const width of [320, 390, 1440]) await check(browser, width)

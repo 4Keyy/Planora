@@ -468,6 +468,13 @@ concurrent deliveries. The store accepts that summary and checks matching late
 pushes against the server before adding to the count. The check is bounded by
 the number of unread notifications in that response. Summary failures leave
 the last known count until reconciliation.
+
+When visibility and focus signal the same return, they share an in-flight
+summary request. A request started before the tab lost focus or while it was
+in the background may already be stale. On return the client schedules one
+fresh read after it settles. A reconnect or live delivery still triggers
+reconciliation, and all reads respect the session's 429 deadline.
+
 When the socket is down it polls the summary every 20 seconds while visible; it
 deduplicates live ids and caps the in-memory bell list at 100 items. The latest
 page merges concurrent pushes by descending event time, then descending ID,

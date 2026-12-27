@@ -95,11 +95,23 @@ export function useNotificationsLifecycle(): void {
     })
 
     // Catch up on anything missed while hidden/disconnected — the summary is the source of truth.
-    const onFocus = () => {
-      if (document.visibilityState === "visible") refresh()
+    // A read started before or during a background visit may predate a change
+    // on another device. Only additional focus events can join that visit's read.
+    let away = document.visibilityState !== "visible"
+    const onFocusChange = (event: Event) => {
+      if (!current()) return
+      if (event.type === "blur" || document.visibilityState !== "visible") {
+        away = true
+        return
+      }
+      const returning = away
+      away = false
+      if (returning) refresh()
+      else void useNotificationStore.getState().hydrate("focus")
     }
-    document.addEventListener("visibilitychange", onFocus)
-    window.addEventListener("focus", onFocus)
+    document.addEventListener("visibilitychange", onFocusChange)
+    window.addEventListener("focus", onFocusChange)
+    window.addEventListener("blur", onFocusChange)
 
     // RESILIENCE: when the live WebSocket cannot establish (a VPN / system proxy blocks the upgrade,
     // a flaky network, the realtime service restarting), the push channel is dead and focus-only
@@ -119,8 +131,9 @@ export function useNotificationsLifecycle(): void {
       off()
       offResync()
       clearInterval(poll)
-      document.removeEventListener("visibilitychange", onFocus)
-      window.removeEventListener("focus", onFocus)
+      document.removeEventListener("visibilitychange", onFocusChange)
+      window.removeEventListener("focus", onFocusChange)
+      window.removeEventListener("blur", onFocusChange)
     }
   }, [userId, epoch])
 }
