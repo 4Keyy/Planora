@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import GlobalError from "@/app/global-error"
 import { useAuthStore } from "@/store/auth"
 
@@ -28,6 +28,7 @@ describe("GlobalError document", () => {
     })
   })
   afterEach(() => {
+    cleanup()
     useAuthStore.setState({ isAuthenticated: false, hasHydrated: false })
     vi.restoreAllMocks()
   })

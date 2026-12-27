@@ -244,7 +244,7 @@ describe("useShortcutsOverlay", () => {
     expect(screen.getByTestId("state")).toHaveTextContent("open")
   })
 
-  it("toggles once per physical press of ? even with keyboard autorepeat", () => {
+  it("toggles once per physical press of ? even with keyboard autorepeat", async () => {
     render(<Harness />)
     const state = screen.getByTestId("state")
     fireEvent.keyDown(document.body, { key: "?" })
@@ -256,6 +256,7 @@ describe("useShortcutsOverlay", () => {
     fireEvent.keyUp(document.body, { key: "?" })
     fireEvent.keyDown(document.body, { key: "?" })
     expect(state).toHaveTextContent("closed")
+    await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull())
   })
 
   it("stays shut while the user is typing a question", async () => {

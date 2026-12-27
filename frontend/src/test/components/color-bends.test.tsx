@@ -771,7 +771,7 @@ describe("ColorBendsLayer", () => {
       // Mounted, loaded (jsdom is "complete"), but not yet idle: still the static gradient,
       // so the shader's first long task cannot land on top of hydration.
       expect(GLMock.contexts).toHaveLength(0)
-      await vi.advanceTimersByTimeAsync(700)
+      await act(async () => { await vi.advanceTimersByTimeAsync(700) })
     } finally {
       vi.useRealTimers()
     }

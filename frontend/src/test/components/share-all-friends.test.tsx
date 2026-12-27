@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CreateTodoPanel } from "@/components/todos/create-todo-panel"
 import { TodoEditor } from "@/components/todos/edit-todo-modal/modal"
@@ -76,6 +76,10 @@ function createPanel() {
     onCreateCategory={vi.fn()} onDeleteCategory={vi.fn()} />)
   fireEvent.click(screen.getByRole("button", { name: "Private task" }))
   return onSubmit
+}
+// The audience ring commits its first draw after the click handler returns.
+async function clickAudience(button: HTMLElement) {
+  await act(async () => { fireEvent.click(button) })
 }
 async function submitTask(onSubmit: ReturnType<typeof vi.fn>) {
   fireEvent.change(screen.getByPlaceholderText("What needs to be done?"), { target: { value: "Shared task" } })
@@ -164,14 +168,14 @@ describe("Share auto-selects All friends", () => {
     editor(todo({ sharedWithUserIds: ["friend-1"] }))
     const chip = await screen.findByRole("button", { name: "Share with all friends" })
     expect(chip).toHaveAttribute("aria-pressed", "false")
-    fireEvent.click(chip)
+    await clickAudience(chip)
     expect(fixture.ownerPayload).toMatchObject(publicPayload)
     expect(screen.getByRole("button", { name: "Share with all friends" })).toHaveAttribute("aria-pressed", "true")
   })
 
   it("compares coverage of current friends even when the direct selection has stale ids", async () => {
     editor(todo({ sharedWithUserIds: ["stale-friend", "friend-1"] }))
-    fireEvent.click(await screen.findByRole("button", { name: "Share with Grace Friend" }))
+    await clickAudience(await screen.findByRole("button", { name: "Share with Grace Friend" }))
     expect(fixture.ownerPayload).toMatchObject(publicPayload)
   })
 
@@ -187,7 +191,7 @@ describe("Share auto-selects All friends", () => {
     editor(todo({ isPublic: true, sharedWithUserIds: ["friend-1", "friend-2"] }))
     expect(await screen.findByRole("button", { name: "Share with Ada Friend" })).toHaveAttribute("aria-pressed", "true")
     expect(screen.getByRole("button", { name: "Share with Grace Friend" })).toHaveAttribute("aria-pressed", "true")
-    fireEvent.click(screen.getByRole("button", { name: "Share with Ada Friend" }))
+    await clickAudience(screen.getByRole("button", { name: "Share with Ada Friend" }))
     expect(fixture.ownerPayload).toMatchObject(directPayload(["friend-2"]))
     expect(screen.getByText("You and Grace can see this.")).toBeInTheDocument()
   })
@@ -229,20 +233,20 @@ describe("Share auto-selects All friends", () => {
   it("lets the only friend out of All friends, which leaves the task private", async () => {
     fixture.friends = [friends[0]]
     editor(todo({ isPublic: true, sharedWithUserIds: ["friend-1"] }))
-    fireEvent.click(await screen.findByRole("button", { name: "Share with Ada Friend" }))
+    await clickAudience(await screen.findByRole("button", { name: "Share with Ada Friend" }))
     expect(fixture.ownerPayload).toMatchObject({ isPublic: false, sharedWithUserIds: [], requiredWorkers: null, clearRequiredWorkers: true })
     expect(screen.getByText("Only you can see this.")).toBeInTheDocument()
   })
 
   it("takes All friends back to only you, from the chip or from Only you", async () => {
     editor(todo({ isPublic: true, sharedWithUserIds: ["friend-1", "friend-2"] }))
-    fireEvent.click(await screen.findByRole("button", { name: "Only you" }))
+    await clickAudience(await screen.findByRole("button", { name: "Only you" }))
     expect(fixture.ownerPayload).toMatchObject({ isPublic: false, sharedWithUserIds: [], requiredWorkers: null })
     expect(screen.getByRole("button", { name: /private/i })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole("button", { name: "Share with all friends" }))
+    await clickAudience(screen.getByRole("button", { name: "Share with all friends" }))
     expect(fixture.ownerPayload).toMatchObject(publicPayload)
-    fireEvent.click(screen.getByRole("button", { name: "Share with all friends" }))
+    await clickAudience(screen.getByRole("button", { name: "Share with all friends" }))
     expect(fixture.ownerPayload).toMatchObject({ isPublic: false, sharedWithUserIds: [] })
   })
 
