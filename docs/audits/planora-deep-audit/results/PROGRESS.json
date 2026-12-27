@@ -36,28 +36,28 @@
   },
   "baseline_sha": "dc6b1781a24d43d967c418de30acda10fcafb8f9",
   "session_start_sha": "915a430547e7138027704adb976bb9394ab78ffe",
-  "current_sha": "19d9cd18961cb01cb9aa0857c8c274b90127f113",
+  "current_sha": "452a0a2f252b86fb86e75eb034fdc5203b5c230a",
   "status": "in_progress",
-  "current_task": "T10",
+  "current_task": "T11",
   "completed_tasks": [
     "T01 local contract (deployment closure remains T14)",
     "T05 local transport (working topology transition and historical repair remain pending T14)",
     "T08 local migration and restore gates (working schema review and operational restore remain T14)",
-    "T09 local cache contract and Redis policy verification (key-ring deployment T02/T14)"
+    "T09 local cache contract and Redis policy verification (key-ring deployment T02/T14)",
+    "T04 local category deletion, cancellation, ownership, readiness and replay (live deployment and historical repair remain T14)",
+    "T07 local proxy registration and rate-limit verification (live routing remains T14)"
   ],
   "in_progress_tasks": [
+    "T02",
+    "T03",
+    "T06",
     "T10",
     "T11",
     "T12",
-    "T02",
-    "T03",
-    "T04",
+    "T13",
     "T14"
   ],
   "pending_tasks": [
-    "T06",
-    "T07",
-    "T13",
     "T15",
     "T16"
   ],
@@ -333,9 +333,13 @@
     "2026-11-20: Three source-review batches cover the Git hook, OpenAPI Spectral rules and root architecture overview. The OpenAPI path filter now includes ruleset-only changes. READ-010 adds 25 application-layer files and records BE-038 in the MediatR failure logging path.",
     "2026-11-20: BE-036 and BE-037 logging fix verified locally. Baseline 9 passed and 4 failed. After correction, all 13 HTTP logging and 59 Collaboration cases passed in process. Release solution build passed with 12 existing deprecation warnings.",
     "2026-11-20: READ-015 reviewed three shared infrastructure files. BE-038 and BE-039 reproduced on synthetic data and fixed. Release build, 41 targeted application and logging cases, 59 Collaboration cases and four Cloud.ru config tests passed locally.",
-    "2026-11-20: T04 BE-001 stages the CategoryDeleted outbox row in the owner save. Fault injection showed zero staged rows before and one after the fix. Release build and 168 selected local backend cases passed. The PostgreSQL rollback test still needs a database-enabled run."
+    "2026-11-20: T04 BE-001 stages the CategoryDeleted outbox row in the owner save. Fault injection showed zero staged rows before and one after the fix. Release build and 168 selected local backend cases passed. The PostgreSQL rollback test still needs a database-enabled run.",
+    "2026-12-27: The owner requested integrating the reviewed branch updates into main and a single push at the end of the work. No deployment, branch deletion or secret rotation. Starting Docker Desktop was deferred.",
+    "2026-12-27: Merge 012fa88d reconciled the remote main at 860b994b, including the Category atomic save. Confirmed the Collaboration migration chain on PostgreSQL. Actions and frontend dependencies integrated through 235e6026. The 12 image-only proposals target .NET 11. Keep net10.0 and use the paired runtime and SDK in 31865e86. See T08, T12 and T13 for evidence.",
+    "2026-12-27: The earlier note about the pending T04 PostgreSQL rollback check is superseded. The same HTTP regression failed on d9aeb4f2 and passed after the merge. See results/T04.md.",
+    "2026-12-27: Finished the seven remaining inventory entries after inspecting the original assets and verifying the generated declaration without modifying it. Historical command IDs and decisions describe their own runs. Consult remaining_gates for the current boundaries."
   ],
-  "next_step": "For T14, verify a current Cloud.ru recovery checkpoint, rehearse the Collaboration upgrade, verify TodoApi dry-run counts and only then activate retention. For T03, verify remaining broker, ACK/crash and end-to-end gates. For T04, verify owner HTTP outcomes, icon updates and downstream delivery. T12 full-history Gitleaks triage and the outstanding audit batches remain open.",
+  "next_step": "Continue T11.3 search measurements and reconcile the remaining per-package gates with their evidence. Recheck the branch inventory and repeat integrated checks before the final push. Docker start remains deferred. Deployment, real credential handling and changes to working data require separate authority.",
   "commands": [
     {
       "id": "http-logging-be036-be037-20261120",
@@ -3495,14 +3499,44 @@
       "full_unit_skipped": 2,
       "error_handling_passed": 94,
       "evidence": "results/evidence/read-013-query-redaction-verification.json"
+    },
+    {
+      "id": "t04-http-rollback-20261227",
+      "command": [
+        "dotnet test tests/Planora.UnitTests/Planora.UnitTests.csproj -c Release --no-build --no-restore --filter FullyQualifiedName~CategoryDeletionHttpPostgresTests.RejectedOutboxInsert",
+        "dotnet test tests/Planora.UnitTests/Planora.UnitTests.csproj -c Release --no-build --no-restore --filter \"FullyQualifiedName~Services.CategoryApi.|FullyQualifiedName~OutboxStagingPostgresTests|FullyQualifiedName~CanonicalOutboxRepositoryTests|FullyQualifiedName~TodoCategoryDeletionPostgresTests|FullyQualifiedName~ReadinessContractTests\""
+      ],
+      "red_sha": "d9aeb4f2f84092a1489227e308faf3143c08d84b",
+      "red_exit_code": 1,
+      "red_failed": 1,
+      "green_base": "31865e86add411da91ac58d0d562d6a9f03922f6",
+      "exit_code": 0,
+      "green_passed": 101,
+      "green_skipped": 0,
+      "evidence": "results/T04.md"
+    },
+    {
+      "id": "merged-server-suite-20261227",
+      "command": [
+        "dotnet build Planora.sln -c Release --no-restore -m:4 -nr:false",
+        "dotnet test per project and phase as recorded in results/T13.md",
+        "same assemblies and filters with -- xUnit.MaxParallelThreads=4"
+      ],
+      "initial_exit_code": 1,
+      "initial_failed": 7,
+      "exit_code": 0,
+      "full_unit_passed": 1995,
+      "full_unit_skipped": 0,
+      "error_handling_passed": 95,
+      "evidence": "results/T04.md"
     }
   ],
   "audit_coverage": {
     "baseline_inventory": 1558,
     "baseline_read_or_reviewed": 230,
     "pending_batches": 0,
-    "complete": false,
-    "current_read_or_reviewed": 1551,
+    "complete": true,
+    "current_read_or_reviewed": 1558,
     "completed_batches": [
       "READ-023",
       "READ-029",
@@ -3585,7 +3619,12 @@
       "READ-010",
       "READ-015"
     ],
-    "current_index": "02_FILE_AUDIT_INDEX.csv"
+    "current_index": "02_FILE_AUDIT_INDEX.csv",
+    "scope": "Original 1558 inventory paths only. See 02_FILE_AUDIT_INDEX.csv for reviewed ranges. This does not certify subsequent additions or runtime acceptance.",
+    "status_counts": {
+      "REVIEWED": 1515,
+      "READ": 43
+    }
   },
   "evidence": [
     "results/T04.md",
@@ -3676,7 +3715,19 @@
     "results/REPOSITORY_SYNC_20261106.md",
     "results/evidence/read-013-review.json",
     "results/evidence/read-013-query-redaction-verification.json",
-    "results/evidence/repository-sync-gitleaks-metadata.json"
+    "results/evidence/repository-sync-gitleaks-metadata.json",
+    "results/T01.md",
+    "results/T02.md",
+    "results/T05.md",
+    "results/T06.md",
+    "results/T07.md",
+    "results/T08.md",
+    "results/T09.md",
+    "results/T10.md",
+    "results/T11.md",
+    "results/T12.md",
+    "results/T13.md",
+    "results/evidence/brand-and-types-20261227.md"
   ],
   "local_commits": [
     {
@@ -3926,6 +3977,56 @@
       "task": "fix(frontend): preserve subtask activity identity through comments",
       "sha": "145eeea57e22aa5881318ec75dc62ee5509f146e",
       "pushed": true
+    },
+    {
+      "task": "fix(collaboration): reconcile main and preserve the migration chain",
+      "sha": "012fa88d1c128e3215a27c707d7bd5d9407c859b",
+      "pushed": false
+    },
+    {
+      "task": "test(collaboration): cover upgrades from branch deletion markers",
+      "sha": "222817bbe7c6909ba7ac580d00d488b25475d641",
+      "pushed": false
+    },
+    {
+      "task": "test(search): verify delayed reads overlap the first opening",
+      "sha": "b13413ac98e201dd2b3fdb0b70a5768c72d7dde1",
+      "pushed": false
+    },
+    {
+      "task": "ci(deps): update Node setup and keep CodeQL steps in sync",
+      "sha": "1a4cfc99feb262b81dc2b0cff86350684cf9526b",
+      "pushed": false
+    },
+    {
+      "task": "build(deps): integrate the SignalR 11 client update",
+      "sha": "1654d2b8211d9077b6ea74fe8b01f922045fe9bc",
+      "pushed": false
+    },
+    {
+      "task": "build(deps): reconcile the grouped frontend release with main",
+      "sha": "235e6026faa1bb3b8ac5260811118d1aefb9e301",
+      "pushed": false
+    },
+    {
+      "task": "build(containers): align the .NET 10 SDK and runtime images",
+      "sha": "31865e86add411da91ac58d0d562d6a9f03922f6",
+      "pushed": false
+    },
+    {
+      "task": "test(category): prove deletion rollback through the HTTP pipeline",
+      "sha": "5d8818991cbcfc34f32e75630020a7953dc4f30f",
+      "pushed": false
+    },
+    {
+      "task": "fix(search): keep the selected category current during edits",
+      "sha": "67239b0ed223b5136f2593938b7a144e608e8688",
+      "pushed": false
+    },
+    {
+      "task": "fix(brand): sync the small icon with the locked Sharp export",
+      "sha": "452a0a2f252b86fb86e75eb034fdc5203b5c230a",
+      "pushed": false
     }
   ],
   "disposable_resources": [
@@ -3947,14 +4048,21 @@
     }
   ],
   "remaining_gates": {
-    "T14": "Cloud.ru connection, off-VM recovery checkpoint, production retention dry run and live event and archive verification; local main still needs to advance to the reviewed remote revision.",
+    "T14": "Verify predecessor results before CI changes. Deployment gates include the recovery checkpoint, operational restore, retention dry run, actual route and listener inventory, event delivery and archive checks. No production authorization is implied.",
     "T01": "DIST-009 authoritative deployment exclusivity closure in T14",
     "T05": "Working topology migration/historical replay pending T14+owner approval; complete erasure T02/T03/T04",
-    "T12": "OPS-003 historical usage/revocation decisions; OPS-004 compatible dependency resolution and full frontend gates; backend SBOM/image provenance",
+    "T12": "OPS-003 historical provenance and owner decisions remain open. Local OPS-004 passed. Refresh inventory for the final revision and verify published image provenance and integration of scanner policy.",
     "T08": "T14: inventory deployed schemas, verify full operational restore and controlled apply with owner approval",
     "T09": "T02/T14: dedicated Data Protection key storage design, backup/capacity/OOM and synthetic decrypt-after-restore before authorized switch",
-    "T02": "Access stamp availability, outgoing invitation privacy, BE-021 derived erasure and T14 key-ring/volume deployment.",
-    "T03": "DIST012 late task activity/tombstones and other lifecycle/inbox/ACK/crash/HTTP gates; BE021 derived erasure; BE022 server-side pagination verified via localhost HTTP and PostgreSQL; see the dated acceptance record. BE006 identity is locally verified through event, persistence, HTTP projection and BranchFeed; real browser and coordinated schema rollout remain."
+    "T02": "Verify previously issued access tokens during Redis failure, remaining erasure boundaries and operational key-ring migration.",
+    "T03": "Reconcile the dated BE-006, BE-021 and DIST-012 evidence. Verify remaining cancellation, concurrency, replay, crash, acknowledgement and HTTP boundaries.",
+    "T06": "Reconcile the DIST-004 through DIST-006 and DIST-012 evidence with the merged build. Preserve the deployment and redelivery limitations.",
+    "T07": "T14: verify actual proxy chain, mounted routes and gRPC listeners in the target environment.",
+    "T10": "Recheck session and notification recovery across the final six browser groups and the outage case.",
+    "T11": "T11.3: 40/48 p95 checks passed in the December 27 comparison. Recheck search, new-task category recovery, notices, page accessibility and motion on the final build.",
+    "T13": "Complete the browser matrix including a genuine disposable Todo outage. Carry the OPS-011 trigger coverage evidence into T14.",
+    "T15": "Reconcile maintained guides with the final code and recorded package deltas after T14.",
+    "T16": "Final acceptance after T15, including E2E, performance and release evidence."
   },
   "new_findings": [
     "BE-008",
@@ -3998,5 +4106,37 @@
     "CONT001001",
     "BE-038",
     "BE-039"
-  ]
+  ],
+  "local_recheck_20261227": {
+    "source": "5d881899 includes the HTTP rollback test. Backend assemblies were built from 31865e86 plus that test.",
+    "backend": {
+      "sdk": "10.0.405",
+      "postgres": "16.11",
+      "rabbitmq": "3.13.7",
+      "first_run": {
+        "passed": 2083,
+        "failed": 7,
+        "skipped": 0
+      },
+      "four_workers": {
+        "passed": 2090,
+        "failed": 0,
+        "skipped": 0
+      }
+    },
+    "frontend_dependencies": "235e6026: clean install, 3144 tests, 36 selected browser scenarios on six local APIs and Gateway. These runs precede the selected-category search fix.",
+    "search_comparison": "2006fd2f and d9aeb4f2, 320 total opens. All 32 delayed first opens displayed the task before the response, but eight p95 comparisons exceeded budget.",
+    "evidence": [
+      "results/T04.md",
+      "results/T08.md",
+      "results/T11.md",
+      "results/T12.md",
+      "results/T13.md",
+      "results/T07.md",
+      "results/evidence/brand-and-types-20261227.md"
+    ],
+    "search": "67239b0e: 203 palette tests, 22 New Task and late rename checks, 19 list checks, 38 motion checks and 4 cold inputs passed. Checks used synthetic responses.",
+    "brand": "452a0a2f: byte check passed after updating PNG compression only. Nine brand contract cases and both SVG themes passed.",
+    "proxy_and_quota": "64/64 in both merged server runs. See results/T07.md."
+  }
 }
