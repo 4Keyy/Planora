@@ -471,6 +471,13 @@ available. Realtime prepares its configured durable store through `RealtimeDatab
 before subscriptions consume events. Check [schema compatibility and migration history](database.md)
 before upgrading existing data.
 
+`NotificationDeliveries.AttemptCount` counts reservations made before the
+SignalR call. After a commit timeout, Realtime checks the pending delivery for
+the stored recipient and notification. On replay it checks the PostgreSQL row
+version returned by that update. This avoids reserving twice on a lost commit
+response. A send can still be repeated if its completion was never recorded.
+Clients deduplicate by notification ID.
+
 ## Known Configuration Inconsistencies To Keep Visible
 
 | Topic | What is inconsistent | Practical guidance |

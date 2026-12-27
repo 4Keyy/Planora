@@ -27,12 +27,16 @@ public sealed class NotificationStore : INotificationStore
 
     public async Task<NotificationPayload?> PreparePushAsync(Notification notification, CancellationToken cancellationToken = default)
     {
+        Guid? reservedId = null;
+        string? replayVersion = null;
         try
         {
             return await _db.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
                 notification,
                 async (note, token) =>
                 {
+                    reservedId = null;
+                    replayVersion = null;
                     // Always lock recipient before task. Cleanup takes only the affected scope.
                     await LockScopeAsync(NotificationDeletionScope.Recipient, note.UserId, token);
                     if (note.TaskId != Guid.Empty)
@@ -49,9 +53,19 @@ public sealed class NotificationStore : INotificationStore
                     if (stored is not null)
                     {
                         if (stored.UserId != note.UserId || stored.TaskId != note.TaskId) return null;
-                        var pending = await Pending(stored.Id, stored.UserId).ExecuteUpdateAsync(setters =>
-                            setters.SetProperty(d => d.AttemptCount, d => d.AttemptCount + 1), token);
-                        return pending == 1 ? NotificationPayload.From(stored) with { IsReplay = true } : null;
+                        // Redelivery constructs a new note ID. Capture the version we actually
+                        // wrote on the original delivery in the same round trip as the increment.
+                        var versions = await _db.Database.SqlQuery<string>($"""
+                            UPDATE "NotificationDeliveries"
+                            SET "AttemptCount" = "AttemptCount" + 1
+                            WHERE "NotificationId" = {stored.Id} AND "UserId" = {stored.UserId}
+                              AND "Status" = {nameof(NotificationDeliveryStatus.Pending)}
+                            RETURNING xmin::text AS "Value"
+                            """).ToListAsync(token);
+                        replayVersion = versions.SingleOrDefault();
+                        if (replayVersion is null) return null;
+                        reservedId = stored.Id;
+                        return NotificationPayload.From(stored) with { IsReplay = true };
                     }
 
                     var delivery = new NotificationDelivery(note.Id, note.UserId);
@@ -61,6 +75,7 @@ public sealed class NotificationStore : INotificationStore
                     try
                     {
                         await _db.SaveChangesAsync(token);
+                        reservedId = note.Id;
                         return NotificationPayload.From(note);
                     }
                     finally
@@ -70,7 +85,7 @@ public sealed class NotificationStore : INotificationStore
                         _db.Entry(delivery).State = EntityState.Detached;
                     }
                 },
-                (note, token) => _db.Notifications.IgnoreQueryFilters().AnyAsync(n => n.Id == note.Id, token),
+                (note, token) => VerifyReservationAsync(reservedId, note.UserId, replayVersion, token),
                 IsolationLevel.ReadCommitted,
                 cancellationToken);
         }
@@ -85,6 +100,25 @@ public sealed class NotificationStore : INotificationStore
                 notification.SourceEventId);
             return null;
         }
+    }
+
+    private Task<bool> VerifyReservationAsync(Guid? notificationId, Guid userId, string? replayVersion,
+        CancellationToken token)
+    {
+        // Only reached when the outcome of COMMIT is unknown. A no-op needs no retry.
+        if (notificationId is not Guid id) return Task.FromResult(true);
+        if (replayVersion is null) return Pending(id, userId).AnyAsync(token);
+
+        // A pending row existed before the replay. Only its new version proves that
+        // this reservation committed. A rollback must run the increment again.
+        return _db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (
+                SELECT 1 FROM "NotificationDeliveries"
+                WHERE "NotificationId" = {id} AND "UserId" = {userId}
+                  AND "Status" = {nameof(NotificationDeliveryStatus.Pending)}
+                  AND xmin::text = {replayVersion}
+            ) AS "Value"
+            """).SingleAsync(token);
     }
 
     private IQueryable<NotificationDelivery> Pending(Guid notificationId, Guid userId) =>

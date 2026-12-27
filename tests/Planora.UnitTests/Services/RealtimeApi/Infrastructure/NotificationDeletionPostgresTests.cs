@@ -19,6 +19,80 @@ namespace Planora.UnitTests.Services.RealtimeApi.Infrastructure;
 public sealed class NotificationDeletionPostgresTests
 {
     [PostgresFact]
+    public Task TimeoutBeforeCommit_RetriesOnlyRolledBackReservations() =>
+        CheckCommitTimeoutAsync(afterCommit: false);
+
+    [PostgresFact]
+    public Task TimeoutAfterCommit_DoesNotReserveAnotherAttempt() =>
+        CheckCommitTimeoutAsync(afterCommit: true);
+
+    private static async Task CheckCommitTimeoutAsync(bool afterCommit)
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await MigrateAsync(database);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var evt = Event(Guid.NewGuid(), Guid.NewGuid());
+        var sent = new List<NotificationPayload>();
+        var push = new Mock<INotificationService>();
+        push.Setup(p => p.SendToUserAsync(It.IsAny<NotificationPayload>(), It.IsAny<CancellationToken>()))
+            .Callback<NotificationPayload, CancellationToken>((payload, _) => sent.Add(payload))
+            .Returns(() => sent.Count == 1 ? Task.FromException(new IOException("SignalR down")) : Task.CompletedTask);
+
+        async Task DispatchAsync(CommitTimeout failure)
+        {
+            var options = new DbContextOptionsBuilder<RealtimeDbContext>(database.Options<RealtimeDbContext>())
+                .AddInterceptors(failure).Options;
+            await using var db = new RealtimeDbContext(options, Mock.Of<IDomainEventDispatcher>());
+            var handler = new NotificationEventHandler(NullLogger<NotificationEventHandler>.Instance, Store(db), push.Object);
+            await handler.HandleAsync(evt, timeout.Token);
+        }
+
+        var first = new CommitTimeout(afterCommit);
+        await Assert.ThrowsAsync<IOException>(() => DispatchAsync(first));
+        Assert.True(first.Triggered);
+        var replay = new CommitTimeout(afterCommit);
+        await DispatchAsync(replay);
+        Assert.True(replay.Triggered);
+        await DeliverAsync(database, evt, push.Object);
+        Assert.Equal(2, sent.Count);
+        Assert.False(sent[0].IsReplay);
+        Assert.True(sent[1].IsReplay);
+        Assert.Equal(sent[0].Id, sent[1].Id);
+        await using var check = NewContext(database);
+        Assert.Equal(sent[0].Id, (await check.Notifications.SingleAsync(timeout.Token)).Id);
+        var delivery = await check.NotificationDeliveries.SingleAsync(timeout.Token);
+        Assert.Equal(sent[0].Id, delivery.NotificationId);
+        Assert.NotNull(delivery.DeliveredAtUtc);
+        Assert.Equal(2, delivery.AttemptCount);
+    }
+
+    [PostgresFact]
+    public async Task TimeoutAfterCommit_OtherConsumerFinishedBeforeVerification_SuppressesStalePush()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await MigrateAsync(database);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var evt = Event(Guid.NewGuid(), Guid.NewGuid());
+        var push = new Mock<INotificationService>();
+        var failure = new CommitTimeout(afterCommit: true, () => DeliverAsync(database, evt, push.Object));
+        var options = new DbContextOptionsBuilder<RealtimeDbContext>(database.Options<RealtimeDbContext>())
+            .AddInterceptors(failure).Options;
+        await using var db = new RealtimeDbContext(options, Mock.Of<IDomainEventDispatcher>());
+        var handler = new NotificationEventHandler(NullLogger<NotificationEventHandler>.Instance, Store(db), push.Object);
+
+        await handler.HandleAsync(evt, timeout.Token);
+
+        Assert.True(failure.Triggered);
+        await using var check = NewContext(database);
+        var delivery = await check.NotificationDeliveries.SingleAsync(timeout.Token);
+        Assert.Equal(2, delivery.AttemptCount);
+        Assert.NotNull(delivery.DeliveredAtUtc);
+        var sent = Assert.IsType<NotificationPayload>(Assert.Single(push.Invocations).Arguments[0]);
+        Assert.True(sent.IsReplay);
+        Assert.Equal(delivery.NotificationId, sent.Id);
+    }
+
+    [PostgresFact]
     public async Task CrashBeforeSend_ResumesOnlyPendingLogForOriginalScope()
     {
         await using var database = await TemporaryDatabase.CreateAsync();
@@ -306,6 +380,33 @@ public sealed class NotificationDeletionPostgresTests
 
     private static NotificationEvent Event(Guid user, Guid task = default) =>
         new(user, "Synthetic title", "Synthetic body", NotificationType.CommentAdded, task);
+
+    private sealed class CommitTimeout(bool afterCommit, Func<Task>? beforeTimeout = null) : DbTransactionInterceptor
+    {
+        public bool Triggered { get; private set; }
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction,
+            TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (!afterCommit) FailOnce();
+            return ValueTask.FromResult(result);
+        }
+
+        public override async Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            if (!afterCommit || Triggered) return;
+            if (beforeTimeout is not null) await beforeTimeout().WaitAsync(cancellationToken);
+            FailOnce();
+        }
+
+        private void FailOnce()
+        {
+            if (Triggered) return;
+            Triggered = true;
+            throw new TimeoutException("Synthetic notification commit timeout");
+        }
+    }
 
     private sealed class PauseBeforeDeliveryCleanup : DbCommandInterceptor
     {
