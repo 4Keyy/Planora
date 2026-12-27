@@ -160,8 +160,8 @@ describe("UndoBar", () => {
     // The whole point: nothing has happened yet.
     expect(commit).not.toHaveBeenCalled()
 
-    vi.advanceTimersByTime(UNDO_WINDOW_MS + 50)
-    await waitFor(() => expect(commit).toHaveBeenCalledTimes(1))
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 50) })
+    expect(commit).toHaveBeenCalledTimes(1)
     expect(rollback).not.toHaveBeenCalled()
   })
 
@@ -179,8 +179,8 @@ describe("UndoBar", () => {
     // the undo honest rather than an optimistic lie. Asserting on the bar's
     // disappearance would test framer-motion's exit animation, which does not run
     // to completion in jsdom; the commit is the behaviour that matters.
-    vi.advanceTimersByTime(UNDO_WINDOW_MS + 50)
-    await waitFor(() => expect(commit).not.toHaveBeenCalled())
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 50) })
+    expect(commit).not.toHaveBeenCalled()
   })
 
   it("commits the first action when a second one starts", async () => {

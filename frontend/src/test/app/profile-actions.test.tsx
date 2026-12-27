@@ -115,6 +115,15 @@ async function renderProfile() {
   await waitFor(() => expect(screen.getByLabelText("First name")).toHaveValue("Alex"))
 }
 
+// Keep the immediate privacy checks synchronous. Then settle all section
+// reads before checking again, even if the new account has the same name.
+async function settleProfileReads() {
+  await act(async () => {
+    await Promise.all(vi.mocked(api.get).mock.results.map(result => result.value))
+  })
+  expect(screen.getByLabelText("First name")).toHaveValue("Alex")
+}
+
 describe("Profile overview recovery", () => {
   it.each([true, false])("waits for the profile and security facts before showing a verdict, verified: %s", async verified => {
     const read = vi.mocked(api.get).getMockImplementation()!
@@ -550,7 +559,7 @@ describe("Two-factor recovery", () => {
     expect(screen.queryByText(codes[0])).toBeNull()
     switchSession(me.id)
     expect(screen.queryByText(codes[0])).toBeNull()
-    await waitFor(() => expect(screen.getByLabelText("First name")).toHaveValue("Alex"))
+    await settleProfileReads()
     expect(screen.queryByText(codes[0])).toBeNull()
   })
 
@@ -921,7 +930,7 @@ describe("Profile account actions", () => {
     expect(screen.getByLabelText(field)).toHaveValue("private-draft")
     act(() => useAuthStore.getState().setAuth({ userId: me.id, accessToken: "another-login" }))
     expect(screen.getByLabelText(field)).toHaveValue("")
-    await waitFor(() => expect(screen.getByLabelText("First name")).toHaveValue("Alex"))
+    await settleProfileReads()
     expect(screen.getByLabelText(field)).toHaveValue("")
   })
 

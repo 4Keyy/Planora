@@ -310,6 +310,7 @@ describe("Overlay opening from a card", () => {
   })
 
   it.each([false, true])("opens its backdrop with the task editor's TWEEN_FAST (reduced motion: %s)", async (reduce) => {
+    motion.holdExits = true
     motion.reduce = reduce
     recordCard()
     const onClose = vi.fn()
@@ -323,19 +324,23 @@ describe("Overlay opening from a card", () => {
     expect(backdrop.style.animation).toBe("none")
     expect(backdrop).toHaveAttribute("data-state", "closed")
     expect(motion.backdropStarts).toContainEqual([{ opacity: 0 }, TWEEN_FAST])
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    await act(async () => motion.exitResolvers.at(-1)!())
+    expect(screen.queryByRole("dialog")).toBeNull()
   })
 
   it.each([false, true])("uses the short exit without a card (reduced motion: %s)", async (reduce) => {
+    motion.holdExits = true
     motion.reduce = reduce
     const onClose = vi.fn()
     const view = render(<Overlay open animateFromOrigin onClose={onClose} title="New category">body</Overlay>)
     view.rerender(<Overlay open={false} animateFromOrigin onClose={onClose} title="New category">body</Overlay>)
     expect(exits()[0]).toMatchObject({ to: 0, transition: { duration: DURATION_FAST, ease: EASE_STANDARD } })
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    await act(async () => motion.exitResolvers.at(-1)!())
+    expect(screen.queryByRole("dialog")).toBeNull()
   })
 
   it("keeps focus trapped and restores it to the category trigger on close", async () => {
+    motion.holdExits = true
     const onClose = vi.fn()
     const trigger = document.createElement("button")
     document.body.append(trigger)
@@ -348,7 +353,8 @@ describe("Overlay opening from a card", () => {
     expect(screen.getByRole("button", { name: "first" })).toHaveFocus()
     view.rerender(<Overlay open={false} animateFromOrigin onClose={onClose} title="Edit">body</Overlay>)
     expect(trigger).toHaveFocus()
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    await act(async () => motion.exitResolvers.at(-1)!())
+    expect(screen.queryByRole("dialog")).toBeNull()
     trigger.remove()
   })
 })
