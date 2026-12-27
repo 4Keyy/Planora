@@ -23,7 +23,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `search-cold-input.mjs` | Immediate typing during a delayed search script and delayed results, stable field and backdrop | Local production build on 127.0.0.1, Chromium |
 | `search-lists.mjs` | Loss of access during reconnect and on duplicate live updates, delayed pages, early Enter, 429/503 retry, shared Retry-After from Tasks to search, hidden and deleted rows, preview scrolling by mouse and keyboard, focus and typing across the 767/768 px boundary, selected tabs on small screens, a scrolled list reopened mid-fold | Local frontend on 127.0.0.1, Chromium, simulated socket and HTTP |
 | `profile-friends.mjs` | Profile to search during a 429, failed lists and manual recovery at 390 and 1440 px | Local frontend on 127.0.0.1, Chromium |
-| `search-motion.mjs` | Exit geometry, focus and scroll restoration with a stationary or moved trigger | Local frontend on 127.0.0.1, Chromium |
+| `search-motion.mjs` | Exit geometry, focus, scroll restoration, early paste and viewport changes during collapse | Local frontend on 127.0.0.1, Chromium |
 | `category-motion.mjs` | Category editor exit after grid reflow or wheel input, pending edits during deletion | Local frontend on 127.0.0.1, Chromium |
 | `search-render.mjs` | Compare the settled dialog with and without motion on the same display | Local production build on 127.0.0.1, Chromium |
 | `search-compare.mjs` | Compare complete paired search timing samples | Node.js and two JSONL datasets |
@@ -121,6 +121,7 @@ node tools/ui-audit/profile-friends.mjs --base http://127.0.0.1:23000 --channel 
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --interrupt
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --stall
+node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --resize
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --stall
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --grid

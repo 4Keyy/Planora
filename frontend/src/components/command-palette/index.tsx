@@ -935,26 +935,45 @@ function SessionPalette({ pending }: HostProps) {
 
   useLayoutEffect(() => {
     if (!panel) return
+    const measureOrigin = (origin?: OriginRect) => {
+      const control = originElement.current?.isConnected ? originElement.current : null
+      const source = origin ?? rectOf(control) ?? morph.get().origin
+      originRef.current = source
+      if (!source) return
+      const { rect, radius } = measureAtRest(panel)
+      if (!rect) return morph.set(DROP)
+      const next = morphFrom(source, rect, controlRadius(control, source), radius)
+      // Results can change the panel's height between two paints. Anchor its
+      // top edge during the spring so a shorter list cannot lift it offscreen.
+      if (open) next.y = source.top - rect.top
+      morph.set(next)
+    }
     if (!open) {
       if (!wasOpen.current) return
       wasOpen.current = false
       stop()
+      panel.style.transformOrigin = ""
       const exitRun = ++animationRun.current
-      if (!reduce) {
-        const control = originElement.current?.isConnected ? originElement.current : null
-        const origin = rectOf(control) ?? morph.get().origin
-        originRef.current = origin
-        if (origin) {
-          const { rect, radius } = measureAtRest(panel)
-          if (rect) morph.set(morphFrom(origin, rect, controlRadius(control, origin), radius))
-        }
-      }
+      if (!reduce) measureOrigin()
       const grow = morph.get().grow && !reduce
       const duration = grow ? DURATION_UI : DURATION_FAST
-      fold(panel, duration, () => {
+      const finish = () => {
         if (animationRun.current === exitRun && !wasOpen.current) finishExit()
-      })
-      return
+      }
+      fold(panel, duration, finish)
+      if (!grow) return
+
+      // The native keyframes contain the old viewport's offsets and scale.
+      // Continue from the visible progress and keep the original deadline.
+      const deadline = performance.now() + duration * 1000
+      const onResize = () => {
+        if (!panel.isConnected || wasOpen.current || animationRun.current !== exitRun) return
+        stop()
+        measureOrigin()
+        fold(panel, Math.max(0, deadline - performance.now()) / 1000, finish)
+      }
+      window.addEventListener("resize", onResize)
+      return () => window.removeEventListener("resize", onResize)
     }
     if (wasOpen.current) return
     wasOpen.current = true
@@ -966,19 +985,36 @@ function SessionPalette({ pending }: HostProps) {
     panel.style.willChange = origin || reduce ? "" : "transform, opacity"
     // Both drops use the panel's rounded-xl token. Only a button morph
     // needs to clear the transform and synchronously measure the layout.
+    let release: (() => void) | undefined
     if (reduce) morph.set(dropMorph(DROP.restRadius, 0, 1))
     else if (!origin) morph.set(DROP)
     else {
-      const { rect, radius } = measureAtRest(panel)
-      morph.set(rect ? morphFrom(origin, rect, controlRadius(originElement.current, origin), radius) : DROP)
+      panel.style.transformOrigin = "top"
+      measureOrigin(origin)
+      const onResize = () => measureOrigin()
+      window.addEventListener("resize", onResize)
+      const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(([entry]) => {
+        const height = entry?.borderBoxSize?.[0]?.blockSize
+        const current = morph.get()
+        if (!height || !current.origin) return
+        const sy = current.origin.height / height
+        if (sy !== current.sy) morph.set({ ...current, sy })
+      })
+      observer?.observe(panel, { box: "border-box" })
+      release = () => {
+        observer?.disconnect()
+        window.removeEventListener("resize", onResize)
+      }
     }
     void play(1, reduce ? { duration: DURATION_FAST, ease: EASE_STANDARD } : {
       ...SPRING_LAYOUT, restDelta: 0.0005, restSpeed: 0.005,
     }).then(() => {
+      release?.()
       // Retire the temporary keyboard layer at rest. A late completion must
       // leave the layer of a newer run (including an interrupted exit) alone.
       if (animationRun.current === entranceRun && wasOpen.current) panel.style.willChange = ""
     })
+    return release
   }, [panel, open, reduce, finishExit, morph, play, fold, stop])
 
   useLayoutEffect(() => () => {

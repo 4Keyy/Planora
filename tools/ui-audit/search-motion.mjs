@@ -14,11 +14,12 @@ const { values } = parseArgs({ options: {
   channel: { type: 'string' },
   interrupt: { type: 'boolean', default: false },
   stall: { type: 'boolean', default: false },
+  resize: { type: 'boolean', default: false },
 } })
 const base = new URL(values.base)
 assert.equal(base.protocol, 'http:')
 assert.equal(base.hostname, '127.0.0.1')
-assert.ok(!(values.interrupt && values.stall), 'Run --interrupt and --stall separately')
+assert.ok([values.interrupt, values.stall, values.resize].filter(Boolean).length <= 1, 'Run motion modes separately')
 
 function watchExit(panel, button) {
   const rows = window.exitSamples = []
@@ -32,6 +33,7 @@ function watchExit(panel, button) {
     rows.push({
       opacity: Number(getComputedStyle(panel).opacity),
       scrollY: window.scrollY,
+      viewport: window.innerWidth,
       locked: document.documentElement.style.overflow === 'hidden',
       center: Math.hypot(dx, dy),
       size: Math.max(Math.abs(a.width - b.width), Math.abs(a.height - b.height)),
@@ -173,6 +175,56 @@ async function check(browser, width, height, reduce) {
     await expect(button).toBeEnabled({ timeout: 10000 })
     const overflow = () => page.evaluate(() => document.documentElement.style.overflow)
     const initial = await overflow()
+    if (values.resize) {
+      // A paste collapses the results while the entrance is still growing.
+      await page.evaluate(() => {
+        const tops = []
+        let frame
+        const sample = () => {
+          const panel = document.querySelector('[data-command-palette]')
+          if (panel?.querySelector('[role=combobox]')?.value) {
+            const style = getComputedStyle(panel)
+            if (Number(style.opacity) > 0 && style.transform !== 'none') tops.push(panel.getBoundingClientRect().top)
+          }
+          frame = requestAnimationFrame(sample)
+        }
+        frame = requestAnimationFrame(sample)
+        window.stopWatchingTops = () => {
+          cancelAnimationFrame(frame)
+          return tops
+        }
+      })
+      await button.click()
+      const input = panel.getByRole('combobox')
+      await page.keyboard.insertText('qqqqzzzznonexistent')
+      await expect(input).toHaveValue('qqqqzzzznonexistent')
+      await expect(panel).toHaveCSS('opacity', '1')
+      await expect(panel).toHaveCSS('transform', 'none')
+      const tops = await page.evaluate(() => window.stopWatchingTops())
+      console.log(JSON.stringify({ width, minTop: Math.min(...tops), samples: tops.length }))
+      assert.ok(tops.length, 'Input missed the live entrance')
+      assert.ok(Math.min(...tops) >= 0, 'Search moved above the viewport during input')
+      await page.keyboard.press('Escape')
+      await expect(input).toHaveValue('')
+      await expect(input).toBeFocused()
+      // Only a viewport change during the native animation exercises retargeting.
+      const next = width === 390 ? { width: 520, height: 700 } : { width: 980, height: 740 }
+      await panel.evaluate(watchExit, await button.elementHandle())
+      await page.keyboard.press('Escape')
+      await page.setViewportSize(next)
+      await panel.waitFor({ state: 'detached' })
+      const rows = await page.evaluate(() => window.exitSamples)
+      const last = rows.at(-1)
+      console.log(JSON.stringify({ width, resizedTo: next.width, last }))
+      assert.ok(rows.some(r => r.viewport === next.width && r.opacity > 0), 'Resize missed the live fold')
+      assert.equal(last.viewport, next.width)
+      assert.ok(last.center < 1 && last.size < 1, 'Fold landed on stale search geometry')
+      assert.ok(rows.every(r => !r.opacity || r.locked), 'Unlocked before landing')
+      await expect(button).toBeFocused()
+      await expect.poll(overflow).toBe(initial)
+      assert.deepEqual(errors, [])
+      return
+    }
     if (values.stall) {
       for (const fallback of [false, true]) {
         await checkStalledExit(page, panel, button, width, reduce, fallback)
@@ -283,7 +335,8 @@ async function check(browser, width, height, reduce) {
 const browser = await chromium.launch({ channel: values.channel })
 try {
   for (const [width, height] of [[390, 844], [768, 1024], [1440, 900]]) {
-    for (const reduce of [false, true]) await check(browser, width, height, reduce)
+    if (values.resize && width === 768) continue
+    for (const reduce of values.resize ? [false] : [false, true]) await check(browser, width, height, reduce)
   }
 } finally {
   await browser.close()
