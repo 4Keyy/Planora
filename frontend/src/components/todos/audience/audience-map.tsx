@@ -25,7 +25,7 @@ import { motion } from "@/components/ui/motion"
 import { useInert } from "@/hooks/use-inert"
 import { AudienceRing } from "@/components/ui/audience-ring"
 import { AudienceLink, useClock, useDrift, useOnScreen } from "@/components/ui/audience-motion"
-import { FIELD_LABEL_CLASS } from "@/components/ui/field"
+import { FIELD_LABEL_CLASS } from "@/components/ui/field-label"
 import { FriendAvatar } from "@/components/todos/edit-todo-modal/friend-avatar"
 import { useFriendAffinity } from "@/hooks/use-friend-affinity"
 import {
