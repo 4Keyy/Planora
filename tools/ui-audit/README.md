@@ -14,6 +14,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `branch-layout.mjs` | Full author names, phone scrolling, quote navigation, live quote edits and detachment with a draft at 320, 390 and 1440 px | Local frontend on 127.0.0.1, Playwright browser |
 | `new-task-recovery.mjs` | First-open categories and sharing after a failed read | Local frontend on 127.0.0.1, Playwright browser |
 | `notification-pages.mjs` | Unread count after 429 and focus, cancellation of queued retries on Escape, delayed login, older notifications, 503 retry and keyboard focus | Local frontend on 127.0.0.1, Playwright browser |
+| `notification-reconnect.mjs` | Reconnect with the bell open, repeat a delayed push during refresh and verify row order, card badges and request counts | Local same-origin frontend on 127.0.0.1, Playwright browser, simulated socket and HTTP |
 | `session-tabs.mjs` | Concurrent session restore, rotating HttpOnly test cookie, 429 and logout | Local frontend on 127.0.0.1, Chromium with Web Locks |
 | `system-notifications.mjs` | Active task clicks and dismissal on logout from another tab | Local frontend on 127.0.0.1, Chromium |
 | `card-visibility.mjs` | Keyboard focus after a failed hide on Tasks and Dashboard, including moving away during the request | Local frontend on 127.0.0.1, Chromium |
@@ -53,6 +54,7 @@ For an isolated preview with the system Edge browser:
 node tools/ui-audit/route-states.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/new-task-recovery.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/notification-pages.mjs --base http://127.0.0.1:23000 --channel msedge
+node tools/ui-audit/notification-reconnect.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/session-tabs.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/system-notifications.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/card-visibility.mjs --base http://127.0.0.1:23000 --channel msedge

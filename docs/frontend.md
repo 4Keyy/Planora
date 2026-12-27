@@ -433,8 +433,12 @@ Changing either drops old responses and removes that session's notification toas
 An older summary cannot overwrite a live event or a pending read action. The store
 coalesces overlapping requests and reconciles the counts once pending actions settle.
 When the socket is down it polls the summary every 20 seconds while visible; it
-deduplicates live ids and caps the in-memory bell list at 100 items. Read actions
-are optimistic and reconcile from a later summary on failure. OS notifications
+deduplicates live ids and caps the in-memory bell list at 100 items. The latest
+page merges concurrent pushes by descending event time, then descending ID,
+matching the server cursor even within a millisecond. A late unread event adds
+to its type count without moving that type's last event backwards. Browsing
+history keeps the current page in place. Read actions are optimistic and
+reconcile from a later summary on failure. OS notifications
 require browser permission and a background or unfocused tab. They belong to the
 session that received them. On logout, a new login or a change of account, the
 tab revokes pending clicks and asks the browser to close those notifications.

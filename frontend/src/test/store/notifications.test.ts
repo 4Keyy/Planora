@@ -160,6 +160,71 @@ describe("notifications store", () => {
   })
 
   describe("same-session ordering", () => {
+    const time = (fraction = "") => `2026-12-27T10:00:00${fraction}Z`
+
+    it("keeps the newest 100 rows even if a replay arrives beyond the tail", async () => {
+      const rows = Array.from({ length: 100 }, (_, i) =>
+        payload({ id: String(100 - i), occurredOnUtc: time("." + String(999 - i)) }))
+      const get = vi.spyOn(api, "get").mockResolvedValueOnce({ data: rows } as never)
+        .mockResolvedValue(summary(1) as never)
+      await notices().loadList()
+      notices().ingest(payload({ id: "late", occurredOnUtc: time(), isReplay: true }))
+      await vi.waitFor(() => expect(notices().totalUnread).toBe(1))
+      expect(notices().items.map(n => n.id)).toEqual(rows.map(n => n.id))
+      notices().ingest(payload({ id: "insert", occurredOnUtc: "2026-12-27T11:00:00.9985+01:00" }))
+      expect(notices().items).toHaveLength(100)
+      expect(notices().items.slice(0, 3).map(n => n.id)).toEqual(["100", "insert", "99"])
+      expect(notices().items.at(-1)?.id).toBe("2")
+      expect(notices().perTask[TASK].latestType).toBe("comment.added")
+      expect(get).toHaveBeenCalledTimes(2)
+    })
+
+    it("keeps the newest group and list row when a delayed message arrives twice", () => {
+      const late = payload({ id: "late", occurredOnUtc: time(".123") })
+      notices().ingest(payload({ id: "latest", occurredOnUtc: time(".123456") }))
+      notices().ingest(payload({ id: "middle", type: "task.review", occurredOnUtc: time(".1234") }))
+      expect(notices().ingest(late)).toBe(true)
+      expect(notices().ingest(late)).toBe(false)
+      expect(notices().perTask[TASK]).toMatchObject({
+        count: 3, latestType: "comment.added",
+        groups: [
+          { type: "comment.added", count: 2, latestOccurredOn: time(".123456") },
+          { type: "task.review", count: 1, latestOccurredOn: time(".1234") },
+        ],
+      })
+      expect(notices().items.map(n => n.id)).toEqual(["latest", "middle", "late"])
+      expect(notices().totalUnread).toBe(3)
+    })
+
+    it("compares fractional seconds and preserves the server's order on group ties", async () => {
+      const groups = [
+        { type: "task.review", count: 1, latestOccurredOnUtc: time(".1") },
+        { type: "comment.added", count: 1, latestOccurredOnUtc: time(".1") },
+        { type: "subtask.added", count: 1, latestOccurredOnUtc: time() },
+      ]
+      vi.spyOn(api, "get").mockResolvedValue({
+        data: { totalUnread: 3, perTask: [{ taskId: TASK, count: 3, latestType: "task.review", groups }] },
+      } as never)
+      await notices().hydrate()
+      expect(notices().perTask[TASK].groups.map(g => g.type)).toEqual(groups.map(g => g.type))
+    })
+
+    it("merges pushes into a reconnect response by timestamp then descending notification ID", async () => {
+      const pending = deferred()
+      vi.spyOn(api, "get").mockReturnValue(pending.promise as never)
+      const list = notices().loadList("resync")
+      const late = payload({ id: TASK, occurredOnUtc: time(".1234560") })
+      notices().ingest(late)
+      pending.resolve({ data: [
+        payload({ id: "newest", occurredOnUtc: time(".1234561") }),
+        payload({ id: TASK2, occurredOnUtc: time(".123456") }),
+        late,
+        payload({ id: "oldest", occurredOnUtc: time() }),
+      ] })
+      await list
+      expect(notices().items.map(n => n.id)).toEqual(["newest", TASK2, TASK, "oldest"])
+    })
+
     it.each(["task", "all"])("applies a concurrent %s read to rows still loading", async kind => {
       const pending = deferred()
       vi.spyOn(api, "get").mockReturnValue(pending.promise as never)
@@ -215,11 +280,12 @@ describe("notifications store", () => {
       const pending = deferred()
       vi.spyOn(api, "get").mockReturnValue(pending.promise as never)
       vi.spyOn(api, "post").mockResolvedValue(summary(0) as never)
-      notices().ingest(payload({ id: "old" }))
+      const old = payload({ id: "old", occurredOnUtc: time(".2") })
+      notices().ingest(old)
       const list = notices().loadList()
       await notices().markRead(["old"])
-      notices().ingest(payload({ id: "live" }))
-      pending.resolve({ data: [payload({ id: "old" }), payload({ id: "older" })] })
+      notices().ingest(payload({ id: "live", occurredOnUtc: time(".3") }))
+      pending.resolve({ data: [old, payload({ id: "older", occurredOnUtc: time(".1") })] })
       await list
       expect(notices().items.map(n => [n.id, n.isRead])).toEqual([["live", false], ["old", true], ["older", false]])
     })
@@ -579,15 +645,16 @@ describe("notifications store", () => {
       await notices().loadList()
       await notices().loadList("older")
       const request = notices().loadList("newer")
-      notices().ingest(payload({ id: "event" }))
+      const event = payload({ id: "event", occurredOnUtc: "2026-12-25T10:01:00Z" })
+      notices().ingest(event)
       failed.reject(new Error("offline"))
       await request
       expect(notices().items.map(n => n.id)).toEqual(["b"])
       expect(notices().totalUnread).toBe(1)
       const request2 = notices().loadList("retry")
-      notices().ingest(payload({ id: "second" }))
+      notices().ingest(payload({ id: "second", occurredOnUtc: "2026-12-25T10:02:00Z" }))
       expect(notices().items.map(n => n.id)).toEqual(["b"])
-      retry.resolve({ data: [payload({ id: "event" }), payload({ id: "a" })] })
+      retry.resolve({ data: [event, ...page("a").data] })
       await request2
       expect(notices().items.map(n => n.id)).toEqual(["second", "event", "a"])
     })
@@ -662,8 +729,8 @@ describe("notifications store", () => {
     })
 
     it("increments an existing per-task count", () => {
-      useNotificationStore.getState().ingest(payload({ id: "x1" }))
-      useNotificationStore.getState().ingest(payload({ id: "x2", type: "subtask.added" }))
+      notices().ingest(payload({ id: "x1", occurredOnUtc: "2026-12-25T10:01:00Z" }))
+      notices().ingest(payload({ id: "x2", type: "subtask.added", occurredOnUtc: "2026-12-25T10:02:00Z" }))
       const tu = useNotificationStore.getState().perTask[TASK]
       expect(tu).toMatchObject({ count: 2, latestType: "subtask.added" })
       // Two distinct types → two groups; the newest (subtask.added) leads.

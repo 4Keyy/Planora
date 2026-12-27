@@ -55,9 +55,38 @@ interface SummaryDto {
   }>
 }
 
-/** Sort a task's type-groups newest-first (descending by latest timestamp). Pure; returns a copy. */
+// .NET trims trailing zeroes. Date.parse handles offsets but drops the last
+// four fractional digits, which can distinguish events in the same millisecond.
+function subMillisecond(value: string) {
+  const fraction = /\.(\d{4,7})/.exec(value)?.[1]
+  return fraction ? Number(fraction.slice(3).padEnd(4, "0")) : 0
+}
+
+function newestFirst(a: string, b: string) {
+  if (a === b) return 0
+  const left = Date.parse(a)
+  const right = Date.parse(b)
+  // An older summary may have no group timestamp.
+  if (Number.isNaN(left)) return Number.isNaN(right) ? 0 : 1
+  if (Number.isNaN(right)) return -1
+  return right - left || subMillisecond(b) - subMillisecond(a)
+}
+
+// Match the server's descending (OccurredOnUtc, Id) cursor order.
+function compareRows(a: AppNotification, b: AppNotification) {
+  return newestFirst(a.occurredOn, b.occurredOn) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+}
+
+function insertLive(items: AppNotification[], incoming: AppNotification) {
+  const index = items.findIndex(row => compareRows(incoming, row) < 0)
+  if (index < 0 && items.length >= MAX_ITEMS) return items
+  const result = items.slice(0, MAX_ITEMS - 1)
+  result.splice(index < 0 ? result.length : index, 0, incoming)
+  return result
+}
+
 function sortGroups(groups: TaskUnreadGroup[]): TaskUnreadGroup[] {
-  return [...groups].sort((a, b) => (a.latestOccurredOn < b.latestOccurredOn ? 1 : -1))
+  return [...groups].sort((a, b) => newestFirst(a.latestOccurredOn, b.latestOccurredOn))
 }
 
 interface NotificationsState {
@@ -350,7 +379,8 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
       const fetched = (res.data ?? [])
         .filter(it => it.userId === scope.userId && !added.has(it.id))
         .map(it => normalize(targets.some(t => matchesRead(it, t)) ? { ...it, isRead: true } : it))
-      const items = [...live, ...fetched].slice(0, MAX_ITEMS)
+      const merged = live.length ? [...live, ...fetched].sort(compareRows) : fetched
+      const items = merged.slice(0, MAX_ITEMS)
       const seen = new Set(get().seen)
       for (const it of items) seen.add(it.id)
       const next = res.headers?.["x-next-cursor"]
@@ -372,7 +402,7 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
   },
 
   /**
-   * Apply a live notification: dedupe, bump the per-task + total unread counts, prepend to the list
+   * Apply a live notification: dedupe, bump the per-task + total unread counts, insert by event time
    * and surface an in-app toast. Notifications for an event the viewer triggered never reach here —
    * the actor is excluded server-side.
    */
@@ -390,8 +420,8 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
       seen.add(id)
 
       // Pushes still update unread badges and toasts while browsing history.
-      if (scope.returningLive) scope.returningLive = [n, ...scope.returningLive].slice(0, MAX_ITEMS)
-      const items = state.hasNewer ? state.items : [n, ...state.items].slice(0, MAX_ITEMS)
+      if (scope.returningLive) scope.returningLive = insertLive(scope.returningLive, n)
+      const items = state.hasNewer ? state.items : insertLive(state.items, n)
 
       let perTask = state.perTask
       if (n.taskId && n.taskId !== EMPTY_GUID && increment) {
@@ -399,7 +429,9 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
         const groups = existing ? existing.groups.map((g) => ({ ...g })) : []
         const gi = groups.findIndex((g) => g.type === n.type)
         if (gi >= 0) {
-          groups[gi] = { ...groups[gi], count: groups[gi].count + 1, latestOccurredOn: n.occurredOn }
+          const group = groups[gi]
+          group.count++
+          if (newestFirst(n.occurredOn, group.latestOccurredOn) < 0) group.latestOccurredOn = n.occurredOn
         } else {
           groups.push({ type: n.type, count: 1, latestOccurredOn: n.occurredOn })
         }
