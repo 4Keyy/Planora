@@ -16,6 +16,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `notification-pages.mjs` | Unread count after 429 and focus, cancellation of queued retries on Escape, delayed login, older notifications, 503 retry and keyboard focus | Local frontend on 127.0.0.1, Playwright browser |
 | `session-tabs.mjs` | Concurrent session restore, rotating HttpOnly test cookie, 429 and logout | Local frontend on 127.0.0.1, Chromium with Web Locks |
 | `system-notifications.mjs` | Active task clicks and dismissal on logout from another tab | Local frontend on 127.0.0.1, Chromium |
+| `card-visibility.mjs` | Keyboard focus after a failed hide on Tasks and Dashboard, including moving away during the request | Local frontend on 127.0.0.1, Chromium |
 | `search-timing.mjs` | First and repeated search openings | Local frontend on 127.0.0.1, Chromium |
 | `search-cold-input.mjs` | Immediate typing during a delayed search script and delayed results, stable field and backdrop | Local production build on 127.0.0.1, Chromium |
 | `search-lists.mjs` | Delayed pages, early Enter, 429/503 retry, shared Retry-After from Tasks to search, hidden and deleted rows, preview scrolling by mouse and keyboard, focus and typing across the 767/768 px boundary, selected tabs on small screens, a scrolled list reopened mid-fold | Local frontend on 127.0.0.1, Chromium |
@@ -54,6 +55,7 @@ node tools/ui-audit/new-task-recovery.mjs --base http://127.0.0.1:23000 --channe
 node tools/ui-audit/notification-pages.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/session-tabs.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/system-notifications.mjs --base http://127.0.0.1:23000 --channel msedge
+node tools/ui-audit/card-visibility.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/branch-touch.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/branch-activity.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/branch-layout.mjs --base http://127.0.0.1:23000 --channel msedge

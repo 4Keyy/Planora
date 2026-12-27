@@ -730,6 +730,9 @@ pushes the cards below it in step and is re-dealt around 180ms after it settles.
 During pending visibility or completion changes, the card suppresses its hover
 lift while still handling pointer exit. Leaving the card before the request
 finishes must not lift it when the response arrives.
+If saving visibility fails, the restored card takes keyboard focus back from
+the departing toggle. Focus stays put if the user moved to a different control
+while the request was pending.
 The Dashboard grid's `HeightGlide` limits the change in its painted height to
 40 CSS pixels per frame, so a large page-to-page difference cannot move the
 pager by a large step even when two response transitions overlap. It retargets

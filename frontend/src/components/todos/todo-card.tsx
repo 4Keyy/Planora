@@ -228,12 +228,17 @@ function TodoCardComponent({
   // Reversing an exit reuses the first button. Its ref does not mount again.
   useLayoutEffect(() => {
     const pending = focusAfterToggle.current
-    if (!pending || pending.target !== (isCollapsed ? "expand" : "collapse")) return
-    focusAfterToggle.current = null
+    const requested = pending?.target === (isCollapsed ? "expand" : "collapse")
+    if (requested) focusAfterToggle.current = null
     const node = isCollapsed ? expandButtonRef.current : collapseButtonRef.current
     if (!node) return
     const doc = node.ownerDocument
-    const stillHere = () => doc.activeElement === doc.body || doc.activeElement === pending.source
+    // A failed save reverses the optimistic fold without another button press.
+    // Only follow that reversal if focus is still on the control fading out.
+    const outgoing = isCollapsed ? collapseButtonRef.current : expandButtonRef.current
+    if (!requested && (!outgoing || doc.activeElement !== outgoing)) return
+    const source = requested ? pending.source : outgoing
+    const stillHere = () => doc.activeElement === doc.body || doc.activeElement === source
     if (!stillHere()) return
     const focus = () => {
       if (node.isConnected && stillHere()) {

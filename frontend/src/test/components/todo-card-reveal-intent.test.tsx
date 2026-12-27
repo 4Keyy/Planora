@@ -93,7 +93,7 @@ describe("TodoCard — about to be opened", () => {
     expect(onRevealIntent).not.toHaveBeenCalled()
   })
 
-  it("comes back from pending though the task's copy has not changed", () => {
+  it("comes back from pending though the task's copy has not changed", async () => {
     // A friend's task hidden on the dashboard: the page's write ends with no new copy of the
     // task, so the memo must still let the end of pending through.
     const onToggleHidden = vi.fn(async () => {})
@@ -103,8 +103,9 @@ describe("TodoCard — about to be opened", () => {
     rerender(<TodoCard {...props} visibilityPending={false} />)
     const expand = screen.getByRole("button", { name: "Expand task card" })
     expect(expand).toHaveAttribute("aria-busy", "false")
-    fireEvent.click(expand)
+    await act(async () => { fireEvent.click(expand) })
     expect(onToggleHidden).toHaveBeenCalledTimes(1)
+    expect(expand).toHaveAttribute("aria-busy", "false")
   })
 
   it("returns focus to the existing toggle when reversing a fold before exit ends", async () => {
@@ -122,6 +123,36 @@ describe("TodoCard — about to be opened", () => {
     await act(async () => { fireEvent.click(expand) })
     view.rerender(card(false))
     expect(screen.getByRole("button", { name: "Collapse task card" })).toHaveFocus()
+  })
+
+  it.each([false, true])("returns focus on hide rollback unless it moved to a draft (%s)", async moved => {
+    const request = Promise.withResolvers<void>()
+    const onToggleHidden = vi.fn(() => request.promise)
+    const card = (collapsed: boolean) => (
+      <>
+        <TodoCard todo={{ ...hidden, hidden: collapsed }} onComplete={vi.fn()} onDelete={vi.fn()}
+          onEdit={vi.fn()} onToggleHidden={onToggleHidden} />
+        <input aria-label="Draft" />
+      </>
+    )
+    const { rerender } = render(card(false))
+    const collapse = screen.getByRole("button", { name: "Collapse task card" })
+    act(() => collapse.focus())
+    fireEvent.click(collapse)
+    rerender(card(true))
+    const expand = screen.getByRole("button", { name: "Expand task card" })
+    expect(expand).toHaveFocus()
+    expect(expand).toHaveAttribute("aria-busy", "true")
+    fireEvent.click(expand)
+    expect(onToggleHidden).toHaveBeenCalledOnce()
+    const draft = screen.getByRole("textbox", { name: "Draft" })
+    if (moved) act(() => draft.focus())
+    // The visibility hook handles the error and restores the previous row.
+    rerender(card(false))
+    await act(async () => request.resolve())
+    const restored = screen.getByRole("button", { name: "Collapse task card" })
+    expect(restored).toHaveAttribute("aria-busy", "false")
+    expect(moved ? draft : restored).toHaveFocus()
   })
 
   it("does not steal focus from a draft when a slow reveal finishes", async () => {

@@ -217,7 +217,7 @@ describe("TodoCard", () => {
     fireEvent.click(collapseButton)
     expect(onToggleHidden).toHaveBeenCalledOnce()
     expect(screen.getByRole("button", { name: "Expand task card" })).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByRole("button", { name: "Expand task card" })).not.toBeDisabled())
+    await waitFor(() => expect(screen.getByRole("button", { name: "Expand task card" })).toHaveAttribute("aria-disabled", "false"))
     // The pressed toggle unmounted; focus moved to its counterpart instead of <body>.
     expect(screen.getByRole("button", { name: "Expand task card" })).toHaveFocus()
 
@@ -245,7 +245,7 @@ describe("TodoCard", () => {
     )
     await waitFor(() => expect(screen.getByText("Write coverage tests")).toBeInTheDocument())
     // Wait until no pending operations (completion animation fully settled, visibility idle)
-    await waitFor(() => expect(screen.getByRole("button", { name: "Collapse task card" })).not.toBeDisabled())
+    await waitFor(() => expect(screen.getByRole("button", { name: "Collapse task card" })).toHaveAttribute("aria-disabled", "false"))
 
     fireEvent.click(screen.getByText("Write coverage tests"))
     expect(onEdit).toHaveBeenCalledOnce()
@@ -389,8 +389,9 @@ describe("TodoCard", () => {
     await waitFor(() => expect(onComplete).toHaveBeenCalledOnce())
   })
 
-  it("starts collapsed when the todo is hidden", () => {
-    const onToggleHidden = vi.fn()
+  it("starts collapsed when the todo is hidden", async () => {
+    const request = Promise.withResolvers<void>()
+    const onToggleHidden = vi.fn(() => request.promise)
     const { container } = render(
       <TodoCard
         todo={baseTodo({ hidden: true, categoryName: null, categoryIcon: null })}
@@ -416,6 +417,10 @@ describe("TodoCard", () => {
     fireEvent.mouseLeave(collapsed)
     fireEvent.click(container.querySelector(".group\\/card") as HTMLElement)
     expect(onToggleHidden).toHaveBeenCalledOnce()
+    const expand = screen.getByRole("button", { name: "Expand task card" })
+    expect(expand).toHaveAttribute("aria-disabled", "true")
+    await act(async () => request.resolve())
+    expect(expand).toHaveAttribute("aria-disabled", "false")
   })
 
   it.each([
@@ -535,6 +540,7 @@ describe("CreateTodoPanel", () => {
 
     // An open selector popover owns its keys.
     await user.click(screen.getByRole("button", { name: "Priority" }))
+    expect(await screen.findByRole("button", { name: "Priority High" })).toBeVisible()
     await user.keyboard("z")
     expect(title).toHaveValue("Fix")
   })
@@ -542,14 +548,21 @@ describe("CreateTodoPanel", () => {
   it("hands focus back to the header when the panel closes with focus inside the form", async () => {
     const user = userEvent.setup()
     const onToggle = vi.fn()
-    const props = { onToggle, categories, onSubmit: vi.fn(), onCreateCategory: vi.fn(), onDeleteCategory: vi.fn() }
-    const { rerender } = render(<CreateTodoPanel isOpen {...props} />)
+    const props = { categories, onSubmit: vi.fn(), onCreateCategory: vi.fn(), onDeleteCategory: vi.fn() }
+    function Panel() {
+      const [open, setOpen] = useState(true)
+      return <CreateTodoPanel {...props} isOpen={open} onToggle={() => {
+        onToggle()
+        setOpen(value => !value)
+      }} />
+    }
+    render(<Panel />)
     await user.keyboard("Fix")
     expect(screen.getByPlaceholderText("What needs to be done?")).toHaveFocus()
+    expect(screen.getByPlaceholderText("What needs to be done?")).toHaveValue("Fix")
 
-    await user.keyboard("{Escape}")
+    await act(async () => { await user.keyboard("{Escape}") })
     expect(onToggle).toHaveBeenCalledOnce()
-    rerender(<CreateTodoPanel isOpen={false} {...props} />)
     // The collapsed body is inert; focus must not fall to <body>.
     expect(screen.getByRole("button", { name: "Open create task panel" })).toHaveFocus()
   })
@@ -1156,11 +1169,11 @@ describe("EditTodoModal", () => {
     expect(onSave).not.toHaveBeenCalled()
   })
 
-  it("is view-only and autosaves nothing when a non-owner cannot edit", () => {
+  it("is view-only and autosaves nothing when a non-owner cannot edit", async () => {
     resetAuthState("stranger-1")
     const onSave = vi.fn()
     const onSaveViewerPreference = vi.fn()
-    render(
+    const { unmount } = render(
       <EditTodoModal
         todo={baseTodo({ isPublic: false, sharedWithUserIds: [] })}
         categories={categories}
@@ -1174,8 +1187,10 @@ describe("EditTodoModal", () => {
 
     // A stranger sees the title as a read-only heading (no editable textbox) and the footer
     // status panel is gone, so the only signal is that nothing is editable / persisted.
-    expect(screen.getByRole("heading", { level: 1, name: "Write coverage tests" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { level: 1, name: "Write coverage tests" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull()
+    // Closing flushes any queued autosave. Neither channel may write for this viewer.
+    unmount()
     expect(onSave).not.toHaveBeenCalled()
     expect(onSaveViewerPreference).not.toHaveBeenCalled()
   })
