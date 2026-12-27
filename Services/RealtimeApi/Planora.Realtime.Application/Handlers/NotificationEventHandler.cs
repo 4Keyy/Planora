@@ -51,7 +51,8 @@ public sealed class NotificationEventHandler : IIntegrationEventHandler<Notifica
             @event.OccurredOn,
             @event.Id,
             @event.TaskId,
-            @event.ActorId);
+            @event.ActorId,
+            @event.SourceSubtaskId);
 
         var payload = await _store.PreparePushAsync(notification, cancellationToken);
         if (payload is null)

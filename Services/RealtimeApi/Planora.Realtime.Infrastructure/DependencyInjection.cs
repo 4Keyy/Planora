@@ -88,6 +88,7 @@ public static class DependencyInjection
         // type registration requirement as above (the bus resolves the concrete handler). They depend on
         // INotificationStore, which degrades to a no-op when no database is configured.
         services.AddScoped<TaskDeletedNotificationCleanupHandler>();
+        services.AddScoped<SubtaskDeletedNotificationCleanupHandler>();
         services.AddScoped<UserDeletedNotificationCleanupHandler>();
 
         // T2.5 — durable notification log. Wired conditionally on a configured

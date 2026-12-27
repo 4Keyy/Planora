@@ -33,8 +33,10 @@ namespace Planora.Todo.Application.Common
             string type,
             string title,
             string message,
-            CancellationToken cancellationToken) =>
-            WriteAsync(outbox, recipients, actorId, taskId, type, title, message, cancellationToken, stage: true);
+            CancellationToken cancellationToken,
+            Guid? sourceSubtaskId = null) =>
+            WriteAsync(outbox, recipients, actorId, taskId, type, title, message, cancellationToken,
+                stage: true, sourceSubtaskId: sourceSubtaskId);
 
         private static async Task WriteAsync(
             IOutboxRepository outbox,
@@ -45,7 +47,8 @@ namespace Planora.Todo.Application.Common
             string title,
             string message,
             CancellationToken cancellationToken,
-            bool stage)
+            bool stage,
+            Guid? sourceSubtaskId = null)
         {
             var seen = new HashSet<Guid>();
             foreach (var recipientId in recipients)
@@ -54,7 +57,7 @@ namespace Planora.Todo.Application.Common
                 if (recipientId == Guid.Empty || recipientId == actorId || !seen.Add(recipientId))
                     continue;
 
-                var notification = new NotificationEvent(recipientId, title, message, type, taskId, actorId);
+                var notification = new NotificationEvent(recipientId, title, message, type, taskId, actorId, sourceSubtaskId);
                 if (stage)
                     await outbox.StageIntegrationEventAsync(notification, cancellationToken);
                 else

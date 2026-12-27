@@ -138,6 +138,9 @@ namespace Planora.Realtime.Infrastructure.Migrations
                     b.Property<Guid>("SourceEventId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("SourceSubtaskId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("TaskId")
                         .HasColumnType("uuid");
 
@@ -167,6 +170,9 @@ namespace Planora.Realtime.Infrastructure.Migrations
                         .HasDatabaseName("IX_Notifications_SourceEventId");
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("TaskId", "SourceSubtaskId")
+                        .HasFilter("\"SourceSubtaskId\" IS NOT NULL");
 
                     b.HasIndex("UserId", "IsRead");
 

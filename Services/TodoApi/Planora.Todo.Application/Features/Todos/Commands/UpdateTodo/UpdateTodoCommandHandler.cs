@@ -131,7 +131,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
                                     type: NotificationType.SubtaskCompleted,
                                     title: "Subtask completed",
                                     message: $"{completerName} completed a subtask: “{NotificationFanout.TitlePreview(todoItem.Title)}”",
-                                    cancellationToken);
+                                    cancellationToken, sourceSubtaskId: todoItem.Id);
                             }
 
                             // Live: any subtask status toggle (done/in-progress/todo) reconciles in
@@ -414,7 +414,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
                     type: NotificationType.SubtaskCompleted,
                     title: "Subtask completed",
                     message: $"{ownerName} completed a subtask: “{NotificationFanout.TitlePreview(todoItem.Title)}”",
-                    cancellationToken);
+                    cancellationToken, sourceSubtaskId: todoItem.Id);
             }
             else if (ownerStoppedWorking && !todoItem.IsSubtask)
             {

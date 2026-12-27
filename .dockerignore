@@ -41,6 +41,8 @@ Services/RealtimeApi/Planora.Realtime.Infrastructure/Migrations/**
 !Services/RealtimeApi/Planora.Realtime.Infrastructure/Migrations/20260615211750_InitialRealtimeNotifications.Designer.cs
 !Services/RealtimeApi/Planora.Realtime.Infrastructure/Migrations/20261114180026_AddNotificationDeletionScopes.cs
 !Services/RealtimeApi/Planora.Realtime.Infrastructure/Migrations/20261114180026_AddNotificationDeletionScopes.Designer.cs
+!Services/RealtimeApi/Planora.Realtime.Infrastructure/Migrations/20261227232228_TrackNotificationSubtask.cs
+!Services/RealtimeApi/Planora.Realtime.Infrastructure/Migrations/20261227232228_TrackNotificationSubtask.Designer.cs
 !Services/RealtimeApi/Planora.Realtime.Infrastructure/Migrations/RealtimeDbContextModelSnapshot.cs
 **/node_modules
 **/npm-debug.log
@@ -116,6 +118,8 @@ Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/**
 !Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20261119213424_AddBranchDeletionMarkers.Designer.cs
 !Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20261226094932_ExpandCommentNameSnapshots.cs
 !Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20261226094932_ExpandCommentNameSnapshots.Designer.cs
+!Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20261227231557_TrackSystemActivityActor.cs
+!Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20261227231557_TrackSystemActivityActor.Designer.cs
 !Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/CollaborationDbContextModelSnapshot.cs
 !Services/MessagingApi/Planora.Messaging.Infrastructure/Migrations
 Services/MessagingApi/Planora.Messaging.Infrastructure/Migrations/**

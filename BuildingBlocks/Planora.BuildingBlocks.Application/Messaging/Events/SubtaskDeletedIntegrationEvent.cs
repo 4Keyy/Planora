@@ -3,7 +3,8 @@ namespace Planora.BuildingBlocks.Application.Messaging.Events
     /// <summary>
     /// A single subtask was deleted. Collaboration uses the parent and subtask IDs
     /// to remove the matching activity and mark replies to that child as deleted.
-    /// Legacy activity without a source ID survives even when the titles match.
+    /// Realtime removes notifications for that same pair and stops late deliveries.
+    /// Legacy activity and notifications without a source ID survive even when titles match.
     /// Deleting the entire branch emits <see cref="TaskDeletedIntegrationEvent"/> instead.
     /// </summary>
     public sealed class SubtaskDeletedIntegrationEvent : IntegrationEvent

@@ -91,7 +91,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.CreateSubtask
                 type: NotificationType.SubtaskAdded,
                 title: "New subtask",
                 message: $"{actorName} added a subtask: “{NotificationFanout.TitlePreview(request.Title)}”",
-                cancellationToken);
+                cancellationToken, sourceSubtaskId: subtask.Id);
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 

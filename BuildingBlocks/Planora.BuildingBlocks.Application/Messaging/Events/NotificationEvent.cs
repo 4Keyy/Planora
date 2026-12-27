@@ -34,6 +34,10 @@ namespace Planora.BuildingBlocks.Application.Messaging.Events
         /// <summary>Who triggered the change — for display, and so a client can ignore its own echo.</summary>
         public Guid ActorId { get; set; }
 
+        /// <summary>Exact child in the parent branch for subtask events. Absent on legacy messages.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Guid? SourceSubtaskId { get; set; }
+
         public NotificationEvent()
         {
         }
@@ -44,7 +48,8 @@ namespace Planora.BuildingBlocks.Application.Messaging.Events
             string message,
             string type,
             Guid taskId = default,
-            Guid actorId = default)
+            Guid actorId = default,
+            Guid? sourceSubtaskId = null)
             : base()
         {
             UserId = userId;
@@ -53,6 +58,7 @@ namespace Planora.BuildingBlocks.Application.Messaging.Events
             Type = type;
             TaskId = taskId;
             ActorId = actorId;
+            SourceSubtaskId = sourceSubtaskId;
         }
     }
 }

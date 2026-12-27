@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Npgsql;
 using Planora.BuildingBlocks.Application.Messaging;
+using Planora.BuildingBlocks.Application.Messaging.Events;
 using Planora.Realtime.Domain.Entities;
 using Planora.Realtime.Infrastructure.Persistence;
 using Planora.Realtime.Infrastructure.Services;
@@ -66,14 +67,54 @@ public sealed class RealtimeDatabaseStartupTests
     }
 
     [PostgresFact]
+    public async Task SubtaskMigration_AllowsUnlinkedRollback_AndProtectsLinksAndDeletionMarkers()
+    {
+        const string previous = "20261114180026_AddNotificationDeletionScopes";
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = NewContext(database);
+        var migrator = db.GetService<IMigrator>();
+        await Start(db);
+        var legacy = Arrived();
+        db.Notifications.Add(legacy);
+        await db.SaveChangesAsync();
+        await migrator.MigrateAsync(previous);
+        await Start(db);
+        var original = await db.Notifications.AsNoTracking().SingleAsync();
+        Assert.Equal(legacy.Id, original.Id);
+        Assert.Null(original.SourceSubtaskId);
+
+        var store = new NotificationStore(db, NullLogger<NotificationStore>.Instance);
+        var parent = Guid.NewGuid();
+        var child = Guid.NewGuid();
+        var linked = new Notification(legacy.UserId, "Added", "Same", NotificationType.SubtaskAdded,
+            DateTime.UtcNow, Guid.NewGuid(), parent, Guid.NewGuid(), child);
+        Assert.NotNull(await store.PreparePushAsync(linked));
+        var error = await Assert.ThrowsAsync<PostgresException>(() => migrator.MigrateAsync(previous));
+        Assert.Equal(PostgresErrorCodes.CheckViolation, error.SqlState);
+        Assert.Equal(1, await store.DeleteBySubtaskAsync(parent, child));
+        error = await Assert.ThrowsAsync<PostgresException>(() => migrator.MigrateAsync(previous));
+        Assert.Equal(PostgresErrorCodes.CheckViolation, error.SqlState);
+        await Start(db);
+        Assert.Equal(legacy.Id, (await db.Notifications.AsNoTracking().SingleAsync()).Id);
+        Assert.Null(await store.PreparePushAsync(linked));
+    }
+
+    [PostgresFact]
     public async Task InitialManagedSchema_UpgradesWithoutChangingExistingNotifications()
     {
         await using var database = await TemporaryDatabase.CreateAsync();
         await using var db = NewContext(database);
         await db.GetService<IMigrator>().MigrateAsync(InitialMigration);
         var notification = Arrived();
-        db.Notifications.Add(notification);
-        await db.SaveChangesAsync();
+        // Insert through the original schema before the nullable subtask column exists.
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "Notifications"
+                ("Id", "UserId", "Title", "Message", "Type", "TaskId", "ActorId",
+                 "OccurredOnUtc", "SourceEventId", "CreatedAt")
+            VALUES ({notification.Id}, {notification.UserId}, {notification.Title}, {notification.Message},
+                    {notification.Type}, {notification.TaskId}, {notification.ActorId},
+                    {notification.OccurredOnUtc}, {notification.SourceEventId}, now())
+            """);
 
         await Start(db);
         await Start(db);

@@ -145,6 +145,11 @@ public sealed class CreateSubtaskOutboxPostgresTests
         Assert.Equal(seed.Parent.Id, branch.BranchTaskId);
         Assert.Equal(seed.ActorId, branch.ActorId);
         Assert.Empty(branch.AudienceUserIds);
+        foreach (var row in messages.Where(message => message.Type == typeof(NotificationEvent).AssemblyQualifiedName))
+        {
+            using var json = JsonDocument.Parse(row.Content);
+            Assert.Equal(subtask.Id, json.RootElement.GetProperty("SourceSubtaskId").GetGuid());
+        }
         var notifications = messages
             .Where(message => message.Type == typeof(NotificationEvent).AssemblyQualifiedName)
             .Select(message => JsonSerializer.Deserialize<NotificationEvent>(message.Content)!)

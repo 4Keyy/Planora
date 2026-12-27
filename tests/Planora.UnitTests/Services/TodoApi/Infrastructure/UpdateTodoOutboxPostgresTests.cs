@@ -216,6 +216,12 @@ public sealed class UpdateTodoOutboxPostgresTests
         Assert.Equal(seed.Subtask.Id, activity.SourceSubtaskId);
         Assert.Equal(seed.Root.UserId, activity.ActorId);
         Assert.Equal(TaskActivityType.SubtaskCompleted, activity.ActivityType);
+        var notifications = await observer.OutboxMessages.AsNoTracking()
+            .Where(message => message.Type == typeof(NotificationEvent).AssemblyQualifiedName)
+            .Select(message => message.Content).ToListAsync(timeout.Token);
+        Assert.NotEmpty(notifications);
+        Assert.All(notifications, content =>
+            Assert.Equal(seed.Subtask.Id, JsonSerializer.Deserialize<NotificationEvent>(content)!.SourceSubtaskId));
         Assert.Equal(seed.Subtask.Title, activity.Detail);
     }
 
@@ -467,6 +473,7 @@ public sealed class UpdateTodoOutboxPostgresTests
         foreach (var notification in notifications)
         {
             Assert.Equal(seed.Root.Id, notification.TaskId);
+            Assert.Equal(mode == Mode.SubtaskComplete ? seed.Subtask.Id : (Guid?)null, notification.SourceSubtaskId);
             Assert.Equal(actorId, notification.ActorId);
             Assert.NotEqual(actorId, notification.UserId);
             Assert.NotEqual(seed.FormerFriendId, notification.UserId);

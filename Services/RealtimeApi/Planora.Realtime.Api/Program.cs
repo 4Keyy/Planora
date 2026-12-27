@@ -165,6 +165,7 @@ public class Program
 
                 // Cascade cleanup: drop notifications when their task or recipient is deleted upstream.
                 await eventBus.SubscribeAsync<TaskDeletedIntegrationEvent, TaskDeletedNotificationCleanupHandler>("realtime.task-deleted-cleanup", app.Lifetime.ApplicationStopping);
+                await eventBus.SubscribeAsync<SubtaskDeletedIntegrationEvent, SubtaskDeletedNotificationCleanupHandler>("realtime.subtask-deleted-cleanup", app.Lifetime.ApplicationStopping);
                 await eventBus.SubscribeAsync<UserDeletedIntegrationEvent, UserDeletedNotificationCleanupHandler>("realtime.user-deleted-cleanup", app.Lifetime.ApplicationStopping);
                 logger.LogInformation("✅ RealtimeApi dependencies ready");
 

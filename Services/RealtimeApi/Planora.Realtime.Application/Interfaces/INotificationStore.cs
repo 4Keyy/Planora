@@ -24,6 +24,9 @@ public interface INotificationStore
     /// </summary>
     Task<int> DeleteByTaskIdAsync(Guid taskId, CancellationToken cancellationToken = default);
 
+    /// <summary>Remove and prevent delivery for exactly one child of this parent task.</summary>
+    Task<int> DeleteBySubtaskAsync(Guid parentTaskId, Guid subtaskId, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Marks the recipient deleted and hard-deletes their notifications and delivery rows atomically.
     /// Idempotent. Returns the number of notification rows removed by the completed attempt.

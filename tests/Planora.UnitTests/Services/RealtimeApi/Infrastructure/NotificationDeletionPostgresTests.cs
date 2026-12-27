@@ -20,6 +20,57 @@ namespace Planora.UnitTests.Services.RealtimeApi.Infrastructure;
 public sealed class NotificationDeletionPostgresTests
 {
     [PostgresFact]
+    public async Task SubtaskDeletion_OnlyRemovesLinkedRowsAndRefusesLateDeliveryForThatPair()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await MigrateAsync(database);
+        var parent = Guid.NewGuid();
+        var child = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        NotificationEvent Activity(Guid task, Guid? source) =>
+            new(user, "Added", "Same title", NotificationType.SubtaskAdded, task, Guid.NewGuid(), source);
+
+        var removed = Activity(parent, child);
+        var pending = Activity(parent, child);
+        var sibling = Activity(parent, Guid.NewGuid());
+        var otherParent = Activity(Guid.NewGuid(), child);
+        var legacy = Activity(parent, null);
+        var keep = new[] { sibling, otherParent, legacy, Event(user, parent) };
+        foreach (var item in keep.Append(removed))
+            await DeliverAsync(database, item, Mock.Of<INotificationService>());
+
+        await using var db = NewContext(database);
+        var store = Store(db);
+        var dispatch = await store.PreparePushAsync(new Notification(pending.UserId, pending.Title, pending.Message,
+            pending.Type, pending.OccurredOn, pending.Id, pending.TaskId, pending.ActorId, pending.SourceSubtaskId));
+        Assert.NotNull(dispatch);
+        Assert.Equal(0, await store.DeleteBySubtaskAsync(parent, Guid.Empty));
+        Assert.Equal(0, await store.DeleteBySubtaskAsync(Guid.Empty, child));
+        var deletion = new SubtaskDeletedIntegrationEvent(parent, child, Guid.NewGuid(), "Same title");
+        var handler = new SubtaskDeletedNotificationCleanupHandler(store,
+            NullLogger<SubtaskDeletedNotificationCleanupHandler>.Instance);
+        await handler.HandleAsync(deletion);
+        await handler.HandleAsync(deletion);
+        await store.CompletePushAsync(dispatch.Id, dispatch.UserId);
+
+        var late = new Mock<INotificationService>(MockBehavior.Strict);
+        await DeliverAsync(database, removed, late.Object);
+        await DeliverAsync(database, pending, late.Object);
+        await DeliverAsync(database, Activity(parent, child), late.Object);
+        var anotherUser = Activity(parent, child);
+        anotherUser.UserId = Guid.NewGuid();
+        await DeliverAsync(database, anotherUser, late.Object);
+        late.VerifyNoOtherCalls();
+
+        var rows = await db.Notifications.IgnoreQueryFilters().AsNoTracking().ToListAsync();
+        Assert.Equal(keep.Select(item => item.Id).Order(), rows.Select(row => row.SourceEventId).Order());
+        Assert.Equal(rows.Select(row => row.Id).Order(),
+            (await db.NotificationDeliveries.Select(delivery => delivery.NotificationId).ToListAsync()).Order());
+        Assert.NotNull(await store.PreparePushAsync(new Notification(user, "Added", "Same title",
+            NotificationType.SubtaskAdded, DateTime.UtcNow, Guid.NewGuid(), parent, Guid.NewGuid(), sibling.SourceSubtaskId)));
+    }
+
+    [PostgresFact]
     public async Task RecipientCleanupDuringSend_LateCompletionAndRedeliveryCannotRestoreDispatch()
     {
         await using var database = await TemporaryDatabase.CreateAsync();

@@ -64,6 +64,8 @@ public sealed class NotificationConfiguration : IEntityTypeConfiguration<Notific
         builder.HasIndex(x => new { x.UserId, x.IsRead });
         // Per-task unread (card dots + branch badges) and bulk mark-task-read.
         builder.HasIndex(x => new { x.UserId, x.TaskId, x.IsRead });
+        builder.HasIndex(x => new { x.TaskId, x.SourceSubtaskId })
+            .HasFilter("\"SourceSubtaskId\" IS NOT NULL");
         builder.HasIndex(x => x.UserId);
 
         // Global soft-delete filter so administrative purges hide naturally from

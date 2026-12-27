@@ -445,13 +445,27 @@ UI can query unread counts.
 
 | Table | Purpose | Notable columns / constraints |
 |---|---|---|
-| `Notifications` | Persisted notification log | PK `Id`; required user UUID/title ≤200/message ≤2000/type ≤64/occurred time/source UUID; `TaskId` and `ActorId` are **non-null UUIDs**, `Guid.Empty` is the absence sentinel; required read flag default false/read time nullable; unique `SourceEventId`; user/read/task/time indexes; global soft-delete filter; no cross-service FKs. |
+| `Notifications` | Persisted notification log | PK `Id`; required user UUID/title ≤200/message ≤2000/type ≤64/occurred time/source UUID; `TaskId` and `ActorId` are **non-null UUIDs**, `Guid.Empty` is the absence sentinel; nullable `SourceSubtaskId` identifies linked child activity; required read flag default false/read time nullable; unique `SourceEventId`; user/read/task/time indexes; global soft-delete filter; no cross-service FKs. |
 | `NotificationDeliveries` | SignalR dispatch state | PK `Id`; required notification/user UUIDs and string status ≤32; attempt count default 0; nullable delivery time/error ≤2000; unique `(NotificationId, UserId)`; **no notification FK**. Cleanup deletes the related rows explicitly. |
-| `NotificationDeletions` | Prevents late notification writes after task or recipient cleanup | PK `(Scope, ScopeId)`. Scope `1` is recipient, `2` is task. Contains only the scope and its UUID. |
+| `NotificationDeletions` | Prevents late notification writes after recipient, task or child cleanup | PK `(Scope, ScopeId)`. Scope `1` is recipient, `2` is task and `3` is a parent/child pair. Contains only the scope and its UUID. |
 | `OutboxMessages` | Shared outbox schema, currently unused as a producer | PK `Id`; shared contract and active partial polling index. |
 
 `20260615211750_InitialRealtimeNotifications` creates the original three tables.
 `20261114180026_AddNotificationDeletionScopes` adds only the deletion guard table.
+`20261227232228_TrackNotificationSubtask` adds a nullable child UUID and a partial
+index on `(TaskId, SourceSubtaskId)`. Apply before switching consumers. Plan for
+the table lock during schema change and index creation. Databases without EF
+history need prior operator review if the child column is absent.
+
+Todo sends both IDs for subtask creation and completion. Realtime handles
+`SubtaskDeletedIntegrationEvent` under the same advisory lock as the parent
+task. It stores a scope-3 marker keyed by the first 16 bytes of SHA-256 over
+the two .NET GUID byte sequences, parent first. The delete matches both UUID
+columns and removes dependent delivery rows in the same transaction. The
+recipient, other branches and siblings remain eligible for new notifications.
+Historical events without a child ID keep parent-only behavior. Titles are
+never used for matching. Downgrade refuses to discard live child links or
+leave an older consumer unable to honor an existing child marker.
 A configured non-`Testing` host waits for PostgreSQL and creates the database before Redis/RabbitMQ
 subscriptions can consume notifications. Empty databases and databases with known EF history use
 `DatabaseStartup.EnsureReadyAsync`: migrations when compiled, otherwise the current-model fallback.
@@ -578,7 +592,7 @@ lock + tripwire. Every policy below is run live on PostgreSQL by the `Retention/
 | `todo_item_workers` (a viewer who completed the task) | Todo | removed whenever the same viewer's preference row records a personal completion on a live top-level task (`TodoCompletedViewerReleasePolicy`) — finishing your part ends your work on it | PK `(TodoItemId, UserId)` |
 | `Notifications` (read) | Realtime | `IsRead` and `ReadAtUtc` older than `ReadNotificationDays` (3) | `(IsRead, ReadAtUtc)` |
 | `Notifications` (unread) | Realtime | `!IsRead` and `OccurredOnUtc` older than `UnreadNotificationDays` (90) | `(IsRead, OccurredOnUtc)` |
-| `Notifications` / `NotificationDeliveries` | Realtime | cascade-deleted when their task or user is deleted; deliveries also purged after `NotificationDeliveryDays` (30) | `(DeliveredAtUtc)` |
+| `Notifications` / `NotificationDeliveries` | Realtime | cascade-deleted when their task, linked subtask or user is deleted; deliveries also purged after `NotificationDeliveryDays` (30) | `(DeliveredAtUtc)` |
 | `OutboxMessages` / `InboxMessages` | all | `Status=Processed` older than `OutboxProcessedDays` / `InboxProcessedDays` (7) | `(Status, ProcessedOnUtc)` |
 | `RefreshTokens` | Auth | `ExpiresAt` older than `ExpiredRefreshTokenDays` (30) | `(ExpiresAt)` |
 | `Users` (soft-deleted) | Auth | `IsDeleted` and `DeletedAt` older than `SoftDeleteGraceDays` (7) — avatar cleanup must succeed first; then a bespoke policy deletes all Auth-owned dependents (friendships, refresh tokens, login/password history, recovery codes, roles) and the user. An avatar failure retains that account for the next pass without blocking other accounts | `(IsDeleted)` |

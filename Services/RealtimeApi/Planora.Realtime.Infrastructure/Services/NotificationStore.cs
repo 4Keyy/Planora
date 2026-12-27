@@ -42,17 +42,22 @@ public sealed class NotificationStore : INotificationStore
                     if (note.TaskId != Guid.Empty)
                         await LockScopeAsync(NotificationDeletionScope.Task, note.TaskId, token);
 
+                    Guid? childKey = note.SourceSubtaskId is Guid child
+                        ? NotificationDeletion.SubtaskKey(note.TaskId, child) : null;
+
                     // Query after acquiring the locks to see any cleanup that committed while waiting.
                     if (await _db.NotificationDeletions.AnyAsync(d =>
                             (d.Scope == NotificationDeletionScope.Recipient && d.ScopeId == note.UserId) ||
-                            (d.Scope == NotificationDeletionScope.Task && d.ScopeId == note.TaskId), token))
+                            (d.Scope == NotificationDeletionScope.Task && d.ScopeId == note.TaskId) ||
+                            (d.Scope == NotificationDeletionScope.Subtask && d.ScopeId == childKey), token))
                         return null;
 
                     var stored = await _db.Notifications.AsNoTracking().IgnoreQueryFilters()
                         .SingleOrDefaultAsync(n => n.SourceEventId == note.SourceEventId, token);
                     if (stored is not null)
                     {
-                        if (stored.UserId != note.UserId || stored.TaskId != note.TaskId) return null;
+                        if (stored.UserId != note.UserId || stored.TaskId != note.TaskId ||
+                            stored.SourceSubtaskId != note.SourceSubtaskId) return null;
                         // Redelivery constructs a new note ID. Capture the version we actually
                         // wrote on the original delivery in the same round trip as the increment.
                         var versions = await _db.Database.SqlQuery<string>($"""
@@ -141,7 +146,13 @@ public sealed class NotificationStore : INotificationStore
     public Task<int> DeleteByUserIdAsync(Guid userId, CancellationToken cancellationToken = default) =>
         DeleteAsync(NotificationDeletionScope.Recipient, userId, cancellationToken);
 
-    private async Task<int> DeleteAsync(NotificationDeletionScope scope, Guid id, CancellationToken cancellationToken)
+    public Task<int> DeleteBySubtaskAsync(Guid parentTaskId, Guid subtaskId, CancellationToken cancellationToken = default) =>
+        subtaskId == Guid.Empty
+            ? Task.FromResult(0)
+            : DeleteAsync(NotificationDeletionScope.Task, parentTaskId, cancellationToken, subtaskId);
+
+    private async Task<int> DeleteAsync(NotificationDeletionScope scope, Guid id, CancellationToken cancellationToken,
+        Guid? subtaskId = null)
     {
         if (id == Guid.Empty)
             return 0; // Guid.Empty is the absence sentinel for task scope.
@@ -149,10 +160,13 @@ public sealed class NotificationStore : INotificationStore
         return await _db.Database.CreateExecutionStrategy().ExecuteAsync(async token =>
         {
             await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
+            // Child cleanup uses the same parent lock as notification creation and full task deletion.
             await LockScopeAsync(scope, id, token);
+            var markerScope = subtaskId.HasValue ? NotificationDeletionScope.Subtask : scope;
+            var markerId = subtaskId is Guid child ? NotificationDeletion.SubtaskKey(id, child) : id;
             await _db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO "NotificationDeletions" ("Scope", "ScopeId")
-                VALUES ({(int)scope}, {id}) ON CONFLICT ("Scope", "ScopeId") DO NOTHING
+                VALUES ({(int)markerScope}, {markerId}) ON CONFLICT ("Scope", "ScopeId") DO NOTHING
                 """, token);
 
             var byTask = scope == NotificationDeletionScope.Task;
@@ -160,6 +174,9 @@ public sealed class NotificationStore : INotificationStore
             var affected = byTask
                 ? notifications.Where(n => n.TaskId == id)
                 : notifications.Where(n => n.UserId == id);
+            if (subtaskId.HasValue)
+                affected = affected.Where(n => n.SourceSubtaskId == subtaskId);
+
             // The delivery table has no FK. Keep dependent cleanup in the same transaction.
             var affectedIds = affected.Select(n => n.Id);
             var deliveries = byTask
@@ -198,6 +215,9 @@ public sealed class NullNotificationStore : INotificationStore
         => Task.CompletedTask;
 
     public Task<int> DeleteByTaskIdAsync(Guid taskId, CancellationToken cancellationToken = default)
+        => Task.FromResult(0);
+
+    public Task<int> DeleteBySubtaskAsync(Guid parentTaskId, Guid subtaskId, CancellationToken cancellationToken = default)
         => Task.FromResult(0);
 
     public Task<int> DeleteByUserIdAsync(Guid userId, CancellationToken cancellationToken = default)

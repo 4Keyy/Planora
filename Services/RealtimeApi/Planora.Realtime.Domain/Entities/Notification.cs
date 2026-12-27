@@ -30,6 +30,8 @@ public sealed class Notification : BaseEntity
     /// <summary>Who triggered the originating change (for display; never the recipient).</summary>
     public Guid ActorId { get; private set; }
 
+    public Guid? SourceSubtaskId { get; private set; }
+
     /// <summary>Whether the recipient has seen / read this notification.</summary>
     public bool IsRead { get; private set; }
 
@@ -52,7 +54,8 @@ public sealed class Notification : BaseEntity
         DateTime occurredOnUtc,
         Guid sourceEventId,
         Guid taskId = default,
-        Guid actorId = default)
+        Guid actorId = default,
+        Guid? sourceSubtaskId = null)
     {
         if (userId == Guid.Empty) throw new ArgumentException("UserId cannot be empty", nameof(userId));
         if (string.IsNullOrWhiteSpace(message)) throw new ArgumentException("Message cannot be empty", nameof(message));
@@ -66,6 +69,7 @@ public sealed class Notification : BaseEntity
         SourceEventId = sourceEventId;
         TaskId = taskId;
         ActorId = actorId;
+        SourceSubtaskId = taskId == Guid.Empty || sourceSubtaskId == Guid.Empty ? null : sourceSubtaskId;
         IsRead = false;
     }
 
