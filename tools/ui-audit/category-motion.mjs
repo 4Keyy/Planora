@@ -70,6 +70,46 @@ async function checkOffscreenCard(page, reduce) {
   else assert.ok(last.center < 1 && last.size < 1, 'Missed the revealed card')
 }
 
+async function checkQueuedRename(page) {
+  const button = name => page.getByRole('button', { name, exact: true })
+  const card = button('Edit category Group 5')
+  const reply = Promise.withResolvers()
+  const url = '**/categories/api/v1/categories/20000000-0000-4000-8000-000000000005'
+  const writes = []
+  await page.route(url, async route => {
+    const method = route.request().method()
+    writes.push(method)
+    if (method === 'DELETE') return route.fulfill({ status: 204 })
+    await reply.promise
+    await route.fulfill({ status: 404, json: { error: 'gone' } })
+  })
+  try {
+    for (const name of ['Draft', 'Latest']) {
+      await card.click()
+      const dialog = page.getByRole('dialog', { name: 'Category Group 5' })
+      const input = dialog.getByRole('textbox', { name: 'Name', exact: true })
+      await expect(input).toHaveValue(name === 'Draft' ? 'Group 5' : 'Draft')
+      await input.fill(name)
+      await input.press('Escape')
+      await expect(dialog).toHaveCount(0)
+    }
+    await button('Delete category Group 5').click()
+    await page.getByRole('dialog', { name: 'Delete Category?' }).getByRole('button', { name: 'Delete Category', exact: true }).click()
+    await expect(card).toHaveCount(0)
+    assert.deepEqual(writes, ['PUT', 'DELETE'])
+    const rejected = page.waitForResponse(url)
+    reply.resolve()
+    assert.equal((await rejected).status(), 404)
+    // Cover a full autosave debounce after the late response.
+    await page.waitForTimeout(800)
+    assert.deepEqual(writes, ['PUT', 'DELETE'])
+    await expect(page.getByText("Couldn't save category")).toHaveCount(0)
+    console.log('PASS queued edits discarded after successful delete')
+  } finally {
+    reply.resolve()
+  }
+}
+
 async function checkPendingDelete(page) {
   const button = name => page.getByRole('button', { name, exact: true })
   const prompt = page.getByRole('dialog', { name: 'Delete Category?' })
@@ -191,6 +231,7 @@ async function check(browser, width, height, reduce) {
       await checkPendingDelete(page)
       console.log('PASS', width, 'one pending delete, second confirmation preserved')
     }
+    if (width === 1440 && !reduce) await checkQueuedRename(page)
     if (width === 390) await checkOffscreenCard(page, reduce)
     assert.deepEqual(errors, [])
     for (const { mode, last, fading, scrolled, drift } of measurements) {

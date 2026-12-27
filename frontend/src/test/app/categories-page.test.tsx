@@ -282,6 +282,36 @@ describe("Category deletion", () => {
     expect(await screen.findByText("No categories yet")).toBeInTheDocument()
   })
 
+  it.each(["success", "failure", "late rejection"])("handles queued edits after delete %s", async outcome => {
+    const user = userEvent.setup()
+    const first = Promise.withResolvers<{ data: Category }>()
+    vi.mocked(api.put).mockReturnValueOnce(first.promise)
+    if (outcome === "failure") vi.mocked(api.delete).mockRejectedValueOnce(new Error("offline"))
+    render(<CategoriesPage />)
+    for (const name of ["Draft", "Latest"]) {
+      await user.click(await screen.findByRole("button", { name: "Edit category Work" }))
+      fireEvent.change(screen.getByRole("textbox", { name: /Name/ }), { target: { value: name } })
+      await user.click(screen.getByRole("button", { name: "Done" }))
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    }
+    expect(api.put).toHaveBeenCalledTimes(1)
+    const prompt = await askFromCard(user)
+    await user.click(within(prompt).getByRole("button", { name: "Delete Category" }))
+    await waitFor(() => expect(prompt).not.toBeInTheDocument())
+    await act(async () => {
+      if (outcome === "late rejection") first.reject(new Error("not found"))
+      else first.resolve({ data: { ...category, name: "Draft" } })
+    })
+    if (outcome !== "failure") {
+      expect(api.put).toHaveBeenCalledTimes(1)
+      expect(await getCachedCategories()).toEqual([])
+      expect(useToastStore.getState().toasts.map(t => t.title)).toEqual(["Category deleted"])
+    } else {
+      expect(api.put).toHaveBeenCalledTimes(2)
+      expect(await screen.findByRole("button", { name: "Edit category Latest" })).toBeVisible()
+    }
+  })
+
   it("closes an editor opened from the card while its deletion was pending", async () => {
     const user = userEvent.setup()
     const pending = Promise.withResolvers<{ data: null }>()

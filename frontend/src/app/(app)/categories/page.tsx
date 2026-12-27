@@ -58,7 +58,8 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [editingCategory, setEditingCategory] = useState<Category | null>(null)
   const [deletingCategory, setDeletingCategory] = useState<Category | null>(null)
-  const pendingDeletes = useRef(new Set<string>())
+  // A queued autosave can outlive both its editor and the DELETE response.
+  const deletions = useRef(new Map<string, "pending" | "deleted">())
   const hasLoadedGrid = useRef(false)
   useEffect(() => {
     if (!loading) hasLoadedGrid.current = true
@@ -157,6 +158,8 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
     // A final write can wait behind a previous PUT, even past navigation or logout.
     if (!editingCategory || !isCurrentSession()) return
     const id = editingCategory.id
+    const deleted = () => deletions.current.get(id) === "deleted"
+    if (deleted()) return
 
     try {
       const response = await api.put<ApiResponse<Category>>(
@@ -169,7 +172,7 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
           icon: data.icon,
         }
       )
-      if (!isCurrentSession()) return
+      if (!isCurrentSession() || deleted()) return
       const saved = parseApiResponse<Category>(response.data)
       const descriptionChanged = data.description !== (editingCategory.description ?? "")
       if ((descriptionChanged || saved?.id) && (saved?.id !== id || saved.description !== data.description)) {
@@ -183,7 +186,7 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
         )
       )
     } catch (error) {
-      if (!isActivePage()) return
+      if (!isActivePage() || deleted()) return
       console.error("Failed to update category:", describeError(error))
       addToast({ type: "error", title: "Couldn't save category" })
       throw error
@@ -196,28 +199,27 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
   const confirmDelete = async () => {
     if (!deletingCategory || !isCurrentSession()) return
     const { id } = deletingCategory
-    if (pendingDeletes.current.has(id)) return
-    pendingDeletes.current.add(id)
+    if (deletions.current.has(id)) return
+    deletions.current.set(id, "pending")
 
     try {
       await api.delete(`/categories/api/v1/categories/${id}`)
-      if (!isCurrentSession()) return
-      setCachedCategories(prev => prev.filter(c => c.id !== id))
-      if (!mounted.current) return
-      // The confirmation closed on submit. A different editor may now be open.
-      setEditingCategory(current => current?.id === id ? null : current)
-      setDeletingCategory(current => current?.id === id ? null : current)
-      addToast({ type: "success", title: "Category deleted" })
-      
-      // Force reload to update todo items (since they might have lost their category)
-      router.refresh()
     } catch (error) {
+      deletions.current.delete(id)
       if (!isActivePage()) return
       console.error("Failed to delete category:", describeError(error))
       addToast({ type: "error", title: "Couldn't delete category" })
-    } finally {
-      pendingDeletes.current.delete(id)
+      return
     }
+    deletions.current.set(id, "deleted")
+    if (!isCurrentSession()) return
+    setCachedCategories(prev => prev.filter(c => c.id !== id))
+    if (!mounted.current) return
+    // The confirmation closed on submit. A different editor may now be open.
+    setEditingCategory(current => current?.id === id ? null : current)
+    setDeletingCategory(current => current?.id === id ? null : current)
+    addToast({ type: "success", title: "Category deleted" })
+    router.refresh()
   }
 
   return (

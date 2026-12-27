@@ -12,14 +12,14 @@ Run from the repository root using the frontend's installed dependencies.
 | `branch-touch.mjs` | Branch hit targets and touch interactions | Local frontend on 127.0.0.1, Playwright browser |
 | `branch-layout.mjs` | Full author names, phone scrolling, quote navigation, live quote edits and detachment with a draft at 320, 390 and 1440 px | Local frontend on 127.0.0.1, Playwright browser |
 | `new-task-recovery.mjs` | First-open categories and sharing after a failed read | Local frontend on 127.0.0.1, Playwright browser |
-| `notification-pages.mjs` | Unread count after 429 and focus, delayed login, older notifications, 503 retry and keyboard focus | Local frontend on 127.0.0.1, Playwright browser |
+| `notification-pages.mjs` | Unread count after 429 and focus, cancellation of queued retries on Escape, delayed login, older notifications, 503 retry and keyboard focus | Local frontend on 127.0.0.1, Playwright browser |
 | `session-tabs.mjs` | Concurrent session restore, rotating HttpOnly test cookie, 429 and logout | Local frontend on 127.0.0.1, Chromium with Web Locks |
 | `search-timing.mjs` | First and repeated search openings | Local frontend on 127.0.0.1, Chromium |
 | `search-cold-input.mjs` | Immediate typing during a delayed search script and delayed results, stable field and backdrop | Local production build on 127.0.0.1, Chromium |
 | `search-lists.mjs` | Delayed pages, early Enter, 429/503 retry, shared Retry-After from Tasks to search, hidden and deleted rows, preview scrolling by mouse and keyboard, selected tabs on small screens, a scrolled list reopened mid-fold | Local frontend on 127.0.0.1, Chromium |
 | `profile-friends.mjs` | Profile to search during a 429, failed lists and manual recovery at 390 and 1440 px | Local frontend on 127.0.0.1, Chromium |
 | `search-motion.mjs` | Exit geometry, focus and scroll restoration with a stationary or moved trigger | Local frontend on 127.0.0.1, Chromium |
-| `category-motion.mjs` | Category editor exit after grid reflow or wheel input | Local frontend on 127.0.0.1, Chromium |
+| `category-motion.mjs` | Category editor exit after grid reflow or wheel input, pending edits during deletion | Local frontend on 127.0.0.1, Chromium |
 | `search-render.mjs` | Compare the settled dialog with and without motion on the same display | Local production build on 127.0.0.1, Chromium |
 | `search-compare.mjs` | Compare complete paired search timing samples | Node.js and two JSONL datasets |
 | `focus-scan.mjs` | Reached focus indicators | Running frontend, Playwright browser |
@@ -144,6 +144,10 @@ The output includes gaps between samples and Chrome's long animation frames. In
 normal motion the script confirms the same fixture deletion twice, holds the
 response until another confirmation opens and checks that only one DELETE was
 sent and that the second category's dialog stays open.
+At 390 px a wider grid moves the sixteenth card offscreen. The check requires
+one repositioning before the fold, stable geometry and a fully visible focus
+target. At 1440 px two quick renames precede deletion. A late 404 for the first
+save must leave the deleted category gone without another PUT or error toast.
 Run separately from timing measurements because the geometry reads force layout.
 
 Each timing run emits 40 JSON lines. Each scenario and input method starts in a fresh
