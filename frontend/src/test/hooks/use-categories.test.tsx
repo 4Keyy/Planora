@@ -77,9 +77,9 @@ describe("use-categories", () => {
     await expect(getCachedCategories()).resolves.toEqual([WORK])
   })
 
-  it("does not start an oversized retry timer or apply the old deadline to another viewer", async () => {
+  it.each([62, 120])("rejects a %is timer and keeps the deadline separate from the next viewer", async (seconds) => {
     vi.useFakeTimers()
-    get.mockRejectedValueOnce(failure(429, { "retry-after": "120" })).mockResolvedValueOnce(ok([WORK]))
+    get.mockRejectedValueOnce(failure(429, { "retry-after": String(seconds) })).mockResolvedValueOnce(ok([WORK]))
     signIn()
     await expect(getCachedCategories()).rejects.toBeInstanceOf(AxiosError)
     await expect(getCachedCategories()).rejects.toThrow()
@@ -224,12 +224,12 @@ describe("use-categories", () => {
     expect(get).toHaveBeenCalledTimes(2)
   })
 
-  it("keeps the first read pending through a full gateway window, then distinguishes an empty account", async () => {
+  it.each([60, 61])("keeps the first read pending through a %is window, then distinguishes an empty account", async (seconds) => {
     vi.useFakeTimers()
-    get.mockRejectedValueOnce(failure(429, { "retry-after": "60" })).mockResolvedValueOnce(ok([]))
+    get.mockRejectedValueOnce(failure(429, { "retry-after": String(seconds) })).mockResolvedValueOnce(ok([]))
     signIn()
     const { result } = renderHook(() => useCategories(true))
-    await act(async () => { await vi.advanceTimersByTimeAsync(59_999) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(seconds * 1000 - 1) })
     expect(result.current.status).toBe("loading")
     expect(get).toHaveBeenCalledTimes(1)
     await act(async () => { await vi.advanceTimersByTimeAsync(1) })

@@ -3,8 +3,8 @@ import { readRetryAfterMs } from "@/lib/retry-delay"
 
 /** Waits before each retry of a transient failure. */
 const RETRY_DELAYS_MS = [600, 1_500, 4_000] as const
-/** List reads can hit a full one-minute data-policy window. */
-const MAX_RETRY_AFTER_MS = 60_000
+/** Redis keeps the final whole second of a minute window inclusive. */
+const MAX_RETRY_AFTER_MS = 61_000
 /** Bound the effect of a malformed Retry-After, as for session refresh. */
 const MAX_BACKOFF_MS = 300_000
 
@@ -33,7 +33,7 @@ export function createListRetryPolicy() {
   function remainingMs(): number {
     const remaining = retryAt - Date.now()
     // Keep an oversized server delay out of setTimeout and leave the picker retryable.
-    if (remaining > MAX_RETRY_AFTER_MS) throw new Error("List retry window exceeds one minute")
+    if (remaining > MAX_RETRY_AFTER_MS) throw new Error("List retry window exceeds the allowed delay")
     return Math.max(remaining, 0)
   }
 

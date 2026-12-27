@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { expect, type Browser, type BrowserContext, type Locator, type Page, type TestInfo } from '@playwright/test';
-import { retryRateLimited } from '../_rate-limit';
+import { MAX_SERVICE_RETRY_SECONDS, retryRateLimited } from '../_rate-limit';
 import { API_BASE, FRONTEND_BASE, registerVerifiedUser, submitLoginForm, UI_PASSWORD, type UiUser } from './_helpers';
 
 // Keep measured JSON on disk even when the active reporter is only list.
@@ -179,7 +179,7 @@ export class GeometryRateBudget {
       const capture = (async () => {
         const header = await response.headerValue('retry-after');
         const seconds = header && /^\d+$/.test(header) ? Number(header) : header ? (Date.parse(header) - Date.now()) / 1000 : Number.NaN;
-        if (!Number.isFinite(seconds) || seconds < 0 || seconds > 60) {
+        if (!Number.isFinite(seconds) || seconds < 0 || seconds > MAX_SERVICE_RETRY_SECONDS) {
           this.invalidHeader = true;
           return;
         }
@@ -199,7 +199,7 @@ export class GeometryRateBudget {
   async wait() {
     await Promise.all(this.pending);
     this.pending = [];
-    expect(this.invalidHeader, 'A real 429 must provide a valid Retry-After of at most one minute').toBe(false);
+    expect(this.invalidHeader, `A real 429 must provide a valid Retry-After of at most ${MAX_SERVICE_RETRY_SECONDS} seconds`).toBe(false);
     const started = Date.now();
     while (Date.now() < this.retryAt) {
       await this.page.waitForTimeout(Math.min(30_000, this.retryAt - Date.now()));

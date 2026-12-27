@@ -108,6 +108,81 @@ public sealed class RateLimitPolicyTests
 
     [Fact]
     [Trait("TestType", "Regression")]
+    public async Task GlobalLimiter_RejectionsCountDownToTheSameReset()
+    {
+        using var limiter = BuildOptions().GlobalLimiter!;
+        var request = Request(IPAddress.Loopback, user: "alice");
+        for (var i = 0; i < RateLimits.GlobalPermitsPerMinute; i++)
+        {
+            using var lease = limiter.AttemptAcquire(request);
+            Assert.True(lease.IsAcquired);
+        }
+
+        using var first = limiter.AttemptAcquire(request);
+        Assert.False(first.IsAcquired);
+        Assert.True(first.TryGetMetadata(MetadataName.RetryAfter, out var initial));
+        await Task.Delay(TimeSpan.FromMilliseconds(150));
+        using var next = await limiter.AcquireAsync(request);
+        Assert.False(next.IsAcquired);
+        Assert.True(next.TryGetMetadata(MetadataName.RetryAfter, out var remaining));
+        Assert.InRange(remaining, TimeSpan.FromSeconds(1), initial - TimeSpan.FromMilliseconds(100));
+    }
+
+    [Fact]
+    [Trait("TestType", "Security")]
+    public async Task LocalWindow_ConcurrentRequestsShareOneBudget_WithoutQueuing()
+    {
+        await using var limiter = new LocalRequestWindow(10, TimeSpan.FromHours(1));
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            limiter.AcquireAsync(cancellationToken: cancelled.Token).AsTask());
+        using var probe = limiter.AttemptAcquire(0);
+        Assert.True(probe.IsAcquired);
+        Assert.NotNull(limiter.IdleDuration);
+
+        var admissions = await Task.WhenAll(Enumerable.Range(0, 100).Select(i => Task.Run(async () =>
+        {
+            using var lease = i % 2 == 0 ? limiter.AttemptAcquire() : await limiter.AcquireAsync();
+            if (!lease.IsAcquired)
+                Assert.InRange(RateLimits.RetryAfterSeconds(lease), 1, 3600);
+            return lease.IsAcquired;
+        })));
+
+        Assert.Equal(10, admissions.Count(ok => ok));
+        var stats = Assert.IsType<RateLimiterStatistics>(limiter.GetStatistics());
+        Assert.Equal(0, stats.CurrentAvailablePermits);
+        Assert.Equal(0, stats.CurrentQueuedCount);
+        Assert.Null(limiter.IdleDuration);
+        Assert.True(limiter.TryReplenish());
+        using var rejected = limiter.AttemptAcquire();
+        Assert.False(rejected.IsAcquired);
+    }
+
+    [Fact]
+    public async Task LocalWindow_RefillsOnlyOnceAtExpiry_AndReturnsToIdle()
+    {
+        using var limiter = new LocalRequestWindow(1, TimeSpan.FromMilliseconds(250));
+        using var first = limiter.AttemptAcquire();
+        Assert.True(first.IsAcquired);
+        Assert.Null(limiter.IdleDuration);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        using var next = await limiter.AcquireAsync();
+        Assert.True(next.IsAcquired);
+        // The heartbeat must not reset a second time after the first request.
+        Assert.True(limiter.TryReplenish());
+        using var over = limiter.AttemptAcquire();
+        Assert.False(over.IsAcquired);
+        Assert.Equal(1, RateLimits.RetryAfterSeconds(over));
+
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        Assert.True(limiter.TryReplenish());
+        Assert.NotNull(limiter.IdleDuration);
+    }
+
+    [Fact]
+    [Trait("TestType", "Regression")]
     public void GlobalLimiter_AllowsTwoAndAHalfTimesTheOldCeiling()
     {
         Assert.Equal(250, RateLimits.GlobalPermitsPerMinute);

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -13,12 +14,54 @@ using Microsoft.Extensions.Options;
 using Moq;
 using Planora.BuildingBlocks.Infrastructure.Extensions;
 using Planora.BuildingBlocks.Infrastructure.Middleware;
+using RedisRateLimiting;
 using StackExchange.Redis;
+using RateLimits = Planora.BuildingBlocks.Infrastructure.Extensions.ServiceCollectionExtensions;
 
 namespace Planora.UnitTests.Services.Infrastructure;
 
 public sealed class RedisRateLimitFailureHttpTests
 {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(17)]
+    [InlineData(60)]
+    public async Task RedisRejection_UsesTheStoredExpiryForTheResponse(int seconds)
+    {
+        // The fixed-window Lua script returns { current, expires_at, allowed }.
+        // A false Lua value is represented by a null bulk reply.
+        var database = new Mock<IDatabase>();
+        database.Setup(db => db.ScriptEvaluateAsync(It.IsAny<LuaScript>(), It.IsAny<object>(),
+            It.IsAny<CommandFlags>())).ReturnsAsync(() => RedisResult.Create(new RedisValue[]
+            {
+                RateLimits.GlobalPermitsPerMinute, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + seconds, RedisValue.Null
+            }));
+        var redis = new Mock<IConnectionMultiplexer>();
+        redis.SetupGet(connection => connection.IsConnected).Returns(true);
+        redis.Setup(connection => connection.GetDatabase(It.IsAny<int>(), It.IsAny<object>())).Returns(database.Object);
+
+        var services = new ServiceCollection();
+        services.AddSingleton(redis.Object);
+        services.AddConfiguredRateLimiting(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["RateLimiting:Backend"] = "Redis" }).Build());
+        await using var provider = services.BuildServiceProvider();
+        using var limiter = provider.GetRequiredService<IOptions<RateLimiterOptions>>().Value.GlobalLimiter!;
+        var context = new DefaultHttpContext { RequestServices = provider };
+        context.Response.Body = new MemoryStream();
+        using var lease = await limiter.AcquireAsync(context);
+        Assert.False(lease.IsAcquired);
+        await RateLimits.WriteRateLimitRejectionAsync(context, lease);
+        Assert.Equal(429, context.Response.StatusCode);
+        var retry = int.Parse(context.Response.Headers.RetryAfter.ToString(), System.Globalization.CultureInfo.InvariantCulture);
+        // Redis still rejects at expires_at. The first admissible second is expires_at + 1.
+        Assert.True(lease.TryGetMetadata(RateLimitMetadataName.RetryAfter, out var remaining));
+        Assert.InRange(remaining, seconds, seconds + 1);
+        Assert.Equal(remaining + 1, retry);
+        context.Response.Body.Position = 0;
+        using var body = await JsonDocument.ParseAsync(context.Response.Body);
+        Assert.Equal(retry, body.RootElement.GetProperty("retryAfter").GetInt32());
+    }
+
     [Theory]
     [InlineData("connection", false, HttpStatusCode.ServiceUnavailable, "INFRASTRUCTURE.EXTERNAL_SERVICE_UNAVAILABLE")]
     [InlineData("connection", true, HttpStatusCode.ServiceUnavailable, "INFRASTRUCTURE.EXTERNAL_SERVICE_UNAVAILABLE")]

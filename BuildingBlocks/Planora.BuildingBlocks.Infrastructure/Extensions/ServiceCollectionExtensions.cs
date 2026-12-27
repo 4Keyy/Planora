@@ -138,18 +138,19 @@ public static class ServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Whole seconds until the rejecting window resets, at least 1, from the lease's
-    /// <see cref="MetadataName.RetryAfter"/>; <see cref="FallbackRetryAfterSeconds"/> without it.
+    /// Round up the local duration or use the Redis limiter's own whole-second metadata.
+    /// RedisRateLimiting 1.2.1 rejects while current_time equals expires_at and its
+    /// keys expire at expires_at + 1. Include that last second to avoid a second 429.
     /// </summary>
     public static int RetryAfterSeconds(RateLimitLease lease)
     {
         ArgumentNullException.ThrowIfNull(lease);
-        if (!lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter) || retryAfter <= TimeSpan.Zero)
-        {
-            return FallbackRetryAfterSeconds;
-        }
+        if (lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter) && retryAfter > TimeSpan.Zero)
+            return (int)Math.Min(int.MaxValue, Math.Max(1, Math.Ceiling(retryAfter.TotalSeconds)));
 
-        return (int)Math.Min(int.MaxValue, Math.Max(1, Math.Ceiling(retryAfter.TotalSeconds)));
+        return lease.TryGetMetadata(RateLimitMetadataName.RetryAfter, out var seconds) && seconds >= 0
+            ? (int)Math.Min(int.MaxValue, (long)seconds + 1)
+            : FallbackRetryAfterSeconds;
     }
 
     /// <summary>
@@ -168,20 +169,17 @@ public static class ServiceCollectionExtensions
         return string.IsNullOrWhiteSpace(scope) ? "service" : scope.Trim().ToLowerInvariant();
     }
 
+    /// <summary>Local fixed window shared by the gateway and in-memory service policies.</summary>
+    public static RateLimitPartition<string> LocalWindow(string key, int permits, TimeSpan window) =>
+        RateLimitPartition.Get(key, _ => new LocalRequestWindow(permits, window));
+
     private static void ConfigureInMemoryRateLimits(RateLimiterOptions options)
     {
         // Global fallback: GlobalPermitsPerMinute per user (per IP when anonymous) for endpoints
         // without an explicit [EnableRateLimiting] policy. Protects data endpoints that do not
         // carry individual rate-limit attributes.
         options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(
-            context => RateLimitPartition.GetFixedWindowLimiter(
-                partitionKey: PartitionKey(context),
-                factory: _ => new FixedWindowRateLimiterOptions
-                {
-                    AutoReplenishment = true,
-                    PermitLimit = GlobalPermitsPerMinute,
-                    Window = TimeSpan.FromMinutes(1)
-                }));
+            context => LocalWindow(PartitionKey(context), GlobalPermitsPerMinute, TimeSpan.FromMinutes(1)));
 
         foreach (var (name, permitLimit, window) in NamedPolicies)
         {
@@ -205,15 +203,7 @@ public static class ServiceCollectionExtensions
     }
 
     private static void AddInMemoryPolicy(RateLimiterOptions options, string name, int permitLimit, TimeSpan window) =>
-        options.AddPolicy(name, context =>
-            RateLimitPartition.GetFixedWindowLimiter(
-                partitionKey: PartitionKey(context),
-                factory: _ => new FixedWindowRateLimiterOptions
-                {
-                    AutoReplenishment = true,
-                    PermitLimit = permitLimit,
-                    Window = window
-                }));
+        options.AddPolicy(name, context => LocalWindow(PartitionKey(context), permitLimit, window));
 
     private static void AddRedisPolicy(RateLimiterOptions options, string name, int permitLimit, string keyPrefix, TimeSpan window) =>
         options.AddPolicy(name, context =>

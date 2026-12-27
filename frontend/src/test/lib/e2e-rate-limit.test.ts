@@ -9,10 +9,10 @@ describe('disposable E2E fixtures respect Auth rate limiting', () => {
     expect(await retryRateLimited(send, sleep)).toBe(expected);
     expect(send).toHaveBeenCalledTimes(1); expect(sleep).not.toHaveBeenCalled();
   });
-  it('honors Retry-After seconds and retries only once', async () => {
-    const expected = response(200); const send = vi.fn().mockResolvedValueOnce(response(429, '60')).mockResolvedValue(expected); const sleep = vi.fn().mockResolvedValue(undefined);
+  it.each([60, 61])('honors Retry-After of %i seconds and retries only once', async (seconds) => {
+    const expected = response(200); const send = vi.fn().mockResolvedValueOnce(response(429, String(seconds))).mockResolvedValue(expected); const sleep = vi.fn().mockResolvedValue(undefined);
     expect(await retryRateLimited(send, sleep)).toBe(expected);
-    expect(sleep).toHaveBeenCalledWith(60_100); expect(send).toHaveBeenCalledTimes(2);
+    expect(sleep).toHaveBeenCalledWith(seconds * 1000 + 100); expect(send).toHaveBeenCalledTimes(2);
   });
   it('uses the server fixed-window duration when the header is absent', async () => {
     const send = vi.fn().mockResolvedValueOnce(response(429)).mockResolvedValue(response(200)); const sleep = vi.fn().mockResolvedValue(undefined);
@@ -28,7 +28,7 @@ describe('disposable E2E fixtures respect Auth rate limiting', () => {
     const send = vi.fn().mockResolvedValue(response(429, '0')); const sleep = vi.fn().mockResolvedValue(undefined);
     await expect(retryRateLimited(send, sleep)).rejects.toThrow('still rate limited'); expect(send).toHaveBeenCalledTimes(2);
   });
-  it.each(['61', '-1', 'not-a-date'])('rejects an invalid or excessive retry budget %s', async (header) => {
+  it.each(['62', '-1', 'not-a-date'])('rejects an invalid or excessive retry budget %s', async (header) => {
     const send = vi.fn().mockResolvedValue(response(429, header)); const sleep = vi.fn();
     await expect(retryRateLimited(send, sleep)).rejects.toThrow('Retry-After'); expect(sleep).not.toHaveBeenCalled();
   });

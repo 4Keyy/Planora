@@ -68,14 +68,8 @@ public class Program
                 // valid bearer token), per IP otherwise. It was 100 per IP, which one person's
                 // ordinary clicking spent in 15–30 seconds, and which everyone behind one NAT shared.
                 var globalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
-                    RateLimitPartition.GetFixedWindowLimiter(
-                        partitionKey: RateLimits.PartitionKey(context),
-                        factory: _ => new FixedWindowRateLimiterOptions
-                        {
-                            AutoReplenishment = true,
-                            PermitLimit = RateLimits.GlobalPermitsPerMinute,
-                            Window = TimeSpan.FromMinutes(1)
-                        }));
+                    RateLimits.LocalWindow(RateLimits.PartitionKey(context),
+                        RateLimits.GlobalPermitsPerMinute, TimeSpan.FromMinutes(1)));
 
                 // Stricter per-IP window for the authentication endpoints (60 req/min) to
                 // throttle credential stuffing and registration spam, layered on top of the
@@ -89,14 +83,8 @@ public class Program
                         return RateLimitPartition.GetNoLimiter("auth:bypass");
                     }
 
-                    return RateLimitPartition.GetFixedWindowLimiter(
-                        partitionKey: "auth:" + ClientIp(context),
-                        factory: _ => new FixedWindowRateLimiterOptions
-                        {
-                            AutoReplenishment = true,
-                            PermitLimit = GatewayAuthPermitsPerMinute,
-                            Window = TimeSpan.FromMinutes(1)
-                        });
+                    return RateLimits.LocalWindow("auth:" + ClientIp(context),
+                        GatewayAuthPermitsPerMinute, TimeSpan.FromMinutes(1));
                 });
 
                 // Chained: a request must satisfy every applicable window. Auth traffic is
