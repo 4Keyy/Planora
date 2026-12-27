@@ -170,7 +170,9 @@ body leaves the 429 intact. The [client retry rules](frontend.md#4-data-access)
 cover the delay, the single retry and the specific pre-rotation failure
 `REFRESH_UNAVAILABLE`. A generic 503 cannot establish whether the cookie
 was rotated. A second temporary refusal keeps protected content hidden
-on startup and offers sign-in or a later retry. A 401 or 204 ends restoration.
+on startup and offers sign-in or a later retry. On cold start, a transport error
+or another 5xx response closes access in the new tab without broadcasting
+logout. A 401 or 204 ends restoration and signs out the other tabs.
 
 **Client-side refresh discipline (anti-storm).** The axios interceptor in `api.ts` enforces two rules so background traffic cannot stampede `/auth/refresh` into its `20/min` rate limit (which would otherwise cascade into spurious logouts):
 

@@ -15,6 +15,7 @@ Run from the repository root using the frontend's installed dependencies.
 | `new-task-recovery.mjs` | First-open categories and sharing after a failed read, plus late renames in New Task and Search | Local frontend on 127.0.0.1, Playwright browser |
 | `notification-pages.mjs` | Delayed hydration and login, unread count after 429 and focus, queued retry cancellation on Escape, pagination after 503 and keyboard focus after marking all read or opening a general notification | Local frontend on 127.0.0.1, Playwright browser |
 | `notification-reconnect.mjs` | Reconnect with the bell open, repeat delayed pushes during list refresh and after Mark all read, verify row order, card badges, replayed read confirmations, unread descriptions and request counts | Local same-origin frontend on 127.0.0.1, Playwright browser, simulated socket and HTTP |
+| `session-isolation.mjs` | Draft in a signed-in tab during a second tab's cold restore with a 503, network failure, 401 or 204 | Local frontend on 127.0.0.1, Chromium |
 | `session-tabs.mjs` | Concurrent session restore, rotating HttpOnly test cookie, 429 and logout | Local frontend on 127.0.0.1, Chromium with Web Locks |
 | `system-notifications.mjs` | Active task clicks and dismissal on logout from another tab | Local frontend on 127.0.0.1, Chromium |
 | `card-visibility.mjs` | Keyboard focus after a failed hide on Tasks and Dashboard, including moving away during the request | Local frontend on 127.0.0.1, Chromium |
@@ -56,6 +57,7 @@ node tools/ui-audit/new-task-recovery.mjs --base http://127.0.0.1:23000 --channe
 node tools/ui-audit/notification-pages.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/notification-reconnect.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/session-tabs.mjs --base http://127.0.0.1:23000 --channel msedge
+node tools/ui-audit/session-isolation.mjs --base http://127.0.0.1:23000 --channel chrome
 node tools/ui-audit/system-notifications.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/card-visibility.mjs --base http://127.0.0.1:23000 --channel msedge
 node tools/ui-audit/branch-touch.mjs --base http://127.0.0.1:23000 --channel msedge

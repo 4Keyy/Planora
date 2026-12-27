@@ -270,6 +270,11 @@ including deadlines over five minutes ahead. Without storage the deadline
 applies within the tab. A new session lifetime resets the delay and cancels
 the previous session's wait.
 
+A cold tab that loses the connection or receives a 5xx without the explicit
+retry signal returns to sign-in. It sends no second refresh and leaves drafts
+in signed-in tabs intact. A rejected or missing refresh cookie (401 or 204)
+still signs out the other tabs.
+
 Only a CSRF rejection — a 403 carrying
 the middleware's `CSRF_VALIDATION_FAILED` code (`isCsrfRejection` in `lib/csrf.ts`) — clears
 the readable CSRF cookie and gets one retry, on a mutating request or in the public auth

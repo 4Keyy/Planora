@@ -386,6 +386,34 @@ describe("auth store", () => {
     })
   })
 
+  it.each([
+    { name: "gateway failure", error: { response: { status: 503 } }, broadcasts: false },
+    { name: "bad gateway", error: { response: { status: 502 } }, broadcasts: false },
+    { name: "offline", error: { code: "ERR_NETWORK" }, broadcasts: false },
+    { name: "timeout", error: { code: "ECONNABORTED" }, broadcasts: false },
+    { name: "CSRF fetch failure", error: new TypeError("Failed to fetch"), broadcasts: false },
+    { name: "rejected cookie", error: { response: { status: 401 } }, broadcasts: true },
+    { name: "missing cookie", error: new Error("No refresh session is available"), broadcasts: true },
+  ])("closes a failed cold restore and scopes logout after $name", async ({ error, broadcasts }) => {
+    const post = vi.fn()
+    vi.stubGlobal("BroadcastChannel", class {
+      postMessage = post
+      close = vi.fn()
+    })
+    vi.mocked(refreshAccessToken).mockRejectedValueOnce(error)
+    await useAuthStore.getState().restoreSession()
+
+    const state = useAuthStore.getState()
+    expect(state.hasRestoredSession).toBe(true)
+    expect(state.isAuthenticated).toBe(false)
+    expect(state.user).toBeUndefined()
+    expect(state.accessToken).toBeUndefined()
+    expect(state.restoreRetryAt).toBeUndefined()
+    expect(refreshAccessToken).toHaveBeenCalledOnce()
+    expect(post).toHaveBeenCalledTimes(broadcasts ? 1 : 0)
+    if (broadcasts) expect(post).toHaveBeenCalledWith({ type: "logout" })
+  })
+
   it.each([429, 503])("keeps a cold restore private and retryable after %s", async status => {
     const start = Date.now()
     vi.mocked(refreshAccessToken).mockRejectedValueOnce({

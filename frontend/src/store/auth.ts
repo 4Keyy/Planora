@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import { canRetryRefresh, getAuthRetryAfterMs } from "@/lib/refresh-retry"
+import { getResponseStatus, isServerUnavailableError } from "@/lib/errors"
 import { persist, createJSONStorage } from "zustand/middleware"
 import { decodeJwt, getJwtEmailVerified, getJwtRoles } from "@/lib/jwt"
 import { refreshAccessToken, validateAccessToken } from "@/lib/auth-public"
@@ -347,14 +348,17 @@ export const useAuthStore = create(
           if (epoch !== sessionEpoch()) return
           // Temporary failures must not broadcast logout. On cold start there is
           // no access token, so keep the guard closed and allow a later retry.
-          const status = (error as { response?: { status?: number } })?.response?.status
+          const status = getResponseStatus(error)
           if (canRetryRefresh(error)) {
             if (!state.isAuthenticated) set({ restoreRetryAt: Date.now() + getAuthRetryAfterMs(error) })
             const surface = status === 429 ? "restore_session_rate_limited" : "restore_session"
             queueProductEvent(PRODUCT_EVENTS.tokenRefreshFailed, { surface }, state.user?.userId)
           } else {
             queueProductEvent(PRODUCT_EVENTS.tokenRefreshFailed, { surface: "restore_session" }, state.user?.userId)
-            get().clearAuth()
+            // An outage during cold startup says nothing about a session in another tab.
+            // Close this tab's guard without replaying a possibly rotated refresh cookie.
+            const outage = isServerUnavailableError(error) || (status !== undefined && status >= 500 && status < 600)
+            get().clearAuth(!state.isAuthenticated && outage)
           }
         } finally {
           if (epoch === sessionEpoch()) set({ hasRestoredSession: true })
