@@ -17,13 +17,14 @@ import { SkeletonRows } from "@/components/command-palette/skeleton-rows"
 import { useAutosave } from "@/hooks/use-autosave"
 import { useFriends } from "@/hooks/use-friends"
 import { readTaskPage } from "@/lib/task-pages"
-import { mergeTaskPages, pendingHides } from "@/lib/task-list-visibility"
+import { createAudienceRefresh, mayChangeAudience, mergeTaskPages, pendingHides } from "@/lib/task-list-visibility"
+import { realtime } from "@/lib/realtime/client"
 import { DURATION_FAST, DURATION_UI, EASE_OUT_EXPO, SPRING_STANDARD, TAP_PRESS } from "@/lib/animations"
 import { ICON_MAP } from "@/lib/icon-map"
 import { isTextEntry } from "@/lib/text-entry"
 import { useAuthStore } from "@/store/auth"
 import type { Category } from "@/types/category"
-import type { Todo } from "@/types/todo"
+import { isTodoOwner, type Todo } from "@/types/todo"
 import { writeFilter } from "@/utils/category-filter"
 import { cn } from "@/lib/utils"
 
@@ -508,12 +509,45 @@ function CategoryTasks({
   const [active, setActive] = useState<string | null>(null)
   const [reached, setReached] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const [audienceRefresh] = useState(createAudienceRefresh)
   const reportCount = useRef(onOpenCount)
   reportCount.current = onOpenCount
 
   useEffect(() => {
     if (!open) return
     const controller = new AbortController()
+    // Both pages are published together. An event can arrive before we know
+    // whether the changed task belongs to this category.
+    const changes = new Map<string, "deleted" | "updated">()
+    let rows: Todo[] | undefined
+    const affected = (task: Todo) => {
+      const change = changes.get(task.id.toLowerCase())
+      return change === "deleted" || (change === "updated" && !isTodoOwner(task, viewerId))
+    }
+    const reload = () => setAttempt(n => n + 1)
+    const retire = () => {
+      controller.abort()
+      if (listRef.current?.contains(document.activeElement)) headingRef.current?.focus({ preventScroll: true })
+      setState({ phase: "loading" })
+    }
+    const offFeed = realtime.on("TaskFeedChanged", ({ action, taskId }) => {
+      if (controller.signal.aborted || typeof taskId !== "string" || !taskId) return
+      if (action !== "task.deleted" && !mayChangeAudience(action)) return
+      const id = taskId.toLowerCase()
+      if (changes.get(id) !== "deleted") changes.set(id, action === "task.deleted" ? "deleted" : "updated")
+      if (!rows) return
+      if (rows.some(affected)) {
+        retire()
+        audienceRefresh.schedule(reload)
+      }
+      changes.clear()
+    })
+    const offResync = realtime.onResync(() => {
+      audienceRefresh.cancel()
+      retire()
+      reload()
+    })
     setState({ phase: "loading" })
     setActive(null)
     setReached(null)
@@ -529,6 +563,7 @@ function CategoryTasks({
     ])
       .then(([openRes, doneRes]) => {
         if (controller.signal.aborted) return
+        rows = []
         if (!openRes && !doneRes) {
           setState({ phase: "error" })
           return
@@ -536,6 +571,13 @@ function CategoryTasks({
         const openPage = openRes?.data.items ?? []
         const donePage = doneRes?.data.items ?? []
         const { open: openItems, done: doneItems } = mergeTaskPages(openPage, donePage, hiding)
+        rows = [...openItems, ...doneItems]
+        if (changes.size && rows.some(affected)) {
+          retire()
+          audienceRefresh.schedule(reload)
+          return
+        }
+        changes.clear()
         const openTotal = typeof openRes?.data.totalCount === "number" ? openRes.data.totalCount : openItems.length
         const reportedDone = typeof doneRes?.data.totalCount === "number" ? doneRes.data.totalCount : donePage.length
         const overlap = donePage.length !== doneItems.length
@@ -549,8 +591,13 @@ function CategoryTasks({
       .catch(() => {
         if (!controller.signal.aborted) setState({ phase: "error" })
       })
-    return () => controller.abort()
-  }, [category.id, open, attempt])
+    return () => {
+      offFeed()
+      offResync()
+      audienceRefresh.cancel()
+      controller.abort()
+    }
+  }, [category.id, open, attempt, viewerId, audienceRefresh])
 
   /** Display names by user id: friends, plus the API's own author names — the palette's map. */
   const names = useMemo(() => {
@@ -627,7 +674,7 @@ function CategoryTasks({
   return (
     <section aria-labelledby={`${listId}-title`} className="flex h-full flex-col">
       <div className="flex items-baseline justify-between gap-3">
-        <h3 id={`${listId}-title`} className={FIELD_LABEL_CLASS}>
+        <h3 ref={headingRef} tabIndex={-1} id={`${listId}-title`} className={FIELD_LABEL_CLASS}>
           Tasks
         </h3>
         {state.phase === "ready" && (

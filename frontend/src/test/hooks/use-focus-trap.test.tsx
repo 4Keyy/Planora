@@ -44,6 +44,14 @@ describe("useFocusTrap", () => {
     await waitFor(() => expect(screen.getByText("first")).toHaveFocus())
   })
 
+  it("keeps a control chosen before the opening frame even without a preferred selector", async () => {
+    render(<Dialog active />)
+    const last = screen.getByText("last")
+    act(() => last.focus())
+    await act(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+    expect(last).toHaveFocus()
+  })
+
   it("wraps Tab from the last element back to the first", async () => {
     render(<Dialog active />)
     await waitFor(() => expect(screen.getByText("first")).toHaveFocus())

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CategoryDialog } from "@/components/categories/category-dialog"
 import { api } from "@/lib/api"
+import { realtime } from "@/lib/realtime/client"
 import { advanceSessionEpoch } from "@/lib/session-epoch"
 import { useAuthStore } from "@/store/auth"
 import { readFilter } from "@/utils/category-filter"
@@ -42,6 +43,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   // The fake clock can end ahead of wall time. End that viewer's quota
   // window with its session before returning to the real clock.
   advanceSessionEpoch()
@@ -178,6 +180,90 @@ describe("the existing-category sheet", () => {
       "/todos/api/v1/todos",
       expect.objectContaining({ params: expect.objectContaining({ categoryId: "home", isCompleted: false, revealHidden: true }) }),
     )
+  })
+
+  it.each(["task.updated", "task.deleted", "reconnect"])("retires a focused row on %s and keeps the editor draft", async action => {
+    const feed = vi.spyOn(realtime, "on")
+    const resync = vi.spyOn(realtime, "onResync")
+    serveTasks([todo("gift", { userId: action === "task.deleted" ? "owner" : "ada" })])
+    const { onOpenCount } = renderEdit()
+    const row = await screen.findByRole("button", { name: /Task gift/ })
+    const description = screen.getByRole("textbox", { name: "Description" })
+    fireEvent.change(description, { target: { value: "Keep my edits" } })
+    act(() => row.focus())
+    serveTasks([])
+    act(() => {
+      if (action === "reconnect") resync.mock.calls.at(-1)?.[0]()
+      else {
+        const notify = feed.mock.calls.find(([event]) => event === "TaskFeedChanged")?.[1]
+        for (const taskId of ["GIFT", "gift"]) notify?.({ action, taskId, actorId: "ada", timestamp: "" })
+      }
+    })
+    expect(row).not.toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "Tasks" })).toHaveFocus()
+    await screen.findByText("Nothing in this category yet")
+    expect(onOpenCount).toHaveBeenLastCalledWith("home", 0)
+    expect(description).toHaveValue("Keep my edits")
+    expect(api.get).toHaveBeenCalledTimes(4)
+  })
+
+  it("never publishes a stale archive result or count after a change during the read", async () => {
+    const feed = vi.spyOn(realtime, "on")
+    const late = Promise.withResolvers<{ data: { items: Todo[]; totalCount: number } }>()
+    serveTasks([])
+    vi.mocked(api.get)
+      .mockResolvedValueOnce({ data: { items: [], totalCount: 7 } })
+      .mockImplementationOnce(() => late.promise)
+    const { onOpenCount } = renderEdit()
+    const description = screen.getByRole("textbox", { name: "Description" })
+    act(() => description.focus())
+    act(() => feed.mock.calls.find(([event]) => event === "TaskFeedChanged")?.[1]({
+      action: "task.completed", taskId: "gift", actorId: "ada", timestamp: "",
+    }))
+    await act(async () => late.resolve({ data: { items: [todo("gift", { userId: "ada", isCompleted: true })], totalCount: 1 } }))
+    expect(screen.queryByText("Task gift")).toBeNull()
+    expect(onOpenCount).not.toHaveBeenCalledWith("home", 7)
+    await screen.findByText("Nothing in this category yet")
+    expect(description).toHaveFocus()
+    expect(onOpenCount).toHaveBeenCalledExactlyOnceWith("home", 0)
+    expect(api.get).toHaveBeenCalledTimes(4)
+  })
+
+  it("leaves owned and unrelated updates alone and cancels a pending check when closed", async () => {
+    const feed = vi.spyOn(realtime, "on")
+    const offResync = vi.fn()
+    vi.spyOn(realtime, "onResync").mockReturnValueOnce(offResync)
+    serveTasks([todo("mine"), todo("shared", { userId: "ada" })])
+    const { unmount } = renderEdit()
+    const row = await screen.findByRole("button", { name: /Task shared/ })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const notify = feed.mock.calls.find(([event]) => event === "TaskFeedChanged")![1]
+    const update = (taskId: string) => notify({ action: "task.reopened", taskId, actorId: "ada", timestamp: "" })
+    act(() => { update("mine"); update("unrelated") })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(row).toBeInTheDocument()
+    expect(api.get).toHaveBeenCalledTimes(2)
+    act(() => update("shared"))
+    expect(row).not.toBeInTheDocument()
+    unmount()
+    expect(offResync).toHaveBeenCalledOnce()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
+  it("cancels the old request on reconnect and veils the fresh copy until a new gesture", async () => {
+    const resync = vi.spyOn(realtime, "onResync")
+    const old = Promise.withResolvers<{ data: { items: Todo[]; totalCount: number } }>()
+    serveTasks([todo("gift", { hidden: true })])
+    vi.mocked(api.get).mockImplementationOnce(() => old.promise)
+    const { onOpenCount } = renderEdit()
+    const signals = vi.mocked(api.get).mock.calls.map(([, config]) => config?.signal)
+    await act(async () => resync.mock.calls.at(-1)?.[0]())
+    expect(signals.map(signal => signal?.aborted)).toEqual([true, true])
+    await act(async () => old.resolve({ data: { items: [todo("old")], totalCount: 9 } }))
+    expect(screen.queryByText("Task old")).toBeNull()
+    expect(screen.getByText("Hidden task. Use the arrow keys to reveal.")).toBeInTheDocument()
+    expect(onOpenCount).toHaveBeenCalledExactlyOnceWith("home", 1)
   })
 
   it("lists finished tasks under Done, newest first", async () => {

@@ -124,6 +124,7 @@ node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel 
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --grid
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --search
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --quota
+node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --focus
 ```
 
 `search-cold-input.mjs` holds the search chunk by matching the dialog and input labels
@@ -159,6 +160,10 @@ animation API disabled for one exit, the fallback timer must still remove it.
 In both cases a fresh keyboard opening must start transparent, accept Tab
 before the first frame and keep that focus when frames resume. Both modes
 also verify focus restoration and scroll unlocking.
+
+With `--focus`, the category check selects Description as soon as the portal
+mounts, before the next frame. It verifies typing after the entrance and focus
+return on Escape with ordinary and reduced motion.
 
 `category-motion.mjs` holds the task counts while 48 fixture cards load at three widths.
 It checks that the editor button appears before the response, that the count descriptions

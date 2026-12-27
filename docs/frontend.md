@@ -360,6 +360,14 @@ responses from an old viewer or an invalidated generation are discarded before c
 paging further. `invalidateFriends()` is called after relevant profile mutations. Category-filter preferences in `localStorage` are separately
 keyed by user id. Lightweight warning preferences use `planora:pref:*`.
 
+The category editor fetches its own open and completed task pages. A deletion
+or potential loss of access invalidates the displayed pair, including a late
+response that would report an outdated count. On reconnect after missed events,
+both pages are read again. Search and category details use the same batching
+and spacing rules for audience changes. Each keeps its own request lifetime.
+The category form keeps the draft. If focus was in the outgoing list it moves
+to the Tasks heading, leaving a focused editor control undisturbed.
+
 New task keeps its field pickers usable during the opening transition. The
 form marks the expanding grid row with `data-popover-reveal`. Keyboard
 activation opens a picker immediately. Visibility tracking for its trigger
@@ -701,6 +709,10 @@ production, because the tests mounted it directly while every real caller mounts
 through `ModalPortal`, which renders `null` on its first pass. The portal attaches
 during the browser's layout effect, before paint. The trap follows the actual
 node through its callback ref. **Test the composition the product actually ships**.
+
+The opening frame sets initial focus only when focus is still outside the
+dialog. A control selected earlier keeps focus even if the dialog has no
+preferred initial field.
 
 ---
 

@@ -71,8 +71,9 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
     // Move focus into the dialog (deferred a frame so the entrance animation has mounted children).
     const raf = requestAnimationFrame(() => {
       if (!isTop()) return
-      // An editor can request a specific field. Respect a choice made before this frame.
-      if (initialFocusSelector && container.contains(document.activeElement)) return
+      // A click or a shortcut can reach a control before the opening frame.
+      // Initial focus is only a fallback while focus is still outside.
+      if (container.contains(document.activeElement)) return
       const preferred = initialFocusSelector ? container.querySelector<HTMLElement>(initialFocusSelector) : null
       const target = preferred ?? focusable()[0] ?? container
       target.focus()

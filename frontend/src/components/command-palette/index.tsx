@@ -36,7 +36,7 @@ import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/store/auth"
 import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
 import { realtime } from "@/lib/realtime/client"
-import { mergeTaskPages, pendingHides, visibilitySignal } from "@/lib/task-list-visibility"
+import { createAudienceRefresh, mayChangeAudience, mergeTaskPages, pendingHides, visibilitySignal } from "@/lib/task-list-visibility"
 import type { FriendDto } from "@/types/auth"
 import { ensureCategories, peekCategories, useCategories } from "@/hooks/use-categories"
 import type { Category } from "@/types/category"
@@ -178,11 +178,6 @@ const CREATE_ROUTES = new Set(["/dashboard", "/tasks"])
 
 /** Rows PageUp and PageDown jump. */
 const PAGE = 5
-
-// Batch a single change quickly. Sustained activity from another user must
-// leave room for the rest of the app in the shared task-list quota.
-const AUDIENCE_BATCH_MS = 250
-const AUDIENCE_INTERVAL_MS = 3_000
 
 // Undefined is pending, null is a failed page. An empty array is a successful read.
 interface Snapshot {
@@ -420,7 +415,7 @@ function SessionPalette({ pending }: HostProps) {
   const pendingRead = useRef<TaskRead | null>(null)
   const activeRead = useRef<TaskRead | null>(null)
   const changedTasks = useRef(new Set<string>())
-  const nextAudienceRead = useRef(0)
+  const [audienceRefresh] = useState(createAudienceRefresh)
   const openRef = useRef(open)
   openRef.current = open
   const keyboardMove = useRef(false)
@@ -492,9 +487,8 @@ function SessionPalette({ pending }: HostProps) {
     const read = handedOff ?? readSnapshot(retry)
     pendingRead.current = null
     activeRead.current = read
-    let refresh: ReturnType<typeof setTimeout> | undefined
     const reload = () => {
-      clearTimeout(refresh)
+      audienceRefresh.cancel()
       read.cancel()
       changedTasks.current.clear()
       setSnapshot({})
@@ -511,10 +505,7 @@ function SessionPalette({ pending }: HostProps) {
         if (open?.length !== fresh.open?.length || done?.length !== fresh.done?.length) {
           setSnapshot({ ...fresh, open, done, checkingAccess: true })
           // One read pair for a burst of audience changes, e.g. losing a friendship.
-          refresh ??= setTimeout(() => {
-            nextAudienceRead.current = performance.now() + AUDIENCE_INTERVAL_MS
-            reload()
-          }, Math.max(AUDIENCE_BATCH_MS, nextAudienceRead.current - performance.now()))
+          audienceRefresh.schedule(reload)
           return
         }
         // Once both reads have settled no late row can match an unrelated signal.
@@ -528,12 +519,12 @@ function SessionPalette({ pending }: HostProps) {
     // including late responses, while preserving the query and the reached key.
     const unsubscribe = realtime.onResync(reload)
     return () => {
-      clearTimeout(refresh)
+      audienceRefresh.cancel()
       activeRead.current = null
       unsubscribe()
       read.cancel()
     }
-  }, [open, viewerId, retry])
+  }, [open, viewerId, retry, audienceRefresh])
 
   const { friends, friendStatus, retryFriends } = useFriendList(mounted)
   const { categories: catalog, status: categoryStatus, reload: retryCategories } = useCategories(open)
@@ -547,7 +538,7 @@ function SessionPalette({ pending }: HostProps) {
       const id = taskId.toLowerCase()
       if (action === "task.deleted") {
         setDeleted(previous => previous?.has(id) ? previous : new Set(previous).add(id))
-      } else if (action === "task.updated" || action === "task.completed" || action === "task.reopened") {
+      } else if (mayChangeAudience(action)) {
         const read = activeRead.current
         if (changedTasks.current.has(id)) return
         changedTasks.current.add(id)

@@ -15,9 +15,10 @@ const { values } = parseArgs({ options: {
   grid: { type: 'boolean', default: false },
   search: { type: 'boolean', default: false },
   quota: { type: 'boolean', default: false },
+  focus: { type: 'boolean', default: false },
 } })
 const base = new URL(values.base)
-assert.ok([values.grid, values.search, values.quota, values.stall].filter(Boolean).length <= 1, 'Run one category check at a time')
+assert.ok([values.grid, values.search, values.quota, values.stall, values.focus].filter(Boolean).length <= 1, 'Run one category check at a time')
 assert.equal(base.protocol, 'http:')
 assert.equal(base.hostname, '127.0.0.1')
 
@@ -313,6 +314,29 @@ async function checkGrid(page, trigger, dialog, width) {
   }
 }
 
+async function checkEarlyFocus(page, trigger, dialog) {
+  // Choose the field as soon as the portal mounts, before the deferred
+  // initial focus. Playwright's normal click waits for a stable rectangle.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const field = document.querySelector('[role="dialog"] input[id$="-description"]')
+      if (!field) return
+      observer.disconnect()
+      field.focus({ preventScroll: true })
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
+  await trigger.click()
+  await expect(dialog).toHaveCSS('transform', 'none')
+  const field = dialog.getByRole('textbox', { name: 'Description' })
+  await expect(field).toBeFocused({ timeout: 1000 })
+  await page.keyboard.type('Early edit')
+  await expect(field).toHaveValue('Early edit')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+}
+
 async function check(browser, width, height, reduce, edit) {
   const context = await browser.newContext({
     viewport: { width, height }, serviceWorkers: 'block',
@@ -360,6 +384,13 @@ async function check(browser, width, height, reduce, edit) {
     await expect(trigger).toBeVisible({ timeout: 2000 })
     await page.waitForTimeout(800)
     await expect(trigger).not.toHaveAttribute('aria-describedby', /./)
+    if (values.focus) {
+      counts.resolve()
+      await checkEarlyFocus(page, trigger, dialog)
+      assert.deepEqual(errors, [])
+      console.log('PASS category focus', width, reduce)
+      return
+    }
     if (values.quota) {
       await checkCountLimit(page, width, trigger, dialog, counts, denied.promise)
       assert.deepEqual(errors, [])

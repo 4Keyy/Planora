@@ -1,6 +1,31 @@
 import { sessionSignal } from "@/lib/session-epoch"
 import type { Todo } from "@/types/todo"
 
+// UpdateTodo notifies both the old and new audience, including when a
+// completion or reopening also changes who can see the task.
+export function mayChangeAudience(action: string) {
+  return action === "task.updated" || action === "task.completed" || action === "task.reopened"
+}
+
+/** Per open surface. Batch a burst, then leave room for other task reads. */
+export function createAudienceRefresh() {
+  let next = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return {
+    schedule(reload: () => void) {
+      timer ??= setTimeout(() => {
+        timer = undefined
+        next = performance.now() + 3_000
+        reload()
+      }, Math.max(250, next - performance.now()))
+    },
+    cancel() {
+      clearTimeout(timer)
+      timer = undefined
+    },
+  }
+}
+
 type Visibility = {
   changed: AbortController
   hides: Set<{ id: string }>
