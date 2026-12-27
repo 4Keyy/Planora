@@ -810,7 +810,11 @@ describe("notifications store", () => {
       notices().ingest(payload({ taskId: TASK2 }))
       await notices().markTaskRead(TASK2)
       expect(post).toHaveBeenCalledTimes(3)
+      // The clear succeeds with no concurrent arrivals. The earlier task-specific
+      // responses were capped, but the clear returns a fresh, empty summary.
+      post.mockResolvedValueOnce({ data: { totalUnread: 0, perTask: [] } } as never)
       await notices().markAllRead()
+      expect(notices().perTaskTruncated).toBe(false)
       await notices().markTaskRead(TASK2)
       expect(post).toHaveBeenCalledTimes(4)
     })
@@ -897,6 +901,102 @@ describe("notifications store", () => {
   })
 
   describe("markAllRead", () => {
+    it("keeps two distinct delayed deliveries counted once even across a summary refresh", async () => {
+      const get = vi.spyOn(api, "get").mockResolvedValue(summary(2))
+      vi.spyOn(api, "post").mockResolvedValue(summary(2))
+      notices().ingest(payload({ id: "before" }))
+      await notices().markAllRead()
+      for (const id of ["first", "second"]) {
+        notices().ingest(payload({ id, type: "task.review" }))
+        expect(notices().totalUnread).toBe(2)
+        expect(notices().perTask[TASK].count).toBe(2)
+        await Promise.resolve()
+      }
+      notices().ingest(payload({ id: "new", type: "task.review" }))
+      expect(notices().totalUnread).toBe(3)
+      expect(get.mock.calls.length).toBeLessThanOrEqual(2)
+    })
+
+    it("counts unrelated live messages normally and bounds recovery when the summary is offline", async () => {
+      vi.spyOn(api, "post").mockResolvedValue(summary(1))
+      const get = vi.spyOn(api, "get").mockRejectedValue(new Error("offline"))
+      notices().ingest(payload({ id: "before" }))
+      await notices().markAllRead()
+      notices().ingest(payload({ id: "other", taskId: TASK2 }))
+      expect(notices().totalUnread).toBe(2)
+      expect(get).not.toHaveBeenCalled()
+      notices().ingest(payload({ id: "late", type: "task.review" }))
+      await Promise.resolve()
+      expect(notices().totalUnread).toBe(2)
+      notices().ingest(payload({ id: "next", type: "task.review" }))
+      expect(notices().totalUnread).toBe(3)
+      expect(get).toHaveBeenCalledOnce()
+    })
+
+    it("respects a truncated response if new arrivals refill the unread window during mark all", async () => {
+      const post = vi.spyOn(api, "post").mockResolvedValue({
+        data: { ...summary(1000).data, totalUnread: 1002, perTaskTruncated: true },
+      } as never)
+      notices().ingest(payload({ id: "before" }))
+      await notices().markAllRead()
+      expect(notices().totalUnread).toBe(1002)
+      expect(notices().perTaskTruncated).toBe(true)
+      await notices().markTaskRead(TASK2)
+      await notices().markTaskRead(TASK2)
+      expect(post).toHaveBeenCalledTimes(2)
+      expect(post).toHaveBeenLastCalledWith("/realtime/api/v1/notifications/read", { taskId: TASK2 }, expect.anything())
+    })
+
+    it("does not count the same delivery twice when the push follows the clear response", async () => {
+      const fresh = deferred()
+      vi.spyOn(api, "post").mockResolvedValue(summary(1))
+      const get = vi.spyOn(api, "get").mockReturnValueOnce(fresh.promise as never)
+      notices().ingest(payload({ id: "before" }))
+      await notices().markAllRead()
+      const late = payload({ id: "late", type: "task.review" })
+      expect(notices().ingest(late)).toBe(true)
+      expect(notices().ingest(late)).toBe(false)
+      expect(notices().totalUnread).toBe(1)
+      expect(notices().perTask[TASK].count).toBe(1)
+      expect(get).toHaveBeenCalledOnce()
+      fresh.resolve(summary(1))
+      await fresh.promise
+      notices().ingest(payload({ id: "next", type: "task.review" }))
+      expect(notices().totalUnread).toBe(2)
+      expect(get).toHaveBeenCalledOnce()
+    })
+
+    it("keeps a delivery counted by the server between the update and the summary", async () => {
+      const request = deferred()
+      vi.spyOn(api, "post").mockReturnValueOnce(request.promise as never)
+      const get = vi.spyOn(api, "get").mockRejectedValue(new Error("unnecessary refresh"))
+      notices().ingest(payload({ id: "before", taskId: TASK2 }))
+      const pending = notices().markAllRead()
+      expect(notices().totalUnread).toBe(0)
+      request.resolve(summary(1))
+      await pending
+      expect(notices().totalUnread).toBe(1)
+      expect(notices().perTask[TASK]).toMatchObject({ count: 1, latestType: "task.review" })
+      expect(notices().perTask[TASK2]).toBeUndefined()
+      expect(notices().items[0].isRead).toBe(true)
+      expect(get).not.toHaveBeenCalled()
+    })
+
+    it("reconciles once if a push beats the acknowledgement of mark all", async () => {
+      const request = deferred()
+      vi.spyOn(api, "post").mockReturnValueOnce(request.promise as never)
+      const get = vi.spyOn(api, "get").mockResolvedValue(summary(1))
+      notices().ingest(payload({ id: "old", taskId: TASK2 }))
+      const pending = notices().markAllRead()
+      notices().ingest(payload({ id: "new", type: "task.review" }))
+      request.resolve({ data: { totalUnread: 0, perTask: [] } })
+      await pending
+      expect(notices().totalUnread).toBe(1)
+      expect(notices().perTask[TASK].count).toBe(1)
+      expect(notices().items.find(n => n.id === "new")?.isRead).toBe(false)
+      expect(get).toHaveBeenCalledTimes(1)
+    })
+
     it("clears everything and posts all:true", async () => {
       useNotificationStore.setState({ perTask: { [TASK]: { count: 2, latestType: "comment.added", groups: [{ type: "comment.added", count: 2, latestOccurredOn: "x" }] } }, totalUnread: 2 })
       const post = vi.spyOn(api, "post").mockResolvedValue({ data: {} } as never)

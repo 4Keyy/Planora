@@ -432,6 +432,11 @@ The current account and session own the list, unread counts and live subscriptio
 Changing either drops old responses and removes that session's notification toasts.
 An older summary cannot overwrite a live event or a pending read action. The store
 coalesces overlapping requests and reconciles the counts once pending actions settle.
+Mark all read clears the badges immediately. A nonzero response can include
+concurrent deliveries. The store accepts that summary and checks matching late
+pushes against the server before adding to the count. The check is bounded by
+the number of unread notifications in that response. Summary failures leave
+the last known count until reconciliation.
 When the socket is down it polls the summary every 20 seconds while visible; it
 deduplicates live ids and caps the in-memory bell list at 100 items. The latest
 page merges concurrent pushes by descending event time, then descending ID,

@@ -177,6 +177,7 @@ function newOwner() {
     revision: 0,
     pendingReads: new Set<ReadTarget>(),
     checkedTasks: new Set<string>(),
+    pendingClearDeliveries: 0,
     hydrating: false,
     readRetry: createListRetryPolicy(),
     listWait: undefined as AbortController | undefined,
@@ -220,6 +221,11 @@ function deferSummary(scope: Owner) {
 function publishSummary(data: SummaryDto, read?: ReadTarget) {
   const totalUnread = data.totalUnread ?? 0
   const perTask = toPerTask(data)
+  // The clear response counts concurrent deliveries without listing IDs.
+  // A later summary can reduce that number, never start another wait.
+  owner.pendingClearDeliveries = read && "all" in read
+    ? totalUnread
+    : Math.min(owner.pendingClearDeliveries, totalUnread)
   // During a rolling upgrade the previous server has no flag. Only the full legacy
   // window can be ambiguous, since general notifications never appear in perTask.
   const truncated = data.perTaskTruncated ?? (totalUnread > 1000 &&
@@ -252,7 +258,7 @@ async function mark(
     const res = await api.post<SummaryDto>(READ_URL, body, scope.config)
     if (!current(scope)) return
     if (revision !== scope.revision || scope.pendingReads.size > 1) scope.reconcile = true
-    else if (!scope.reconcile && !("all" in body)) publishSummary(res.data, body)
+    else if (!scope.reconcile) publishSummary(res.data, body)
   } catch {
     /* optimistic state stands; the next hydrate reconciles */
   } finally {
@@ -413,7 +419,16 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
 
     const n = normalize(payload)
     if (!n.isRead) scope.checkedTasks.delete(n.taskId)
-    const increment = !n.isRead && !payload.isReplay
+    // Only a possible match needs verification. Consume the check even if the
+    // recovery GET fails so unrelated pushes keep updating badges offline.
+    const afterClear = scope.pendingClearDeliveries > 0 && !n.isRead && (
+      get().perTaskTruncated || !n.taskId || n.taskId === EMPTY_GUID ||
+      get().perTask[n.taskId]?.groups.some(g => g.type === n.type &&
+        (!g.latestOccurredOn || newestFirst(n.occurredOn, g.latestOccurredOn) >= 0))
+    )
+    if (afterClear) scope.pendingClearDeliveries--
+    const verify = payload.isReplay || afterClear
+    const increment = !n.isRead && !verify
     scope.revision++
     set((state) => {
       const seen = new Set(state.seen)
@@ -451,9 +466,9 @@ export const useNotificationStore = create<NotificationsState>((set, get) => ({
     })
 
     if (!current(scope)) return false
-    // A summary read while disconnected can include this unseen ID already.
-    // Reconcile only on replay. Normal live events need no extra request.
-    if (payload.isReplay) void get().hydrate()
+    // Both replays and a delivery racing mark-all may already be counted.
+    // Normal live events still need no extra request.
+    if (verify) void get().hydrate()
     if (!n.isRead && n.title) {
       const toasts = useToastStore.getState()
       const id = toasts.addToast({ type: "info", title: n.title, description: n.message })

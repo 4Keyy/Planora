@@ -24,6 +24,14 @@ const row = (n, type, fraction) => ({
 const latest = row(3, 'comment.added', '123456')
 const middle = row(2, 'task.review', '123400')
 const late = row(1, 'comment.added', '123001')
+const concurrent = row(4, 'comment.added', '123999')
+
+function summary(rows) {
+  const groups = rows.map(r => ({ type: r.type, count: 1, latestOccurredOnUtc: r.occurredOnUtc }))
+  return { totalUnread: rows.length, perTask: [{
+    taskId: MOCK_TASK_ID, count: rows.length, latestType: rows[0].type, groups,
+  }] }
+}
 
 async function check(browser, width) {
   const context = await browser.newContext({
@@ -33,6 +41,7 @@ async function check(browser, width) {
   const feeds = []
   const errors = []
   const reads = { summary: 0, list: 0 }
+  const writes = []
   try {
     await context.route('**/*', route =>
       new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
@@ -50,6 +59,10 @@ async function check(browser, width) {
     await page.route('**/realtime/api/v1/notifications**', async route => {
       const request = route.request()
       const path = new URL(request.url()).pathname
+      if (request.method() === 'POST' && path.endsWith('/notifications/read')) {
+        writes.push(request.postDataJSON())
+        return route.fulfill({ json: summary([concurrent]) })
+      }
       if (request.method() !== 'GET' || !/\/notifications(\/summary)?$/.test(path)) {
         errors.push('Unexpected notification request')
         return route.abort()
@@ -57,14 +70,11 @@ async function check(browser, width) {
       const rows = feeds.length < 2 ? [middle] : [latest, middle]
       if (path.endsWith('/summary')) {
         reads.summary++
-        const groups = rows.map(r => ({ type: r.type, count: 1, latestOccurredOnUtc: r.occurredOnUtc }))
-        return route.fulfill({ json: { totalUnread: rows.length, perTask: [{
-          taskId: MOCK_TASK_ID, count: rows.length, latestType: rows[0].type, groups,
-        }] } })
+        return route.fulfill({ json: summary(writes.length ? [concurrent] : rows) })
       }
       reads.list++
       if (reads.list === 2 && !await head.promise) return route.abort()
-      return route.fulfill({ json: rows })
+      return route.fulfill({ json: reads.list > 2 ? [...rows, late] : rows })
     })
     await page.goto(base.origin + '/tasks', { waitUntil: 'domcontentloaded' })
     const bell = page.getByRole('button', { name: /^Notifications,/ }).filter({ visible: true }).first()
@@ -95,6 +105,25 @@ async function check(browser, width) {
       reads: { summary: 2, list: 2 }, errors: [],
     })
     console.log('PASS', width, 'one reconnect, duplicate delayed push, bell and badge order')
+
+    await bell.click()
+    await expect.poll(() => reads.list).toBe(3)
+    await expect(records).toHaveCount(3)
+    await panel.getByRole('button', { name: 'Mark all read' }).press('Enter')
+    await expect(bell).toHaveAccessibleName('Notifications, 1 unread')
+    assert.deepEqual(writes, [{ all: true }])
+    assert.equal(reads.summary, 2)
+    const delivery = JSON.stringify({ type: 1, target: 'ReceiveNotification', arguments: [concurrent] }) + '\x1e'
+    feeds[1].send(delivery)
+    feeds[1].send(delivery)
+    await expect(records).toHaveCount(4)
+    await expect(records.first()).toContainText('Record 4')
+    await expect.poll(() => reads.summary).toBe(3)
+    await expect(bell).toHaveAccessibleName('Notifications, 1 unread')
+    await page.keyboard.press('Escape')
+    await expect(bell).toBeFocused()
+    assert.deepEqual({ reads, errors }, { reads: { summary: 3, list: 3 }, errors: [] })
+    console.log('PASS', width, 'delivery between clear and response, repeated push counted once')
   } finally {
     head.resolve(false)
     await context.close()
