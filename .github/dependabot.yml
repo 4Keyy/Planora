@@ -53,6 +53,13 @@ updates:
     labels:
       - "dependencies"
       - "ci"
+    # init and analyze share versioned state. Keep all CodeQL steps on one release.
+    groups:
+      codeql:
+        patterns: ["github/codeql-action/*"]
+      codeql-security:
+        applies-to: "security-updates"
+        patterns: ["github/codeql-action/*"]
 
   - package-ecosystem: "nuget"
     directory: "/"
