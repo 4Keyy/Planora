@@ -151,6 +151,33 @@ describe("Overlay opening from a card", () => {
     expect(opens()[1]).toMatchObject({ from: 0.5, transition: { ...SPRING_LAYOUT, velocity: 0 } })
   })
 
+  it("reverses a native fold at its visible progress without detaching the reopened editor", () => {
+    recordCard()
+    const sheet = (open: boolean) => <Overlay open={open} animateFromOrigin onClose={vi.fn()} title="Edit">body</Overlay>
+    const view = render(sheet(true))
+    act(() => opens()[0].value.set(1))
+    const panel = dialog()
+    const layer = () => ({
+      cancel: vi.fn(),
+      onfinish: null as (() => void) | null,
+      effect: { getComputedTiming: () => ({ progress: 0.6 }) },
+    })
+    const outer = layer()
+    const inner = layer()
+    Object.defineProperty(panel, "animate", { value: vi.fn(() => outer) })
+    Object.defineProperty(content(), "animate", { value: vi.fn(() => inner) })
+    view.rerender(sheet(false))
+    expect(panel.animate).toHaveBeenCalledOnce()
+    expect(content().animate).toHaveBeenCalledOnce()
+    recordCard()
+    view.rerender(sheet(true))
+    expect(outer.cancel).toHaveBeenCalledOnce()
+    expect(inner.cancel).toHaveBeenCalledOnce()
+    expect(outer.onfinish).toBeNull()
+    expect(opens()[1].from).toBeCloseTo(0.4)
+    expect(dialog()).toBe(panel)
+  })
+
   it("measures the untransformed panel when reopening before motion has flushed the previous frame", async () => {
     vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
       if (this.getAttribute("role") !== "dialog") return new DOMRect()

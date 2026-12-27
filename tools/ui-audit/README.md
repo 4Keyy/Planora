@@ -109,6 +109,7 @@ node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel ch
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --interrupt
 node tools/ui-audit/search-motion.mjs --base http://127.0.0.1:23000 --channel chrome --stall
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome
+node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --stall
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --grid
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --search
 node tools/ui-audit/category-motion.mjs --base http://127.0.0.1:23000 --channel chrome --quota
@@ -156,6 +157,9 @@ the editor and the source card together while closing normally, after a viewport
 and during a wheel event. The final rectangle must match the current card within one CSS
 pixel. Reduced motion must fade in place. It also checks focus and scroll restoration.
 The output includes gaps between samples and Chrome's long animation frames.
+A separate `--stall` run holds JavaScript animation frames after the editor opens.
+It requires the final invisible pose at the card (in place under reduced motion),
+restored focus and unlocked scrolling. The regular run still requires intermediate opacity.
 `tailGap` measures milliseconds from the last sample until the portal disappears,
 including any wait for the fallback timer when no further frame arrives. In
 normal motion the script confirms the same fixture deletion twice, holds the

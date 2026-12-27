@@ -1,12 +1,12 @@
 "use client"
 
-import { useId, useState, type CSSProperties } from "react"
+import { useEffect, useId, useState, type CSSProperties } from "react"
 import { AnimatePresence } from "framer-motion"
 import { Check, Folder, Pipette } from "lucide-react"
 import { motion } from "@/components/ui/motion"
 import { FIELD_LABEL_CLASS } from "@/components/ui/field-label"
 import { ICON_PICKER_ITEMS } from "@/components/ui/icon-picker"
-import { ColorPicker } from "@/components/todos/edit-todo-modal/color-picker"
+import type { ColorPicker } from "@/components/todos/edit-todo-modal/color-picker"
 import { CATEGORY_COLOR_SWATCHES } from "@/components/todos/edit-todo-modal/utils"
 import { DURATION_SLOW, DURATION_UI, SPRING_RESPONSIVE, SPRING_STANDARD, TAP_PRESS } from "@/lib/animations"
 import { cn } from "@/lib/utils"
@@ -76,6 +76,19 @@ export function ColourField({
   const preset = CATEGORY_COLOR_SWATCHES.find((c) => c.toLowerCase() === value?.toLowerCase())
   const custom = !!value && !preset
   const [wheelOpen, setWheelOpen] = useState(false)
+  const [Picker, setPicker] = useState<typeof ColorPicker | null>(null)
+  const [native, setNative] = useState(false)
+
+  // Warm the wheel when a form mounts, without loading it for every category
+  // grid. A late chunk must never replace a colour input already in use.
+  useEffect(() => {
+    let active = true
+    void import("@/components/todos/edit-todo-modal/color-picker").then(
+      ({ ColorPicker }) => { if (active) setPicker(() => ColorPicker) },
+      () => { /* The browser picker stays available offline. */ },
+    )
+    return () => { active = false }
+  }, [])
 
   const ring = (
     <motion.span
@@ -120,7 +133,10 @@ export function ColourField({
           aria-expanded={wheelOpen}
           aria-label="Custom colour"
           whileTap={TAP_PRESS}
-          onClick={() => setWheelOpen((open) => !open)}
+          onClick={() => {
+            if (!wheelOpen) setNative(!Picker)
+            setWheelOpen((open) => !open)
+          }}
           className={cn("relative grid aspect-square place-items-center rounded-full", compact && "touch-target")}
         >
           {custom && ring}
@@ -155,7 +171,17 @@ export function ColourField({
             style={{ opacity: wheelOpen ? 1 : 0, transition: reduce ? "none" : `opacity ${DURATION_UI}s var(--pl-ease-emphasized)` }}
           >
             <div className={cn("rounded-lg border border-line bg-paper-sunken", compact ? "p-3" : "p-4")}>
-              <ColorPicker value={value ?? DEFAULT_CATEGORY_COLOR} onChange={onChange} />
+              {Picker && !native ? (
+                <Picker value={value ?? DEFAULT_CATEGORY_COLOR} onChange={onChange} />
+              ) : (
+                <input
+                  aria-label="Choose colour"
+                  type="color"
+                  className="h-11 w-full cursor-pointer"
+                  value={isHexColor(value) ? value : DEFAULT_CATEGORY_COLOR}
+                  onChange={(event) => onChange(event.target.value)}
+                />
+              )}
             </div>
           </div>
         </div>

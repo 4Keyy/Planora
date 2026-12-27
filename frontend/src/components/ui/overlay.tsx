@@ -7,7 +7,7 @@ import { ModalPortal } from "@/components/ui/modal-portal"
 import { useExitPresence } from "@/hooks/use-exit-presence"
 import { useFocusTrap } from "@/hooks/use-focus-trap"
 import { useScrollLock } from "@/hooks/use-scroll-lock"
-import { DURATION_FAST, DURATION_UI, EASE_STANDARD, SPRING_LAYOUT, TWEEN_FAST } from "@/lib/animations"
+import { DURATION_FAST, DURATION_UI, SPRING_LAYOUT, TWEEN_FAST } from "@/lib/animations"
 import { takeOriginShape } from "@/lib/shared-origin"
 import { cornerRadius, dropMorph, measureAtRest, morphFrom, useOriginMorph } from "@/hooks/use-origin-morph"
 import { cn } from "@/lib/utils"
@@ -105,7 +105,7 @@ function OriginDialog({
   onExitDurationChange: (durationMs: number) => void
 }) {
   const reduce = useReducedMotion() ?? false
-  const { morph, play, stop, surfaceStyle, contentStyle } = useOriginMorph(dropMorph(0, 20, 0.95))
+  const { morph, play, close, stop, surfaceStyle, contentStyle } = useOriginMorph(dropMorph(0, 20, 0.95))
   const [node, setNode] = useState<HTMLDivElement | null>(null)
   const wasOpen = useRef(false)
   const source = useRef<HTMLElement | undefined>(undefined)
@@ -143,7 +143,7 @@ function OriginDialog({
       const duration = grow ? DURATION_UI : DURATION_FAST
       onExitDurationChange(duration * 1000)
       // From wherever it is: a close during the entrance turns round without a jump.
-      void play(0, { duration, ease: EASE_STANDARD }).then(() => {
+      close(node, duration, () => {
         // An interrupted close must never remove a freshly reopened editor.
         if (animationRun.current === run && !wasOpen.current) onExitComplete()
       })
@@ -168,7 +168,7 @@ function OriginDialog({
     morph.set(next)
     onExitDurationChange((next.grow ? DURATION_UI : DURATION_FAST) * 1000)
     void play(1, reduce ? TWEEN_FAST : { ...SPRING_LAYOUT, restDelta: 0.0005, restSpeed: 0.005 })
-  }, [node, open, fromOrigin, reduce, morph, play, stop, onExitComplete, onExitDurationChange])
+  }, [node, open, fromOrigin, reduce, morph, play, close, stop, onExitComplete, onExitDurationChange])
 
   useLayoutEffect(() => () => {
     ++animationRun.current

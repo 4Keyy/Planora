@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { parseArgs } from 'node:util'
+import { installFrameGate } from './frame-gate.mjs'
 import { installMockApi } from './mock-api.mjs'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
@@ -10,12 +11,13 @@ const { chromium, expect } = require('@playwright/test')
 const { values } = parseArgs({ options: {
   base: { type: 'string', default: 'http://127.0.0.1:3200' },
   channel: { type: 'string' },
+  stall: { type: 'boolean', default: false },
   grid: { type: 'boolean', default: false },
   search: { type: 'boolean', default: false },
   quota: { type: 'boolean', default: false },
 } })
 const base = new URL(values.base)
-assert.ok([values.grid, values.search, values.quota].filter(Boolean).length <= 1, 'Run one category check at a time')
+assert.ok([values.grid, values.search, values.quota, values.stall].filter(Boolean).length <= 1, 'Run one category check at a time')
 assert.equal(base.protocol, 'http:')
 assert.equal(base.hostname, '127.0.0.1')
 
@@ -64,6 +66,24 @@ async function exitTrace(page) {
   const last = rows.at(-1)
   assert.ok(Number.isFinite(detachedAt) && detachedAt >= last.at, 'Missing portal removal timestamp')
   return { rows, last, detachedAt, tailGap: detachedAt - last.at }
+}
+
+async function checkStalledExit(page, trigger, card, dialog, width, reduce) {
+  await trigger.click()
+  await expect(dialog).toHaveCSS('opacity', '1')
+  await expect(dialog).toHaveCSS('transform', 'none')
+  await dialog.evaluate(watch, await card.elementHandle())
+  await page.evaluate(() => { window.holdFrames = true })
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => window.categoryDetachedAt !== null, null, { polling: 20 })
+  const { last } = await exitTrace(page)
+  await page.evaluate(() => window.resumeFrames())
+  await expect(trigger).toBeFocused()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.overflow)).toBe('')
+  assert.equal(last.opacity, 0, 'Removed the editor while it was still visible')
+  if (reduce) assert.ok(last.drift < 1, 'Moved during a reduced-motion fade')
+  else assert.ok(last.center < 1 && last.size < 1, 'Missed the source card')
+  console.log('PASS', width, reduce ? 'fade' : 'fold', 'with animation callbacks held')
 }
 
 async function checkOffscreenCard(page, reduce) {
@@ -304,6 +324,7 @@ async function check(browser, width, height, reduce, edit) {
       new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
     await installMockApi(context)
     const page = await context.newPage()
+    if (values.stall) await page.addInitScript(installFrameGate)
     page.setDefaultTimeout(10000)
     const errors = []
     page.on('pageerror', e => errors.push(e.name))
@@ -357,6 +378,11 @@ async function check(browser, width, height, reduce, edit) {
     assert.equal(after.length, before.length)
     const shift = Math.max(...after.map((value, i) => Math.abs(value - before[i])))
     assert.ok(shift < 1, 'Grid moved when optional counts arrived')
+    if (values.stall) {
+      await checkStalledExit(page, trigger, card, dialog, width, reduce)
+      assert.deepEqual(errors, [])
+      return
+    }
     if (values.grid) {
       await checkGrid(page, trigger, dialog, width)
       assert.deepEqual(errors, [])

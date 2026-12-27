@@ -43,7 +43,6 @@ import type { Category } from "@/types/category"
 import type { Todo } from "@/types/todo"
 import { applyCategoryPatch } from "@/utils/todo-utils"
 import { EmptyState, Footer, RollingHint, ScopeBar, ScopeChip, SkeletonRows, TabBar, ViewChips } from "./chrome"
-import { foldPalette } from "./fold"
 import { PreviewPane } from "./preview"
 import { listenForPalette, rectOf } from "./request"
 import type { PendingSearch } from "./host"
@@ -837,25 +836,23 @@ function SessionPalette({ pending }: HostProps) {
    */
   // A slow chunk can arrive after the search field is already on screen.
   // Keep it at rest on handoff. Detach resets the next entrance to zero.
-  const { progress, morph, play, stop, reset, surfaceStyle, contentStyle } = useOriginMorph(DROP, !!pending)
+  const { close: fold, morph, play, stop, reset, surfaceStyle, contentStyle } = useOriginMorph(DROP, !!pending)
   const [panel, setPanel] = useState<HTMLDivElement | null>(null)
-  const cancelFold = useRef<(() => number) | undefined>(undefined)
   const attachPanel = useCallback((node: HTMLDivElement | null) => {
     trapRef(node)
     panelRef.current = node
     // The fallback can remove the panel while animation frames are suspended.
     // Reset only after detach so a live, interrupted fold can still reverse.
     if (!node) {
-      cancelFold.current?.()
-      cancelFold.current = undefined
-      if (!openRef.current) {
+      if (openRef.current) stop()
+      else {
         reset()
         originRef.current = null
         originElement.current = null
       }
     }
     setPanel(node)
-  }, [reset, trapRef])
+  }, [reset, stop, trapRef])
 
   // The trap has saved the return target by now. Don't leave the first keystroke
   // on Search while a cold render delays the trap's animation frame.
@@ -887,22 +884,15 @@ function SessionPalette({ pending }: HostProps) {
       }
       const grow = morph.get().grow && !reduce
       const duration = grow ? DURATION_UI : DURATION_FAST
-      const finish = () => {
+      fold(panel, duration, () => {
         if (animationRun.current === exitRun && !wasOpen.current) finishExit()
-      }
-      cancelFold.current = foldPalette(panel, morph.get(), progress.get(), duration * 1000, finish)
-      if (!cancelFold.current) void play(0, { duration, ease: EASE_STANDARD }).then(finish)
+      })
       return
     }
     if (wasOpen.current) return
     wasOpen.current = true
     const entranceRun = ++animationRun.current
     stop()
-    // Ctrl+K can reverse a native exit before its finish event.
-    if (cancelFold.current) {
-      progress.jump(cancelFold.current())
-      cancelFold.current = undefined
-    }
     const origin = originRef.current
     // A keyboard drop scales the content with the panel. Give it a stable raster
     // layer before the first frame. The button morph already counter-scales its content.
@@ -922,7 +912,7 @@ function SessionPalette({ pending }: HostProps) {
       // leave the layer of a newer run (including an interrupted exit) alone.
       if (animationRun.current === entranceRun && wasOpen.current) panel.style.willChange = ""
     })
-  }, [panel, open, reduce, finishExit, morph, play, progress, stop])
+  }, [panel, open, reduce, finishExit, morph, play, fold, stop])
 
   useLayoutEffect(() => () => {
     ++animationRun.current

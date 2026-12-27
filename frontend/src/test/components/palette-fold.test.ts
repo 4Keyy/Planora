@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { foldPalette } from "@/components/command-palette/fold"
-import { dropMorph, morphAt, morphFrom } from "@/hooks/use-origin-morph"
+import { dropMorph, foldFromOrigin, morphAt, morphFrom } from "@/hooks/use-origin-morph"
 import { EASE_STANDARD } from "@/lib/animations"
 
 const button = { left: 80, top: 24, width: 44, height: 44 }
@@ -22,7 +21,7 @@ function trackedElement() {
   return { node, animate, animation }
 }
 
-describe("search exit", () => {
+describe("shared origin exit", () => {
   it("anchors both layers to the exit time even when the last frame is stale", () => {
     const doc = document.implementation.createHTMLDocument()
     Object.defineProperty(doc, "timeline", { value: { currentTime: 38.5 } })
@@ -32,7 +31,7 @@ describe("search exit", () => {
     doc.body.append(surface.node)
     const now = vi.spyOn(performance, "now").mockReturnValue(123.5)
     try {
-      const cancel = foldPalette(surface.node, morph, 1, 220, vi.fn())
+      const cancel = foldFromOrigin(surface.node, morph, 1, 220, vi.fn())
       cancel?.()
       expect(surface.animation.startTime).toBe(123.5)
       expect(content.animation.startTime).toBe(123.5)
@@ -48,7 +47,7 @@ describe("search exit", () => {
       const content = trackedElement()
       const done = vi.fn()
       surface.node.append(content.node)
-      const cancel = foldPalette(surface.node, morph, 1, 220, done)
+      const cancel = foldFromOrigin(surface.node, morph, 1, 220, done)
       vi.advanceTimersByTime(219)
       expect(surface.animation.finish).not.toHaveBeenCalled()
       expect(done).not.toHaveBeenCalled()
@@ -68,7 +67,7 @@ describe("search exit", () => {
     const content = trackedElement()
     surface.node.append(content.node)
     const finish = vi.fn()
-    const cancel = foldPalette(surface.node, morph, 0.8, 220, finish)
+    const cancel = foldFromOrigin(surface.node, morph, 0.8, 220, finish)
     const [frames, options] = surface.animate.mock.calls[0]
     const [inside, innerOptions] = content.animate.mock.calls[0]
     expect(options).toEqual({ duration: 220, easing: `cubic-bezier(${EASE_STANDARD})`, fill: "both" })
@@ -100,7 +99,7 @@ describe("search exit", () => {
     surface.node.append(content.node)
     document.body.append(surface.node)
     try {
-      foldPalette(surface.node, dropMorph(16, 0, 1), 0.5, 160, finish)
+      foldFromOrigin(surface.node, dropMorph(16, 0, 1), 0.5, 160, finish)
       const [frames] = surface.animate.mock.calls[0]
       expect(frames.map(f => f.opacity)).toEqual([0.5, 0])
       expect(frames[0].transform).toEqual(frames[1].transform)
@@ -117,6 +116,6 @@ describe("search exit", () => {
     const panel = document.createElement("div")
     panel.append(document.createElement("div"))
     Object.defineProperty(panel, "animate", { value: undefined })
-    expect(foldPalette(panel, morph, 1, 220, vi.fn())).toBeUndefined()
+    expect(foldFromOrigin(panel, morph, 1, 220, vi.fn())).toBeUndefined()
   })
 })
