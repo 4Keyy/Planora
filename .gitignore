@@ -106,6 +106,7 @@ node_modules/
 package-lock.json
 !frontend/package-lock.json
 !tools/docs/package-lock.json
+!tools/ci/package-lock.json
 yarn.lock
 
 # Runtime
