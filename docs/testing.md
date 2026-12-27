@@ -61,6 +61,21 @@ dotnet test tests/Planora.UnitTests/Planora.UnitTests.csproj
 dotnet test tests/Planora.ErrorHandlingTests/Planora.ErrorHandlingTests.csproj
 ```
 
+### Category deletion on PostgreSQL
+
+Set `PLANORA_TEST_POSTGRES` to a disposable server as described below.
+Each case creates a separate database. A skipped case provides no evidence of rollback.
+
+```powershell
+dotnet test tests/Planora.UnitTests/Planora.UnitTests.csproj --filter 'FullyQualifiedName~CategoryDeletionHttpPostgresTests|FullyQualifiedName~CategoryWriteCancellationPostgresTests|FullyQualifiedName~OutboxStagingPostgresTests|FullyQualifiedName~TodoCategoryDeletionPostgresTests'
+```
+
+The HTTP suite starts Kestrel with synthetic identities, rejects the outbox insert
+with a PostgreSQL constraint and checks visibility from a separate scope. After
+removing the constraint it expects one successful retry and one event across
+both the retry and a repeated delete. The other cases cover cancellation, a
+retry in the same context and viewer-specific cleanup in Todo.
+
 ### Retention policies on a real PostgreSQL
 
 The suites in `tests/Planora.UnitTests/BuildingBlocks/Retention/Postgres` run every retention policy live —

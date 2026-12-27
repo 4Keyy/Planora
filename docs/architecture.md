@@ -398,7 +398,7 @@ Transaction boundaries differ by workflow:
 | Todo friendship removal | Targeted share/worker removal, a monotonic aggregate touch and thin sync events are staged in one owner save. Stale edits on selected aggregates conflict through `xmin`; cross-generation events and late joins on unselected legacy rows remain open boundaries. |
 | Collaboration add/update/delete comment | Comment mutation and complete branch-sync/notification fan-out are staged before one owner save. Cross-service profile/access calls do not make the later consumer inbox write atomic. |
 | Messaging send | Message is tracked before the outbox add; that add saves the message and its notification row together. |
-| Category deletion | `CategoryDbContext.SaveChangesAsync` commits deletion before dispatching the domain event; the event handler writes the outbox with a second save. A crash in between can lose the cleanup event. |
+| Category deletion | `CategoryDbContext.SaveChangesAsync` maps each category deletion to an outbox message before saving. The soft delete and the message commit together. On failure it detaches the staged message and keeps the domain event for retry. The post-save dispatcher skips category deletions. |
 | Auth account deletion | The user is marked deleted/deactivated before canonical `OutboxRepository.AddAsync` saves that tracked change and `UserDeletedIntegrationEvent` together. Redis stamp rotation and best-effort avatar cleanup follow the commit; neither can erase the queued event. Other Auth handlers retain their own publication boundaries. |
 
 Only Collaboration registers `IInboxRepository` for bus deduplication. Auth/Messaging have

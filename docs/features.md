@@ -200,7 +200,8 @@ Organize todos with user-owned labels that carry color, icon, and display order.
 
 - Delete returns `404` for `CATEGORY_NOT_FOUND`.
 - Delete returns `403` for forbidden access.
-- Category deletion emits integration behavior consumed by Todo; see `Services/TodoApi/Planora.Todo.Application/Features/Todos/Events/CategoryDeletedEventHandler.cs`.
+- Deleting a category saves the soft deletion and its cleanup event together. If the event insert fails, the category stays available. A successful retry returns `204`.
+- Todo processes the event asynchronously. It clears the owner's matching assignments on owned tasks and in their personal preferences for shared tasks. Other viewers keep their own categories.
 
 ### Frontend Behavior
 

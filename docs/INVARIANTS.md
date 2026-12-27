@@ -62,7 +62,7 @@ is owned by Auth.
 
 **INV-COMM-3.** Integration events flow through the Outbox pattern only. Code must not call `IEventBus.Publish` directly from a request handler — events are written into the service's outbox table inside the same DB transaction as the business mutation, and `OutboxProcessor` ships them to RabbitMQ.
 
-- **Current-code gap:** outbox `AddAsync` saves immediately; a handler with multiple events/fan-out recipients can make multiple commits. Category domain events dispatch after the category save, then write the outbox separately. Atomicity must be demonstrated at the actual save boundary, not inferred from an outbox interface. See [architecture.md](architecture.md#outbox-delivery-semantics).
+- **Save boundary.** Outbox `AddAsync` saves immediately. Multiple calls can commit independently. Category deletion stages its message in the deleting context before the owner save. [CategoryDeletionHttpPostgresTests](../tests/Planora.UnitTests/Services/CategoryApi/Infrastructure/CategoryDeletionHttpPostgresTests.cs) verifies rollback and retry through HTTP. See [architecture.md](architecture.md#outbox-delivery-semantics) for other producers.
 
 - Evidence: `BuildingBlocks/Planora.BuildingBlocks.Infrastructure/Outbox/OutboxProcessor.cs`.
 - Rationale: at-least-once delivery; atomicity with business state.
