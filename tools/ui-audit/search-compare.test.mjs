@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { compareSearch, compareRuns } from './search-compare.mjs'
+import { driverTiming } from './search-driver.mjs'
 
 function series() {
   const rows = []
@@ -66,4 +67,29 @@ test('pools raw samples only after checking each run and reports per-method samp
   assert.throws(() => compareRuns([runs[0], [second, changed.slice(1)]]), /Expected both/)
   const traced = second.map(r => ({ ...r, keystrokes: [] }))
   assert.throws(() => compareRuns([runs[0], [traced, traced]]), /differ/)
+})
+
+test('bounds the time of the type call relative to opening using the tightest clock probe', () => {
+  const probes = [[1000, 130, 1010], [1020, 150, 1022], [1030, 160, 1035]]
+  assert.deepEqual(driverTiming('checked', 100, 980, 990, 999, probes),
+    { mode: 'checked', checkMs: 10, typeMs: 9, sendLow: 17.9, sendHigh: 20.1 })
+  assert.throws(() => driverTiming('checked', 100, 980, 990, 999, []))
+  assert.throws(() => driverTiming('checked', 100, 980, 990, 999, [[1020, 150, 1019]]))
+})
+
+test('separates focus-check modes and rejects incomplete driver records', () => {
+  const traced = series().map(row => ({ ...row, keystrokes: Array(7).fill({ down: 49 }) }))
+  const withDriver = mode => traced.map(row => ({ ...row, driver: {
+    mode, checkMs: mode === 'checked' ? 8 : 0, typeMs: 180, sendLow: 23, sendHigh: 25,
+  } }))
+  const checked = withDriver('checked')
+  assert.equal(compareSearch(checked, checked).comparisons.length, 48)
+  assert.throws(() => compareSearch(traced, checked), /differ/)
+  assert.throws(() => compareSearch(checked, withDriver('immediate')), /differ/)
+  for (const change of [{ mode: 'other' }, { sendLow: 26 }, { typeMs: NaN }, { checkMs: -1 }]) {
+    const invalid = checked.map(row => ({ ...row, driver: { ...row.driver, ...change } }))
+    assert.throws(() => compareSearch(invalid, invalid), /driver/)
+  }
+  const missing = checked.map(({ keystrokes, ...row }) => row)
+  assert.throws(() => compareSearch(missing, missing), /driver/)
 })

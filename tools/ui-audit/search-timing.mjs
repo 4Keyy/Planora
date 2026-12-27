@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { parseArgs } from 'node:util'
 import { installMockApi } from './mock-api.mjs'
+import { driverModes, driverTiming } from './search-driver.mjs'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
 const { chromium, expect } = require('@playwright/test')
@@ -13,6 +14,7 @@ const { values } = parseArgs({ options: {
   channel: { type: 'string' },
   'fresh-browser': { type: 'boolean', default: false },
   'trace-input': { type: 'boolean', default: false },
+  'trace-driver': { type: 'string' },
   'settle-ms': { type: 'string', default: '0' },
   width: { type: 'string', default: '1440' },
 } })
@@ -22,6 +24,9 @@ assert.equal(base.hostname, '127.0.0.1')
 const width = Number(values.width)
 assert.ok(Number.isSafeInteger(width) && width >= 320 && width <= 3840)
 const freshBrowser = values['fresh-browser']
+const mode = values['trace-driver']
+assert.ok(mode === undefined || driverModes.includes(mode), 'Expected --trace-driver checked or immediate')
+const traceInput = values['trace-input'] || mode !== undefined
 const settleMs = Number(values['settle-ms'])
 assert.ok(Number.isSafeInteger(settleMs) && settleMs >= 0 && settleMs <= 10000)
 const launch = () => chromium.launch({ channel: values.channel })
@@ -111,7 +116,7 @@ async function measure(browser, scenario, method) {
     const page = await context.newPage()
     page.setDefaultTimeout(10000)
     page.on('pageerror', e => errors.push(e.message))
-    await page.addInitScript(instrument, values['trace-input'])
+    await page.addInitScript(instrument, traceInput)
     await page.route('**/*', async route => {
       const url = new URL(route.request().url())
       const params = url.searchParams
@@ -134,14 +139,27 @@ async function measure(browser, scenario, method) {
       if (method === 'pointer') await button.click()
       else await page.keyboard.press('Control+k')
       const input = panel.getByRole('combobox')
-      await expect(input).toBeFocused()
+      const checking = mode && performance.now()
+      if (mode !== 'immediate') await expect(input).toBeFocused()
+      const send = mode && performance.now()
       await page.keyboard.type('flights')
+      const done = mode && performance.now()
+      if (mode === 'immediate') await expect(input).toBeFocused()
       await expect(input).toHaveValue('flights')
       await page.waitForFunction(() => window.paletteTiming?.frames.at(-1) >= 1000)
       const sample = await page.evaluate(() => window.paletteTiming)
       assert.ok([sample.focus, sample.visible, sample.input, sample.typed].every(Number.isFinite))
       assert.ok(sample.rows.length)
-      if (values['trace-input']) {
+      if (mode) {
+        const probes = []
+        for (let i = 0; i < 3; i++) {
+          const before = performance.now()
+          const browserNow = await page.evaluate(() => performance.now())
+          probes.push([before, browserNow, performance.now()])
+        }
+        sample.driver = driverTiming(mode, sample.start, checking, send, done, probes)
+      }
+      if (traceInput) {
         assert.equal(sample.keystrokes.length, 'flights'.length)
         for (const { down, wait, capture, bubble, up } of sample.keystrokes) {
           assert.ok(Number.isFinite(wait) && 0 <= down && down <= capture && capture <= bubble && bubble <= up)

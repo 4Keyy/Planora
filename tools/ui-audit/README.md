@@ -203,6 +203,22 @@ to the capture listener. The difference between `bubble` and `capture` includes
 synchronous input handlers. Rendering can continue after that interval.
 Compare traced runs separately because these listeners add work.
 
+To diagnose time spent waiting for focus, run the same command with
+`--trace-driver checked` and then `--trace-driver immediate`. Both enable
+`--trace-input`. The latter types as soon as the opening action returns and
+checks focus afterwards. Both still require the complete query and all seven
+key events. The `driver` field uses milliseconds.
+
+- `checkMs` measures time before calling Playwright's type method, starting
+  after locating the field. In checked mode this includes the focus assertion.
+- `typeMs` covers the entire type call, including browser work.
+- `sendLow` and `sendHigh` estimate when the type call began relative to opening.
+  The shortest of three clock probes after the frame sample bounds the offset
+  between Node and the tab, assuming stable clocks over the sample.
+
+Keep the two modes separate from each other and the standard benchmark.
+These diagnostics never reduce the reported latency or change the p95 limits.
+
 The fixture provides no tasks, a full
 search page, a 600 ms delay on the first category or friend read, or failures on
 both task reads. Hover preparation may precede the click. The test waits for

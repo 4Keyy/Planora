@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { driverModes } from './search-driver.mjs'
 
 const metrics = ['visible', 'focus', 'input', 'typed', 'lastChange', 'maxGap']
 const scenarios = ['empty', 'full', 'categories', 'friends', 'unavailable']
@@ -16,6 +17,12 @@ function collect(rows) {
     assert.ok([390, 1440].includes(width) && scenarios.includes(scenario) && methods.includes(method))
     assert.ok(Number.isInteger(iteration) && iteration >= 0 && iteration <= 3)
     const key = [width, scenario, method, iteration].join('/')
+    if ('driver' in row) {
+      const { mode, checkMs, typeMs, sendLow, sendHigh } = row.driver ?? {}
+      assert.ok(driverModes.includes(mode) && row.keystrokes?.length === 7 &&
+        [checkMs, typeMs, sendLow, sendHigh].every(Number.isFinite) &&
+        checkMs >= 0 && typeMs >= 0 && sendLow <= sendHigh, 'Invalid driver trace ' + key)
+    }
     assert.ok(!seen.has(key), 'Duplicate opening ' + key)
     seen.add(key)
     assert.deepEqual(requests, { categories: 1, friends: 1, open: iteration + 1, done: iteration + 1 }, key)
@@ -66,7 +73,7 @@ export function compareSearch(before, after) {
 export function compareRuns(pairs) {
   assert.ok(pairs.length && pairs.every(pair => pair.length === 2), 'Expected pairs of complete runs')
   const settings = new Set(pairs.flat(2).map(r =>
-    JSON.stringify([r.chrome, r.freshBrowser, r.settleMs, 'keystrokes' in r])))
+    JSON.stringify([r.chrome, r.freshBrowser, r.settleMs, 'keystrokes' in r, r.driver?.mode])))
   assert.equal(settings.size, 1, 'Browser, launch options or input tracing differ')
   const baseline = pool(pairs.map(([rows]) => rows))
   const candidate = pool(pairs.map(([, rows]) => rows))
