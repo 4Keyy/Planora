@@ -128,6 +128,7 @@ public class TodoApiTestFactory : WebApplicationFactory<Program>
                     ? Task.FromException<RedisValue>(new InvalidOperationException("Synthetic security-stamp lookup failure"))
                     : Task.FromResult(RedisValue.Null));
             var redis = new Mock<IConnectionMultiplexer>();
+            redis.SetupGet(connection => connection.IsConnected).Returns(true);
             redis.Setup(connection => connection.GetDatabase(It.IsAny<int>(), It.IsAny<object>()))
                 .Returns(stampDatabase.Object);
             services.AddSingleton<IConnectionMultiplexer>(redis.Object);
