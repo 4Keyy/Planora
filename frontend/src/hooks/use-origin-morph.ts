@@ -139,6 +139,7 @@ export function useOriginMorph(initial: Morph, initiallyOpen = false) {
   }, [progress])
 
   return {
+    progress,
     morph,
     play,
     stop,

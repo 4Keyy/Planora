@@ -54,20 +54,25 @@ function watchExit(panel, button) {
 function watchReopen(panel, fromButton) {
   const rows = window.reopenSamples = []
   const width = panel.getBoundingClientRect().width
-  const observer = new MutationObserver(() => {
-    const progress = fromButton ? panel.getBoundingClientRect().width / width : Number(panel.style.opacity)
+  // A browser animation changes computed styles without touching the style
+  // attribute. Keep watching through the first frames of the new spring.
+  function sample() {
+    if (!panel.isConnected) return
+    const progress = fromButton ? panel.getBoundingClientRect().width / width : Number(getComputedStyle(panel).opacity)
     if (!rows.length) {
-      if (progress >= 0.8 || progress <= 0) return
-      rows.push(progress)
-      window.dispatchEvent(new KeyboardEvent('keydown', {
-        key: 'k', code: 'KeyK', ctrlKey: true, cancelable: true, bubbles: true,
-      }))
+      if (progress < 0.8 && progress > 0) {
+        rows.push(progress)
+        window.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'k', code: 'KeyK', ctrlKey: true, cancelable: true, bubbles: true,
+        }))
+      }
     } else {
       rows.push(progress)
-      if (progress === 1) observer.disconnect()
+      if (progress === 1 && rows.at(-2) === 1 && rows.at(-3) === 1) return
     }
-  })
-  observer.observe(panel, { attributes: true, attributeFilter: ['style'] })
+    requestAnimationFrame(sample)
+  }
+  requestAnimationFrame(sample)
 }
 
 async function checkReopen(page, panel, button, width, reduce, fromButton) {
@@ -80,17 +85,19 @@ async function checkReopen(page, panel, button, width, reduce, fromButton) {
   const measureWidth = fromButton && !reduce
   await panel.evaluate(watchReopen, measureWidth)
   await page.keyboard.press('Escape')
-  await page.waitForFunction(() => window.reopenSamples.at(-1) === 1)
+  await page.waitForFunction(() => window.reopenSamples.length >= 3 && window.reopenSamples.slice(-3).every(p => p === 1))
   await expect(input).toBeFocused()
   await expect(panel).toHaveCSS('transform', 'none')
   const samples = await page.evaluate(() => window.reopenSamples)
   const reverse = samples[0] - Math.min(...samples)
+  const retreat = Math.max(...samples.slice(1).map((p, i) => samples[i] - p))
   await panel.evaluate(watchExit, await button.elementHandle())
   await page.keyboard.press('Escape')
   await panel.waitFor({ state: 'detached' })
   const last = await page.evaluate(() => window.exitSamples.at(-1))
-  console.log(JSON.stringify({ width, reduce, fromButton, interrupt: samples[0], reverse, last }))
+  console.log(JSON.stringify({ width, reduce, fromButton, interrupt: samples[0], reverse, retreat, last }))
   assert.ok(reverse < 0.001, 'Continued closing after Ctrl+K')
+  assert.ok(retreat < 0.001, 'Reopened at full size then jumped back')
   if (fromButton) await expect(button).toBeFocused()
   if (measureWidth) assert.ok(last.center < 1 && last.size < 1, 'Forgot the control on reopen')
   if (!fromButton) assert.ok(last.size > 1, 'A fresh keyboard drop inherited the previous button')
@@ -120,14 +127,22 @@ function installFrameGate() {
   }
 }
 
-async function checkStalledExit(page, panel, button, width, reduce) {
+async function checkStalledExit(page, panel, button, width, reduce, fallback) {
   await button.click()
   await expect(panel.getByRole('combobox')).toBeFocused()
   await expect(panel).toHaveCSS('opacity', '1')
   await expect(panel).toHaveCSS('transform', 'none')
-  await page.evaluate(() => { window.holdFrames = true })
+  if (fallback) await panel.evaluate(node => Object.defineProperty(node, 'animate', { value: undefined }))
+  await panel.evaluate(watchExit, await button.elementHandle())
+  await panel.evaluate(() => { window.holdFrames = true })
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('[data-command-palette]'), null, { polling: 20 })
+  const last = await page.evaluate(() => window.exitSamples.at(-1))
+  if (!fallback) {
+    assert.equal(last.opacity, 0, 'Removed the palette while it was still visible')
+    if (reduce) assert.ok(last.drift < 1, 'Moved during a reduced motion fade')
+    else assert.ok(last.center < 1 && last.size < 1, 'Lost the button while animation callbacks were held')
+  }
   // Read the first committed pose. Motion can advance on input even without
   // requestAnimationFrame, so waiting until focus settles misses the start.
   await page.evaluate(() => {
@@ -156,7 +171,7 @@ async function checkStalledExit(page, panel, button, width, reduce) {
   await page.keyboard.press('Escape')
   await panel.waitFor({ state: 'detached' })
   await expect(button).toBeFocused()
-  console.log(JSON.stringify({ width, reduce, opacity, keptTab }))
+  console.log(JSON.stringify({ width, reduce, fallback, last, opacity, keptTab }))
   assert.ok(keptTab, 'The first frame stole focus back from the selected tab')
   assert.equal(opacity, 0, 'Reopened at the last pose of a stalled exit')
 }
@@ -182,8 +197,10 @@ async function check(browser, width, height, reduce) {
     const overflow = () => page.evaluate(() => document.documentElement.style.overflow)
     const initial = await overflow()
     if (values.stall) {
-      await checkStalledExit(page, panel, button, width, reduce)
-      await expect.poll(overflow).toBe(initial)
+      for (const fallback of [false, true]) {
+        await checkStalledExit(page, panel, button, width, reduce, fallback)
+        await expect.poll(overflow).toBe(initial)
+      }
       assert.deepEqual(errors, [])
       return
     }

@@ -136,10 +136,17 @@ the fold must leave the page in place. Another wheel event after detach must scr
 Geometry reads force layout, so run this separately.
 
 Use `--interrupt` for Ctrl+K during a fold. The panel should reverse from its
-current position and remember the trigger for its next exit. Use `--stall` in a
-separate run to hold animation callbacks across the exit timeout. A fresh keyboard
-opening must start transparent, accept Tab before the first frame and keep that
-focus when frames resume. Both modes also verify focus restoration and scroll unlocking.
+current position, keep moving forward to rest and remember the trigger for
+its next exit. The probe reads computed styles because native animations can
+move the panel without changing the inline style.
+
+Use `--stall` in a separate run to hold JavaScript animation callbacks.
+Each viewport and motion setting runs twice. With native animation the panel
+must finish the fold or fade even while callbacks are held. With the panel's
+animation API disabled for one exit, the fallback timer must still remove it.
+In both cases a fresh keyboard opening must start transparent, accept Tab
+before the first frame and keep that focus when frames resume. Both modes
+also verify focus restoration and scroll unlocking.
 
 `category-motion.mjs` holds the task counts while 48 fixture cards load at three widths.
 It checks that the editor button appears before the response, that the count descriptions
