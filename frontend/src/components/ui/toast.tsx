@@ -155,7 +155,9 @@ export function Toaster() {
         role="presentation"
         className="pointer-events-auto relative w-full max-w-[420px]"
         style={{ height, transition: reduce ? undefined : "height 240ms cubic-bezier(0.4, 0, 0.2, 1)" }}
-        onPointerEnter={(e) => { if (e.pointerType === "mouse") setPointerIn(true) }}
+        // A notice can slide under a stationary cursor after a click on Create.
+        // That fires pointerenter without movement and would pause every clock.
+        onPointerMove={(e) => { if (!pointerIn && e.pointerType === "mouse") setPointerIn(true) }}
         onPointerLeave={() => setPointerIn(false)}
         // Only keyboard focus opens the deck and stops the clocks. A mouse press on Undo or ✕
         // focuses the button too, but the pointer resting on the stack already does that job.

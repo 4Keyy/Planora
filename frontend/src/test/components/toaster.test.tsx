@@ -44,6 +44,43 @@ describe("Toaster clocks", () => {
   const say = (title: string) => act(() => { useToastStore.getState().addToast({ type: "success", title }) })
   const expire = () => act(() => { vi.advanceTimersByTime(TOAST_DURATIONS.success + 50) })
   const setup = () => userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) })
+  const pointer = (target: HTMLElement, type: string, pointerType = "mouse") =>
+    fireEvent(target, Object.assign(new MouseEvent(type, { bubbles: true }), { pointerType }))
+
+  // jsdom does not update :hover when dispatching pointer events.
+  function hoveredNotice(title: string) {
+    const notice = screen.getByText(title)
+    const deck = notice.closest("ol")!
+    const matches = deck.matches.bind(deck)
+    vi.spyOn(deck, "matches").mockImplementation(selector => selector === ":hover" || matches(selector))
+    return notice
+  }
+
+  it("expires when the deck slides under a stationary mouse after the user saves", () => {
+    render(<Toaster />)
+    say("Task created")
+    // Layout can dispatch pointerover without any pointermove.
+    pointer(hoveredNotice("Task created"), "pointerover")
+    expect(useToastStore.getState().paused).toBe(false)
+    expire()
+    expect(useToastStore.getState().toasts).toHaveLength(0)
+  })
+
+  it("pauses on mouse movement over the notice and resumes on leaving", () => {
+    render(<Toaster />)
+    say("Task saved")
+    const notice = hoveredNotice("Task saved")
+    pointer(notice, "pointermove", "touch")
+    expect(useToastStore.getState().paused).toBe(false)
+    pointer(notice, "pointermove")
+    expect(useToastStore.getState().paused).toBe(true)
+    expire()
+    expect(useToastStore.getState().toasts).toHaveLength(1)
+    pointer(notice, "pointerout")
+    expect(useToastStore.getState().paused).toBe(false)
+    expire()
+    expect(useToastStore.getState().toasts).toHaveLength(0)
+  })
 
   it("lets the next notice expire after one was closed from the keyboard", async () => {
     const user = setup()

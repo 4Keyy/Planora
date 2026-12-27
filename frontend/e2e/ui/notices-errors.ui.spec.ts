@@ -463,6 +463,21 @@ test.describe('notices and error scenes: real-service signed-in flows', () => {
     expect(errors).toEqual([]);
   });
 
+  test('a success that appears under a stationary mouse still expires', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const task = await ownTask('Idle cursor', true);
+    await loadTask(task.title);
+    const complete = cardFor(page, task.title).getByRole('button', { name: 'Mark as complete', exact: true });
+    await complete.focus();
+    // Park the cursor where a toast will appear, as after clicking a bottom action.
+    await page.mouse.move(195, 800);
+    await complete.press('Enter');
+    const toast = notices(page).getByRole('status').filter({ hasText: 'Task completed' });
+    await expect(toast).toBeVisible();
+    await expect.poll(() => toast.evaluate(element => element.matches(':hover'))).toBe(true);
+    await expect(toast).toHaveCount(0, { timeout: 6_000 });
+  });
+
   test('a new completion notice expires after keyboard dismissal of the previous one', async ({ browser: _browser }, info) => {
     const next = await ownTask('Notice expiry', true);
     await page.mouse.move(0, 0);
