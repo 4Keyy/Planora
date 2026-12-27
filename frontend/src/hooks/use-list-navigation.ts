@@ -284,9 +284,9 @@ export function useListNavigation({
    * The fallback moves the place and leaves the visibility alone: a task
    * completed with the mouse must not hand a ring to the task below it.
    *
-   * Every branch returns the previous state object when nothing changed, so this
-   * is safe to run on every render — which it does, because `ids` is usually a
-   * fresh array literal from the caller.
+   * A pending transition disables React's eager bailout. Dispatching even an
+   * unchanged selection can interrupt the reorder, replay a newer list update
+   * and give this effect fresh ids again. Only dispatch for a real removal.
    */
   useEffect(() => {
     const present = new Set(ids)
@@ -302,11 +302,12 @@ export function useListNavigation({
       }
     }
 
-    setSelectedIds((prev) => {
-      if (prev.length === 0) return prev
-      const next = prev.filter((id) => present.has(id))
-      return next.length === prev.length ? prev : next
-    })
+    if (selectedIds.some(id => !present.has(id))) {
+      setSelectedIds((prev) => {
+        const next = prev.filter((id) => present.has(id))
+        return next.length === prev.length ? prev : next
+      })
+    }
 
     for (const id of rowHandles.current.keys()) {
       if (!present.has(id)) {
@@ -314,7 +315,7 @@ export function useListNavigation({
         rows.current.delete(id)
       }
     }
-  }, [ids, activeId])
+  }, [ids, activeId, selectedIds])
 
   /**
    * Report the selection to the caller, but not the empty one every list starts

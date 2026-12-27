@@ -1,5 +1,5 @@
-import type { ReactNode } from "react"
-import { act, render, screen } from "@testing-library/react"
+import { startTransition, useState, type ReactNode } from "react"
+import { act, render, renderHook, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
@@ -502,6 +502,22 @@ describe("the id list changing under the cursor", () => {
 
     update({ ids: ["a", "b"] })
     expect(nav().activeId).toBe("b")
+  })
+
+  it("lets a deferred reorder settle when its confirmation arrives in the same turn", async () => {
+    let renders = 0
+    const { result } = renderHook(() => {
+      if (++renders > 12) throw new Error("Unchanged selection keeps interrupting the reorder")
+      const [rows, setRows] = useState(["a", "b"])
+      const nav = useListNavigation({ ids: rows })
+      return { rows, setRows, nav }
+    })
+    await act(async () => {
+      startTransition(() => result.current.setRows(prev => [...prev].reverse()))
+      result.current.setRows(prev => [...prev])
+    })
+    expect(result.current.rows).toEqual(["b", "a"])
+    expect(result.current.nav.selectedIds).toEqual([])
   })
 
   it("keeps the cursor on its own row when the list merely reorders", async () => {
