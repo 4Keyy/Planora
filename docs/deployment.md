@@ -88,12 +88,17 @@ npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-**Fresh database caveat:** the tracked Todo migration chain starts with an
-alteration of an existing table; its initial schema migration is absent.
-Startup chooses `MigrateAsync` when any migration exists, so a brand-new Todo
-database cannot be promised to start from the tracked checkout. Reconcile a
-complete migration baseline before following the first-user flow. Do not delete
-an existing database to work around this. See [Database](database.md).
+On an empty Todo database, the [first tracked migration](../Services/TodoApi/Planora.Todo.Infrastructure/Migrations/20260510211105_AddWorkersAndComments.cs)
+creates the `todo` schema and `TodoItems`. [Todo startup](../Services/TodoApi/Planora.Todo.Infrastructure/Persistence/TodoDatabaseStartup.cs)
+checks the compiled migration chain and applied history before upgrading.
+If an existing schema or history conflicts with the expected version, stop
+and review the [database adoption rules](database.md#startup-and-schema-initialization)
+on a restored copy. Preserve the database, its volume and its migration history.
+
+The [Todo startup tests](../tests/Planora.UnitTests/Services/TodoApi/Infrastructure/TodoDatabaseStartupTests.cs)
+cover an empty database, restart, compatible adoption and rejected upgrades.
+The [Realtime startup tests](../tests/Planora.UnitTests/Services/RealtimeApi/Infrastructure/RealtimeDatabaseStartupTests.cs)
+cover first use and preservation of existing notifications.
 
 ## Schema initialization and migration runner
 

@@ -233,7 +233,7 @@ The table distinguishes unsupported product surfaces from current implementation
 | Limitation | Evidence |
 |---|---|
 | Fly.io templates and CD are committed, but current migration/container/secret prerequisites block a verified clean production rollout. | `deploy/fly/`, `.github/workflows/cd.yml`, [production.md](production.md) |
-| The tracked Todo migration chain lacks the initial schema migration; an empty Todo database cannot be initialized by that chain alone. | `Services/TodoApi/Planora.Todo.Infrastructure/Migrations/`, [database.md](database.md#startup-and-schema-initialization) |
+| Todo can initialize an empty database. Existing installations require compatible schema and migration history. | [Startup tests](../tests/Planora.UnitTests/Services/TodoApi/Infrastructure/TodoDatabaseStartupTests.cs), [database adoption](database.md#startup-and-schema-initialization) |
 | No external analytics SDK/table was found; analytics events are allowlisted and logged through business logging. | `AnalyticsController.cs`, `IBusinessEventLogger.cs`, `frontend/src/lib/analytics.ts` |
 | Realtime persistence is optional: without `ConnectionStrings__RealtimeDatabase` the service falls back to ephemeral SignalR pushes and an empty read API. | `Services/RealtimeApi/Planora.Realtime.Infrastructure/Persistence/RealtimeDbContext.cs`, `docker-compose.yml` |
 | Durable notification recovery uses the read API; no hub reconnect replay or runtime delivery-audit writer exists. | `NotificationEventHandler.cs`, `NotificationHub.cs`, `NotificationService.cs` |

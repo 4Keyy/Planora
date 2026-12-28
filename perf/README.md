@@ -22,9 +22,9 @@ run them in an isolated disposable environment.
 ## Local invocation
 
 Use k6 2.4.0 and a disposable gateway with a healthy backend and schema. Set up
-the stack following [Deployment](../docs/deployment.md), including its
-fresh-database migration caveat; an arbitrary copied env file does not repair
-the schema chain.
+the stack following [Deployment](../docs/deployment.md#local-startup).
+Verify [schema initialization](../docs/database.md#startup-and-schema-initialization)
+and use fresh disposable stores for each run.
 
 For a disposable loopback HTTP stack, include
 [`docker-compose.http.yml`](docker-compose.http.yml) alongside the root
