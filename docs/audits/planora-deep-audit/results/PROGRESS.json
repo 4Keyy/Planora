@@ -36,7 +36,7 @@
   },
   "baseline_sha": "dc6b1781a24d43d967c418de30acda10fcafb8f9",
   "session_start_sha": "915a430547e7138027704adb976bb9394ab78ffe",
-  "current_sha": "a807fd3f702461c87f0fd75dc49732cb52695771",
+  "current_sha": "7c086419290d021f632b89f6bcf19e02e880aaef",
   "status": "in_progress",
   "current_task": "T13",
   "completed_tasks": [
@@ -430,7 +430,7 @@
     "2026-12-28: Keep account protection limits separate from ordinary activity. Preserve other tabs during a cold restore outage. Let the landing section own the initial shared-card entrance and preserve later remounts. The deferred Docker startup and proposed EF migration exceptions remain undecided.",
     "2026-12-28: Docker Desktop and the two local EF migration source pairs were approved. Use only synthetic data. Keep historical activity and legacy notifications without inferred links. Never delete or migrate operational data from test instructions."
   ],
-  "next_step": "Verify fresh service images, browser suites and coverage. Reconcile T12 and T13 with the isolated workflow candidates. Keep T14 operational checks separate from local tests. Refresh remote inventory before the agreed final main push.",
+  "next_step": "Verify browser suite on published services. Correct the perf harness and separate quota failures from ordinary user latency. Reconcile isolated workflow candidates and release dependencies before the agreed final main push.",
   "commands": [
     {
       "id": "http-logging-be036-be037-20261120",
@@ -4330,6 +4330,31 @@
       "task": "fix(realtime): scope notification cleanup to the deleted subtask",
       "sha": "a807fd3f702461c87f0fd75dc49732cb52695771",
       "pushed": false
+    },
+    {
+      "task": "docs(audit): record integrated checks and six database restores",
+      "sha": "5a14dbf6c179670cce3a8e77ce97488a6407cf63",
+      "pushed": false
+    },
+    {
+      "task": "fix(config): require explicit PostgreSQL targets in services and EF",
+      "sha": "daba8d62ea653dec06d21a49921248b317726d52",
+      "pushed": false
+    },
+    {
+      "task": "fix(build): exclude local ASP.NET settings from release outputs",
+      "sha": "df89948e4891ccda377cd4710d3524cba6a29e30",
+      "pushed": false
+    },
+    {
+      "task": "fix(openapi): extract service contracts without starting the APIs",
+      "sha": "b977eafde04489d5ccc1e07b1ebced9cd517565b",
+      "pushed": false
+    },
+    {
+      "task": "fix(build): keep runtime avatars out of Web SDK artifacts",
+      "sha": "7c086419290d021f632b89f6bcf19e02e880aaef",
+      "pushed": false
     }
   ],
   "disposable_resources": [
@@ -4354,16 +4379,16 @@
     "T14": "Verify predecessor results before CI changes. Deployment gates include the recovery checkpoint, operational restore, retention dry run, actual route and listener inventory, event delivery and archive checks. No production authorization is implied.",
     "T01": "DIST-009 authoritative deployment exclusivity closure in T14",
     "T05": "Working topology migration/historical replay pending T14+owner approval; complete erasure T02/T03/T04",
-    "T12": "Review the 132 history findings with the owner, including historical provenance. Verify published image provenance and integration of scanner policy. No actual credentials changed.",
+    "T12": "Unknown legacy credentials require operator-side verification. Keep historical findings visible. Confirm deployed image provenance and integration of scanner policy.",
     "T08": "T14: inventory deployed schemas, verify full operational restore and controlled apply with owner approval",
     "T09": "Synthetic 2FA enrollment restored and verified across PostgreSQL and Redis recovery. Deployment of dedicated key storage, operational backup, capacity and OOM checks remain T02/T14.",
     "T02": "Local actor erasure now covers linked system activity. Historical rows without identity, operational key storage, and the real data retention plan require review.",
     "T03": "Linked system activity now supports erasure. No unsafe name backfill. Verify mixed consumer rollout, preserved history and operational recovery in T14.",
     "T06": "Deletion of linked child notifications is guarded on PostgreSQL. Remaining limits are legacy events without IDs, mixed versions, in-flight pushes, backplane failover and operator DLQ replay.",
     "T07": "T14: verify actual proxy chain, mounted routes and gRPC listeners in the target environment.",
-    "T10": "The original genuine outage passed on isolated Docker. Repeat the browser suite on the new service builds.",
-    "T11": "DPR 2 card and search resize verified. A cold desktop frame over 100ms remains possible. Inspect aborted reads separately from HTTP failures and repeat after the final changes.",
-    "T13": "120 non-outage cases and one real outage passed on successive builds. Verify one combined revision after the database and search changes. OPS-011 trigger coverage pending T14.",
+    "T10": "121 browser cases passed with the integrated services at a807fd3f. Confirm after the build and runtime configuration changes.",
+    "T11": "Reads cancelled on search exit are expected. Two early navigation cancellations could not be tied to a start. Occasional cold frame gaps over 100ms remain possible.",
+    "T13": "Full suite passed at a807fd3f. Repeat for 7c086419, retain release evidence, verify trigger coverage in T14.",
     "T15": "Reconcile maintained guides with the final code and recorded package deltas after T14.",
     "T16": "Final acceptance after T15, including E2E, performance and release evidence."
   },
@@ -4468,6 +4493,16 @@
     "usage": "Two repeated 72-second sessions after search retargeting. 24 task creations, 24 searches, 162 successful HTTP responses, 19 aborted GETs, no 429.",
     "ci": "Additional 06B candidate integrated only in an isolated CI export with 04, 04B and 06. 50 Python and 16 Node checks passed there. No live CI result inferred.",
     "delivery": "05 and 05B integrated. Docker and two local EF migrations approved. No operational database changed. One final main push remains pending.",
-    "recovery": "21 migration IDs across six services. Two independent SQL renders, second apply and transactionally restored disposable databases matched on migration history, schema and the synthetic outbox row. Working data and infrastructure recovery are outside that result."
+    "recovery": "21 migration IDs across six services. Two independent SQL renders, second apply and transactionally restored disposable databases matched on migration history, schema and the synthetic outbox row. Working data and infrastructure recovery are outside that result.",
+    "release_checks": {
+      "source": "7c086419290d021f632b89f6bcf19e02e880aaef",
+      "server": "2051 Release tests with 12070/13018 lines and 3785/4426 branches, 2 additional broker restart tests, 95 HTTP error checks. All passed, zero skipped.",
+      "web": "3181 tests across 187 files. V8 lines 94.05%, branches 87.23%, statements 91.74%, functions 89.56%.",
+      "browser": "All 121 scenarios from 21 files matched by ID across six groups with the a807fd3f images, including a real Todo outage. No retries, skips or duplicate cases.",
+      "latest_usage": "66 live files matched seven published services. Two sessions, 24 creates, 24 searches, 166 HTTP 2xx. No 429 or page errors. 10 GET cancellations on search close, 2 during initial navigation.",
+      "private_files": "Explicit PostgreSQL configuration required. Release outputs omit private settings and runtime uploads. Six offline OpenAPI outputs unchanged, no Spectral errors.",
+      "history": "No new findings after 5a14dbf6. Two historical example matches relative to origin/main. All-ref total 132. Prior use of 29 older PostgreSQL defaults remains unknown. No historical exemptions or changes to credentials.",
+      "perf": "Combined 04 and 06 test candidate on synthetic data. Shared reader hit 429 after 250 requests. Single-IP login reached the 10 request policy. Original thresholds failed."
+    }
   }
 }
