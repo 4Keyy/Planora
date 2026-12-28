@@ -153,56 +153,22 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
                     return TodoViewerStateResolver.GetEffectiveCategoryId(i, userId, preference);
                 })
                 .Where(id => id.HasValue)
-                .Select(id => id!.Value)
+                .Select(id => new CategoryLookup(userId, id!.Value))
                 .Distinct()
                 .ToList();
 
-            var categoryResults = await Task.WhenAll(categoryIds.Select(async categoryId =>
-            {
-                try
-                {
-                    var info = await _categoryGrpcClient.GetCategoryInfoAsync(categoryId, userId, cancellationToken);
-                    return (categoryId, info);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Failed to fetch category {Id}", categoryId);
-                    return (categoryId, info: (CategoryInfo?)null);
-                }
-            }));
+            var categoryCache = await LoadCategoriesAsync(categoryIds, cancellationToken);
 
-            var categoryCache = categoryResults.ToDictionary(x => x.categoryId, x => x.info);
-
-            // Fetch author categories for non-owner tasks so the viewer can see the author's category as a hint
-            var authorCategoryFetches = paginatedItems
-                .Where(i => i.UserId != userId && i.CategoryId.HasValue)
-                .Select(i => (categoryId: i.CategoryId!.Value, ownerUserId: i.UserId))
-                .DistinctBy(x => x.categoryId)
+            // Never mix the viewer's personal selection with the optional author hint.
+            // A masked task has no hint and needs no request for its author's label.
+            var authorKeys = paginatedItems
+                .Where(item => item.UserId != userId && item.CategoryId.HasValue &&
+                    (request.RevealHidden || !TodoViewerStateResolver.GetEffectiveHidden(
+                        item, userId, viewerPreferences.GetValueOrDefault(item.Id))))
+                .Select(item => new CategoryLookup(item.UserId, item.CategoryId!.Value))
+                .Distinct()
                 .ToList();
-
-            var authorCategoryResults = await Task.WhenAll(authorCategoryFetches.Select(async fetch =>
-            {
-                try
-                {
-                    var info = await _categoryGrpcClient.GetCategoryInfoAsync(fetch.categoryId, fetch.ownerUserId, cancellationToken);
-                    return (fetch.categoryId, info);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Failed to fetch author category {Id}", fetch.categoryId);
-                    return (fetch.categoryId, info: (CategoryInfo?)null);
-                }
-            }));
-
-            var authorCategoryCache = authorCategoryResults.ToDictionary(x => x.categoryId, x => x.info);
+            var authorCategoryCache = await LoadCategoriesAsync(authorKeys, cancellationToken);
 
             foreach (var item in paginatedItems)
             {
@@ -217,7 +183,7 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
                     // Return minimal DTO for hidden tasks — no sensitive data
                     CategoryInfo? hiddenCat = null;
                     if (effectiveCategoryId.HasValue)
-                        categoryCache.TryGetValue(effectiveCategoryId.Value, out hiddenCat);
+                        categoryCache.TryGetValue(new CategoryLookup(userId, effectiveCategoryId.Value), out hiddenCat);
 
                     if (HiddenTodoDtoFactory.ShouldMask(item, userId, effectiveHidden))
                     {
@@ -274,7 +240,7 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
                     OpenSubtaskCount = openSubtaskCounts.GetValueOrDefault(item.Id),
                 };
 
-                if (effectiveCategoryId.HasValue && categoryCache.TryGetValue(effectiveCategoryId.Value, out var cat))
+                if (effectiveCategoryId.HasValue && categoryCache.TryGetValue(new CategoryLookup(userId, effectiveCategoryId.Value), out var cat))
                 {
                     dto = dto with
                     {
@@ -285,7 +251,7 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
                 }
 
                 if (!isViewerOwner && item.CategoryId.HasValue &&
-                    authorCategoryCache.TryGetValue(item.CategoryId.Value, out var authorCat))
+                    authorCategoryCache.TryGetValue(new CategoryLookup(item.UserId, item.CategoryId.Value), out var authorCat))
                 {
                     dto = dto with
                     {
@@ -301,6 +267,34 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
             _logger.LogInformation("Retrieved {Count} todos for user {UserId}", paginatedItems.Count, userId);
 
             return new PagedResult<TodoItemDto>(dtos, request.PageNumber, request.PageSize, totalCount);
+        }
+
+        private async Task<IReadOnlyDictionary<CategoryLookup, CategoryInfo>> LoadCategoriesAsync(
+            List<CategoryLookup> keys, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (keys.Count == 0) return new Dictionary<CategoryLookup, CategoryInfo>();
+            try
+            {
+                if (keys.Count > 1)
+                    return await _categoryGrpcClient.GetCategoryInfosAsync(keys, cancellationToken);
+
+                var key = keys[0];
+                var category = await _categoryGrpcClient.GetCategoryInfoAsync(key.CategoryId, key.UserId, cancellationToken);
+                return category is null
+                    ? new Dictionary<CategoryLookup, CategoryInfo>()
+                    : new Dictionary<CategoryLookup, CategoryInfo> { [key] = category };
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // Optional enrichment must not retry a failed batch as individual calls.
+                _logger.LogWarning(ex, "Failed to fetch {Count} category labels", keys.Count);
+                return new Dictionary<CategoryLookup, CategoryInfo>();
+            }
         }
 
         private static Expression<Func<TodoItem, bool>> BuildPredicateWithFriends(

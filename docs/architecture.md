@@ -248,14 +248,35 @@ sequenceDiagram
   UI->>API: GET /todos/api/v1/todos
   API->>GW: Authorization: Bearer access_token
   GW->>Todo: /api/v1/todos
-  Todo->>Auth: GetFriendIds(userId)
+  Todo->>Auth: GetFriendships(userId)
   Todo->>DB: Query own + public/direct-shared friend todos
   Todo->>DB: Load UserTodoViewPreference
-  Todo->>Cat: GetCategoryInfo(categoryId)
+  opt Viewer categories
+    Todo->>Cat: Resolve personal labels by owner and category ID
+  end
+  opt Visible author hints
+    Todo->>Cat: Resolve author labels by owner and category ID
+  end
   Todo-->>GW: PagedResult<TodoItemDto>
   GW-->>API: JSON response
   API-->>UI: parsed data
 ```
+
+The active list sorts in PostgreSQL before applying the page limit. A bounded
+lateral join checks whether any share exists for each task. Its first key is
+deterministic across the split reads for tags, shares and workers. The check
+affects ordering only. Visibility still requires the existing access policy.
+
+For each page, Todo resolves personal categories and author hints separately.
+An empty group makes no call. A single pair uses `GetCategoryById`. For two to
+100 distinct pairs, `GetCategoryLabels` matches both owner and category ID
+in one read. A masked task needs no author lookup. Missing labels leave the
+corresponding fields empty and never substitute the other user's category.
+
+Deploy Category before Todo. Only the gRPC `Unimplemented` response from an
+older Category server permits fallback to per-item reads. A timeout, throttle
+or permission failure cannot trigger that fallback. The client preserves
+caller cancellation. No public HTTP contract or schema change is required.
 
 Code:
 
@@ -324,7 +345,7 @@ Every client is wired with `ServiceKeyClientInterceptor` and every server with
 Confirmed cross-service checks:
 
 - Todo checks friendship through Auth before exposing public/direct-shared friend todos or accepting shared users.
-- Todo asks Category for category metadata and category ownership.
+- Todo asks Category for category metadata and ownership. Page reads use up to two bounded lookups on matching service versions.
 - Collaboration authorises every comment read/write through `TodoService.CheckTaskCommentAccess` (owner / shared / public + friendship), so it never reads Todo's database (INV-OWN-1) and never duplicates the sharing rules.
 - Collaboration validates **subtask reply targets** through `TodoService.GetSubtaskBrief` (exists / not deleted / child of exactly this task) and snapshots the returned title + author on the reply — the parent/child check stays where the task aggregate lives (INV-OWN-1), and the client can never forge a quote.
 - Collaboration batch-fetches current names/avatar URLs from Auth (`GetUserProfilesBatch` gRPC) when serving comment threads. Live enrichment is wrapped by `CachingUserService` (in-memory, 60 s TTL), bounding profile staleness.

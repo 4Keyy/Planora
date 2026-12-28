@@ -1,6 +1,7 @@
 using Grpc.Core;
 using Planora.GrpcContracts;
 using Planora.Todo.Application.Exceptions;
+using Planora.Todo.Application.Interfaces;
 using Planora.Todo.Infrastructure.Grpc;
 using Planora.Todo.Infrastructure.Services;
 using Microsoft.Extensions.Logging;
@@ -10,6 +11,131 @@ namespace Planora.UnitTests.Services.TodoApi.Infrastructure;
 
 public class TodoGrpcClientTests
 {
+    [Fact]
+    public async Task Batch_ValidatesOwnerAndRequestedKeysEvenWhenServerReturnsExtraRows()
+    {
+        var owner = Guid.NewGuid();
+        var id = Guid.NewGuid();
+        var missing = Guid.NewGuid();
+        var client = CreateCategoryClient(value =>
+        {
+            var request = Assert.IsType<GetCategoryLabelsRequest>(value);
+            Assert.All(request.Lookups, lookup => Assert.Equal(owner.ToString(), lookup.UserId));
+            Assert.Equal(new[] { id.ToString(), missing.ToString() }, request.Lookups.Select(lookup => lookup.CategoryId));
+            return new GetUserCategoriesResponse
+            {
+                Categories =
+                {
+                    new CategoryModel { Id = missing.ToString(), UserId = Guid.NewGuid().ToString(), Name = "Foreign" },
+                    new CategoryModel { Id = Guid.NewGuid().ToString(), UserId = owner.ToString(), Name = "Extra" },
+                    new CategoryModel { Id = "bad", UserId = owner.ToString(), Name = "Invalid" },
+                    new CategoryModel { Id = missing.ToString(), UserId = "bad", Name = "Invalid owner" },
+                    new CategoryModel { Id = id.ToString(), UserId = owner.ToString(), Name = "Right" }
+                }
+            };
+        });
+
+        var result = await client.GetCategoryInfosAsync([new(owner, id), new(owner, id), default, new(owner, missing)], CancellationToken.None);
+
+        var info = Assert.Single(result).Value;
+        Assert.Equal(id, info.Id);
+        Assert.Equal(owner, info.UserId);
+        Assert.Equal("Right", info.Name);
+        Assert.Null(info.Color);
+        Assert.Null(info.Icon);
+    }
+
+    [Fact]
+    public async Task Batch_BoundsEachCallAndNeverSendsAnEmptyFilter()
+    {
+        var owner = Guid.NewGuid();
+        var ids = Enumerable.Range(0, 101).Select(_ => new CategoryLookup(owner, Guid.NewGuid())).ToArray();
+        var sizes = new List<int>();
+        var client = CreateCategoryClient(value =>
+        {
+            var request = Assert.IsType<GetCategoryLabelsRequest>(value);
+            sizes.Add(request.Lookups.Count);
+            var response = new GetUserCategoriesResponse();
+            response.Categories.AddRange(request.Lookups.Select(key =>
+                new CategoryModel { Id = key.CategoryId, UserId = key.UserId, Name = "Work", Color = "#123456", Icon = "folder" }));
+            return response;
+        });
+
+        Assert.Empty(await client.GetCategoryInfosAsync([], CancellationToken.None));
+        Assert.Empty(await client.GetCategoryInfosAsync([new(owner, Guid.Empty)], CancellationToken.None));
+        Assert.Empty(await client.GetCategoryInfosAsync([new(Guid.Empty, Guid.NewGuid())], CancellationToken.None));
+        var result = await client.GetCategoryInfosAsync(ids, CancellationToken.None);
+
+        Assert.Equal(new[] { 100, 1 }, sizes);
+        Assert.Equal(ids.Length, result.Count);
+        Assert.All(ids, id =>
+        {
+            Assert.Equal("#123456", result[id].Color);
+            Assert.Equal("folder", result[id].Icon);
+        });
+    }
+
+    [Fact]
+    public async Task Batch_CallerCancellationStopsFurtherCalls()
+    {
+        using var caller = new CancellationTokenSource();
+        var calls = 0;
+        var client = CreateCategoryClient(_ =>
+        {
+            calls++;
+            caller.Cancel();
+            return new RpcException(new Status(StatusCode.Cancelled, "cancelled"));
+        });
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.GetCategoryInfosAsync([new(Guid.NewGuid(), Guid.NewGuid())], caller.Token));
+        Assert.Equal(caller.Token, error.CancellationToken);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.GetCategoryInfosAsync([new(Guid.NewGuid(), Guid.NewGuid())], caller.Token));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task Batch_LegacyFallbackRetainsTheOwnerOfEachKey()
+    {
+        var keys = new[] { new CategoryLookup(Guid.NewGuid(), Guid.NewGuid()), new CategoryLookup(Guid.NewGuid(), Guid.NewGuid()) };
+        var client = CreateCategoryClient(value =>
+        {
+            if (value is GetCategoryLabelsRequest)
+                return new RpcException(new Status(StatusCode.Unimplemented, "legacy server"));
+            var item = Assert.IsType<GetCategoryByIdRequest>(value);
+            return new GetCategoryByIdResponse
+            {
+                Category = new CategoryModel { Id = item.CategoryId, UserId = item.UserId, Name = "Work" }
+            };
+        });
+
+        var result = await client.GetCategoryInfosAsync(keys, CancellationToken.None);
+
+        Assert.All(keys, key => Assert.Equal(key.UserId, result[key].UserId));
+    }
+
+    [Theory]
+    [InlineData(StatusCode.Cancelled)]
+    [InlineData(StatusCode.Unavailable)]
+    [InlineData(StatusCode.ResourceExhausted)]
+    [InlineData(StatusCode.PermissionDenied)]
+    public async Task Batch_FailuresDoNotTriggerSingleItemRetries(StatusCode code)
+    {
+        var calls = 0;
+        var client = CreateCategoryClient(_ =>
+        {
+            calls++;
+            return new RpcException(new Status(code, "failed"));
+        });
+
+        var error = await Assert.ThrowsAsync<RpcException>(() =>
+            client.GetCategoryInfosAsync([new(Guid.NewGuid(), Guid.NewGuid())], CancellationToken.None));
+
+        Assert.Equal(code, error.StatusCode);
+        Assert.Equal(1, calls);
+    }
+
     [Fact]
     public async Task CategoryGrpcClient_ShouldMapValidResponseAndNormalizeEmptyOptionalFields()
     {

@@ -316,6 +316,18 @@ public class MockCategoryGrpcClient : ICategoryGrpcClient
     public bool SimulateValidationError { get; set; }
     public bool SimulateTimeout { get; set; }
 
+    public async Task<IReadOnlyDictionary<CategoryLookup, CategoryInfo>> GetCategoryInfosAsync(
+        IReadOnlyCollection<CategoryLookup> keys, CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<CategoryLookup, CategoryInfo>();
+        foreach (var key in keys)
+        {
+            if (await GetCategoryInfoAsync(key.CategoryId, key.UserId, cancellationToken) is { } category)
+                result[key] = category;
+        }
+        return result;
+    }
+
     public Task<CategoryInfo?> GetCategoryInfoAsync(
         Guid categoryId,
         Guid userId,

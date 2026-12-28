@@ -312,6 +312,30 @@ public sealed class TodoActiveListPostgresTests(TodoActiveListPostgresFixture fi
     }
 
     [Fact]
+    public async Task ActiveList_ManyRecipientsDoNotDuplicateRowsOrDisplaceTheNextTask()
+    {
+        await using var db = fixture.CreateContext();
+        var viewer = Guid.NewGuid();
+        var members = Enumerable.Range(0, 20).Select(_ => Guid.NewGuid()).ToArray();
+        var shared = TodoItem.Create(viewer, "shared", sharedWithUserIds: members);
+        Set(shared, nameof(TodoItem.CreatedAt), UtcNow.AddDays(-1));
+        var regular = Create(viewer, "private", UtcNow);
+        var todos = new[] { regular, shared };
+        await SeedAsync(db, todos);
+
+        var first = await PageAsync(db, todos, viewer, pageNumber: 1, pageSize: 1);
+        var second = await PageAsync(db, todos, viewer, pageNumber: 2, pageSize: 1);
+
+        first.TotalCount.Should().Be(2);
+        second.TotalCount.Should().Be(2);
+        first.Items.Should().ContainSingle(t => t.Id == shared.Id);
+        first.Items.Single().SharedWith.Select(s => s.SharedWithUserId).Should().BeEquivalentTo(members);
+        second.Items.Should().ContainSingle(t => t.Id == regular.Id);
+        second.Items.Single().SharedWith.Should().BeEmpty();
+        db.ChangeTracker.Entries().Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task ActiveList_ExecutesTheWholeOrderingBeforePaging_InOneRootSelectWithSplitIncludes()
     {
         var capture = new QueryCapture();
@@ -328,6 +352,13 @@ public sealed class TodoActiveListPostgresTests(TodoActiveListPostgresFixture fi
         page.Items.Should().ContainSingle(t => t.Id == high.Id);
         // Count + one paged root SELECT + three existing split includes (tags, shares, workers).
         capture.Commands.Should().HaveCount(5);
+        // Sorting uses audience membership in many keys. Repeating the correlated check
+        // inside each key also repeats it in every split include and triggers costly JIT.
+        foreach (var sql in capture.Commands.Skip(1))
+        {
+            var shareReads = sql.Split("FROM todo.todo_item_shares", StringSplitOptions.None).Length - 1;
+            shareReads.Should().BeLessThanOrEqualTo(2, "one audience lookup for the page plus the shares include");
+        }
         var rootSql = capture.Commands[1];
         output.WriteLine(rootSql);
         rootSql.Should().StartWith("SELECT t.")
@@ -345,8 +376,15 @@ public sealed class TodoActiveListPostgresTests(TodoActiveListPostgresFixture fi
             .And.Contain("LIMIT ")
             .And.Contain("OFFSET ")
             .And.NotContain("FROM (");
-        rootSql.IndexOf("ORDER BY", StringComparison.Ordinal).Should()
-            .BeLessThan(rootSql.IndexOf("LIMIT ", StringComparison.Ordinal));
+        // The lateral lookup has its own ORDER BY and LIMIT 1. Only the outer
+        // ORDER BY must precede the page boundary.
+        rootSql.Should().Contain("LEFT JOIN LATERAL (").And.Contain("LIMIT 1");
+        var clauses = rootSql.ReplaceLineEndings("\n").Split('\n')
+            .Where(line => line.StartsWith("ORDER BY ", StringComparison.Ordinal)
+                || line.StartsWith("LIMIT ", StringComparison.Ordinal)).ToArray();
+        clauses.Should().HaveCount(2);
+        clauses[0].Should().StartWith("ORDER BY CASE");
+        clauses[1].Should().StartWith("LIMIT ").And.Contain(" OFFSET ");
     }
 
     [Fact]

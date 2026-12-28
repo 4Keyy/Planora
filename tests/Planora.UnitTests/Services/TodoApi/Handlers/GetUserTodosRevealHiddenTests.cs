@@ -25,6 +25,93 @@ namespace Planora.UnitTests.Services.TodoApi.Handlers;
 
 public sealed class GetUserTodosRevealHiddenTests
 {
+    [Fact]
+    public async Task PageWithManyCategories_FailedAuthorBatchLeavesViewerIntactWithoutRetry()
+    {
+        var fixture = new Fixture();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        fixture.FriendIds.AddRange([first, second]);
+        foreach (var owner in new[] { first, second, first, second })
+            fixture.SetPreference(fixture.AddRichTodo(owner, [fixture.ViewerId]), hidden: false);
+        fixture.CategoryClient.Setup(c => c.GetCategoryInfosAsync(
+                It.IsAny<IReadOnlyCollection<CategoryLookup>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException());
+
+        var page = await fixture.Handler.Handle(new GetUserTodosQuery(null), CancellationToken.None);
+
+        Assert.Equal(4, page.Items.Count);
+        Assert.All(page.Items, item =>
+        {
+            Assert.Equal(fixture.ViewerCategory.Name, item.CategoryName);
+            Assert.Null(item.AuthorCategoryName);
+        });
+        Assert.Equal(2, fixture.CategoryClient.Invocations.Count);
+    }
+
+    [Fact]
+    public async Task PageWithManyCategories_CancellationIsNotTreatedAsMissingLabels()
+    {
+        var fixture = new Fixture();
+        fixture.AddRichTodo(fixture.ViewerId);
+        fixture.AddRichTodo(fixture.ViewerId);
+        using var caller = new CancellationTokenSource();
+        fixture.CategoryClient.Setup(c => c.GetCategoryInfosAsync(
+                It.IsAny<IReadOnlyCollection<CategoryLookup>>(), caller.Token))
+            .Callback(() => caller.Cancel())
+            .ThrowsAsync(new OperationCanceledException(caller.Token));
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            fixture.Handler.Handle(new GetUserTodosQuery(null), caller.Token));
+
+        Assert.Equal(caller.Token, error.CancellationToken);
+        Assert.Single(fixture.CategoryClient.Invocations);
+    }
+
+    [Fact]
+    public async Task PageWithManyCategories_ManyAuthorsUseOneBoundedLookup()
+    {
+        var fixture = new Fixture();
+        for (var i = 0; i < 20; i++)
+        {
+            var owner = Guid.NewGuid();
+            fixture.FriendIds.Add(owner);
+            fixture.AddRichTodo(owner, [fixture.ViewerId]);
+        }
+
+        var page = await fixture.Handler.Handle(new GetUserTodosQuery(null, PageSize: 20), CancellationToken.None);
+
+        Assert.Equal(20, page.Items.Count);
+        Assert.All(page.Items, item =>
+        {
+            Assert.Null(item.CategoryName);
+            Assert.Equal("Owner category", item.AuthorCategoryName);
+        });
+        Assert.Single(fixture.CategoryClient.Invocations);
+    }
+
+    [Fact]
+    public async Task PageWithManyCategories_ScopesEachLookupToOneUser()
+    {
+        var fixture = new Fixture();
+        var author = Guid.NewGuid();
+        fixture.FriendIds.Add(author);
+        for (var i = 0; i < 6; i++)
+        {
+            var task = fixture.AddRichTodo(author, [fixture.ViewerId]);
+            if (i != 0) fixture.SetPreference(task, hidden: false);
+        }
+
+        var page = await fixture.Handler.Handle(new GetUserTodosQuery(null), CancellationToken.None);
+
+        Assert.Equal(6, page.Items.Count);
+        Assert.All(page.Items, item => Assert.Equal("Owner category", item.AuthorCategoryName));
+        Assert.Single(page.Items, item => item.CategoryId == null && item.CategoryName == null);
+        Assert.Equal(5, page.Items.Count(item => item.CategoryId == fixture.ViewerCategory.Id &&
+            item.CategoryName == fixture.ViewerCategory.Name));
+        Assert.Equal(2, fixture.CategoryClient.Invocations.Count);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -40,6 +127,10 @@ public sealed class GetUserTodosRevealHiddenTests
 
         var dto = Assert.Single(result.Items);
         Assert.Equal("Hidden task", dto.Title);
+        Assert.Null(dto.AuthorCategoryName);
+        fixture.CategoryClient.Verify(c => c.GetCategoryInfoAsync(
+            It.IsAny<Guid>(), ownerId, It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Single(fixture.CategoryClient.Invocations);
         Assert.Equal(Guid.Empty, dto.UserId);
         Assert.True(dto.Hidden);
         Assert.Null(dto.Description);
@@ -301,6 +392,7 @@ public sealed class GetUserTodosRevealHiddenTests
         public Dictionary<Guid, UserTodoViewPreference> Preferences { get; } = [];
         public Dictionary<Guid, int> OpenCounts { get; } = [];
         public CategoryInfo ViewerCategory { get; }
+        public Mock<ICategoryGrpcClient> CategoryClient { get; } = new();
         private readonly Dictionary<Guid, CategoryInfo> _categories = [];
         public GetUserTodosQueryHandler Handler { get; }
 
@@ -331,7 +423,12 @@ public sealed class GetUserTodosRevealHiddenTests
             var friendship = new Mock<IFriendshipService>();
             friendship.Setup(f => f.GetFriendshipsAsync(ViewerId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => (IReadOnlyList<FriendshipInfo>)FriendIds.Select(id => new FriendshipInfo(id, null)).ToArray());
-            var categoryClient = new Mock<ICategoryGrpcClient>();
+            var categoryClient = CategoryClient;
+            categoryClient.Setup(c => c.GetCategoryInfosAsync(It.IsAny<IReadOnlyCollection<CategoryLookup>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IReadOnlyCollection<CategoryLookup> keys, CancellationToken _) =>
+                    (IReadOnlyDictionary<CategoryLookup, CategoryInfo>)_categories.Values
+                        .Where(c => keys.Contains(new CategoryLookup(c.UserId, c.Id)))
+                        .ToDictionary(c => new CategoryLookup(c.UserId, c.Id)));
             categoryClient.Setup(c => c.GetCategoryInfoAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Guid category, Guid userId, CancellationToken _) => _categories.TryGetValue(category, out var info) && info.UserId == userId ? info : null);
             var mapper = new MapperConfiguration(cfg => cfg.AddProfile<TodoItemMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();

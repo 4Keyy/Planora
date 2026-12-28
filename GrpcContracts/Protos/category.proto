@@ -6,6 +6,7 @@ package category;
 
 service CategoryService {
   rpc GetUserCategories (GetUserCategoriesRequest) returns (GetUserCategoriesResponse);
+  rpc GetCategoryLabels (GetCategoryLabelsRequest) returns (GetUserCategoriesResponse);
   rpc GetCategoryById (GetCategoryByIdRequest) returns (GetCategoryByIdResponse);
   rpc CreateCategory (CreateCategoryRequest) returns (CreateCategoryResponse);
   rpc UpdateCategory (UpdateCategoryRequest) returns (UpdateCategoryResponse);
@@ -40,6 +41,11 @@ message GetUserCategoriesResponse {
 message GetCategoryByIdRequest {
   string category_id = 1;
   string user_id = 2;
+}
+
+// Internal page enrichment. Each label requires its exact owner and category ID.
+message GetCategoryLabelsRequest {
+  repeated GetCategoryByIdRequest lookups = 1;
 }
 
 message GetCategoryByIdResponse {

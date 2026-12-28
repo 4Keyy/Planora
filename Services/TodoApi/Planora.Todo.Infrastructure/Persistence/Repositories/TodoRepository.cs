@@ -238,25 +238,39 @@ namespace Planora.Todo.Infrastructure.Persistence.Repositories
                     // those place it here, and none leaks through its place.
                     //
                     // The viewer's hide comes from a join that yields at most one row (one preference
-                    // per viewer and task), so the keys read a column; it is tested before the audience,
-                    // whose subquery then only runs for the rows the viewer hid.
+                    // per viewer and task). Read both flags from joins so repeated sort keys
+                    // do not each generate a separate correlated audience check.
                     var hiddenByViewer = preferences.Where(p => p.ViewerId == activeViewerId && p.HiddenByViewer);
                     query = (
                             from x in query
                             from preference in hiddenByViewer.Where(p => p.TodoItemId == x.Id).DefaultIfEmpty()
-                            select new { Todo = x, HiddenByViewer = preference != null })
+                            // The composite share key starts with TodoItemId. Probe it once per task,
+                            // preserving a single row even when the audience has many members.
+                            // Project the outer ID so PostgreSQL can use a bounded lateral lookup.
+                            from sharedId in Context.TodoItemShares.Where(s => s.TodoItemId == x.Id)
+                                // Split includes also use the joined key for row correlation.
+                                .OrderBy(s => s.SharedWithUserId)
+                                .Select(_ => (Guid?)x.Id).Take(1).DefaultIfEmpty()
+                            select new
+                            {
+                                Todo = x,
+                                HiddenByViewer = preference != null,
+                                HasAudience = x.IsPublic || sharedId.HasValue
+                            })
                         .Select(x => new
                         {
                             x.Todo,
+                            x.HasAudience,
                             IsHidden = (x.Todo.UserId == activeViewerId && x.Todo.Hidden)
-                                || (x.HiddenByViewer && (x.Todo.IsPublic || x.Todo.SharedWith.Any()))
+                                || (x.HiddenByViewer && x.HasAudience)
                         })
                         .Select(x => new
                         {
                             x.Todo,
                             x.IsHidden,
+                            x.HasAudience,
                             IsMasked = x.IsHidden
-                                && (x.Todo.UserId != activeViewerId || x.Todo.IsPublic || x.Todo.SharedWith.Any()),
+                                && (x.Todo.UserId != activeViewerId || x.HasAudience),
                             Due = x.IsHidden ? null : x.Todo.DueDate
                         })
                         .Select(x => new
@@ -264,6 +278,7 @@ namespace Planora.Todo.Infrastructure.Persistence.Repositories
                             x.Todo,
                             x.IsHidden,
                             x.IsMasked,
+                            x.HasAudience,
                             x.Due,
                             // 0 before today, 1 today, 2 tomorrow, 3 later or undated.
                             Day = x.Due == null ? 3
@@ -278,7 +293,7 @@ namespace Planora.Todo.Infrastructure.Persistence.Repositories
                                 ? 0
                                 : x.Todo.Priority == TodoPriority.High
                                     ? 1
-                                    : x.Todo.IsPublic || x.Todo.SharedWith.Any() ? 2 : 3)
+                                    : x.HasAudience ? 2 : 3)
                         .ThenBy(x => x.IsHidden)
                         .ThenByDescending(x => !x.IsMasked && (x.Todo.UserId == activeViewerId
                             ? x.Todo.Status == TodoStatus.InProgress

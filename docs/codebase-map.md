@@ -201,6 +201,9 @@ Critical files:
 Critical files:
 
 - `Controllers/CategoriesController.cs`
+- `Api/Grpc/CategoryGrpcService.cs` — validates exact owner and category pairs for task labels
+- `Application/Features/Categories/Queries/GetCategoryLabels/` — resolves the requested labels
+- `Infrastructure/Persistence/Repositories/CategoryRepository.cs` — applies owner and soft-delete filters
 - `Domain/Enums/CategoryColors.cs`
 - `Infrastructure/Persistence/CategoryDbContext.cs`
 - `Infrastructure/Persistence/Configurations/CategoryConfiguration.cs`

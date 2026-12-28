@@ -22,6 +22,58 @@ public sealed class CategoryGrpcClient : ICategoryGrpcClient
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    public async Task<IReadOnlyDictionary<CategoryLookup, CategoryInfo>> GetCategoryInfosAsync(
+        IReadOnlyCollection<CategoryLookup> keys, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var result = new Dictionary<CategoryLookup, CategoryInfo>();
+        var valid = keys.Where(key => key.UserId != Guid.Empty && key.CategoryId != Guid.Empty).Distinct();
+        foreach (var chunk in valid.Chunk(100))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var requested = chunk.ToHashSet();
+            var request = new GetCategoryLabelsRequest();
+            request.Lookups.AddRange(chunk.Select(key => new GetCategoryByIdRequest
+            {
+                UserId = key.UserId.ToString(),
+                CategoryId = key.CategoryId.ToString()
+            }));
+
+            try
+            {
+                var response = await _client.GetCategoryLabelsAsync(request, cancellationToken: cancellationToken);
+                foreach (var category in response.Categories)
+                {
+                    if (!Guid.TryParse(category.UserId, out var owner) || !Guid.TryParse(category.Id, out var id))
+                        continue;
+
+                    var key = new CategoryLookup(owner, id);
+                    if (requested.Contains(key))
+                        result.TryAdd(key, new CategoryInfo(id, owner, category.Name,
+                            string.IsNullOrEmpty(category.Color) ? null : category.Color,
+                            string.IsNullOrEmpty(category.Icon) ? null : category.Icon));
+                }
+            }
+            catch (RpcException ex) when (ex.StatusCode == StatusCode.Unimplemented)
+            {
+                // Older Category servers have only the single-key RPC. Do not retry
+                // throttling, permission errors, timeouts or other failures this way.
+                foreach (var key in chunk)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var info = await GetCategoryInfoAsync(key.CategoryId, key.UserId, cancellationToken);
+                    if (info != null) result.TryAdd(key, info);
+                }
+            }
+            catch (RpcException ex) when (ex.StatusCode == StatusCode.Cancelled && cancellationToken.IsCancellationRequested)
+            {
+                throw new OperationCanceledException("Category lookup cancelled", ex, cancellationToken);
+            }
+        }
+
+        return result;
+    }
+
     /// <summary>
     /// Fetches category name, color, and icon for a given category ID.
     /// </summary>

@@ -1181,3 +1181,13 @@ regressions. See the [logging follow-up](results/evidence/read-013-review.md#be-
 
 The Cloud.ru completed-task cleanup configuration fix and its outstanding
 production checks are recorded in [T14](results/T14.md).
+
+## 28 December 2026 · populated task lists
+
+| ID | Priority | Reproduction and outcome |
+| --- | --- | --- |
+| BE-040 | P1 | The task list retained HTTP 200 while internal Category requests hit 429 and labels disappeared. A page from 20 authors reproduced the failure on read 13. Exact owner and category pairs now resolve in bounded groups. [Limits and rollout](results/T10.md) and [local workload](results/T13.md) cover the fix and the legacy fallback. |
+| BE-041 | P2 | Repeated audience checks in active-list sort keys triggered PostgreSQL JIT on the populated fixture. One ordered lateral lookup preserves audience semantics and page boundaries. [Measurements](results/T13.md) include the cold-start failures and the faster repeated reads. |
+
+Both findings have local regression coverage. Neither result establishes
+production throughput or changes the existing deployment gates.

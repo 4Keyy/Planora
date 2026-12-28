@@ -7,6 +7,7 @@ using Planora.Category.Application.Features.Categories.Commands.CreateCategory;
 using Planora.Category.Application.Features.Categories.Commands.DeleteCategory;
 using Planora.Category.Application.Features.Categories.Commands.UpdateCategory;
 using Planora.Category.Application.Features.Categories.Queries.GetCategoryById;
+using Planora.Category.Application.Features.Categories.Queries.GetCategoryLabels;
 using Planora.Category.Application.Features.Categories.Queries.GetUserCategories;
 using Planora.GrpcContracts;
 using MediatR;
@@ -21,6 +22,76 @@ namespace Planora.UnitTests.Services.CategoryApi.Grpc;
 
 public class CategoryGrpcServiceTests
 {
+    [Fact]
+    public async Task GetCategoryLabels_InternalErrorDoesNotExposeStorageDetails()
+    {
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(m => m.Send(It.IsAny<GetCategoryLabelsQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ApplicationResult.Failure<IReadOnlyList<CategoryDto>>("QUERY_FAILED", "storage detail"));
+        var request = new GetCategoryLabelsRequest
+        {
+            Lookups = { new GetCategoryByIdRequest { UserId = Guid.NewGuid().ToString(), CategoryId = Guid.NewGuid().ToString() } }
+        };
+
+        var error = await Assert.ThrowsAsync<RpcException>(() =>
+            CreateService(mediator).GetCategoryLabels(request, CreateContext()));
+
+        Assert.Equal(StatusCode.Internal, error.StatusCode);
+        Assert.DoesNotContain("storage detail", error.Status.Detail);
+    }
+
+    [Fact]
+    public async Task GetCategoryLabels_RequiresExactPairsAndDoesNotIncludeDescriptions()
+    {
+        var owner = Guid.NewGuid();
+        var requested = CategoryDto(owner, "Work", "#111111", "folder") with { Description = "Personal" };
+        var foreign = CategoryDto(Guid.NewGuid(), "Foreign", "#222222", "folder");
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(m => m.Send(It.IsAny<GetCategoryLabelsQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ApplicationResult.Success<IReadOnlyList<CategoryDto>>(
+                [requested, foreign, CategoryDto(owner, "Other", "#333333", null)]));
+        var lookup = new GetCategoryByIdRequest { UserId = owner.ToString(), CategoryId = requested.Id.ToString() };
+        var request = new GetCategoryLabelsRequest
+        {
+            Lookups =
+            {
+                lookup, lookup,
+                new GetCategoryByIdRequest { UserId = owner.ToString(), CategoryId = foreign.Id.ToString() },
+                new GetCategoryByIdRequest { UserId = foreign.UserId.ToString(), CategoryId = requested.Id.ToString() }
+            }
+        };
+
+        using var caller = new CancellationTokenSource();
+        var response = await CreateService(mediator).GetCategoryLabels(request, new FakeServerCallContext(caller.Token));
+
+        mediator.Verify(m => m.Send(It.Is<GetCategoryLabelsQuery>(q => q.Keys.Count == 3), caller.Token), Times.Once);
+        Assert.Equal(1, response.TotalCount);
+        var row = Assert.Single(response.Categories);
+        Assert.Equal(requested.Id.ToString(), row.Id);
+        Assert.Empty(row.Description);
+    }
+
+    [Theory]
+    [InlineData("bad", 1, true, StatusCode.InvalidArgument)]
+    [InlineData("00000000-0000-0000-0000-000000000000", 1, true, StatusCode.InvalidArgument)]
+    [InlineData("aaaa1111-2222-4333-8444-111111111111", 101, true, StatusCode.InvalidArgument)]
+    [InlineData("aaaa1111-2222-4333-8444-111111111111", 0, true, StatusCode.InvalidArgument)]
+    [InlineData("aaaa1111-2222-4333-8444-111111111111", 1, false, StatusCode.Unauthenticated)]
+    public async Task GetCategoryLabels_RejectsInvalidOrOversizedBatchBeforeQuery(
+        string id, int count, bool validOwner, StatusCode expected)
+    {
+        var mediator = new Mock<IMediator>(MockBehavior.Strict);
+        var item = new GetCategoryByIdRequest { CategoryId = id, UserId = validOwner ? Guid.NewGuid().ToString() : "" };
+        var request = new GetCategoryLabelsRequest();
+        request.Lookups.AddRange(Enumerable.Repeat(item, count));
+
+        var error = await Assert.ThrowsAsync<RpcException>(() =>
+            CreateService(mediator).GetCategoryLabels(request, CreateContext()));
+
+        Assert.Equal(expected, error.StatusCode);
+        mediator.VerifyNoOtherCalls();
+    }
+
     [Fact]
     public async Task GetUserCategories_ShouldMapCategoriesAndInternalFailure()
     {

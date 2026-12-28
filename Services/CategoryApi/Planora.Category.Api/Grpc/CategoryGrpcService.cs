@@ -2,6 +2,7 @@ using Grpc.Core;
 using Planora.Category.Application.Features.Categories.Commands.CreateCategory;
 using Planora.Category.Application.Features.Categories.Commands.DeleteCategory;
 using Planora.Category.Application.Features.Categories.Commands.UpdateCategory;
+using Planora.Category.Application.Features.Categories.Queries.GetCategoryLabels;
 using Planora.Category.Application.Features.Categories.Queries.GetUserCategories;
 using Planora.Category.Application.Features.Categories.Queries.GetCategoryById;
 using Planora.GrpcContracts;
@@ -48,6 +49,42 @@ public class CategoryGrpcService : CategoryService.CategoryServiceBase
             Description = c.Description ?? ""
         }));
 
+        return response;
+    }
+
+    public override async Task<GetUserCategoriesResponse> GetCategoryLabels(
+        GetCategoryLabelsRequest request, ServerCallContext context)
+    {
+        if (request.Lookups.Count is 0 or > 100)
+            throw new RpcException(new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.InvalidArgument,
+                "Expected between 1 and 100 category lookups"));
+
+        var keys = new HashSet<(Guid UserId, Guid CategoryId)>();
+        foreach (var lookup in request.Lookups)
+        {
+            var owner = RequireUserId(lookup.UserId);
+            if (!Guid.TryParse(lookup.CategoryId, out var id) || id == Guid.Empty)
+                throw new RpcException(new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.InvalidArgument,
+                    "Invalid category ID"));
+            keys.Add((owner, id));
+        }
+
+        var result = await _mediator.Send(new GetCategoryLabelsQuery(keys), context.CancellationToken);
+        if (result.IsFailure)
+            throw new RpcException(new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.Internal,
+                "Failed to load category labels"));
+
+        var response = new GetUserCategoriesResponse();
+        response.Categories.AddRange(result.Value.Where(c => keys.Contains((c.UserId, c.Id)))
+            .Select(c => new CategoryModel
+            {
+                Id = c.Id.ToString(),
+                UserId = c.UserId.ToString(),
+                Name = c.Name,
+                Color = c.Color ?? "",
+                Icon = c.Icon ?? ""
+            }));
+        response.TotalCount = response.Categories.Count;
         return response;
     }
 

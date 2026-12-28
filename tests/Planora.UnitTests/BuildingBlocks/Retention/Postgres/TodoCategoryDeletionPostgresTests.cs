@@ -246,11 +246,30 @@ public sealed class TodoCategoryDeletionPostgresTests
         Assert.Equal(assigned ? 1 : 0, counts.Where(c => c.CategoryId == _deleted).Sum(c => c.OpenCount));
         Assert.Equal(1, counts.Single(c => c.CategoryId == _kept).OpenCount);
         var mapper = new MapperConfiguration(cfg => cfg.AddProfile<TodoItemMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
+        var labels = new Dictionary<CategoryLookup, CategoryInfo>
+        {
+            [new(_viewer, _kept)] = new(_kept, _viewer, "Kept", null, null),
+            [new(_friend, _kept)] = new(_kept, _friend, "Author hint", null, null)
+        };
+        if (assigned)
+            labels[new(_viewer, _deleted)] = new(_deleted, _viewer, "Personal", null, null);
+
+        var categories = new Mock<ICategoryGrpcClient>();
+        categories.Setup(c => c.GetCategoryInfoAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid id, Guid owner, CancellationToken _) => labels.GetValueOrDefault(new(owner, id)));
+        categories.Setup(c => c.GetCategoryInfosAsync(It.IsAny<IReadOnlyCollection<CategoryLookup>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyCollection<CategoryLookup> keys, CancellationToken _) =>
+                (IReadOnlyDictionary<CategoryLookup, CategoryInfo>)labels
+                    .Where(entry => keys.Contains(entry.Key)).ToDictionary(entry => entry.Key, entry => entry.Value));
         var list = new GetUserTodosQueryHandler(repository, mapper, NullLogger<GetUserTodosQueryHandler>.Instance,
-            viewer.Object, Mock.Of<ICategoryGrpcClient>(), friends.Object, prefs);
+            viewer.Object, categories.Object, friends.Object, prefs);
         var filtered = await list.Handle(new GetUserTodosQuery(null, CategoryId: _deleted, IsCompleted: false), CancellationToken.None);
         Assert.Equal(assigned ? 1 : 0, filtered.TotalCount);
         var all = await list.Handle(new GetUserTodosQuery(null, IsCompleted: false), CancellationToken.None);
-        Assert.Equal(assigned ? _deleted : (Guid?)null, all.Items.Single(t => t.Id == activeId).CategoryId);
+        var active = all.Items.Single(t => t.Id == activeId);
+        Assert.Equal(assigned ? _deleted : (Guid?)null, active.CategoryId);
+        Assert.Equal(assigned ? "Personal" : null, active.CategoryName);
+        Assert.Equal("Author hint", active.AuthorCategoryName);
+        Assert.Equal("Kept", all.Items.Single(t => t.CategoryId == _kept).CategoryName);
     }
 }

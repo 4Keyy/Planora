@@ -132,6 +132,34 @@ namespace Planora.Category.Infrastructure.Persistence.Repositories
         }
 
         // Read-only (used by the GetCategoryById query, never for mutation).
+        public async Task<IReadOnlyList<Domain.Entities.Category>> GetByOwnerAndCategoryIdsAsync(
+            IReadOnlySet<(Guid UserId, Guid CategoryId)> keys, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (keys.Count == 0) return [];
+
+            // Match exact pairs in SQL. Independent owner and ID lists could select a
+            // different owner's row when two requested pairs have their IDs swapped.
+            var row = Expression.Parameter(typeof(Domain.Entities.Category), "category");
+            Expression? filter = null;
+            foreach (var group in keys.GroupBy(key => key.UserId))
+            {
+                var owner = group.Key;
+                var ids = group.Select(key => key.CategoryId).ToArray();
+                Expression<Func<Domain.Entities.Category, bool>> match =
+                    category => category.UserId == owner && ids.Contains(category.Id);
+                var term = Expression.Invoke(match, row);
+                filter = filter == null ? term : Expression.OrElse(filter, term);
+            }
+
+            // Like the single-item lookup, include archived categories but never deleted rows.
+            var predicate = Expression.Lambda<Func<Domain.Entities.Category, bool>>(filter!, row);
+            return await _context.Categories.AsNoTracking()
+                .Where(c => !c.IsDeleted)
+                .Where(predicate)
+                .ToListAsync(cancellationToken);
+        }
+
         public async Task<Domain.Entities.Category?> GetByIdAndUserIdAsync(Guid id, Guid userId, CancellationToken cancellationToken = default)
         {
             return await _context.Categories

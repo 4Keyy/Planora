@@ -1,5 +1,7 @@
 namespace Planora.Todo.Application.Interfaces;
 
+public readonly record struct CategoryLookup(Guid UserId, Guid CategoryId);
+
 public sealed record CategoryInfo(Guid Id, Guid UserId, string Name, string? Color, string? Icon);
 
 /// <summary>
@@ -7,6 +9,10 @@ public sealed record CategoryInfo(Guid Id, Guid UserId, string Name, string? Col
 /// </summary>
 public interface ICategoryGrpcClient
 {
+    /// <summary>Fetches only matching owner and category pairs for a page of tasks.</summary>
+    Task<IReadOnlyDictionary<CategoryLookup, CategoryInfo>> GetCategoryInfosAsync(
+        IReadOnlyCollection<CategoryLookup> keys, CancellationToken cancellationToken);
+
     /// <summary>
     /// Fetches category name, color, and icon for a given category ID.
     /// </summary>
