@@ -36,7 +36,7 @@
   },
   "baseline_sha": "dc6b1781a24d43d967c418de30acda10fcafb8f9",
   "session_start_sha": "915a430547e7138027704adb976bb9394ab78ffe",
-  "current_sha": "a63a83bcd47693519b42dbafb322a5d82980dd82",
+  "current_sha": "82cecd58cad9b64e86d364a8c4cc9b90f51d9d2d",
   "status": "in_progress",
   "current_task": "T13",
   "completed_tasks": [
@@ -364,7 +364,27 @@
     "tests/Planora.UnitTests/Services/Infrastructure/PreSubtaskActivityIdentityFactory.cs",
     "tests/Planora.UnitTests/Services/RealtimeApi/Infrastructure/RealtimeDatabaseStartupTests.cs",
     "tools/ui-audit/notification-pages.mjs",
-    "tools/ui-audit/search-motion.mjs"
+    "tools/ui-audit/search-motion.mjs",
+    "GrpcContracts/Protos/category.proto",
+    "Services/CategoryApi/Planora.Category.Api/Grpc/CategoryGrpcService.cs",
+    "Services/CategoryApi/Planora.Category.Application/Features/Categories/Queries/GetCategoryLabels/GetCategoryLabelsQuery.cs",
+    "Services/CategoryApi/Planora.Category.Application/Features/Categories/Queries/GetCategoryLabels/GetCategoryLabelsQueryHandler.cs",
+    "Services/CategoryApi/Planora.Category.Domain/Repositories/ICategoryRepository.cs",
+    "Services/CategoryApi/Planora.Category.Infrastructure/Persistence/Repositories/CategoryRepository.cs",
+    "Services/TodoApi/Planora.Todo.Application/Features/Todos/Queries/GetUserTodos/GetUserTodosQueryHandler.cs",
+    "Services/TodoApi/Planora.Todo.Application/Interfaces/ICategoryGrpcClient.cs",
+    "Services/TodoApi/Planora.Todo.Infrastructure/Grpc/CategoryGrpcClient.cs",
+    "docs/audits/planora-deep-audit/03_FINDINGS_REGISTER.md",
+    "docs/codebase-map.md",
+    "docs/deployment.md",
+    "docs/overview.md",
+    "perf/README.md",
+    "tests/Planora.UnitTests/BuildingBlocks/Retention/Postgres/TodoActiveListPostgresTests.cs",
+    "tests/Planora.UnitTests/BuildingBlocks/Retention/Postgres/TodoCategoryDeletionPostgresTests.cs",
+    "tests/Planora.UnitTests/Services/CategoryApi/Grpc/CategoryGrpcServiceTests.cs",
+    "tests/Planora.UnitTests/Services/CategoryApi/Handlers/GetUserCategoriesQueryHandlerTests.cs",
+    "tests/Planora.UnitTests/Services/TodoApi/Handlers/GetUserTodosRevealHiddenTests.cs",
+    "tests/Planora.UnitTests/Services/TodoApi/Infrastructure/TodoGrpcClientTests.cs"
   ],
   "decisions": [
     "Local implementation and scoped commits authorized by user; no push, branch operations, production operations or credential rotation.",
@@ -431,7 +451,7 @@
     "2026-12-28: Keep account protection limits separate from ordinary activity. Preserve other tabs during a cold restore outage. Let the landing section own the initial shared-card entrance and preserve later remounts. The deferred Docker startup and proposed EF migration exceptions remain undecided.",
     "2026-12-28: Docker Desktop and the two local EF migration source pairs were approved. Use only synthetic data. Keep historical activity and legacy notifications without inferred links. Never delete or migrate operational data from test instructions."
   ],
-  "next_step": "Resolve T12 operational uncertainty separately from authorization for the isolated CI subset. Validate any accepted subset in the checkout, then reconcile the remaining release and documentation gates before a single main push. Do not apply repository settings or production changes automatically.",
+  "next_step": "Verify actual deployment exposure for T12 without using historical passwords. Resolve approval for the isolated CI subset, repository linear-history requirements and remaining operational gates. Recheck exact-SHA evidence before the requested single main delivery. No automatic production changes.",
   "commands": [
     {
       "id": "http-logging-be036-be037-20261120",
@@ -3693,6 +3713,62 @@
       "passed": 6,
       "exit_code": 0,
       "evidence": "results/T14.md"
+    },
+    {
+      "id": "backend-82cecd58",
+      "command": "Release suite with fresh PostgreSQL 16, broker redelivery seed and verification, HTTP errors",
+      "passed": 2172,
+      "exit_code": 0,
+      "evidence": "results/T13.md"
+    },
+    {
+      "id": "database-targets-82cecd58",
+      "command": "Settings, design-time factories and Realtime readiness subset of the Release suite",
+      "passed": 24,
+      "exit_code": 0,
+      "evidence": "results/T12.md"
+    },
+    {
+      "id": "populated-short-82cecd58",
+      "command": "k6 synthetic list, one virtual user, nine reads with HTTP 200, both latency gates missed",
+      "passed": 9,
+      "exit_code": 99,
+      "evidence": "results/T13.md"
+    },
+    {
+      "id": "authors-short-82cecd58",
+      "command": "k6 synthetic list, 20 authors, 15 reads with HTTP 200, p99 gate missed",
+      "passed": 15,
+      "exit_code": 99,
+      "evidence": "results/T13.md"
+    },
+    {
+      "id": "authors-minute-82cecd58",
+      "command": "k6 20 authors and 65 reads through the first minute",
+      "passed": 65,
+      "exit_code": 0,
+      "evidence": "results/T13.md"
+    },
+    {
+      "id": "e2e-82cecd58",
+      "command": "node e2e/run-ci.cjs --shard=N/6 --workers=1 --retries=0 for all six groups, exact selectors reconciled",
+      "passed": 121,
+      "exit_code": 0,
+      "evidence": "results/T13.md"
+    },
+    {
+      "id": "populated-five-82cecd58",
+      "command": "k6 five fresh synthetic datasets, 45 + 45 + 90 first-page reads each, thresholds per series, independent event replay",
+      "passed": 900,
+      "exit_code": 0,
+      "evidence": "results/T13.md"
+    },
+    {
+      "id": "web-vitals-82cecd58",
+      "command": "Two Chromium engines, two viewport widths, five cache-cleared and repeated pairs each, plus four fresh Chrome processes on desktop",
+      "passed": 48,
+      "exit_code": 0,
+      "evidence": "results/T11.md"
     }
   ],
   "audit_coverage": {
@@ -4396,6 +4472,21 @@
       "task": "docs(setup): preserve existing configuration on repeated setup",
       "sha": "a63a83bcd47693519b42dbafb322a5d82980dd82",
       "pushed": false
+    },
+    {
+      "task": "docs(audit): reconcile browser coverage and quota measurements",
+      "sha": "6d807ddad325c993d5c2a2f393ce5f6024c22f25",
+      "pushed": false
+    },
+    {
+      "task": "docs(database): correct fresh Todo startup and adoption guidance",
+      "sha": "f69872c74e63bdbcd11ab9963b3b7578f7f526c1",
+      "pushed": false
+    },
+    {
+      "task": "fix(todos): bound category lookups and active list sorting work",
+      "sha": "82cecd58cad9b64e86d364a8c4cc9b90f51d9d2d",
+      "pushed": false
     }
   ],
   "disposable_resources": [
@@ -4420,18 +4511,18 @@
     "T14": "Two isolated proposals tested and preserved. Wait for authorization on the CI subset. Do not deploy until the prior gates, environment protection, actual backup and restore, retention dry run, route and listener inventory, delivery and archive checks pass.",
     "T01": "DIST-009 authoritative deployment exclusivity closure in T14",
     "T05": "Working topology migration/historical replay pending T14+owner approval; complete erasure T02/T03/T04",
-    "T12": "Zero findings in the outgoing scan at 99a5d69c. Preserve the 29 historical PostgreSQL entries with uncertain operational use. Require operational credential and deployed image review and recheck the final outgoing range.",
+    "T12": "No findings in the outgoing range at 82cecd58. All 24 paths associated with the 29 historical PostgreSQL entries were checked for inline password clauses. Current files cannot establish historical operational usage. Keep the operator review of actual credentials, images and cutover open. Recheck the outgoing range before delivery.",
     "T08": "T14: inventory deployed schemas, verify full operational restore and controlled apply with owner approval",
     "T09": "Synthetic 2FA enrollment restored and verified across PostgreSQL and Redis recovery. Deployment of dedicated key storage, operational backup, capacity and OOM checks remain T02/T14.",
     "T02": "Local actor erasure now covers linked system activity. Historical rows without identity, operational key storage, and the real data retention plan require review.",
     "T03": "Linked system activity now supports erasure. No unsafe name backfill. Verify mixed consumer rollout, preserved history and operational recovery in T14.",
     "T06": "Deletion of linked child notifications is guarded on PostgreSQL. Remaining limits are legacy events without IDs, mixed versions, in-flight pushes, backplane failover and operator DLQ replay.",
     "T07": "T14: verify actual proxy chain, mounted routes and gRPC listeners in the target environment.",
-    "T10": "Local session, notification refresh and recovery checks passed. Confirm behavior under operational connection and identity settings at rollout.",
-    "T11": "Full local matrix passed, including visibility, motion and per-viewer categories. Earlier long frames were intermittent. Real devices, networks and the deployment remain outside local acceptance.",
-    "T13": "Full 121-case browser matrix reconciled on the 7c086419 server release. All three archived backend failure cases passed locally. Remaining dependencies and actual GitHub job coverage require verification.",
+    "T10": "Category reads and active sorting now have a bounded SQL and gRPC path. Deploy Category before Todo. Verify mixed versions, user identity and operational quota behavior before rollout.",
+    "T11": "Local interaction and search geometry passed. Preserve intermittent desktop gaps and the isolated 312 ms INP. Real mobile devices, field latency and the deployed application remain outside this check.",
+    "T13": "Fresh Release and all 121 local E2E cases passed for 82cecd58. Keep original short cold latency failures in evidence. Actual workflow jobs and preceding package gates remain open.",
     "T15": "Reconcile maintained guides with the final code and recorded package deltas after T14.",
-    "T16": "Final acceptance after T15, including E2E, performance and release evidence."
+    "T16": "Repeat acceptance after T15. Five local populated workloads passed the absolute limits for the longer samples. Short cold latency and the comparative performance baseline require separate review."
   },
   "new_findings": [
     "BE-008",
@@ -4474,7 +4565,9 @@
     "BE-037",
     "CONT001001",
     "BE-038",
-    "BE-039"
+    "BE-039",
+    "BE-040",
+    "BE-041"
   ],
   "local_recheck_20261227": {
     "source": "5d881899 includes the HTTP rollback test. Backend assemblies were built from 31865e86 plus that test.",
@@ -4549,6 +4642,50 @@
       "setup": "PowerShell 5.1 and 7 plus Git for Windows cp preserved existing synthetic settings on repeated setup. No actual user configuration was read.",
       "upstream_ci": "The published backend failure at 860b994b involved three Collaboration upgrade cases. All three are among 2051 locally passing cases in the current Release suite.",
       "static_web": "At a63a83bc ESLint with max-warnings 0 and TypeScript with noEmit and incremental false passed. The pre-existing generated declaration stayed unchanged."
+    },
+    "populated_list": {
+      "source": "82cecd58cad9b64e86d364a8c4cc9b90f51d9d2d",
+      "findings": [
+        "BE-040",
+        "BE-041"
+      ],
+      "server": "2075 Release tests, two restart checks and 95 HTTP error checks. Passed 2172/2172. The unit report covers 12151/13099 lines and 3832/4480 branches. No skipped cases. Updated stale deletion fixture after the first 2070/2071 result.",
+      "compatibility": "Batched labels preserve exact owner-category pairs and exclude deleted categories. The older service fallback can still saturate quota. No schema or quota changes.",
+      "regression": "At 7c086419, HTTP 200 could lose category labels on populated pages. A per-author intermediate fix failed on the 13th read with twenty authors. The final implementation passed 65/65 reads for that case with all 1300 hints and 65 Category reads.",
+      "short": "Single reader, 9 pages, p95 658.38 ms and p99 949.03 ms. Twenty authors, 15 pages, p99 825.21 ms. Both short cold runs exceeded absolute thresholds. All 2880 rows matched on the 1/5/10 matrix with 9 iterations per reader. No quota changes.",
+      "inputs": "Fresh 82cecd58 build and local server overlay compared across 52 DLL files from 29 projects, 11820 distinct method bodies and 14 config files. Build identifiers differed. No production image claim.",
+      "ci": "The isolated change selection checks chose E2E, migration and OpenAPI jobs for both the current range and the last implementation and excluded a documentation-only change. Actual workflow results remain outstanding.",
+      "browser": "Six disposable stacks. 121/121 exact selectors matched across 21 files, all on the first attempt. No duplicates, skips, retries, flaky results or global errors.",
+      "repeated": {
+        "runs": 5,
+        "groups": 15,
+        "pages": 900,
+        "checked_rows": 18000,
+        "http_with_session_setup": 990,
+        "http_429": 0,
+        "virtual_users": [
+          1,
+          5,
+          10
+        ],
+        "median_p95_ms": [
+          71.28,
+          82.35,
+          111.33
+        ],
+        "median_p99_ms": [
+          588.11,
+          91.99,
+          127.55
+        ],
+        "first_list_ms": [
+          954.96,
+          997.46
+        ],
+        "max_other_ms": 143.63,
+        "scope": "Local absolute thresholds only. The longer samples do not cancel the short cold failures or prove a ten percent relative bound."
+      },
+      "interaction": "First probe setup failed before sampling. The corrected probe observed 40/40 first category selections, one read per document, 361 API responses with no HTTP errors. Focus after opening search took 8 to 18 ms. A desktop Chrome INP of 312 ms was not reproduced in 8 additional documents. Four mobile Chrome LCP measurements were unavailable. Frame intervals up to 95 ms remain in the evidence."
     }
   }
 }
