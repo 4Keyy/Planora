@@ -43,8 +43,8 @@
     Secrets: .env values are loaded into THIS process's environment block only and inherited
     by the child service processes - they never appear on a child command line or in the
     transcript. ASP.NET Core config keys are mirrored from the docker-compose mappings
-    (e.g. JWT_SECRET -> JwtSettings__Secret), and Redis/RabbitMQ/Database connection strings
-    are rewritten to the host-mapped localhost ports.
+    (e.g. JWT_SECRET -> JwtSettings__Secret). Compose services use host-mapped ports.
+    Explicit loopback PostgreSQL connections take precedence over generated targets.
 
     Logs & lifecycle: a transcript plus per-service logs are written under .\logs (each start
     removes the ones older than 14 days). Ctrl+C stops this run's tracked Windows jobs
@@ -206,10 +206,10 @@ function Write-Info { param($msg) Write-Host "${GRAY}    $msg${RESET}" }
 function Convert-EnvValueForLocal {
     param(
         [Parameter(Mandatory)][string]$Key,
-        [Parameter(Mandatory)][string]$Value
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Value
     )
 
-    if ($Key -eq "REDIS_PASSWORD") {
+    if ($Key -in @("REDIS_PASSWORD", "RABBITMQ_PASSWORD", "RABBITMQ_USER")) {
         return $Value
     }
 
@@ -223,14 +223,6 @@ function Convert-EnvValueForLocal {
 
     if ($Key -match ".*RabbitMq.*" -or $Key -match ".*rabbitmq.*") {
         return ($Value -replace 'rabbitmq:', 'localhost:')
-    }
-
-    if ($Key -match ".*Database.*" -or $Key -match ".*database.*") {
-        $localValue = $Value -replace 'Host=postgres', 'Host=localhost'
-        if ($localValue -notmatch 'Port=5433') {
-            $localValue = $localValue -replace 'Port=5432', 'Port=5433'
-        }
-        return $localValue
     }
 
     return $Value
@@ -252,10 +244,41 @@ function Set-LocalRedisConnectionEnvironment {
     [System.Environment]::SetEnvironmentVariable("REDIS_CONNECTION", $redisConnection, "Process")
 }
 
+function Resolve-LocalPostgresTarget {
+    param([Parameter(Mandatory)][string]$Value)
+
+    # Startup can apply schema changes. The host launcher is local only.
+    # Parse complete fields so a password never participates in address rewriting.
+    $settings = [System.Data.Common.DbConnectionStringBuilder]::new()
+    $settings.set_ConnectionString($Value)
+    $servers = @('Host', 'Server' | Where-Object { $settings.ContainsKey($_) })
+    $catalogs = @('Database', 'Initial Catalog' | Where-Object { $settings.ContainsKey($_) })
+    if ($servers.Count -ne 1 -or $catalogs.Count -ne 1 -or
+        [string]::IsNullOrWhiteSpace($settings[$catalogs[0]])) {
+        throw 'Expected one server and one database'
+    }
+    $server = $settings[$servers[0]]
+    $port = 5432
+    if ($settings.ContainsKey('Port') -and
+        (![int]::TryParse($settings['Port'], [ref]$port) -or $port -lt 1 -or $port -gt 65535)) {
+        throw 'Invalid PostgreSQL port'
+    }
+    if ($server -in @('localhost', '127.0.0.1', '::1')) { return $Value }
+    if ($server -ne 'postgres' -or $port -notin @(5432, 5433)) {
+        throw 'Expected a loopback host or the local Compose service'
+    }
+    $settings[$servers[0]] = 'localhost'
+    $settings['Port'] = 5433
+    return $settings.get_ConnectionString()
+}
+
 function Set-LocalPostgresConnectionEnvironment {
     # Match the Compose target on the host. Services have no checked-in database credentials.
     $pgPassword = [System.Environment]::GetEnvironmentVariable("POSTGRES_PASSWORD", "Process")
-    if ([string]::IsNullOrWhiteSpace($pgPassword)) { return }
+    # Required by docker compose even when every API has an explicit local target.
+    if ([string]::IsNullOrWhiteSpace($pgPassword)) {
+        throw 'POSTGRES_PASSWORD is required for the local Compose stack.'
+    }
     $pgUser = [System.Environment]::GetEnvironmentVariable("POSTGRES_USER", "Process")
     if ([string]::IsNullOrWhiteSpace($pgUser)) { $pgUser = "postgres" }
 
@@ -281,9 +304,24 @@ function Set-LocalPostgresConnectionEnvironment {
     $settings['Password'] = $pgPassword
     $settings['Maximum Pool Size'] = 100
     $settings['Minimum Pool Size'] = 5
+    $resolved = @{}
     foreach ($entry in $databases.GetEnumerator()) {
-        $settings['Database'] = $entry.Value
-        [System.Environment]::SetEnvironmentVariable("ConnectionStrings__$($entry.Key)", $settings.get_ConnectionString(), "Process")
+        $key = "ConnectionStrings__$($entry.Key)"
+        $value = [Environment]::GetEnvironmentVariable($key, 'Process')
+        if ([string]::IsNullOrWhiteSpace($value)) {
+            $settings['Database'] = $entry.Value
+            $resolved[$key] = $settings.get_ConnectionString()
+        } else {
+            try {
+                $resolved[$key] = Resolve-LocalPostgresTarget -Value $value
+            } catch {
+                # Never surface the parser error or connection contents in the transcript.
+                throw "Invalid $key. Specify a local PostgreSQL host, port and database."
+            }
+        }
+    }
+    foreach ($key in $resolved.Keys) {
+        [Environment]::SetEnvironmentVariable($key, $resolved[$key], 'Process')
     }
 }
 
@@ -956,6 +994,7 @@ function Invoke-DotnetBackendBuild {
 #  Load .env into process environment
 # ---------------------------------------------------------------------------
 function Import-EnvFile {
+    $ErrorActionPreference = 'Stop'
     $envFile = Join-Path $RepoRoot ".env"
     if (-not (Test-Path $envFile)) { return }
 
@@ -1269,7 +1308,21 @@ Write-Host ""
 Set-Location -LiteralPath $RepoRoot
 
 # Stop mode never touches secrets - it only needs the helper modules.
-if (-not $Stop) { Import-EnvFile }
+if (-not $Stop) {
+    try {
+        Import-EnvFile
+    } catch {
+        $reason = $_.Exception.Message
+        if ($reason -eq 'POSTGRES_PASSWORD is required for the local Compose stack.' -or
+            $reason -match '^Invalid ConnectionStrings__[A-Za-z]+Database\. Specify a local PostgreSQL host, port and database\.$') {
+            Write-Fail $reason
+        } else {
+            Write-Fail "Cannot load local configuration. Check the .env file and local environment."
+        }
+        try { Stop-Transcript | Out-Null } catch {}
+        exit 1
+    }
+}
 
 try {
     Import-LauncherModules

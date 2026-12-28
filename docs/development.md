@@ -29,9 +29,19 @@ Recommended loop:
 .\Start-Planora-Local.ps1
 ```
 
-The local launcher builds the six PostgreSQL connections from the local
-environment. Keep the existing password for an existing volume. Replacing
-an environment variable does not change the password stored in PostgreSQL.
+The local launcher requires `POSTGRES_PASSWORD` for Docker Compose. Keep
+the existing password for an existing volume. Replacing an environment
+variable does not change the password stored in PostgreSQL.
+
+The launcher fills missing service targets with local connections on
+port 5433. An explicit `ConnectionStrings__<Service>Database` with a
+loopback host and a database name keeps its own port and credentials.
+An exact Compose host of `postgres` with the default port maps to
+`localhost` on port 5433. The local launcher rejects nonlocal servers,
+ambiguous aliases and invalid ports before stopping existing jobs.
+Check what the selected local port serves before running the launcher,
+especially with a tunnel. These checks do not verify credentials,
+database contents or connectivity.
 Test launcher connection handling without starting any services with
 `pwsh -NoProfile -File tests/LocalPostgresEnvironment.Tests.ps1`.
 
