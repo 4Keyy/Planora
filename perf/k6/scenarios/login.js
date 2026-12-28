@@ -47,6 +47,10 @@ export function setup() {
 }
 
 export default function (data) {
-  login(data.email);
-  sleep(0.5);
+  try {
+    login(data.email);
+  } finally {
+    // k6 fail() throws on a rejected request. Keep the same pace on errors.
+    sleep(0.5);
+  }
 }

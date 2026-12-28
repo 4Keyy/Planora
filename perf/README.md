@@ -1,6 +1,6 @@
 # Performance Scenarios
 
-Two committed k6 scenarios measure login and authenticated Todo list reads.
+Three k6 scenarios measure login and authenticated Todo list reads.
 Their thresholds are absolute gates defined in the scripts. The repository
 has no committed numerical baseline or automated `+20%` regression comparison;
 `perf/baselines/local.md` does not exist in the audited checkout.
@@ -9,6 +9,7 @@ has no committed numerical baseline or automated `+20%` regression comparison;
 
 | Scenario | Profile | Script-enforced thresholds |
 |---|---|---|
+| `ordinary.js` | One reader, 65 iterations, 1 s between reads, 2 min deadline | Exactly 65 reads, all checks pass, Todo p95 < 400 ms and p99 < 800 ms, HTTP failures < 1% |
 | `login.js` | 1 VU for 10 s; ramp to 5 over 20 s; 10 VUs for 30 s | Login steady p95 < 800 ms, p99 < 1500 ms; CSRF p95 < 200 ms; HTTP failures < 1% |
 | `todo-list.js` | 1 VU for 10 s, then 10 VUs for 30 s | Todo steady p95 < 400 ms, p99 < 800 ms; HTTP failures < 1% |
 
@@ -20,15 +21,34 @@ run them in an isolated disposable environment.
 
 ## Local invocation
 
-Prerequisites: k6, a reachable gateway and a healthy backend/schema. Set up
+Use k6 2.4.0 and a disposable gateway with a healthy backend and schema. Set up
 the stack following [Deployment](../docs/deployment.md), including its
 fresh-database migration caveat; an arbitrary copied env file does not repair
 the schema chain.
 
+For a disposable loopback HTTP stack, include
+[`docker-compose.http.yml`](docker-compose.http.yml) alongside the root
+Compose file. It allows Auth to issue the CSRF cookie over local HTTP.
+Never use this overlay on a public listener or for a deployment. Confirm
+that ports and container names belong to the test stack before starting it.
+
+Run `ordinary.js` first to check an ordinary session across a full minute.
+The other scripts intentionally share a single quota. Use fresh environments
+for each independent measurement. A 429 stops the run with a nonzero exit
+and reports a numeric `Retry-After` if present. Exclude interrupted runs from
+latency comparisons.
+
 ```powershell
-k6 run -e API_BASE_URL=http://127.0.0.1:5132 perf/k6/scenarios/login.js
-k6 run -e API_BASE_URL=http://127.0.0.1:5132 perf/k6/scenarios/todo-list.js
+k6 run --no-usage-report -e API_BASE_URL=http://127.0.0.1:5132 perf/k6/scenarios/ordinary.js
+k6 run --no-usage-report -e API_BASE_URL=http://127.0.0.1:5132 perf/k6/scenarios/login.js
+k6 run --no-usage-report -e API_BASE_URL=http://127.0.0.1:5132 perf/k6/scenarios/todo-list.js
 ```
+
+For a local contract check without a Planora instance, run
+`node --test perf/k6/contract.test.mjs` with k6 on PATH or set `K6_BIN`
+to its executable. The fixture binds to a free loopback port and checks
+registration, the CSRF cookie, token transfer, quota rejection and
+malformed responses. It uses two iterations per case.
 
 For reproducible comparison, record commit, k6 version, hardware, pool limits,
 rate-limit settings, data cardinality, warm-up state and elapsed time. Create
@@ -60,11 +80,11 @@ Generated performance results are not currently ignored by a dedicated
   returned `Retry-After` (remaining-window seconds from lease metadata, fallback 60)
   instead of attributing all failures to server performance.
 - Repeated login also grows session/token history for the same account.
-- The Todo setup returns a k6 cookie-jar object together with serializable
-  token fields. Validate setup-data serialization in the installed k6 version;
-  cookie state is not automatically portable between setup and VU contexts.
-- The scenarios load `uuidv4` from a remote k6-utils URL; offline operation
-  needs that dependency available.
+- The Todo setup transfers only the two token strings to each virtual user.
+  The registration and login requests use the local k6 cookie jar.
+- The scripts use the built-in `crypto.randomUUID()` and no remote imports.
+  Login errors retain the iteration delay. A broken token or CSRF contract
+  terminates the run without including private response data in the error.
 - Absolute k6 thresholds can match SLO targets, but they do not implement the
   rolling-window/error-budget policy in [SLOs](../docs/slo.md).
 

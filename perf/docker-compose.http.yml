@@ -1,0 +1,5 @@
+# Disposable loopback HTTP smoke tests only. Never include in a deployment.
+services:
+  auth-api:
+    environment:
+      Security__RequireHttps: "false"

@@ -6,7 +6,7 @@
 
 import http from 'k6/http';
 import { check, sleep } from 'k6';
-import { registerUser, login, authHeaders, apiBaseUrl } from '../lib/api.js';
+import { registerUser, login, authHeaders, apiBaseUrl, stopIfThrottled } from '../lib/api.js';
 
 export const options = {
   scenarios: {
@@ -33,19 +33,25 @@ export const options = {
 
 export function setup() {
   const user = registerUser('todo-reader');
-  const session = login(user.email);
-  return session;
+  // k6 transfers setup data to each VU as JSON. CookieJar is a runtime object.
+  const { accessToken, csrf } = login(user.email);
+  return { accessToken, csrf };
 }
 
-export default function (session) {
+export function readTodoList(session) {
   const res = http.get(
     `${apiBaseUrl()}/todos/api/v1/todos?pageNumber=1&pageSize=20`,
     {
       headers: authHeaders(session),
-      jar: session.jar,
+      redirects: 0,
       tags: { name: 'todo_list' },
     },
   );
+  stopIfThrottled(res);
   check(res, { 'todo list 200': (r) => r.status === 200 });
+}
+
+export default function (session) {
+  readTodoList(session);
   sleep(0.5);
 }
