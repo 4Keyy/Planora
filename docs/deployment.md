@@ -85,6 +85,29 @@ verified inventory before correcting the selection. Keep the original volumes
 offline. A checkout without a selection or labeled volumes keeps the default
 Compose storage.
 
+### Restored avatars
+
+In a restored setup the Docker launcher uses the same avatar folder as
+the local Auth service. Stop uploads before verifying the folder
+`Services/AuthApi/Planora.Auth.Api/wwwroot/avatars`. Keep a separate backup.
+Use `deploy/compose/avatar_manifest.py` with Python 3.11 or later to
+`record` a manifest from the trusted source and `verify` the restored folder
+against it. Each command takes the absolute avatar directory and the
+absolute path of a private manifest outside the web root. For a trusted
+snapshot that includes older top-level JPEG and PNG files, pass
+`--include-legacy` to both commands. Inspect the source independently.
+The manifest checks content hashes and variant sets. It cannot determine
+whether an image belongs to a given database.
+
+After both checks pass, put the verified PostgreSQL volume name on the
+only line of `local-data/avatars-verified.txt`. The Docker launcher requires
+this marker for a selected restore. It checks the folder before stopping
+services, then attaches it to Auth at `/app/wwwroot/avatars`. Compose cannot
+create a missing source directory. New uploads and deletions modify the
+shared folder, so the launch check permits changes after verification.
+Rerun the comparison on any subsequent restore. Never run two instances
+of Auth against the folder during a restore.
+
 ```powershell
 .\Start-Planora-Docker.ps1
 ```
@@ -94,7 +117,7 @@ Compose requires `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `RABBITMQ_USER`,
 and service-key values across the services. See [Configuration](configuration.md)
 for the distinction between Compose variables and ASP.NET configuration keys.
 
-Manual orchestration:
+Manual orchestration for a default installation without a selected restore
 
 ```powershell
 docker compose --env-file .env up -d --build

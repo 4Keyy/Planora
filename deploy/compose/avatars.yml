@@ -1,0 +1,10 @@
+# Local Compose only. Freeze uploads and verify the restored tree with
+# avatar_manifest.py before adding this overlay. Never bind an empty directory.
+services:
+  auth-api:
+    volumes:
+      - type: bind
+        source: "${PLANORA_AUTH_AVATARS:?Set an absolute path to the verified avatar restore}"
+        target: /app/wwwroot/avatars
+        bind:
+          create_host_path: false

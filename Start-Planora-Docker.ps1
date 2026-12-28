@@ -706,8 +706,10 @@ if (-not $preOk) {
 try {
     Import-Module (Join-Path $RepoRoot 'scripts/LocalPostgresVolume.psm1') -Force -ErrorAction Stop
     $VolumeArgs = @(Get-LocalPostgresVolumeArgs -Root $RepoRoot)
+    Import-Module (Join-Path $RepoRoot 'scripts/LocalAvatarVolume.psm1') -Force -ErrorAction Stop
+    $VolumeArgs += @(Get-LocalAvatarVolumeArgs -Root $RepoRoot -Expected $env:PLANORA_LOCAL_POSTGRES_VOLUME)
 } catch {
-    Write-Fail "Cannot verify the local PostgreSQL volume. Check Docker and local-data/postgres-volume.txt."
+    Write-Fail "Cannot verify local PostgreSQL or avatars. Check Docker and the restore selections in local-data."
     try { Stop-Transcript | Out-Null } catch {}
     exit 1
 }
