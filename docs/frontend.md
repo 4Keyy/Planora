@@ -370,6 +370,14 @@ responses from an old viewer or an invalidated generation are discarded before c
 paging further. `invalidateFriends()` is called after relevant profile mutations. Category-filter preferences in `localStorage` are separately
 keyed by user id. Lightweight warning preferences use `planora:pref:*`.
 
+In the task editor and the branch page, the selected category ID belongs to
+the viewer. Until the catalog is ready, the editor can use the task's saved
+label for that same ID. A matching catalog entry takes precedence, including
+when its ID differs only by letter case. A selected ID without a label shows
+a loading or unavailable state. The author's labelled hint appears only on
+someone else's task when the viewer has no category. Reading or refreshing
+the catalog does not write a viewer preference.
+
 The category editor fetches its own open and completed task pages. A deletion
 or potential loss of access invalidates the displayed pair, including a late
 response that would report an outdated count. On reconnect after missed events,

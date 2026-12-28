@@ -5,6 +5,7 @@ import { useTaskActions } from "@/hooks/use-task-actions"
 import { api, joinTodo, leaveTodo } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
 import { restoreTimeZone, setTimeZone } from "@/test/time-zone"
+import type { Category } from "@/types/category"
 import { TodoPriority, TodoStatus, type Todo } from "@/types/todo"
 
 const list = vi.hoisted(() => ({ status: "loading" as "loading" | "error" | "ready", reload: vi.fn() }))
@@ -30,14 +31,15 @@ const task = (overrides: Partial<Todo> = {}): Todo => ({
   tags: [], createdAt: "2026-06-20T00:00:00Z", ...overrides,
 })
 
-function Editor({ todo, variant = "modal", onStartWork, onLeave }: {
+function Editor({ todo, variant = "modal", categories = [], onStartWork, onLeave }: {
   todo: Todo
+  categories?: Category[]
   variant?: "modal" | "page"
   onStartWork?: () => Promise<void>
   onLeave?: () => Promise<void>
 }) {
   const actions = useTaskActions({ viewerId: "owner", work: { explainFull: true } })
-  return <TodoEditor todo={todo} variant={variant} categories={[]} onSave={vi.fn()} onSaveViewerPreference={vi.fn()}
+  return <TodoEditor todo={todo} variant={variant} categories={categories} onSave={vi.fn()} onSaveViewerPreference={vi.fn()}
     onCreateCategory={vi.fn()} onStartWork={onStartWork ?? (() => actions.startWork(todo, vi.fn()))}
     onLeave={onLeave ?? (() => actions.stopWork(todo, vi.fn()))} />
 }
@@ -48,6 +50,48 @@ beforeEach(() => {
   vi.clearAllMocks()
   useAuthStore.setState({ user: { userId: "owner", email: "owner@example.test", firstName: "Test", lastName: "Owner" } })
   list.status = "loading"
+})
+
+describe.each(["modal", "page"] as const)("%s viewer category", (variant) => {
+  it("keeps a saved viewer label while the list loads and resolves the canonical id on arrival", () => {
+    const current = task({
+      userId: "friend", categoryId: "AC21", categoryName: "My plans",
+      categoryColor: "#234567", authorCategoryName: "Other plans",
+    })
+    const view = render(<Editor todo={current} variant={variant} />)
+    expect(button("My plans")).toBeInTheDocument()
+    expect(screen.queryByText(/Other plans/)).toBeNull()
+
+    list.status = "error"
+    view.rerender(<Editor todo={current} variant={variant} />)
+    expect(button("My plans")).toBeInTheDocument()
+
+    list.status = "ready"
+    view.rerender(<Editor todo={current} variant={variant} categories={[{ id: "ac21", name: "Renamed" }]} />)
+    expect(button("Renamed")).toBeInTheDocument()
+    expect(screen.queryByText(/Other plans/)).toBeNull()
+  })
+
+  it("does not substitute the author's hint when a viewer category has no label yet", () => {
+    const current = task({ userId: "friend", categoryId: "mine", authorCategoryName: "Other plans" })
+    const view = render(<Editor todo={current} variant={variant} />)
+    expect(screen.queryByText(/Other plans/)).toBeNull()
+    expect(button("Loading category…")).toBeInTheDocument()
+    list.status = "error"
+    view.rerender(<Editor todo={current} variant={variant} />)
+    expect(button("Category unavailable")).toBeInTheDocument()
+    expect(screen.queryByText(/Other plans/)).toBeNull()
+
+    list.status = "ready"
+    view.rerender(<Editor todo={current} variant={variant} categories={[{ id: "mine", name: "Personal" }]} />)
+    expect(button("Personal")).toBeInTheDocument()
+  })
+
+  it("shows a labelled author hint when the viewer has no category", () => {
+    const current = task({ userId: "friend", categoryId: null, authorCategoryName: "Other plans" })
+    render(<Editor todo={current} variant={variant} />)
+    expect(button("Author · Other plans")).toBeInTheDocument()
+  })
 })
 
 describe("editor work state", () => {

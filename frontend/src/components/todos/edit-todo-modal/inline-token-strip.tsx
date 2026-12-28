@@ -27,6 +27,8 @@ interface InlineTokenStripProps {
   dueDateStart: string
   onDueRangeChange: (start: string | null, end: string | null) => void
   categoryId: string | null
+  activeCat: Category | undefined
+  categoryPlaceholder: string
   onCategoryChange: (v: string | null) => void
   categories: Category[]
   categoryStatus: CategoryListStatus
@@ -105,7 +107,8 @@ function InlineToken({ onClick, isOpen, label, popover, containerRef, muted }: I
 export function InlineTokenStrip({
   priority, onPriorityChange,
   dueDate, dueDateStart, onDueRangeChange,
-  categoryId, onCategoryChange, categories, categoryStatus, retryCategories, onCreateCategory, canEditCategory,
+  categoryId, activeCat, categoryPlaceholder, onCategoryChange, categories, categoryStatus,
+  retryCategories, onCreateCategory, canEditCategory,
   authorCategoryName, authorCategoryColor, authorCategoryIcon,
   isOwner,
   visMode, onVisModeChange, sharedIds, onSharedIdsChange, allFriends, allFriendsIds, friendList,
@@ -129,10 +132,9 @@ export function InlineTokenStrip({
   const priorityColor = getPriorityColor()
   const priorityLabel = getPriorityLabel(priority)
 
-  const activeCat      = categories.find((c) => c.id === categoryId)
   const CatIcon        = activeCat?.icon ? (ICON_MAP[activeCat.icon] ?? null) : null
   const AuthorCatIcon  = authorCategoryIcon ? (ICON_MAP[authorCategoryIcon] ?? null) : null
-  const showAuthorHint = !activeCat && !isOwner && !!authorCategoryName
+  const showAuthorHint = !categoryId && !isOwner && !!authorCategoryName
   /*
    * Four states, each saying exactly what the save will write. "All friends" is its own
    * state (the server's `IsPublic`), never "public" — every accepted friend is still a
@@ -256,8 +258,7 @@ export function InlineTokenStrip({
               </span>
             </>
           ) : (
-            /* No category at all */
-            <span style={{ color: "var(--pl-ink-subtle)" }}>No category</span>
+            <span style={{ color: "var(--pl-ink-subtle)" }}>{categoryPlaceholder}</span>
           )
         }
         popover={

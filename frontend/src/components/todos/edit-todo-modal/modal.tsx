@@ -490,6 +490,17 @@ export function TodoEditor({
     />
   )
 
+  // A missing catalog entry during restore does not mean the viewer cleared
+  // their selection. Reuse only the saved label for that exact selection.
+  const categoryKey = categoryId?.toLowerCase()
+  const catalogCategory = categoryKey ? categories.find((c) => c.id.toLowerCase() === categoryKey) : undefined
+  const savedCategory = categoryId && categoryStatus !== "ready" && todo.categoryName
+    && todo.categoryId?.toLowerCase() === categoryKey
+    ? { id: categoryId, name: todo.categoryName, color: todo.categoryColor, icon: todo.categoryIcon }
+    : undefined
+  const categoryPlaceholder = !categoryId ? "No category"
+    : categoryStatus === "loading" ? "Loading category…" : "Category unavailable"
+
   const metaProps = {
     priority, onPriorityChange: setPriority,
     dueDate, dueDateStart,
@@ -497,7 +508,8 @@ export function TodoEditor({
       setDueDateStart(start ?? "")
       setDueDate(end ?? "")
     },
-    categoryId, onCategoryChange: setCategoryId,
+    categoryId: catalogCategory?.id ?? categoryId, onCategoryChange: setCategoryId,
+    activeCat: catalogCategory ?? savedCategory, categoryPlaceholder,
     categories, categoryStatus, retryCategories, onCreateCategory, canEditCategory,
     authorCategoryName: todo.authorCategoryName,
     authorCategoryColor: todo.authorCategoryColor,

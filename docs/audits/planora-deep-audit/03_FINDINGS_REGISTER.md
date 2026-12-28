@@ -1192,3 +1192,9 @@ production checks are recorded in [T14](results/T14.md).
 
 All three findings have local regression coverage. Production throughput and
 the existing deployment gates require separate verification.
+
+## 28 December 2026 · editor category during restore
+
+| ID | Priority | Reproduction and outcome |
+| --- | --- | --- |
+| FE-006 | P2 | With a saved viewer category and a delayed catalog, both editors briefly showed the author's category. The selection ID now controls the hint. [Editor checks](results/T11.md) cover both layouts, a missing label and the eventual catalog response. |

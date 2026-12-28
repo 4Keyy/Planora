@@ -27,6 +27,8 @@ interface PageMetaPanelProps {
   dueDateStart: string
   onDueRangeChange: (start: string | null, end: string | null) => void
   categoryId: string | null
+  activeCat: Category | undefined
+  categoryPlaceholder: string
   onCategoryChange: (v: string | null) => void
   categories: Category[]
   categoryStatus: CategoryListStatus
@@ -112,7 +114,8 @@ function MetaButton({ onClick, isOpen, muted, label, popover, containerRef }: Me
 export function PageMetaPanel({
   priority, onPriorityChange,
   dueDate, dueDateStart, onDueRangeChange,
-  categoryId, onCategoryChange, categories, categoryStatus, retryCategories, onCreateCategory, canEditCategory,
+  categoryId, activeCat, categoryPlaceholder, onCategoryChange, categories, categoryStatus,
+  retryCategories, onCreateCategory, canEditCategory,
   authorCategoryName, authorCategoryColor, authorCategoryIcon,
   isOwner,
   visMode, onVisModeChange, sharedIds, onSharedIdsChange, allFriends, allFriendsIds, friendList,
@@ -130,10 +133,9 @@ export function PageMetaPanel({
   const priorityColor = getPriorityColor()
   const priorityLabel = getPriorityLabel(priority)
 
-  const activeCat      = categories.find((c) => c.id === categoryId)
   const CatIcon        = activeCat?.icon ? (ICON_MAP[activeCat.icon] ?? null) : null
   const AuthorCatIcon  = authorCategoryIcon ? (ICON_MAP[authorCategoryIcon] ?? null) : null
-  const showAuthorHint = !activeCat && !isOwner && !!authorCategoryName
+  const showAuthorHint = !categoryId && !isOwner && !!authorCategoryName
 
   const dateClearable = (!!dueDate || !!dueDateStart) && !ownerLocked
   const isRange = !!dueDate && !!dueDateStart && dueDateStart !== dueDate
@@ -202,7 +204,7 @@ export function PageMetaPanel({
                 <span style={{ opacity: 0.55, fontStyle: "italic" }}>Author · {authorCategoryName}</span>
               </>
             ) : (
-              <span style={{ color: "var(--pl-ink-subtle)" }}>No category</span>
+              <span style={{ color: "var(--pl-ink-subtle)" }}>{categoryPlaceholder}</span>
             )
           }
           popover={
