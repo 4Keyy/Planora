@@ -144,6 +144,15 @@ is a configuration reference, not an embedded credential. Literal email password
 remain findings. This behavior is verified with gitleaks 8.24.3 against both synthetic
 configuration cases and the reviewed PR commit range; no scan gate or rule is disabled.
 
+The PostgreSQL rule recognizes the complete connection example only in
+the root `.env.production.example`. Its server, username and password
+must all be literal placeholders. The fixed port, database pattern and
+connection options must match the template. An edited password, a suffix
+or the same template under a different directory still produces a finding.
+Run `node --test tools/security/gitleaks-policy.test.mjs` with Gitleaks
+8.30.1 on PATH or set `PLANORA_GITLEAKS_BIN` to the verified executable.
+Findings on historical development defaults require separate review.
+
 ## Leak Response
 
 1. Revoke/rotate the credential in its backing system immediately.

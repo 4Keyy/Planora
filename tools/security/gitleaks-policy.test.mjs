@@ -73,3 +73,48 @@ test("gitleaks scans runtime paths and literal values without suppressing substr
     rmSync(resolved, { recursive: true, force: true })
   }
 })
+
+test("only complete PostgreSQL examples in the root template are placeholders", () => {
+  const name = ".env.production.example"
+  const rows = readFileSync(join(repository, name), "utf8").split(/\r?\n/)
+    .filter(line => /^ConnectionStrings__\w+Database=/.test(line))
+  assert.equal(rows.length, 6)
+  const expected = ["Auth", "Category", "Collaboration", "Messaging", "Realtime", "Todo"]
+  assert.deepEqual(rows.map(row => row.match(/^ConnectionStrings__(\w+)Database=/)[1]).sort(), expected)
+  const temporaryRoot = resolve(tmpdir())
+  const directory = mkdtempSync(join(temporaryRoot, "planora-gitleaks-policy-"))
+  try {
+    const value = randomBytes(32).toString("hex")
+    const controls = rows.flatMap(row => [
+      row.replace("<password>", value),
+      row.replace("<password>", "<password>" + value),
+      row.replace("<postgres-host>", "localhost"),
+      row.replace("<user>", "operator"),
+      row + "Application Name=fixture",
+    ])
+    writeFileSync(join(directory, name), [...rows, ...controls].join("\n") + "\n")
+    mkdirSync(join(directory, "nested"))
+    writeFileSync(join(directory, "nested", name), rows.join("\n") + "\n")
+    const scan = spawnSync(executable, [
+      "dir", ".", "--config", join(repository, ".gitleaks.toml"), "--redact=100",
+      "--report-format=json", "--report-path=-", "--log-level=error", "--no-banner", "--no-color",
+    ], { cwd: directory, encoding: "utf8", timeout: 40_000, windowsHide: true })
+    assert.equal(scan.status, 1, "The synthetic controls must trigger the scanner")
+    let report
+    try {
+      report = JSON.parse(scan.stdout)
+    } catch {
+      assert.fail("Invalid scanner output")
+    }
+    const matches = report.filter(x => x.RuleID === "planora-postgres-connection-string-literal")
+    const hits = file => matches.filter(x => x.File.replaceAll("\\", "/") === file)
+      .map(x => x.StartLine).sort((a, b) => a - b)
+    assert.deepEqual(hits("nested/" + name), rows.map((_, i) => i + 1))
+    assert.deepEqual(hits(name), controls.map((_, i) => rows.length + i + 1))
+  } finally {
+    const resolved = resolve(directory)
+    assert.equal(dirname(resolved), temporaryRoot)
+    assert.ok(resolved.startsWith(join(temporaryRoot, "planora-gitleaks-policy-")))
+    rmSync(resolved, { recursive: true, force: true })
+  }
+})

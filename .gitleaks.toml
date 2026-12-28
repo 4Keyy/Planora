@@ -37,6 +37,21 @@ regex = '''Host=[^;]+;.*Password=([^;'"\s]{6,})'''
 tags = ["secret", "planora", "postgres"]
 secretGroup = 1
 
+# An example is exempt only at the root template path and only with all
+# three literal placeholders and the documented connection options.
+# Gitleaks 8.30.1 can include the preceding LF in the reported line.
+[[rules.allowlists]]
+description = "Complete PostgreSQL rows from the production example"
+condition = "AND"
+paths = ['''^\.env\.production\.example$''']
+regexTarget = "line"
+regexes = [
+    """^\\n?ConnectionStrings__(?:Auth|Category|Todo|Messaging|Collaboration|Realtime)Database=\
+    Host=<postgres-host>;Port=5432;Database=planora_(?:auth_db|category|todo|messaging|collaboration|realtime);\
+    Username=<user>;Password=<password>;SSL Mode=Require;Trust Server Certificate=false;\
+    Maximum Pool Size=10;Connection Idle Lifetime=60;\\r?$""",
+]
+
 # RabbitMQ inlined credentials
 [[rules]]
 id = "planora-rabbit-password"
