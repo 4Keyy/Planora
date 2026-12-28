@@ -1,3 +1,4 @@
+using Planora.BuildingBlocks.Infrastructure.Configuration;
 using Planora.BuildingBlocks.Domain.Interfaces;
 using Planora.BuildingBlocks.Application.Context;
 using Planora.BuildingBlocks.Infrastructure.Grpc;
@@ -22,8 +23,7 @@ namespace Planora.Todo.Infrastructure
             this IServiceCollection services,
             IConfiguration configuration)
         {
-            var connectionString = configuration.GetConnectionString("TodoDatabase")
-                ?? throw new InvalidOperationException("TodoDatabase connection string not found");
+            var connectionString = ConfigurationValidator.GetRequiredDatabaseConnection(configuration, "TodoDatabase");
 
             // Immediate outbox dispatch: an interceptor pulses OutboxSignal the moment a
             // task-lifecycle event commits, so the OutboxProcessor publishes it in milliseconds

@@ -9,7 +9,6 @@
       "hotReloadProfile": "aspnetcore",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development",
-        "AUTH_DB_CONNECTION": "Host=localhost;Port=5432;Database=planora_auth_db;Username=postgres;Password=postgres",
         "REDIS_CONNECTION": "localhost:6379,abortConnect=false",
         "RABBITMQ_HOST": "localhost",
         "RABBITMQ_PORT": "5672",
@@ -28,7 +27,6 @@
       "applicationUrl": "http://localhost:6000",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Staging",
-        "AUTH_DB_CONNECTION": "Host=postgres;Port=5432;Database=planora-auth;Username=postgres;Password=postgres",
         "REDIS_CONNECTION": "redis:6379,abortConnect=false",
         "RABBITMQ_HOST": "rabbitmq",
         "RABBITMQ_PORT": "5672",
@@ -47,7 +45,6 @@
       "applicationUrl": "http://localhost:5030",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Production",
-        "AUTH_DB_CONNECTION": "Host=postgres;Port=5432;Database=planora-auth;Username=postgres;Password=${POSTGRES_PASSWORD}",
         "REDIS_CONNECTION": "redis:6379,abortConnect=false",
         "RABBITMQ_HOST": "rabbitmq",
         "RABBITMQ_PORT": "5672",

@@ -1,3 +1,4 @@
+using Planora.BuildingBlocks.Infrastructure.Configuration;
 using Planora.BuildingBlocks.Infrastructure;
 using Planora.BuildingBlocks.Infrastructure.Persistence;
 using Planora.BuildingBlocks.Application.Outbox;
@@ -17,8 +18,7 @@ namespace Planora.Category.Infrastructure
             IConfiguration configuration)
         {
             // Database
-            var connectionString = configuration.GetConnectionString("CategoryDatabase")
-                                   ?? "Host=localhost;Port=5432;Database=planoracategory;Username=postgres;Password=postgres";
+            var connectionString = ConfigurationValidator.GetRequiredDatabaseConnection(configuration, "CategoryDatabase");
 
             services.AddDbContext<CategoryDbContext>(options =>
                 options.UseNpgsql(connectionString, npgsqlOptions =>

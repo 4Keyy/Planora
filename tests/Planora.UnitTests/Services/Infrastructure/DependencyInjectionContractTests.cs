@@ -246,6 +246,34 @@ public class DependencyInjectionContractTests
         Assert.NotNull(context.TodoItemShares);
     }
 
+    [Theory]
+    [InlineData("Auth")]
+    [InlineData("Category")]
+    [InlineData("Collaboration")]
+    [InlineData("Todo")]
+    [InlineData("Messaging")]
+    public void RequiredServiceDatabase_RejectsMissingAndBlankConnections(string service)
+    {
+        Func<IServiceCollection, IConfiguration, IServiceCollection> register = service switch
+        {
+            "Auth" => Planora.Auth.Infrastructure.DependencyInjection.AddAuthInfrastructure,
+            "Category" => Planora.Category.Infrastructure.DependencyInjection.AddCategoryInfrastructure,
+            "Collaboration" => Planora.Collaboration.Infrastructure.DependencyInjection.AddCollaborationInfrastructure,
+            "Todo" => Planora.Todo.Infrastructure.DependencyInjection.AddTodoInfrastructure,
+            "Messaging" => Planora.Messaging.Infrastructure.DependencyInjection.AddMessagingInfrastructure,
+            _ => throw new ArgumentOutOfRangeException(nameof(service))
+        };
+        foreach (var value in new[] { null, "", " " })
+        {
+            var configuration = CreateConfiguration(new Dictionary<string, string?>
+            {
+                [$"ConnectionStrings:{service}Database"] = value
+            });
+            var error = Assert.Throws<InvalidOperationException>(() => register(new ServiceCollection(), configuration));
+            Assert.Contains($"{service}Database", error.Message);
+        }
+    }
+
     [Fact]
     [Trait("TestType", "Integration")]
     [Trait("TestType", "Module")]

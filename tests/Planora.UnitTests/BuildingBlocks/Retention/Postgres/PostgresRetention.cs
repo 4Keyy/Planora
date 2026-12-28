@@ -15,7 +15,7 @@ namespace Planora.UnitTests.BuildingBlocks.Retention.Postgres;
 /// had ever executed — the subsystem shipped disabled everywhere. These tests run each policy live
 /// (dry-run off, real advisory lock) on each service's own <c>DbContext</c> model, so the SQL that actually
 /// deletes data is exercised. The variable holds a server connection string without a database, e.g.
-/// <c>Host=127.0.0.1;Port=5432;Username=postgres;Password=postgres</c>; every test creates its own
+/// <c>Host=127.0.0.1;Port=55433;Username=postgres</c> plus disposable authentication; every test creates its own
 /// throwaway database and drops it afterwards.
 /// </remarks>
 public sealed class PostgresFactAttribute : FactAttribute

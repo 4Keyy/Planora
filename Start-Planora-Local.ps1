@@ -253,13 +253,7 @@ function Set-LocalRedisConnectionEnvironment {
 }
 
 function Set-LocalPostgresConnectionEnvironment {
-    # SECURITY / SINGLE SOURCE OF TRUTH: the per-service appsettings still carry a
-    # local-dev default of Password=postgres. Inject the real POSTGRES_PASSWORD from
-    # .env as ConnectionStrings__<X>Database env vars, which override appsettings in
-    # ASP.NET Core config (the "__" double-underscore convention). This mirrors how the
-    # Docker path resolves ${POSTGRES_PASSWORD} via docker-compose, so a rotated database
-    # password works identically in both host-process and container modes — and a stale
-    # hardcoded password can never silently break host-process startup again.
+    # Match the Compose target on the host. Services have no checked-in database credentials.
     $pgPassword = [System.Environment]::GetEnvironmentVariable("POSTGRES_PASSWORD", "Process")
     if ([string]::IsNullOrWhiteSpace($pgPassword)) { return }
     $pgUser = [System.Environment]::GetEnvironmentVariable("POSTGRES_USER", "Process")
@@ -279,9 +273,17 @@ function Set-LocalPostgresConnectionEnvironment {
         # invisible in host-process mode only.
         "RealtimeDatabase"      = "planora_realtime"
     }
+    # Preserve delimiters, quotes and whitespace inside credentials as data.
+    $settings = [System.Data.Common.DbConnectionStringBuilder]::new()
+    $settings['Host'] = 'localhost'
+    $settings['Port'] = 5433
+    $settings['Username'] = $pgUser
+    $settings['Password'] = $pgPassword
+    $settings['Maximum Pool Size'] = 100
+    $settings['Minimum Pool Size'] = 5
     foreach ($entry in $databases.GetEnumerator()) {
-        $conn = "Host=localhost;Port=5433;Database=$($entry.Value);Username=$pgUser;Password=$pgPassword;Maximum Pool Size=100;Minimum Pool Size=5;"
-        [System.Environment]::SetEnvironmentVariable("ConnectionStrings__$($entry.Key)", $conn, "Process")
+        $settings['Database'] = $entry.Value
+        [System.Environment]::SetEnvironmentVariable("ConnectionStrings__$($entry.Key)", $settings.get_ConnectionString(), "Process")
     }
 }
 

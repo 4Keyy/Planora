@@ -113,25 +113,43 @@ to verify atomic account/event persistence, rollback on a database failure, dura
 failure, and publication retry after a broker outage. Its DI contract also verifies the Auth processor,
 canonical repository and immediate-dispatch signal registrations.
 
-```powershell
-docker run -d --name planora-retention-test -e POSTGRES_PASSWORD=retention-test -p 127.0.0.1:55433:5432 postgres:16-alpine
-$env:PLANORA_TEST_POSTGRES = "Host=127.0.0.1;Port=55433;Username=postgres;Password=retention-test"
-dotnet test tests/Planora.UnitTests/Planora.UnitTests.csproj --filter "FullyQualifiedName~Retention.Postgres"
-docker rm -f planora-retention-test
-```
-
-Without Docker any PostgreSQL 16 does — for example a throwaway cluster of a local installation, with
-trust authentication on `127.0.0.1` only, removed afterwards:
+This example uses a disposable, loopback-only PostgreSQL 16 container. Run it in
+a fresh PowerShell process with no existing test configuration. The generated
+password applies only to this instance. Its data directory is in memory.
 
 ```powershell
-$pg = "C:\Program Files\PostgreSQL\16\bin"
-& "$pg\initdb.exe" -D "$env:TEMP\planora-pg" -U postgres -A trust -E UTF8 --locale=C
-& "$pg\pg_ctl.exe" -D "$env:TEMP\planora-pg" -o "-p 55433 -c listen_addresses=127.0.0.1" -l "$env:TEMP\planora-pg.log" -w start
-$env:PLANORA_TEST_POSTGRES = "Host=127.0.0.1;Port=55433;Username=postgres;Password=unused"
-dotnet test tests/Planora.UnitTests/Planora.UnitTests.csproj --filter "FullyQualifiedName~Retention.Postgres"
-& "$pg\pg_ctl.exe" -D "$env:TEMP\planora-pg" -m fast stop
-Remove-Item -Recurse -Force "$env:TEMP\planora-pg"
+$ErrorActionPreference = 'Stop'
+if ($env:PLANORA_TEST_POSTGRES -or $env:POSTGRES_PASSWORD) { throw 'Use an isolated shell' }
+$env:POSTGRES_PASSWORD = [Guid]::NewGuid().ToString('N')
+$id = $null
+try {
+    $id = docker run --rm -d -e POSTGRES_PASSWORD --tmpfs /var/lib/postgresql/data -p 127.0.0.1:55433:5432 postgres:16-alpine
+    if ($LASTEXITCODE -or $id -notmatch '^[a-f0-9]{64}$') { throw 'Container startup failed' }
+    for ($i = 0; $i -lt 60; $i++) {
+        docker exec $id pg_isready -q -h 127.0.0.1 -U postgres
+        if (!$LASTEXITCODE) { break }
+        Start-Sleep -Seconds 1
+    }
+    if ($LASTEXITCODE) { throw 'PostgreSQL readiness timeout' }
+    $db = [System.Data.Common.DbConnectionStringBuilder]::new()
+    $db.set_ConnectionString('Host=127.0.0.1;Port=55433;Username=postgres')
+    $db['Password'] = $env:POSTGRES_PASSWORD
+    $env:PLANORA_TEST_POSTGRES = $db.get_ConnectionString()
+    dotnet test tests/Planora.UnitTests/Planora.UnitTests.csproj --filter "FullyQualifiedName~Retention.Postgres"
+    if ($LASTEXITCODE) { throw 'Retention tests failed' }
+} finally {
+    $env:PLANORA_TEST_POSTGRES = $null
+    $env:POSTGRES_PASSWORD = $null
+    $db = $null
+    if ($id -match '^[a-f0-9]{64}$') { docker stop $id }
+}
 ```
+
+Without Docker, use a new local PostgreSQL 16 cluster with SCRAM authentication,
+bound to loopback on a free port. Verify its data directory before setting
+`PLANORA_TEST_POSTGRES` in the test process. Run the same filtered command,
+clear the variable and stop that specific cluster. Never reuse an application
+database for this suite.
 
 CI's backend job runs them on every push against a `postgres:16-alpine` service container.
 

@@ -1,3 +1,4 @@
+using Planora.BuildingBlocks.Infrastructure.Configuration;
 using Planora.BuildingBlocks.Domain.Interfaces;
 using Planora.BuildingBlocks.Application.Context;
 using Planora.BuildingBlocks.Application.Outbox;
@@ -20,8 +21,7 @@ namespace Planora.Messaging.Infrastructure
             this IServiceCollection services,
             IConfiguration configuration)
         {
-            var connectionString = configuration.GetConnectionString("MessagingDatabase")
-                ?? throw new InvalidOperationException("MessagingDatabase connection string not found");
+            var connectionString = ConfigurationValidator.GetRequiredDatabaseConnection(configuration, "MessagingDatabase");
 
             services.AddDbContext<MessagingDbContext>(options =>
                 options.UseNpgsql(connectionString, npgsqlOptions =>

@@ -49,8 +49,7 @@ public static class DependencyInjection
 
     private static void AddDatabase(IServiceCollection services, IConfiguration configuration)
     {
-        var connectionString = configuration.GetConnectionString("AuthDatabase")
-            ?? throw new InvalidOperationException("AuthDatabase connection string is not configured");
+        var connectionString = ConfigurationValidator.GetRequiredDatabaseConnection(configuration, "AuthDatabase");
 
         var dataProtection = services.AddDataProtection()
             .SetApplicationName("Planora.Auth");

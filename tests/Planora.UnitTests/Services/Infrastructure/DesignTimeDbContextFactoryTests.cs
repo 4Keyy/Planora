@@ -16,10 +16,35 @@ public sealed class DesignTimeConfigurationCollection;
 [Collection("DesignTimeConfiguration")]
 public sealed class DesignTimeDbContextFactoryTests
 {
+    [Theory]
+    [InlineData("Auth")]
+    [InlineData("Category")]
+    [InlineData("Collaboration")]
+    [InlineData("Todo")]
+    [InlineData("Messaging")]
+    [InlineData("Realtime")]
+    public void DesignTime_RequiresExplicitDatabaseTarget(string service)
+    {
+        using var scope = new DatabaseFactoryScope(service: service);
+        var assembly = Assembly.Load($"Planora.{service}.Infrastructure");
+        var type = assembly.GetType(
+            $"Planora.{service}.Infrastructure.DesignTime.{service}DbContextFactory", throwOnError: true)!;
+        var factory = Activator.CreateInstance(type, nonPublic: true)!;
+        DbContext Create() => (DbContext)type.GetMethod("CreateDbContext")!
+            .Invoke(factory, new object[] { Array.Empty<string>() })!;
+
+        var error = Assert.Throws<TargetInvocationException>(() => { using var unused = Create(); });
+        Assert.Contains($"{service}Database", Assert.IsType<InvalidOperationException>(error.InnerException).Message);
+
+        Environment.SetEnvironmentVariable($"ConnectionStrings__{service}Database", Connection("selected_target"));
+        using var context = Create();
+        Assert.Equal("selected_target", new NpgsqlConnectionStringBuilder(context.Database.GetConnectionString()).Database);
+    }
+
     [Fact]
     public void MessagingFactory_UsesNamedEnvironmentBeforeJsonAndLegacy()
     {
-        using var scope = new MessagingFactoryScope(
+        using var scope = new DatabaseFactoryScope(
             new() { ["MessagingDatabase"] = Connection("named_json"), ["DefaultConnection"] = Connection("legacy_json") },
             namedEnvironment: Connection("named_environment"), legacyEnvironment: Connection("legacy_environment"));
         using var context = CreateMessagingContext();
@@ -30,7 +55,7 @@ public sealed class DesignTimeDbContextFactoryTests
     [Fact]
     public void MessagingFactory_UsesNamedJsonBeforeLegacyEnvironment()
     {
-        using var scope = new MessagingFactoryScope(
+        using var scope = new DatabaseFactoryScope(
             new() { ["MessagingDatabase"] = Connection("named_json"), ["DefaultConnection"] = Connection("legacy_json") },
             legacyEnvironment: Connection("legacy_environment"));
         using var context = CreateMessagingContext();
@@ -41,7 +66,7 @@ public sealed class DesignTimeDbContextFactoryTests
     [Fact]
     public void MessagingFactory_PreservesLegacyEnvironmentWhenNamedMissing()
     {
-        using var scope = new MessagingFactoryScope(legacyEnvironment: Connection("legacy_environment"));
+        using var scope = new DatabaseFactoryScope(legacyEnvironment: Connection("legacy_environment"));
         using var context = CreateMessagingContext();
 
         Assert.Equal("legacy_environment", ConfiguredDatabase(context));
@@ -50,7 +75,7 @@ public sealed class DesignTimeDbContextFactoryTests
     [Fact]
     public void MessagingFactory_RejectsMissingConnectionInsteadOfUsingDevelopmentDefault()
     {
-        using var scope = new MessagingFactoryScope();
+        using var scope = new DatabaseFactoryScope();
 
         var exception = Record.Exception(() => { using var context = CreateMessagingContext(); });
 
@@ -61,7 +86,7 @@ public sealed class DesignTimeDbContextFactoryTests
     [Fact]
     public void MessagingFactory_RejectsBlankNamedConnectionInsteadOfFallingBackToLegacy()
     {
-        using var scope = new MessagingFactoryScope(
+        using var scope = new DatabaseFactoryScope(
             new() { ["MessagingDatabase"] = " ", ["DefaultConnection"] = Connection("legacy_json") });
 
         var exception = Record.Exception(() => { using var context = CreateMessagingContext(); });
@@ -152,7 +177,7 @@ public sealed class DesignTimeDbContextFactoryTests
         var previous = Environment.GetEnvironmentVariable(environmentVariable);
         Environment.SetEnvironmentVariable(
             environmentVariable,
-            "Host=localhost;Port=5432;Database=planora_design_time_tests;Username=postgres;Password=postgres");
+            Connection("planora_design_time_tests"));
         try
         {
             var factoryType = assembly.GetType(factoryTypeName, throwOnError: true)!;
@@ -183,21 +208,21 @@ public sealed class DesignTimeDbContextFactoryTests
             .Invoke(factory, new object[] { Array.Empty<string>() }));
     }
 
-    private sealed class MessagingFactoryScope : IDisposable
+    private sealed class DatabaseFactoryScope : IDisposable
     {
-        private static readonly string[] Keys =
-        [
-            "ConnectionStrings__MessagingDatabase", "ConnectionStrings:MessagingDatabase",
-            "ConnectionStrings__DefaultConnection", "ConnectionStrings:DefaultConnection"
-        ];
         private readonly string _previousDirectory = Directory.GetCurrentDirectory();
-        private readonly Dictionary<string, string?> _previousEnvironment = Keys.ToDictionary(
-            key => key, Environment.GetEnvironmentVariable);
+        private readonly Dictionary<string, string?> _previousEnvironment;
         private readonly string _directory = Path.Combine(Path.GetTempPath(), "planora-messaging-factory-" + Guid.NewGuid().ToString("N"));
 
-        public MessagingFactoryScope(Dictionary<string, string>? jsonConnections = null,
-            string? namedEnvironment = null, string? legacyEnvironment = null)
+        public DatabaseFactoryScope(Dictionary<string, string>? jsonConnections = null,
+            string? namedEnvironment = null, string? legacyEnvironment = null, string service = "Messaging")
         {
+            string[] keys =
+            [
+                $"ConnectionStrings__{service}Database", $"ConnectionStrings:{service}Database",
+                "ConnectionStrings__DefaultConnection", "ConnectionStrings:DefaultConnection"
+            ];
+            _previousEnvironment = keys.ToDictionary(key => key, Environment.GetEnvironmentVariable);
             try
             {
                 Directory.CreateDirectory(_directory);
@@ -205,10 +230,10 @@ public sealed class DesignTimeDbContextFactoryTests
                     File.WriteAllText(Path.Combine(_directory, "appsettings.json"),
                         JsonSerializer.Serialize(new { ConnectionStrings = jsonConnections }));
                 Directory.SetCurrentDirectory(_directory);
-                foreach (var key in Keys)
+                foreach (var key in keys)
                     Environment.SetEnvironmentVariable(key, null);
-                Environment.SetEnvironmentVariable(Keys[0], namedEnvironment);
-                Environment.SetEnvironmentVariable(Keys[2], legacyEnvironment);
+                Environment.SetEnvironmentVariable(keys[0], namedEnvironment);
+                Environment.SetEnvironmentVariable(keys[2], legacyEnvironment);
             }
             catch
             {

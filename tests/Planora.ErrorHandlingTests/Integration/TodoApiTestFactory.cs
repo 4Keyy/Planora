@@ -63,6 +63,8 @@ public class TodoApiTestFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        // Startup requires an explicit target before ConfigureTestServices swaps in EF InMemory.
+        builder.UseSetting("ConnectionStrings:TodoDatabase", "Host=127.0.0.1;Port=1;Database=todo_test;Username=fixture");
         builder.ConfigureAppConfiguration((_, config) =>
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>

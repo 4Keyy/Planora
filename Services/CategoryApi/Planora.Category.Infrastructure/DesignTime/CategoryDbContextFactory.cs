@@ -1,3 +1,4 @@
+using Planora.BuildingBlocks.Infrastructure.Configuration;
 using Planora.BuildingBlocks.Application.Messaging;
 
 namespace Planora.Category.Infrastructure.DesignTime
@@ -13,9 +14,7 @@ namespace Planora.Category.Infrastructure.DesignTime
                 .AddEnvironmentVariables();
 
             var configuration = builder.Build();
-            var conn = configuration.GetConnectionString("CategoryDatabase")
-                       ?? Environment.GetEnvironmentVariable("ConnectionStrings__CategoryDatabase")
-                       ?? "Host=localhost;Port=5432;Database=planora_category;Username=postgres;Password=postgres";
+            var conn = ConfigurationValidator.GetRequiredDatabaseConnection(configuration, "CategoryDatabase");
 
             var optionsBuilder = new DbContextOptionsBuilder<CategoryDbContext>();
             optionsBuilder.UseNpgsql(conn);

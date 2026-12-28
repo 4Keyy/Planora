@@ -1,3 +1,5 @@
+using Planora.BuildingBlocks.Infrastructure.Configuration;
+
 namespace Planora.Todo.Infrastructure.DesignTime
 {
     internal sealed class TodoDbContextFactory : IDesignTimeDbContextFactory<TodoDbContext>
@@ -11,9 +13,7 @@ namespace Planora.Todo.Infrastructure.DesignTime
                 .AddEnvironmentVariables();
 
             var configuration = builder.Build();
-            var conn = configuration.GetConnectionString("TodoDatabase")
-                       ?? Environment.GetEnvironmentVariable("ConnectionStrings__TodoDatabase")
-                       ?? "Host=localhost;Port=5432;Database=planora_todo;Username=postgres;Password=postgres";
+            var conn = ConfigurationValidator.GetRequiredDatabaseConnection(configuration, "TodoDatabase");
 
             var optionsBuilder = new DbContextOptionsBuilder<TodoDbContext>();
             optionsBuilder.UseNpgsql(conn);

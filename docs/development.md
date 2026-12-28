@@ -29,6 +29,22 @@ Recommended loop:
 .\Start-Planora-Local.ps1
 ```
 
+The local launcher builds the six PostgreSQL connections from the local
+environment. Keep the existing password for an existing volume. Replacing
+an environment variable does not change the password stored in PostgreSQL.
+Test launcher connection handling without starting any services with
+`pwsh -NoProfile -File tests/LocalPostgresEnvironment.Tests.ps1`.
+
+For standalone API runs and EF commands, supply the relevant
+`ConnectionStrings__<Service>Database` through process configuration.
+Service names are Auth, Category, Todo, Collaboration, Messaging and Realtime.
+The repository supplies no PostgreSQL target in application or launch settings.
+A missing or blank target stops registration for the five required stores.
+Realtime's optional runtime mode has no durable notification log. Set its
+target for normal use. All six EF factories require a target. Messaging still
+supports an explicitly configured legacy `DefaultConnection` at design time
+when its named key is absent.
+
 For frontend-only work:
 
 ```powershell

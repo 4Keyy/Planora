@@ -1,3 +1,4 @@
+using Planora.BuildingBlocks.Infrastructure.Configuration;
 using Planora.BuildingBlocks.Infrastructure;
 
 namespace Planora.Auth.Infrastructure.DesignTime
@@ -13,9 +14,7 @@ namespace Planora.Auth.Infrastructure.DesignTime
                 .AddEnvironmentVariables();
 
             var configuration = builder.Build();
-            var conn = configuration.GetConnectionString("AuthDatabase")
-                       ?? Environment.GetEnvironmentVariable("ConnectionStrings__AuthDatabase")
-                       ?? "Host=localhost;Port=5432;Database=planora_auth;Username=postgres;Password=postgres";
+            var conn = ConfigurationValidator.GetRequiredDatabaseConnection(configuration, "AuthDatabase");
 
             var optionsBuilder = new DbContextOptionsBuilder<AuthDbContext>();
             optionsBuilder.UseNpgsql(conn);

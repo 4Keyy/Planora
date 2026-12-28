@@ -184,6 +184,35 @@ public class RuntimeContractTests
         Assert.Contains("http://realtime-api:80", gatewaySettings, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Auth")]
+    [InlineData("Category")]
+    [InlineData("Collaboration")]
+    [InlineData("Todo")]
+    [InlineData("Messaging")]
+    [InlineData("Realtime")]
+    [InlineData("Gateway")]
+    public void CheckedInSettings_LeaveDatabaseTargetsToExternalConfiguration(string service)
+    {
+        var root = FindRepositoryRoot();
+        var directory = service == "Gateway" ? Path.Combine(root, "Planora.ApiGateway")
+            : Path.Combine(root, "Services", $"{service}Api", $"Planora.{service}.Api");
+        // Environment-specific files are private operator inputs and stay outside this contract.
+        var files = new[] { "appsettings.json", "appsettings.Docker.json", Path.Combine("Properties", "launchSettings.json") };
+        foreach (var file in files)
+        {
+            var path = Path.Combine(directory, file);
+            using var settings = JsonDocument.Parse(File.ReadAllText(path), JsonDocumentOptions);
+            var databaseKeys = FlattenJsonValues(settings.RootElement)
+                .Select(item => item.Path.Replace("__", ":"))
+                .Where(key => key.EndsWith("_DB_CONNECTION", StringComparison.OrdinalIgnoreCase) ||
+                    key.Contains("ConnectionStrings:", StringComparison.OrdinalIgnoreCase) &&
+                    (key.EndsWith("Database", StringComparison.OrdinalIgnoreCase) ||
+                     key.EndsWith(":DefaultConnection", StringComparison.OrdinalIgnoreCase)));
+            Assert.Empty(databaseKeys);
+        }
+    }
+
     [Fact]
     public void GatewayLaunchProfiles_LeaveSigningCredentialsToExternalConfiguration()
     {

@@ -24,6 +24,10 @@ public static class ConfigurationValidator
     /// Throws InvalidOperationException if connection string is missing.
     /// </summary>
     public static void ValidateDatabaseConnection(IConfiguration configuration, string connectionStringKey)
+        => GetRequiredDatabaseConnection(configuration, connectionStringKey);
+
+    /// <summary>Require the service's own target before registering or configuring its DbContext.</summary>
+    public static string GetRequiredDatabaseConnection(IConfiguration configuration, string connectionStringKey)
     {
         var connectionString = configuration.GetConnectionString(connectionStringKey);
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -32,6 +36,8 @@ public static class ConfigurationValidator
                 $"CRITICAL: Connection string '{connectionStringKey}' must be configured. " +
                 $"Set via appsettings.json or environment variable ConnectionStrings__{connectionStringKey}");
         }
+
+        return connectionString;
     }
 
     /// <summary>

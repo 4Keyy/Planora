@@ -31,6 +31,16 @@ public sealed class ReadinessContractTests
         var configuration = configured ? Configuration(key) : new ConfigurationBuilder().Build();
         var services = new ServiceCollection();
         services.AddBuildingBlocksInfrastructure(configuration, key);
+        if (!configured)
+        {
+            // Startup must stop before it can register a probe against an implicit local database.
+            Assert.Equal("Category", service);
+            var error = Assert.Throws<InvalidOperationException>(() => services.AddCategoryInfrastructure(configuration));
+            Assert.Contains(key, error.Message);
+            Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(Planora.Category.Infrastructure.Persistence.CategoryDbContext));
+            return;
+        }
+
         _ = service switch
         {
             "Category" => services.AddCategoryInfrastructure(configuration),
@@ -45,8 +55,7 @@ public sealed class ReadinessContractTests
         Assert.Contains(HealthCheckExtensions.ReadyTag, database.Tags);
         Assert.DoesNotContain(HealthCheckExtensions.LiveTag, database.Tags);
         Assert.Equal(HealthStatus.Unhealthy, database.FailureStatus);
-        // Category can use its own local fallback without the shared PostgreSQL registration.
-        Assert.Equal(configured, checks.Any(check => check.Name == "Database"));
+        Assert.Single(checks, check => check.Name == "Database");
     }
 
     [Theory]

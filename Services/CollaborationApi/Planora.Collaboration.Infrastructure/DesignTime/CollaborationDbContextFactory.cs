@@ -1,3 +1,4 @@
+using Planora.BuildingBlocks.Infrastructure.Configuration;
 using Microsoft.EntityFrameworkCore.Design;
 
 namespace Planora.Collaboration.Infrastructure.DesignTime
@@ -13,9 +14,7 @@ namespace Planora.Collaboration.Infrastructure.DesignTime
                 .AddEnvironmentVariables();
 
             var configuration = builder.Build();
-            var conn = configuration.GetConnectionString("CollaborationDatabase")
-                       ?? Environment.GetEnvironmentVariable("ConnectionStrings__CollaborationDatabase")
-                       ?? "Host=localhost;Port=5433;Database=planora_collaboration;Username=postgres;Password=postgres";
+            var conn = ConfigurationValidator.GetRequiredDatabaseConnection(configuration, "CollaborationDatabase");
 
             var optionsBuilder = new DbContextOptionsBuilder<CollaborationDbContext>();
             optionsBuilder.UseNpgsql(conn);

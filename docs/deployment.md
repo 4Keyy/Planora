@@ -180,7 +180,7 @@ All seven HTTP hosts map `/health/live`, `/health/ready`, and `/health` through
 | --- | --- |
 | Gateway | No downstream dependencies |
 | Auth | Auth PostgreSQL. The `redis-blacklist` check can report `Degraded` with HTTP 200 |
-| Todo, Category, Collaboration, Messaging | PostgreSQL through the service's EF context and the shared probe when configured. Category also checks its local fallback when the named setting is absent |
+| Todo, Category, Collaboration, Messaging | PostgreSQL through the service's EF context and the shared probe. Missing or blank named connections stop startup |
 | Realtime | Connectivity to `RealtimeDatabase` when configured. Ephemeral mode has no database check |
 
 On every API, inspect the aggregate body for RabbitMQ degradation even if

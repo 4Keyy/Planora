@@ -1,3 +1,4 @@
+using Planora.BuildingBlocks.Infrastructure.Configuration;
 using Planora.BuildingBlocks.Application.Context;
 using Planora.BuildingBlocks.Application.Outbox;
 using Planora.BuildingBlocks.Infrastructure.Grpc;
@@ -17,8 +18,7 @@ namespace Planora.Collaboration.Infrastructure
             this IServiceCollection services,
             IConfiguration configuration)
         {
-            var connectionString = configuration.GetConnectionString("CollaborationDatabase")
-                ?? throw new InvalidOperationException("CollaborationDatabase connection string not found");
+            var connectionString = ConfigurationValidator.GetRequiredDatabaseConnection(configuration, "CollaborationDatabase");
 
             services.AddDbContext<CollaborationDbContext>(options =>
                 options.UseNpgsql(connectionString, npgsqlOptions =>

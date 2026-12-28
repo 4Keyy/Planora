@@ -593,9 +593,9 @@ the aggregate `/health` endpoint. Services with an outbox can buffer outgoing
 events while delivery is interrupted. Neither split probe checks the broker.
 
 Auth, Todo, Category, Collaboration and Messaging tag both the shared PostgreSQL
-probe (when configured) and their own EF connectivity check with `ready`. The
-EF check uses the application's connection, including Category's local fallback
-when no named connection string is set. Realtime tags its own `realtime-dbcontext`
+probe and their own EF connectivity check with `ready`. Both use the service's
+named database connection. Missing or blank configuration stops startup before
+registration of its EF context. Realtime tags its own `realtime-dbcontext`
 check when `RealtimeDatabase` is configured. A failed database check holds
 readiness at HTTP 503 while liveness remains process-only.
 Redis checks retain their service-specific/aggregate role; this registration does not prove
