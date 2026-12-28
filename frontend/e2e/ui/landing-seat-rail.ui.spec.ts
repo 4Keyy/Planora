@@ -47,11 +47,17 @@ async function record(page: Page) {
       const first = start.left + start.width / 2
       const last = end.left + end.width / 2
       const center = ring.left + ring.width / 2
+      const ringTransform = (rail.lastElementChild as HTMLElement).style.transform
+      const fillTransform = (rail.children[2] as HTMLElement).style.transform
+      // Parse the full CSS number, including exponents. Only an absent transform
+      // denotes identity. An unexpected function must fail the numeric checks.
+      const column = !ringTransform || ringTransform === 'none' ? 0
+        : Number(ringTransform.match(/translateX\(([^)]+)%\)/)?.[1]) / 100
+      const scale = !fillTransform || fillTransform === 'none' ? 1
+        : Number(fillTransform.match(/scaleX\(([^)]+)\)/)?.[1])
       window.seatRailFrames.push({ time, left: box.left, right: box.right, center, first, last,
         fill: fill.width / (last - first), position: (center - first) / (last - first),
-        value: Number(rail.getAttribute('aria-valuenow')),
-        column: Number((rail.lastElementChild as HTMLElement).style.transform.match(/translateX\(([-\d.]+)%\)/)?.[1] ?? 0) / 100,
-        scale: Number((rail.children[2] as HTMLElement).style.transform.match(/scaleX\(([-\d.]+)\)/)?.[1] ?? 1) })
+        value: Number(rail.getAttribute('aria-valuenow')), column, scale })
     }
     window.seatRailRead = sample
     const frame = (time: number) => {
@@ -69,10 +75,34 @@ function checkFill(frame: RailFrame, tolerance: number) {
   expect(Math.abs(frame.fill - frame.position) * span, 'painted fill reaches the ring').toBeLessThan(tolerance)
 }
 
-test('motion probe: a matching transform cannot hide a half-width fill', () => {
+test('motion probe: a matching transform cannot hide a half-width fill', async ({ page }) => {
   const end = { time: 0, left: 0, right: 110, center: 105, first: 5, last: 105, fill: 1, position: 1, value: 10, column: 10, scale: 1 }
   checkFill(end, 0.25)
   expect(() => checkFill({ ...end, fill: 0.5 }, 0.25)).toThrow(/painted fill/)
+
+  // Chromium serializes very small transform values in scientific notation.
+  // Reproduce the near-zero frame seen when the spring reverses at Home.
+  await page.setContent(`
+    <div role="slider" aria-labelledby="ring-people" aria-valuenow="0">
+      <span></span><span></span>
+      <div style="transform: scaleX(6.90125e-6)"></div>
+      <div style="display:flex;justify-content:space-between"><span></span><span></span></div>
+      <div style="transform: translateX(0.00690125%)"></div>
+    </div>
+  `)
+  await record(page)
+  const [small, tiny] = await page.evaluate(() => {
+    cancelAnimationFrame(window.seatRailRaf)
+    window.seatRailFrames = []
+    window.seatRailRead(0)
+    const ring = document.querySelector<HTMLElement>('[role="slider"] > :last-child')!
+    ring.style.transform = 'translateX(6.90125e-6%)'
+    window.seatRailRead(1)
+    return window.seatRailFrames
+  })
+  expect(small.scale).toBeCloseTo(6.90125e-6, 10)
+  expect(small.column / 10).toBeCloseTo(small.scale, 10)
+  expect(tiny.column).toBeCloseTo(6.90125e-8, 12)
 })
 
 function verify(frames: RailFrame[], geometryTolerance: number) {
