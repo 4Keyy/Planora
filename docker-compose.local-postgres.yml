@@ -1,0 +1,9 @@
+# Local launchers only. Never create an empty replacement for a missing restore.
+services:
+  postgres:
+    labels:
+      io.planora.local-postgres-volume: ${PLANORA_LOCAL_POSTGRES_VOLUME:?Select a verified PostgreSQL volume}
+volumes:
+  postgres_data:
+    name: ${PLANORA_LOCAL_POSTGRES_VOLUME:?Select a verified PostgreSQL volume}
+    external: true

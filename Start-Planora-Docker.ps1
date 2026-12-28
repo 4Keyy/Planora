@@ -334,9 +334,16 @@ function Start-Infrastructure {
     Write-Step "Starting infrastructure containers (postgres, redis, rabbitmq)..."
     $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
 
-    $null = docker compose -f $ComposeFile up -d postgres redis rabbitmq 2>&1
+    $null = docker compose -f $ComposeFile @VolumeArgs up -d postgres redis rabbitmq 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Fail "docker compose up for infrastructure failed"
+        return $false
+    }
+
+    try {
+        Assert-LocalPostgresMount -Expected $env:PLANORA_LOCAL_POSTGRES_VOLUME
+    } catch {
+        Write-Fail "PostgreSQL volume selection could not be confirmed. Application startup stopped."
         return $false
     }
 
@@ -376,7 +383,7 @@ function Start-AppServices {
     Write-Step "Starting application services via Docker Compose..."
     $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
 
-    $svcArgs = @("-f", $ComposeFile, "up", "-d") + $AppServices
+    $svcArgs = @("-f", $ComposeFile) + $VolumeArgs + @("up", "-d") + $AppServices
     $null = docker compose @svcArgs 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Fail "docker compose up for application services failed"
@@ -696,6 +703,15 @@ if (-not $preOk) {
     exit 1
 }
 
+try {
+    Import-Module (Join-Path $RepoRoot 'scripts/LocalPostgresVolume.psm1') -Force -ErrorAction Stop
+    $VolumeArgs = @(Get-LocalPostgresVolumeArgs -Root $RepoRoot)
+} catch {
+    Write-Fail "Cannot verify the local PostgreSQL volume. Check Docker and local-data/postgres-volume.txt."
+    try { Stop-Transcript | Out-Null } catch {}
+    exit 1
+}
+
 # -- Step 2: Stop existing host processes ------------------------------------
 Write-Host ""
 $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
@@ -730,7 +746,7 @@ if ($Clean) {
     # Rebuild all images with --no-cache
     Write-Step "Rebuilding all Docker images (--no-cache)..."
     $buildTimer = [System.Diagnostics.Stopwatch]::StartNew()
-    $null = docker compose -f $ComposeFile build --no-cache 2>&1
+    $null = docker compose -f $ComposeFile @VolumeArgs build --no-cache 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Fail "docker compose build --no-cache failed - check Dockerfiles and build context"
         $Failures.Add("docker compose build --no-cache failed")

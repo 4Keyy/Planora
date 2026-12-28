@@ -1056,9 +1056,16 @@ function Start-Infrastructure {
     $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
 
     # Start only the three infra containers
-    $null = docker compose -f $ComposeFile up -d postgres redis rabbitmq 2>&1
+    $null = docker compose -f $ComposeFile @VolumeArgs up -d postgres redis rabbitmq 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Fail "docker compose up for infrastructure failed"
+        return $false
+    }
+
+    try {
+        Assert-LocalPostgresMount -Expected $env:PLANORA_LOCAL_POSTGRES_VOLUME
+    } catch {
+        Write-Fail "PostgreSQL volume selection could not be confirmed. Application startup stopped."
         return $false
     }
 
@@ -1350,6 +1357,16 @@ if (-not $preOk) {
     exit 1
 }
 
+try {
+    Import-Module (Join-Path $RepoRoot 'scripts/LocalPostgresVolume.psm1') -Force -ErrorAction Stop
+    $VolumeArgs = @(Get-LocalPostgresVolumeArgs -Root $RepoRoot)
+    Assert-LocalPostgresTargets -Expected $env:PLANORA_LOCAL_POSTGRES_VOLUME
+} catch {
+    Write-Fail "Cannot verify the local PostgreSQL volume. Check Docker and local-data/postgres-volume.txt."
+    try { Stop-Transcript | Out-Null } catch {}
+    exit 1
+}
+
 # -- Step 1: LAN sharing setup (-Lan) ----------------------------------------
 if ($Lan) {
     Write-Host ""
@@ -1408,7 +1425,7 @@ if ($Clean) {
 
     # Rebuild Docker images for infra (--no-cache ensures clean layer cache)
     Write-Step "Rebuilding infrastructure Docker images (--no-cache)..."
-    $null = docker compose -f $ComposeFile build --no-cache postgres redis rabbitmq 2>&1
+    $null = docker compose -f $ComposeFile @VolumeArgs build --no-cache postgres redis rabbitmq 2>&1
     if ($LASTEXITCODE -eq 0) {
         Write-OK "Infrastructure images rebuilt"
     } else {

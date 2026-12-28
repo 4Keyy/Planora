@@ -69,6 +69,22 @@ if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -D
 Set the required values in a new file before starting. On an existing installation,
 preserve the current credentials and verify the target volumes first.
 
+If this machine uses a verified PostgreSQL restore, use either
+`Start-Planora-Docker.ps1` or `Start-Planora-Local.ps1`. Both read the exact Docker
+volume name from the ignored file `local-data/postgres-volume.txt` and add
+`docker-compose.local-postgres.yml`. The selection must identify an existing
+external volume with the label `io.planora.local-postgres=verified`. The label
+records the operator's choice. Verify the backup, data and schema independently
+before selecting a volume. The host launcher also checks the six database
+targets on loopback port 5433.
+
+Plain `docker compose up` uses the base file and can select a different database.
+If the selection is missing while a labeled volume exists, or the selected
+volume is unavailable, the launchers stop. Check the Docker context and the
+verified inventory before correcting the selection. Keep the original volumes
+offline. A checkout without a selection or labeled volumes keeps the default
+Compose storage.
+
 ```powershell
 .\Start-Planora-Docker.ps1
 ```
