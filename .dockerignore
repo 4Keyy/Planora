@@ -58,6 +58,10 @@ README.md
 **/.next
 **/.next-*
 **/.env.*
+# Local ASP.NET overrides must stay outside the build context and intermediate layers.
+**/appsettings.Development.json
+**/appsettings.Staging.json
+**/appsettings.Production.json
 **/*.dump
 **/*.backup
 **/local-data

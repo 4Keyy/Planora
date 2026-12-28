@@ -87,13 +87,22 @@ The resource adds two static attributes: `deployment.environment` (from
 `ASPNETCORE_ENVIRONMENT`) and `service.namespace=planora`. The
 `service.instance.id` attribute is set to the container/machine hostname.
 
-> **Production note.** Per-service `appsettings.Production.json` files are
-> `.gitignore`d and are **not** part of the deployed image, so production
-> deployments must supply the collector endpoint through the
+> **Production note.** Local `appsettings.Development.json`,
+> `appsettings.Staging.json` and `appsettings.Production.json` are excluded
+> from Git, the root Docker build context and .NET publish outputs.
+> Local runs can still use them. Publish to an empty destination to avoid
+> retaining files from an earlier build. Supply the collector endpoint through the
 > `OTEL_EXPORTER_OTLP_ENDPOINT` environment variable (a Fly secret / container
 > env), not through `OpenTelemetry:OtlpEndpoint`. The `appsettings.json` config
 > key exists for local/self-hosted runs that do commit a config file. The env
 > var is the single source of truth for traces/metrics export in production.
+
+Run `pwsh -NoProfile -File tests/PublishConfiguration.Tests.ps1` for a synthetic
+Web SDK publish. Add `-DockerContext desktop-linux` to test the root
+`.dockerignore` with a local Docker Desktop directory build. Supply only
+reviewed files when streaming an archive to a builder. A prepacked tar stream
+can include files that a directory build excludes. Never pack a working tree
+containing private settings or credentials.
 
 ## Centralized Logs (Grafana Loki)
 
@@ -469,7 +478,13 @@ Both route files expose canonical friendship routes under `/auth/api/v1/friendsh
 | Messaging | `ConnectionStrings:MessagingDatabase` | `planora_messaging` |
 | Realtime | `ConnectionStrings:RealtimeDatabase` | `planora_realtime` |
 
-Startup code waits for PostgreSQL and initializes schemas for Auth, Todo, Category, Collaboration and Messaging. The tracked Todo migration chain is incomplete; a clean database requires a corrected baseline. If user-owned EF migrations exist, startup applies pending migrations. If no migrations exist in the assembly, startup creates the schema from the current EF model through `DatabaseStartup.EnsureReadyAsync`.
+Auth, Todo, Category, Collaboration and Messaging require a nonblank named
+connection. Set `ConnectionStrings__<Service>Database` in the process environment
+or use the [local launcher](development.md#local-workflow). The checked-in
+settings and launch profiles contain no PostgreSQL fallback. Before accepting
+work these services verify the migration chain, applied history and physical
+schema. See [startup and schema initialization](database.md#startup-and-schema-initialization)
+for the requirements to adopt an existing database.
 
 With `ConnectionStrings:RealtimeDatabase` set, Realtime persists notifications,
 tracks pending and completed SignalR sends in `NotificationDeliveries` and serves

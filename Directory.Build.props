@@ -37,4 +37,13 @@
     previous explicit pin (10.0.7) was also older than the framework copy (10.0.8),
     which produced an NU1605 downgrade. Both are now resolved from the framework.
   -->
+  <!-- Keep local ASP.NET configuration available to dotnet run, but out of publish and single-file bundles. -->
+  <Target Name="ExcludePlanoraLocalSettings" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+          Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'appsettings.Development.json'
+                  Or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'appsettings.Staging.json'
+                  Or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'appsettings.Production.json'" />
+    </ItemGroup>
+  </Target>
 </Project>
