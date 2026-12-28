@@ -60,11 +60,16 @@ Compose has no frontend service or migrator service.
 
 ## Local startup
 
-From the repository root:
+Run the following command at the repository root for initial setup.
 
 ```powershell
-Copy-Item .env.example .env
-# Replace the example values before launching.
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
+```
+
+Set the required values in a new file before starting. On an existing installation,
+preserve the current credentials and verify the target volumes first.
+
+```powershell
 .\Start-Planora-Docker.ps1
 ```
 

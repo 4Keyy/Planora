@@ -190,13 +190,24 @@ See [`frontend/package.json`](frontend/package.json) for the declared ranges.
 
 ### 1. Configure secrets
 
+Keep your existing `.env` when restarting or upgrading. If you have an existing
+PostgreSQL volume, keep its credentials. Editing `.env` does not reset the
+database password.
+
+On Linux, macOS or WSL, copy the template only for a new installation.
+
 ```bash
-cp .env.example .env          # Linux/macOS/WSL
-# Copy-Item .env.example .env # PowerShell
+cp -n .env.example .env
 ```
 
-Then fill in the required values (see [Configuration](docs/configuration.md)). To generate
-strong secrets:
+On Windows, run this from the repository root.
+
+```powershell
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
+```
+
+For a new installation, fill in the [required values](docs/configuration.md).
+Generate a separate value for each secret.
 
 ```bash
 openssl rand -base64 48   # JWT_SECRET

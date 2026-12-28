@@ -247,7 +247,7 @@ metadata uses 60. See [API rate limits](API.md#rate-limits) for the response bod
 | Collaboration API | `5060` | `5060 -> 80` | Comment/timeline API; gRPC client of Auth and Todo. |
 | Messaging API | `5058` | `5058 -> 80` | Includes `/api/v1/messages/health`. |
 | Realtime API | `5032` | `5032 -> 80` | SignalR hub path is `/hubs/notifications` inside the service; gateway exposes realtime through `/realtime/{everything}`. |
-| PostgreSQL | container `5432` | `127.0.0.1:5433` | Local scripts convert Docker DB host/ports to localhost/5433. |
+| PostgreSQL | container `5432` | `127.0.0.1:5433` | The local launcher uses host port 5433 for missing targets and the Compose host `postgres`. Explicit loopback addresses keep their own ports. |
 | Redis | `6379` | `127.0.0.1:6379` | Password required in Docker. |
 | RabbitMQ AMQP | `5672` | `127.0.0.1:5672` | Local broker port. |
 | RabbitMQ UI | `15672` | `127.0.0.1:15672` | Management UI. |
@@ -511,7 +511,7 @@ Clients deduplicate by notification ID.
 | Topic | What is inconsistent | Practical guidance |
 |---|---|---|
 | Auth local port descriptions | `ocelot.json` routes Auth REST to `5030`; Docker maps Auth to host `5031`; `.env.example` had a reversed local port note before this documentation pass. | Use the gateway for browser/API calls; verify service-specific ports in `appsettings.json` before manual direct calls. |
-| PostgreSQL local port | Docker exposes host `5433`; some launch profile examples mention `5432`. | Use `5433` for host-to-container PostgreSQL. |
+| PostgreSQL local port | Launch profiles supply no PostgreSQL connection. | When connecting from the host to Compose, set port `5433` explicitly. See [local database targets](development.md). |
 | `CORS_ALLOWED_ORIGINS` | Present in `.env.example`, but services read `Cors:AllowedOrigins` from configuration. | Override with `Cors__AllowedOrigins__0`, `Cors__AllowedOrigins__1`, etc. when using environment variables. |
 
 ## Data Retention (automatic cleanup)

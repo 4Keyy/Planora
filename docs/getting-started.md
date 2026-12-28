@@ -34,10 +34,13 @@ Evidence:
 ## 1. Create `.env`
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
 ```
 
-Edit `.env` and replace placeholders. At minimum Docker Compose requires:
+Keep existing credentials when reusing local data. Changing `POSTGRES_PASSWORD`
+in the file does not reset the password on an existing PostgreSQL volume.
+For a new installation, replace the placeholders with separate values.
+Docker Compose requires at least these settings.
 
 ```env
 POSTGRES_PASSWORD=<strong-password>
@@ -211,7 +214,7 @@ The frontend script names are defined in `frontend/package.json`.
 | Caveat | Why it matters | Source |
 |---|---|---|
 | `.env.example` placeholders must be replaced before Compose can resolve required variables. | Compose uses `${VAR:?message}` for required secrets. | `docker-compose.yml` |
-| PostgreSQL host port is `5433` in Docker Compose, while some launch profile examples still mention `5432`. | Local scripts convert DB connection strings to `Port=5433`; manual runs must use the correct port. | `docker-compose.yml`, `Start-Planora-Local.ps1`, `*/launchSettings.json` |
+| Compose exposes PostgreSQL on host port `5433`. | The local launcher keeps explicit loopback ports. Set the target for standalone API and EF commands. | [Local database targets](development.md), `Start-Planora-Local.ps1` |
 | Auth service local REST routing goes through port `5030` in Ocelot, while Docker host mapping exposes auth on `5031`. | Use gateway URLs for browser/API testing to avoid mixing internal service ports. | `Planora.ApiGateway/ocelot.json`, `docker-compose.yml` |
 | State-changing auth requests require CSRF even when anonymous. | Login/register/refresh/reset can fail with `403` if the frontend CSRF bootstrap is bypassed. | `CsrfProtectionMiddleware.cs`, `frontend/src/lib/csrf.ts` |
 
