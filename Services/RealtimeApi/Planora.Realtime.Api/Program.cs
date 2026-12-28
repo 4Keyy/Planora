@@ -21,8 +21,24 @@ using StackExchange.Redis;
 
 namespace Planora.Realtime.Api;
 
+internal static class SwaggerHostFactory
+{
+    public static IHost CreateHost() => PlanoraSwaggerExtensions.CreateDocumentHost<Program>(Program.RegisterHttpApi);
+}
+
 public class Program
 {
+    internal static void RegisterHttpApi(IServiceCollection services)
+    {
+        services.AddControllers();
+        services.AddEndpointsApiExplorer();
+
+        // OpenAPI / Swagger — covers notification controllers; SignalR hubs are not part of the OpenAPI surface.
+        services.AddPlanoraSwaggerGen(
+            title: "Planora Realtime API",
+            description: "Notification submission and SignalR connection management. The SignalR hub itself is not part of the OpenAPI surface.");
+    }
+
     public static async Task Main(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
@@ -33,13 +49,7 @@ public class Program
         // OpenTelemetry — traces + metrics. No-op when OTEL_EXPORTER_OTLP_ENDPOINT is unset.
         builder.Services.AddPlanoraTelemetry(builder.Configuration, defaultServiceName: "RealtimeService");
 
-        builder.Services.AddControllers();
-            builder.Services.AddEndpointsApiExplorer();
-
-            // OpenAPI / Swagger — covers notification controllers; SignalR hubs are not part of the OpenAPI surface.
-            builder.Services.AddPlanoraSwaggerGen(
-                title: "Planora Realtime API",
-                description: "Notification submission and SignalR connection management. The SignalR hub itself is not part of the OpenAPI surface.");
+        RegisterHttpApi(builder.Services);
 
             // gRPC — service-key authentication on inter-service channels
             builder.Services.AddSingleton<ServiceKeyServerInterceptor>();

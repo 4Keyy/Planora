@@ -24,8 +24,26 @@ using Serilog;
 
 namespace Planora.Todo.Api
 {
+    internal static class SwaggerHostFactory
+    {
+        public static IHost CreateHost() => PlanoraSwaggerExtensions.CreateDocumentHost<Program>(Program.RegisterHttpApi);
+    }
+
     public class Program
     {
+        internal static void RegisterHttpApi(IServiceCollection services)
+        {
+            services.AddControllers(options =>
+            {
+                options.Filters.Add<ResultToActionResultFilter>();
+            });
+
+            // OpenAPI / Swagger
+            services.AddPlanoraSwaggerGen(
+                title: "Planora Todo API",
+                description: "Todo CRUD, sharing, viewer preferences, hidden-state redaction, and worker membership.");
+        }
+
         public static async Task Main(string[] args)
         {
             // ✅ Enable HTTP/2 without TLS for gRPC in Docker
@@ -90,16 +108,7 @@ namespace Planora.Todo.Api
                 options.Interceptors.Add<ServiceKeyServerInterceptor>();
             });
 
-            // Controllers
-            builder.Services.AddControllers(options =>
-            {
-                options.Filters.Add<ResultToActionResultFilter>();
-            });
-
-            // OpenAPI / Swagger
-            builder.Services.AddPlanoraSwaggerGen(
-                title: "Planora Todo API",
-                description: "Todo CRUD, sharing, viewer preferences, hidden-state redaction, and worker membership.");
+            RegisterHttpApi(builder.Services);
 
             var app = builder.Build();
 

@@ -22,8 +22,26 @@ using Serilog;
 
 namespace Planora.Category.Api
 {
+    internal static class SwaggerHostFactory
+    {
+        public static IHost CreateHost() => PlanoraSwaggerExtensions.CreateDocumentHost<Program>(Program.RegisterHttpApi);
+    }
+
     public class Program
     {
+        internal static void RegisterHttpApi(IServiceCollection services)
+        {
+            services.AddControllers(options =>
+            {
+                options.Filters.Add<ResultToActionResultFilter>();
+            });
+
+            // OpenAPI / Swagger
+            services.AddPlanoraSwaggerGen(
+                title: "Planora Category API",
+                description: "User-owned category CRUD + Category gRPC for cross-service metadata lookup.");
+        }
+
         public static async Task Main(string[] args)
         {
             // ✅ Enable HTTP/2 without TLS for gRPC in Docker
@@ -88,16 +106,7 @@ namespace Planora.Category.Api
                 options.Interceptors.Add<ServiceKeyServerInterceptor>();
             });
 
-            // Controllers
-            builder.Services.AddControllers(options =>
-            {
-                options.Filters.Add<ResultToActionResultFilter>();
-            });
-
-            // OpenAPI / Swagger
-            builder.Services.AddPlanoraSwaggerGen(
-                title: "Planora Category API",
-                description: "User-owned category CRUD + Category gRPC for cross-service metadata lookup.");
+            RegisterHttpApi(builder.Services);
 
             var app = builder.Build();
 

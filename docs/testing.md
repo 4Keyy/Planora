@@ -632,12 +632,24 @@ uploaded SQL files. Artifact generation is not proof of a successful production 
 
 When a PR changes anything in `BuildingBlocks/**`, `Services/**`, `GrpcContracts/**`, `.config/dotnet-tools.json`, `Directory.Packages.props`, or the workflow itself, [`.github/workflows/openapi.yml`](../.github/workflows/openapi.yml) extracts a fresh `swagger.json` for all six HTTP services (auth, category, todo, messaging, realtime, collaboration) via the `Swashbuckle.AspNetCore.Cli` local tool (`dotnet swagger tofile`). Each artifact is uploaded with 30-day retention.
 
-The workflow uses the existing `Testing` environment guard to skip Todo and
-Collaboration startup migrations during metadata collection. It provides
-Postgres, Redis and RabbitMQ for other startup dependencies; extracting a
-document does not prove database startup or schema correctness. The JSON is
-validated post-extraction with `jq -e '.openapi and .info.title and .paths'` so
-a malformed document fails the job rather than passing as a zero-byte artifact.
+The CLI finds `SwaggerHostFactory.CreateHost()` in each API assembly. This
+host registers the same MVC controllers, filters and Swagger settings as the
+running service through `Program.RegisterHttpApi`. It never starts a listener,
+waits for infrastructure, applies migrations or subscribes to messages.
+Extraction requires no database credentials. Test service startup, migrations
+and readiness independently. The workflow checks the JSON with
+`jq -e '.openapi and .info.title and .paths'` after extraction.
+
+To verify a single document from the repository root with the pinned CLI
+restored and a Release build available, run this in a fresh shell.
+
+```powershell
+$env:DOTNET_ROLL_FORWARD = 'Major'
+dotnet swagger tofile --output "$env:TEMP/planora-category-$([Guid]::NewGuid()).json" Services/CategoryApi/Planora.Category.Api/bin/Release/net10.0/Planora.Category.Api.dll v1
+```
+
+`PlanoraSwaggerSchemaIdTests` checks the CLI factory convention, assembly
+isolation, service titles, versions, response metadata and schema identifiers.
 
 After extraction every artifact is linted by **Spectral** (`@stoplight/spectral-cli`) against the ruleset declared in [`.spectral.yaml`](../.spectral.yaml). The CI step runs with `--fail-severity=error` so contract-stability rules (`oas3-schema`, `operation-success-response`, `path-keys-no-trailing-slash`, `oas3-valid-media-example`, `oas3-valid-schema-example`, `operation-operationId-unique`, `operation-operationId-valid-in-url`) gate the merge. Documentation-friendliness rules (`info-description`, `operation-description`, `tag-description`, `oas3-parameter-description`) are downgraded to `hint`: they surface in the job log so reviewers see the gaps, but do not block the merge while controller XML doc coverage is incomplete.
 

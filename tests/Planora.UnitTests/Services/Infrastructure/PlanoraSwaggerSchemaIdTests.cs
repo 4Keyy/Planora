@@ -1,5 +1,8 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Planora.BuildingBlocks.Infrastructure.Configuration;
 using Swashbuckle.AspNetCore.Swagger;
@@ -13,6 +16,44 @@ namespace Planora.UnitTests.Services.Infrastructure;
 /// </summary>
 public sealed class PlanoraSwaggerSchemaIdTests
 {
+    [Theory]
+    [InlineData(typeof(Auth.Api.Program), "Auth", "v1.0.0")]
+    [InlineData(typeof(Category.Api.Program), "Category", "v1")]
+    [InlineData(typeof(Collaboration.Api.Program), "Collaboration", "v1")]
+    [InlineData(typeof(Messaging.Api.Program), "Messaging", "v1")]
+    [InlineData(typeof(Realtime.Api.Program), "Realtime", "v1")]
+    [InlineData(typeof(Todo.Api.Program), "Todo", "v1")]
+    [Trait("TestType", "Contract")]
+    public void SwaggerCli_UsesOnlyTheServicesHttpContract(Type api, string name, string version)
+    {
+        // Swashbuckle CLI discovers the exact type and public static method by convention.
+        var factory = Assert.Single(api.Assembly.GetTypes(), type => type.Name == "SwaggerHostFactory");
+        var create = factory.GetMethod("CreateHost", Type.EmptyTypes);
+        Assert.NotNull(create);
+        Assert.True(create.IsStatic);
+        Assert.Equal(typeof(IHost), create.ReturnType);
+        using var host = Assert.IsAssignableFrom<IHost>(create.Invoke(null, null));
+        Assert.False(host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStarted.IsCancellationRequested);
+        Assert.Null(host.Services.GetService<Microsoft.AspNetCore.Hosting.Server.IServer>());
+        Assert.Null(host.Services.GetService<StackExchange.Redis.IConnectionMultiplexer>());
+        Assert.Null(host.Services.GetService<Microsoft.EntityFrameworkCore.DbContext>());
+
+        var actions = host.Services.GetRequiredService<IActionDescriptorCollectionProvider>()
+            .ActionDescriptors.Items.OfType<ControllerActionDescriptor>().ToArray();
+        Assert.Contains(actions, action => action.ControllerTypeInfo.Assembly == api.Assembly);
+        // Every service also exposes the shared, admin-only system information endpoint.
+        var shared = Assert.Single(actions, action => action.ControllerTypeInfo.Assembly != api.Assembly);
+        Assert.Equal(typeof(Planora.BuildingBlocks.Infrastructure.Services.SystemInfoController), shared.ControllerTypeInfo.AsType());
+        Assert.Equal("GetSystemInfo", shared.ActionName);
+        var document = host.Services.GetRequiredService<ISwaggerProvider>().GetSwagger("v1");
+        Assert.Equal($"Planora {name} API", document.Info.Title);
+        Assert.Equal(version, document.Info.Version);
+        Assert.Contains("/system/info", document.Paths.Keys);
+        Assert.True(document.Paths.Count > 1);
+        Assert.All(document.Paths.Values.SelectMany(path => path.Operations.Values),
+            operation => Assert.NotEmpty(operation.Responses));
+    }
+
     [Fact]
     [Trait("TestType", "Contract")]
     [Trait("TestType", "Regression")]

@@ -1,3 +1,4 @@
+using Planora.BuildingBlocks.Infrastructure.Configuration;
 using Planora.Auth.Api.Configuration;
 using Planora.Auth.Api.Filters;
 using Planora.Auth.Application;
@@ -18,8 +19,24 @@ using Microsoft.Extensions.FileProviders;
 
 namespace Planora.Auth.Api
 {
+    internal static class SwaggerHostFactory
+    {
+        public static IHost CreateHost() => PlanoraSwaggerExtensions.CreateDocumentHost<Program>(Program.RegisterHttpApi);
+    }
+
     public class Program
     {
+        internal static void RegisterHttpApi(IServiceCollection services)
+        {
+            services.AddSwaggerDocumentation();
+            services.AddControllers(options =>
+            {
+                options.ModelBinderProviders.Insert(0, new UserDateBinderProvider());
+                options.Filters.Add<TokenBlacklistFilter>();
+                options.Filters.Add<ResultToActionResultFilter>();
+            });
+        }
+
         public static async Task Main(string[] args)
         {
             var builder = WebApplication.CreateBuilder(args);
@@ -50,9 +67,6 @@ namespace Planora.Auth.Api
 
             builder.Services.AddPlanoraForwardedHeaders(builder.Configuration, includeLoopback: true);
 
-            // Swagger/OpenAPI
-            builder.Services.AddSwaggerDocumentation();
-
             // CORS
             builder.Services.AddCors(options =>
             {
@@ -77,13 +91,7 @@ namespace Planora.Auth.Api
                         .AllowCredentials());
             });
 
-            // Controllers
-            builder.Services.AddControllers(options =>
-            {
-                options.ModelBinderProviders.Insert(0, new UserDateBinderProvider());
-                options.Filters.Add<TokenBlacklistFilter>();
-                options.Filters.Add<ResultToActionResultFilter>();
-            });
+            RegisterHttpApi(builder.Services);
 
             var app = builder.Build();
 

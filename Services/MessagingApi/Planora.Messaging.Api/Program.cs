@@ -24,8 +24,26 @@ using Npgsql;
 
 namespace Planora.Messaging.Api
 {
+    internal static class SwaggerHostFactory
+    {
+        public static IHost CreateHost() => PlanoraSwaggerExtensions.CreateDocumentHost<Program>(Program.RegisterHttpApi);
+    }
+
     public class Program
     {
+        internal static void RegisterHttpApi(IServiceCollection services)
+        {
+            services.AddControllers(options =>
+            {
+                options.Filters.Add<ResultToActionResultFilter>();
+            });
+
+            // OpenAPI / Swagger
+            services.AddPlanoraSwaggerGen(
+                title: "Planora Messaging API",
+                description: "Direct messages between users; messaging outbox/inbox for cross-service delivery.");
+        }
+
         public static async Task Main(string[] args)
         {
             var builder = WebApplication.CreateBuilder(args);
@@ -115,16 +133,7 @@ namespace Planora.Messaging.Api
                 options.Interceptors.Add<ServiceKeyServerInterceptor>();
             });
 
-            // Controllers
-            builder.Services.AddControllers(options =>
-            {
-                options.Filters.Add<ResultToActionResultFilter>();
-            });
-
-            // OpenAPI / Swagger
-            builder.Services.AddPlanoraSwaggerGen(
-                title: "Planora Messaging API",
-                description: "Direct messages between users; messaging outbox/inbox for cross-service delivery.");
+            RegisterHttpApi(builder.Services);
 
             var app = builder.Build();
 

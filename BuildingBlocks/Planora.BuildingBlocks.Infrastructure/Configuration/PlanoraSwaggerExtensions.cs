@@ -36,6 +36,21 @@ namespace Planora.BuildingBlocks.Infrastructure.Configuration;
 public static class PlanoraSwaggerExtensions
 {
     /// <summary>
+    /// Build MVC metadata for the Swagger CLI without running the service entry point.
+    /// No server, application settings, database initialization or background workers are needed.
+    /// </summary>
+    public static IHost CreateDocumentHost<TProgram>(Action<IServiceCollection> registerHttpApi)
+    {
+        ArgumentNullException.ThrowIfNull(registerHttpApi);
+        return new HostBuilder()
+            .ConfigureWebHost(web => web
+                .UseSetting(WebHostDefaults.ApplicationKey, typeof(TProgram).Assembly.GetName().Name)
+                .ConfigureServices(registerHttpApi),
+                options => options.SuppressEnvironmentConfiguration = true)
+            .Build();
+    }
+
+    /// <summary>
     /// Registers the OpenAPI document generator with the conventions used by
     /// every Planora HTTP service. Safe to call multiple times on the same
     /// service collection — Swashbuckle deduplicates internally.
