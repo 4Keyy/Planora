@@ -59,12 +59,18 @@ public static class RealtimeDatabaseStartup
 
         if (applied.Length > 0)
         {
-            var known = db.Database.GetMigrations().ToHashSet(StringComparer.Ordinal);
-            var unknown = applied.Where(migration => !known.Contains(migration)).ToArray();
+            var known = db.Database.GetMigrations().ToArray();
+            var unknown = applied.Except(known, StringComparer.Ordinal).ToArray();
             if (unknown.Length > 0)
             {
                 throw IncompatibleSchema(
                     "migration history contains IDs absent from this build: " + string.Join(", ", unknown));
+            }
+
+            // A missing middle step can silently recreate an empty deletion ledger.
+            if (!applied.SequenceEqual(known.Take(applied.Length), StringComparer.Ordinal))
+            {
+                throw IncompatibleSchema("migration history is not a chronological prefix of the reviewed chain");
             }
         }
 

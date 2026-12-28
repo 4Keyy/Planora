@@ -467,11 +467,15 @@ Historical events without a child ID keep parent-only behavior. Titles are
 never used for matching. Downgrade refuses to discard live child links or
 leave an older consumer unable to honor an existing child marker.
 A configured non-`Testing` host waits for PostgreSQL and creates the database before Redis/RabbitMQ
-subscriptions can consume notifications. Empty databases and databases with known EF history use
-`DatabaseStartup.EnsureReadyAsync`: migrations when compiled, otherwise the current-model fallback.
-Docker explicitly includes the reviewed migration files for all six stores. Realtime builds intentionally compiled without migrations
-retain the current-model fallback.
-`Planora.Migrator --service realtime` remains available for a deliberate migration rollout.
+subscriptions can consume notifications. Before the host or `Planora.Migrator --service realtime` applies
+pending migrations, any existing EF history must match the beginning of the compiled migration
+chain in order. A gap can indicate a partial restore. Stop and recover the original deletion
+records and matching history together. Replaying a missing step could create an empty ledger
+and allow a previously deleted notification to return.
+
+Empty databases and databases with valid EF history use `DatabaseStartup.EnsureReadyAsync`.
+Docker includes the reviewed migration files for all six stores. A Realtime build compiled
+without migrations retains the current-model fallback for an empty database.
 
 Startup checks the mapped tables, column types, nullability, database defaults, generation,
 primary keys and unique keys for both managed and model-created databases. For example, inserts

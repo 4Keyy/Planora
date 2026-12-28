@@ -304,6 +304,37 @@ public sealed class RealtimeDatabaseStartupTests
     }
 
     [PostgresFact]
+    public async Task GapInManagedHistory_DoesNotRecreateAnEmptyDeletionLedger()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = NewContext(database);
+        await db.Database.MigrateAsync();
+        var notification = Arrived();
+        db.Notifications.Add(notification);
+        await db.SaveChangesAsync();
+
+        // Simulate a partial restore. Replaying a missing migration would silently
+        // replace deletion markers with an empty ledger and admit old deliveries.
+        await db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE "NotificationDeletions" RENAME TO "RecoveredDeletions";
+            ALTER TABLE "RecoveredDeletions" RENAME CONSTRAINT "PK_NotificationDeletions" TO "PK_RecoveredDeletions";
+            DELETE FROM "__EFMigrationsHistory"
+            WHERE "MigrationId" = '20261114180026_AddNotificationDeletionScopes';
+            """);
+        var history = (await db.Database.GetAppliedMigrationsAsync()).ToArray();
+        Assert.Contains(InitialMigration, history);
+        Assert.Contains("20261227232228_TrackNotificationSubtask", history);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Start(db));
+
+        Assert.Contains("chronological prefix", error.Message);
+        Assert.Equal(history, await db.Database.GetAppliedMigrationsAsync());
+        Assert.False(await RelationExists(database, "NotificationDeletions"));
+        Assert.True(await RelationExists(database, "RecoveredDeletions"));
+        Assert.Equal(notification.Id, (await db.Notifications.AsNoTracking().SingleAsync()).Id);
+    }
+
+    [PostgresFact]
     public async Task UnknownManagedMigration_FailsClosedAndPreservesDataAndHistory()
     {
         await using var database = await TemporaryDatabase.CreateAsync();

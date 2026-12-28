@@ -1198,3 +1198,9 @@ the existing deployment gates require separate verification.
 | ID | Priority | Reproduction and outcome |
 | --- | --- | --- |
 | FE-006 | P2 | With a saved viewer category and a delayed catalog, both editors briefly showed the author's category. The selection ID now controls the hint. [Editor checks](results/T11.md) cover both layouts, a missing label and the eventual catalog response. |
+
+## 28 December 2026 · Realtime migration history
+
+| ID | Priority | Reproduction and outcome |
+| --- | --- | --- |
+| BE-043 | P1 | A partial restore with a missing migration in the middle could recreate an empty notification deletion ledger. Realtime now rejects the gap before running migrations. [PostgreSQL regression](results/T06.md) verifies that data and history survive the refusal. |
