@@ -727,9 +727,15 @@ public class TodoQueryHandlerTests
         }
 
         var categoryOwner = authorCategory ? author : viewer;
-        fixture.CategoryGrpcClient.Setup(x => x.GetCategoryInfoAsync(category, categoryOwner, caller.Token))
-            .Callback(() => { if (cancelCaller) caller.Cancel(); })
-            .ThrowsAsync(new OperationCanceledException(cancelCaller ? caller.Token : new CancellationToken(true)));
+        CancellationToken observed = default;
+        fixture.CategoryGrpcClient.Setup(x => x.GetCategoryInfoAsync(
+                category, categoryOwner, It.Is<CancellationToken>(token => token.CanBeCanceled)))
+            .Returns((Guid _, Guid _, CancellationToken token) =>
+            {
+                observed = token;
+                if (cancelCaller) caller.Cancel();
+                return Task.FromCanceled<CategoryInfo?>(cancelCaller ? token : new CancellationToken(true));
+            });
 
         var read = fixture.CreateGetUserTodosHandler().Handle(new GetUserTodosQuery(viewer), caller.Token);
         if (cancelCaller)
@@ -744,7 +750,10 @@ public class TodoQueryHandlerTests
             Assert.Null(dto.CategoryName);
             Assert.Null(dto.AuthorCategoryName);
         }
-        fixture.CategoryGrpcClient.Verify(x => x.GetCategoryInfoAsync(category, categoryOwner, caller.Token), Times.Once);
+        Assert.True(observed.CanBeCanceled);
+        Assert.Equal(cancelCaller, observed.IsCancellationRequested);
+        fixture.CategoryGrpcClient.Verify(x => x.GetCategoryInfoAsync(category, categoryOwner, observed), Times.Once);
+        fixture.CategoryGrpcClient.VerifyNoOtherCalls();
     }
 
     [Fact]

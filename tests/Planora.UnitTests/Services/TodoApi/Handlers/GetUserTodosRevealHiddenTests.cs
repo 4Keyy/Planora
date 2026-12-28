@@ -26,6 +26,63 @@ namespace Planora.UnitTests.Services.TodoApi.Handlers;
 public sealed class GetUserTodosRevealHiddenTests
 {
     [Fact]
+    public async Task StalledViewerLabels_KeepThePageAndSkipAuthorHintsAfterTheSharedDeadline()
+    {
+        var fixture = new Fixture();
+        var owner = Guid.NewGuid();
+        fixture.FriendIds.Add(owner);
+        var shared = fixture.AddRichTodo(owner, [fixture.ViewerId]);
+        fixture.SetPreference(shared, hidden: false);
+        using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        CancellationToken observed = default;
+        fixture.CategoryClient.Setup(c => c.GetCategoryInfoAsync(
+                fixture.ViewerCategory.Id, fixture.ViewerId, It.IsAny<CancellationToken>()))
+            .Returns(async (Guid _, Guid _, CancellationToken token) =>
+            {
+                observed = token;
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return (CategoryInfo?)null;
+            });
+
+        var page = await fixture.Handler.Handle(new GetUserTodosQuery(null), caller.Token);
+
+        Assert.False(caller.IsCancellationRequested);
+        Assert.True(observed.IsCancellationRequested);
+        Assert.Single(fixture.CategoryClient.Invocations);
+        var item = Assert.Single(page.Items);
+        Assert.Equal(shared.Id, item.Id);
+        Assert.Equal(shared.Title, item.Title);
+        Assert.Equal(fixture.ViewerCategory.Id, item.CategoryId);
+        Assert.Null(item.CategoryName);
+        Assert.Null(item.AuthorCategoryName);
+    }
+
+    [Fact]
+    public async Task ViewerAndAuthorLabels_ShareOneCancellableBudgetWithoutACallerDeadline()
+    {
+        var fixture = new Fixture();
+        var owner = Guid.NewGuid();
+        fixture.FriendIds.Add(owner);
+        foreach (var _ in Enumerable.Range(0, 2))
+            fixture.SetPreference(fixture.AddRichTodo(owner, [fixture.ViewerId]), hidden: false);
+
+        var page = await fixture.Handler.Handle(new GetUserTodosQuery(null), CancellationToken.None);
+
+        Assert.Equal(2, page.Items.Count);
+        Assert.All(page.Items, item =>
+        {
+            Assert.Equal(fixture.ViewerCategory.Name, item.CategoryName);
+            Assert.Equal("Owner category", item.AuthorCategoryName);
+        });
+        var calls = fixture.CategoryClient.Invocations;
+        Assert.Equal(2, calls.Count);
+        var viewerToken = Assert.IsType<CancellationToken>(calls[0].Arguments[^1]);
+        var authorToken = Assert.IsType<CancellationToken>(calls[1].Arguments[^1]);
+        Assert.True(viewerToken.CanBeCanceled);
+        Assert.Equal(viewerToken, authorToken);
+    }
+
+    [Fact]
     public async Task PageWithManyCategories_FailedAuthorBatchLeavesViewerIntactWithoutRetry()
     {
         var fixture = new Fixture();
@@ -56,15 +113,21 @@ public sealed class GetUserTodosRevealHiddenTests
         fixture.AddRichTodo(fixture.ViewerId);
         fixture.AddRichTodo(fixture.ViewerId);
         using var caller = new CancellationTokenSource();
+        CancellationToken observed = default;
         fixture.CategoryClient.Setup(c => c.GetCategoryInfosAsync(
-                It.IsAny<IReadOnlyCollection<CategoryLookup>>(), caller.Token))
-            .Callback(() => caller.Cancel())
-            .ThrowsAsync(new OperationCanceledException(caller.Token));
+                It.IsAny<IReadOnlyCollection<CategoryLookup>>(), It.IsAny<CancellationToken>()))
+            .Returns((IReadOnlyCollection<CategoryLookup> _, CancellationToken token) =>
+            {
+                observed = token;
+                caller.Cancel();
+                return Task.FromCanceled<IReadOnlyDictionary<CategoryLookup, CategoryInfo>>(token);
+            });
 
         var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             fixture.Handler.Handle(new GetUserTodosQuery(null), caller.Token));
 
         Assert.Equal(caller.Token, error.CancellationToken);
+        Assert.True(observed.IsCancellationRequested);
         Assert.Single(fixture.CategoryClient.Invocations);
     }
 

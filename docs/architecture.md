@@ -272,6 +272,11 @@ An empty group makes no call. A single pair uses `GetCategoryById`. For two to
 100 distinct pairs, `GetCategoryLabels` matches both owner and category ID
 in one read. A masked task needs no author lookup. Missing labels leave the
 corresponding fields empty and never substitute the other user's category.
+Optional label requests on a list page share a two-second timeout, including
+fallback calls. The viewer's selection is resolved first. If time runs out,
+Todo preserves category IDs, fields already resolved and the page itself.
+Caller cancellation still ends the entire read. This timeout does not apply
+to access checks or category validation on writes.
 
 Deploy Category before Todo. Only the gRPC `Unimplemented` response from an
 older Category server permits fallback to per-item reads. A timeout, throttle

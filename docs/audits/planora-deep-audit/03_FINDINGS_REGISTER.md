@@ -1188,6 +1188,7 @@ production checks are recorded in [T14](results/T14.md).
 | --- | --- | --- |
 | BE-040 | P1 | The task list retained HTTP 200 while internal Category requests hit 429 and labels disappeared. A page from 20 authors reproduced the failure on read 13. Exact owner and category pairs now resolve in bounded groups. [Limits and rollout](results/T10.md) and [local workload](results/T13.md) cover the fix and the legacy fallback. |
 | BE-041 | P2 | Repeated audience checks in active-list sort keys triggered PostgreSQL JIT on the populated fixture. One ordered lateral lookup preserves audience semantics and page boundaries. [Measurements](results/T13.md) include the cold-start failures and the faster repeated reads. |
+| BE-042 | P1 | A blocked Category read held a list response for 12.26 seconds, beyond the browser timeout. Optional labels now share a two-second budget. [Degraded list and recovery](results/T10.md) cover cancellation, retained IDs and the next successful read. |
 
-Both findings have local regression coverage. Neither result establishes
-production throughput or changes the existing deployment gates.
+All three findings have local regression coverage. Production throughput and
+the existing deployment gates require separate verification.

@@ -15,6 +15,10 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
 {
     public sealed class GetUserTodosQueryHandler : IRequestHandler<GetUserTodosQuery, PagedResult<TodoItemDto>>
     {
+        // Labels are optional. A stalled Category service must not consume the
+        // entire client timeout or get a new timeout for each author or batch.
+        private static readonly TimeSpan CategoryLookupTimeout = TimeSpan.FromSeconds(2);
+
         private readonly ITodoRepository _repository;
         private readonly IMapper _mapper;
         private readonly ILogger<GetUserTodosQueryHandler> _logger;
@@ -157,8 +161,6 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
                 .Distinct()
                 .ToList();
 
-            var categoryCache = await LoadCategoriesAsync(categoryIds, cancellationToken);
-
             // Never mix the viewer's personal selection with the optional author hint.
             // A masked task has no hint and needs no request for its author's label.
             var authorKeys = paginatedItems
@@ -168,7 +170,15 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
                 .Select(item => new CategoryLookup(item.UserId, item.CategoryId!.Value))
                 .Distinct()
                 .ToList();
-            var authorCategoryCache = await LoadCategoriesAsync(authorKeys, cancellationToken);
+
+            using var lookup = categoryIds.Count + authorKeys.Count > 0
+                ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+                : null;
+            lookup?.CancelAfter(CategoryLookupTimeout);
+            var lookupToken = lookup?.Token ?? cancellationToken;
+            var categoryCache = await LoadCategoriesAsync(categoryIds, lookupToken, cancellationToken);
+            var authorCategoryCache = await LoadCategoriesAsync(authorKeys, lookupToken, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
 
             foreach (var item in paginatedItems)
             {
@@ -270,27 +280,26 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
         }
 
         private async Task<IReadOnlyDictionary<CategoryLookup, CategoryInfo>> LoadCategoriesAsync(
-            List<CategoryLookup> keys, CancellationToken cancellationToken)
+            List<CategoryLookup> keys, CancellationToken lookupToken, CancellationToken callerToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (keys.Count == 0) return new Dictionary<CategoryLookup, CategoryInfo>();
+            callerToken.ThrowIfCancellationRequested();
+            if (keys.Count == 0 || lookupToken.IsCancellationRequested)
+                return new Dictionary<CategoryLookup, CategoryInfo>();
             try
             {
                 if (keys.Count > 1)
-                    return await _categoryGrpcClient.GetCategoryInfosAsync(keys, cancellationToken);
+                    return await _categoryGrpcClient.GetCategoryInfosAsync(keys, lookupToken);
 
                 var key = keys[0];
-                var category = await _categoryGrpcClient.GetCategoryInfoAsync(key.CategoryId, key.UserId, cancellationToken);
+                var category = await _categoryGrpcClient.GetCategoryInfoAsync(key.CategoryId, key.UserId, lookupToken);
                 return category is null
                     ? new Dictionary<CategoryLookup, CategoryInfo>()
                     : new Dictionary<CategoryLookup, CategoryInfo> { [key] = category };
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
             catch (Exception ex)
             {
+                // Preserve caller cancellation even when gRPC reports the linked token.
+                callerToken.ThrowIfCancellationRequested();
                 // Optional enrichment must not retry a failed batch as individual calls.
                 _logger.LogWarning(ex, "Failed to fetch {Count} category labels", keys.Count);
                 return new Dictionary<CategoryLookup, CategoryInfo>();
