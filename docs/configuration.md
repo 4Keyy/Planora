@@ -104,6 +104,12 @@ reviewed files when streaming an archive to a builder. A prepacked tar stream
 can include files that a directory build excludes. Never pack a working tree
 containing private settings or credentials.
 
+The Web SDK excludes `wwwroot/avatars` and `wwwroot/uploads` before it
+generates static asset manifests. These directories contain runtime data.
+Back them up and restore them separately from release files. Keep the
+configured upload storage outside the release destination. Do not clear an
+existing web root as part of a deployment.
+
 ## Centralized Logs (Grafana Loki)
 
 `SerilogConfiguration.TryAddLokiSink` adds a Grafana Loki sink to every

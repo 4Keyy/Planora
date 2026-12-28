@@ -9,16 +9,32 @@ $null = New-Item -ItemType Directory -Path $work
 $public = @('appsettings.json', 'appsettings.Docker.json')
 $privateFiles = @('appsettings.Development.json', 'appsettings.Staging.json', 'appsettings.Production.json')
 
+function New-PlanoraPublishInputs([string]$Folder) {
+    foreach ($file in $public + $privateFiles) {
+        Set-Content -LiteralPath (Join-Path $Folder $file) -Value '{}' -Encoding Ascii
+    }
+    foreach ($category in 'avatars', 'uploads', 'static') {
+        $dir = New-Item -ItemType Directory -Path (Join-Path $Folder "wwwroot/$category/fixture") -Force
+        Set-Content -LiteralPath (Join-Path $dir.FullName "$category-probe.txt") -Value 'test' -Encoding Ascii
+    }
+}
+
 function Test-PlanoraPublishedSettings([string]$Folder) {
     $actual = @(Get-ChildItem -LiteralPath $Folder -File -Recurse -Filter 'appsettings*.json' | ForEach-Object { $_.Name })
     if (Compare-Object $public $actual) { throw "Unexpected settings in $Folder" }
+    $files = @(Get-ChildItem -LiteralPath $Folder -File -Recurse)
+    if ($files.Name -notcontains 'static-probe.txt') { throw 'Public static asset missing' }
+    if ($files.Name -match '^(avatars|uploads)-probe') { throw 'Runtime upload in artifact' }
+    foreach ($manifest in $files | Where-Object Name -Like '*.staticwebassets*.json') {
+        if ((Get-Content -LiteralPath $manifest.FullName -Raw) -match '(avatars|uploads)-probe') {
+            throw 'Runtime upload in static asset metadata'
+        }
+    }
 }
 
 try {
     $api = New-Item -ItemType Directory -Path (Join-Path $work 'Services/TestApi/Planora.Test.Api') -Force
-    foreach ($file in $public + $privateFiles) {
-        Set-Content -LiteralPath (Join-Path $api.FullName $file) -Value '{}' -Encoding Ascii
-    }
+    New-PlanoraPublishInputs $api.FullName
     Copy-Item -LiteralPath (Join-Path $root 'Directory.Build.props') -Destination $work
     $project = Join-Path $api.FullName 'Probe.csproj'
     Set-Content -LiteralPath $project -Encoding Ascii -Value '<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><OutputType>Library</OutputType></PropertyGroup></Project>'
@@ -28,23 +44,21 @@ try {
     dotnet publish $project --configuration Release --configfile $config --output $output --verbosity quiet
     if ($LASTEXITCODE) { throw 'Synthetic publish failed' }
     Test-PlanoraPublishedSettings $output
-    'Web SDK publish keeps only shared and Docker settings.'
+    'Web SDK publish excludes local settings and runtime uploads.'
 
     if ($DockerContext) {
         $endpoint = docker context inspect $DockerContext --format '{{.Endpoints.docker.Host}}'
         if ($LASTEXITCODE -or $endpoint -notmatch '^(npipe|unix)://') { throw 'Use a local Docker context' }
         $context = New-Item -ItemType Directory -Path (Join-Path $work 'context')
         $service = New-Item -ItemType Directory -Path (Join-Path $context.FullName 'Services/TestApi/Planora.Test.Api') -Force
-        foreach ($file in $public + $privateFiles) {
-            Set-Content -LiteralPath (Join-Path $service.FullName $file) -Value '{}' -Encoding Ascii
-        }
+        New-PlanoraPublishInputs $service.FullName
         Copy-Item -LiteralPath (Join-Path $root '.dockerignore') -Destination $context.FullName
         Set-Content -LiteralPath (Join-Path $context.FullName 'Dockerfile') -Encoding Ascii -Value @('FROM scratch', 'COPY Services/ Services/')
         $result = Join-Path $work 'image'
         docker --context $DockerContext buildx build --network=none --output "type=local,dest=$result" $context.FullName
         if ($LASTEXITCODE) { throw 'Synthetic Docker build failed' }
         Test-PlanoraPublishedSettings $result
-        'Docker directory context keeps only shared and Docker settings.'
+        'Docker directory context excludes local settings and runtime uploads.'
     }
 } finally {
     $resolved = (Resolve-Path -LiteralPath $work).ProviderPath
