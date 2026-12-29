@@ -620,8 +620,10 @@ When schema-relevant paths or the workflow change,
 [`.github/workflows/migrations.yml`](../.github/workflows/migrations.yml) builds
 the startup projects in Release after solution restore and runs EF CLI 10.0.8
 with `migrations script --idempotent` for Auth, Category, Todo, Messaging,
-Collaboration and Realtime. It uploads `.sql` files with
-30-day retention and checks non-empty scripts for idempotence markers.
+Collaboration and Realtime. CI checks the six context rows, compares the
+artifact with a second render and checks the compiled migration IDs against
+the source pairs and guarded history inserts. Each SQL file is retained for
+30 days. An empty script or missing artifact fails the job.
 These scripts are review artifacts generated from the current migration sets.
 Realtime's API startup project includes a private EF design-time reference so
 the tool can load its context factory, matching the other API projects.
@@ -639,6 +641,17 @@ waits for infrastructure, applies migrations or subscribes to messages.
 Extraction requires no database credentials. Test service startup, migrations
 and readiness independently. The workflow checks the JSON with
 `jq -e '.openapi and .info.title and .paths'` after extraction.
+
+Before extraction, each job checks its matrix row and the Swagger CLI version
+against the API package. The OpenAPI 3.0 document must identify the expected
+API and include an operation with responses. Spectral still blocks errors.
+
+The OpenAPI workflow starts PostgreSQL, Redis and RabbitMQ service containers.
+For `rabbitmq:3.13-management-alpine`, both the ping and the AMQP listener
+check on 5672 run as `rabbitmq` from the first probe. This prevents a root
+probe from creating the broker cookie on a fresh volume. The two commands
+share a 24-second timeout. The 60-second start period lets the broker warm up
+without delaying a successful check.
 
 To verify a single document from the repository root with the pinned CLI
 restored and a Release build available, run this in a fresh shell.
@@ -729,6 +742,20 @@ JWT across healthy lookup, simulated lookup failure and recovery, expecting
 
 `.github/workflows/ci.yml` runs documentation, backend, and frontend checks.
 
+The backend job tests launcher settings, local volume selection and publish
+boundaries with separate PowerShell processes. Offline CI checks can be run
+from the repository root with Python 3.11+ and Node.js 22.
+
+```powershell
+python -I -B -m unittest discover -s .github/scripts -v
+node --test --test-concurrency=1 .github/scripts/nuget-vulnerability-report.test.mjs
+```
+
+Both live RabbitMQ restart phases require a fresh TRX with exactly one pass
+for the expected test. Conflicting counters, missing reports and skipped tests
+fail the job. The reports remain under `coverage/backend`. The frontend job
+also checks the disposable Compose configuration before linting.
+
 Documentation:
 
 ```powershell
@@ -747,7 +774,7 @@ dotnet restore Planora.sln
 dotnet build Planora.sln --no-restore --configuration Release -warnaserror
 dotnet test Planora.sln --no-build --configuration Release `
   --collect:"XPlat Code Coverage" --settings coverage.runsettings `
-  --results-directory ./coverage/backend
+  --results-directory ./coverage/backend -- RunConfiguration.TreatNoTestsAsError=true
 ```
 
 Frontend:
@@ -768,6 +795,10 @@ Branches configured in the workflow:
 - `fix/**`
 
 Pull requests target `main` or `develop`.
+
+Each E2E job checks its shard number and the six-row matrix before startup.
+The HTTP overlay supplies the broker health check. The workflow requires
+HTTP 200 from the gateway, all six service probes and Mailpit.
 
 `.github/workflows/e2e.yml` runs both Playwright projects on path-filtered pushes to
 main, pull requests to main/develop, and manual dispatch. Push and PR paths match. It starts the Docker stack using temporary
@@ -831,12 +862,16 @@ documentation audit; record a dated report before claiming an achieved score.
 - Gitleaks secret scan;
 - CodeQL SAST (`csharp` and `javascript-typescript`, `security-extended` queries);
 - Trivy IaC/Dockerfile misconfiguration scan;
-- `.NET` vulnerable package check;
+- NuGet vulnerability scanning for every solution project, including transitive dependencies
 - blocking `npm audit --omit=dev --audit-level=high`;
 - advisory full dependency audit with counts in the job summary;
 - weekly scheduled run on Monday at 02:00.
 
 CodeQL and Trivy publish SARIF results to the repository Security tab.
+
+The Security scan and the nightly issue tracker verify that the report covers
+`Planora.sln` exactly once per project and uses the transitive vulnerability
+scan. An incomplete report fails before any tracking issue update.
 
 Dependabot is configured for:
 

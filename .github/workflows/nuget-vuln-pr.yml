@@ -52,7 +52,7 @@ jobs:
       - name: Create, update or close the tracking issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node .github/scripts/nuget-vulnerability-report.mjs nuget-vulnerabilities.json
+        run: node .github/scripts/nuget-vulnerability-report.mjs nuget-vulnerabilities.json --solution Planora.sln
 
       - name: Preserve the machine-readable report
         if: ${{ !cancelled() }}

@@ -1,11 +1,7 @@
 name: Migration Scripts
 
-# Emits per-service idempotent SQL migration scripts as PR artifacts so reviewers
-# see exactly what `Planora.Migrator --all` will execute against the target
-# database before approving the change. The scripts are produced via
-# `dotnet ef migrations script --idempotent`, which guards every statement with
-# a `__EFMigrationsHistory` lookup so re-running them on an up-to-date schema
-# is a no-op.
+# Per-service review artifacts from the compiled EF migration chains.
+# These files do not exercise Planora.Migrator or prove safe replay on a database.
 
 on:
   pull_request:
@@ -62,6 +58,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Require one matrix entry per migration context
+        env:
+          INDEX: ${{ strategy.job-index }}
+          TOTAL: ${{ strategy.job-total }}
+          ROW: ${{ toJSON(matrix) }}
+        run: python3 -I -B .github/scripts/check_migration_script.py --matrix "$INDEX" "$TOTAL" "$ROW"
+
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
@@ -80,6 +83,10 @@ jobs:
       - name: Build ${{ matrix.name }} (Release)
         run: dotnet build ${{ matrix.startup }} --configuration Release --no-restore
 
+      - name: Test migration artifact checks
+        if: matrix.name == 'auth'
+        run: python3 -I -B -m unittest discover -s .github/scripts -p test_migration_script.py
+
       - name: Generate idempotent SQL script for ${{ matrix.name }}
         env:
           # dotnet ef may execute OnConfiguring with placeholder values; provide
@@ -92,16 +99,23 @@ jobs:
           ConnectionStrings__RealtimeDatabase: "Host=localhost;Database=planora_realtime;Username=postgres;Password=postgres"
           JwtSettings__Secret: "0123456789abcdef0123456789abcdef0123456789abcdef"
           GrpcSettings__ServiceKey: "0123456789abcdef0123456789abcdef"
+        shell: bash
         run: |
           mkdir -p migration-scripts
-          dotnet ef migrations script \
-            --idempotent \
-            --project ${{ matrix.project }} \
-            --startup-project ${{ matrix.startup }} \
-            --context ${{ matrix.context }} \
-            --configuration Release \
-            --output migration-scripts/${{ matrix.name }}.sql \
-            --no-build || (echo "::error::Migration script generation failed for ${{ matrix.name }}" && exit 1)
+          args=(
+            --project "${{ matrix.project }}"
+            --startup-project "${{ matrix.startup }}"
+            --context "${{ matrix.context }}"
+            --configuration Release --no-build
+          )
+          dotnet ef migrations script --idempotent "${args[@]}" \
+            --output "migration-scripts/${{ matrix.name }}.sql" \
+            || (echo "::error::Migration script generation failed for ${{ matrix.name }}" && exit 1)
+
+          # Keep the independent render and the compiled migration list out of the upload.
+          prefix="${RUNNER_TEMP:?}/${{ matrix.name }}"
+          dotnet ef migrations list --no-connect --json "${args[@]}" > "$prefix.json"
+          dotnet ef migrations script --idempotent "${args[@]}" --output "$prefix.sql"
 
       - name: Report script size and head
         run: |
@@ -111,28 +125,27 @@ jobs:
           echo "::endgroup::"
 
       - name: Validate idempotence markers are present
-        # `dotnet ef migrations script --idempotent` wraps every statement in an
-        # IF NOT EXISTS / IF EXISTS guard. If the generated SQL is non-empty but
-        # carries zero guards, the --idempotent flag silently failed (EF tooling
-        # regression) and re-running the migrator would corrupt the history. We
-        # only enforce this when the file actually contains migration content.
+        # All six contexts already have migrations. Reject empty/scaffold-only
+        # output. These markers cannot prove a second application is safe.
+        shell: bash
         run: |
-          set -e
           script="migration-scripts/${{ matrix.name }}.sql"
-          # An "empty" generated script still emits the COMMIT scaffolding; treat
-          # < 30 lines as no-content and skip the guard check.
-          lines=$(wc -l < "${script}")
-          if [ "${lines}" -lt 30 ]; then
-            echo "::notice::${{ matrix.name }}.sql appears empty (${lines} lines); skipping idempotence-marker check."
-            exit 0
-          fi
-          if ! grep -q -E "IF (NOT )?EXISTS" "${script}"; then
-            echo "::error::${{ matrix.name }}.sql has migration content but no IF [NOT] EXISTS guards. --idempotent flag did not produce idempotent SQL."
-            exit 1
-          fi
+          test -s "$script"
+          grep -Eiq 'IF NOT EXISTS[[:space:]]*\(SELECT .*FROM "__EFMigrationsHistory"' "$script"
+          grep -Eiq 'INSERT INTO "__EFMigrationsHistory"' "$script"
+          wc -l "$script"
+
+      - name: Verify full migration artifact
+        shell: bash
+        run: |
+          prefix="${RUNNER_TEMP:?}/${{ matrix.name }}"
+          python3 -I -B .github/scripts/check_migration_script.py \
+            "migration-scripts/${{ matrix.name }}.sql" "$prefix.sql" "$prefix.json" \
+            "${{ matrix.project }}/Migrations"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: migration-script-${{ matrix.name }}
           path: migration-scripts/${{ matrix.name }}.sql
+          if-no-files-found: error
           retention-days: 30

@@ -74,6 +74,16 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
+      - name: Check host launcher settings and release file boundaries
+        shell: bash
+        run: |
+          # Isolate each script's exit status and process environment, including mocked CLI calls.
+          pwsh -NoProfile -NonInteractive -File ./tests/LocalPostgresEnvironment.Tests.ps1
+          pwsh -NoProfile -NonInteractive -File ./tests/LocalPostgresVolume.Tests.ps1
+          pwsh -NoProfile -NonInteractive -File ./tests/LocalAvatarVolume.Tests.ps1
+          pwsh -NoProfile -NonInteractive -File ./tests/PublishConfiguration.Tests.ps1
+      - name: Check CI helpers and disposable broker probes
+        run: python3 -I -B -m unittest discover -s .github/scripts -v
       - name: Prepare disposable RabbitMQ provider fixture
         shell: bash
         run: |
@@ -104,7 +114,7 @@ jobs:
             const redact = text => [fixture.Password, fixture.UserName].reduce((safe, value) => safe.split(value).join('[redacted]'), text);
             const container = process.argv[2] ?? 'planora-ci-rabbit';
             const invoke = args => spawnSync('docker', args, {
-              encoding: 'utf8', timeout: 10_000, maxBuffer: 4 * 1024 * 1024,
+              encoding: 'utf8', timeout: 12_000, maxBuffer: 4 * 1024 * 1024,
             });
             const owner = invoke(['inspect', '--format', '{{index .Config.Labels "com.planora.ci"}}', container]);
             if (!process.env.GITHUB_RUN_ID || owner.status !== 0 || owner.stdout.trim() !== process.env.GITHUB_RUN_ID) {
@@ -142,11 +152,16 @@ jobs:
           exit 1
       - run: dotnet restore Planora.sln
       - run: dotnet build Planora.sln --no-restore --configuration Release -warnaserror
-      - run: dotnet test Planora.sln --no-build --configuration Release --collect:"XPlat Code Coverage" --settings coverage.runsettings --results-directory ./coverage/backend
+      - run: dotnet test Planora.sln --no-build --configuration Release --collect:"XPlat Code Coverage" --settings coverage.runsettings --results-directory ./coverage/backend -- RunConfiguration.TreatNoTestsAsError=true
       - name: Seed durable quarantine before broker restart
         env:
           PLANORA_TEST_RABBIT_RESTART_PHASE: seed
-        run: dotnet test tests/Planora.UnitTests/Planora.UnitTests.csproj --no-build --configuration Release --filter FullyQualifiedName~RestartSeed_LeavesConfirmedPoisonInQuarantine --logger trx --results-directory ./coverage/backend/restart-seed
+        shell: bash
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/coverage/backend/restart-seed"
+          results="$(mktemp -d "$GITHUB_WORKSPACE/coverage/backend/restart-seed/run.XXXXXXXX")"
+          dotnet test tests/Planora.UnitTests/Planora.UnitTests.csproj --no-build --configuration Release --filter FullyQualifiedName=Planora.UnitTests.BuildingBlocks.Messaging.RabbitMqLiveTests.RestartSeed_LeavesConfirmedPoisonInQuarantine --logger 'trx;LogFileName=restart.trx' --results-directory "$results"
+          python3 -I -B .github/scripts/check_restart_result.py "$results/restart.trx" seed
       - name: Restart the disposable broker
         shell: bash
         run: |
@@ -164,7 +179,12 @@ jobs:
       - name: Verify durable quarantine after broker restart
         env:
           PLANORA_TEST_RABBIT_RESTART_PHASE: verify
-        run: dotnet test tests/Planora.UnitTests/Planora.UnitTests.csproj --no-build --configuration Release --filter FullyQualifiedName~RestartVerify_QuarantineRetainsOriginalPersistentMessage --logger trx --results-directory ./coverage/backend/restart-verify
+        shell: bash
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/coverage/backend/restart-verify"
+          results="$(mktemp -d "$GITHUB_WORKSPACE/coverage/backend/restart-verify/run.XXXXXXXX")"
+          dotnet test tests/Planora.UnitTests/Planora.UnitTests.csproj --no-build --configuration Release --filter FullyQualifiedName=Planora.UnitTests.BuildingBlocks.Messaging.RabbitMqLiveTests.RestartVerify_QuarantineRetainsOriginalPersistentMessage --logger 'trx;LogFileName=restart.trx' --results-directory "$results"
+          python3 -I -B .github/scripts/check_restart_result.py "$results/restart.trx" verify
       - name: Upload redacted broker readiness diagnostics
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -192,6 +212,7 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - run: node --test e2e/compose-isolation.test.cjs
       - run: npm run lint
       - run: npm run type-check
       - run: npm run test:coverage

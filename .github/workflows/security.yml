@@ -52,7 +52,7 @@ jobs:
         shell: bash
         run: |
           dotnet list Planora.sln package --vulnerable --include-transitive --format json --output-version 1 > nuget-vulnerabilities.json
-          node .github/scripts/nuget-vulnerability-report.mjs nuget-vulnerabilities.json --check
+          node .github/scripts/nuget-vulnerability-report.mjs nuget-vulnerabilities.json --solution Planora.sln --check
 
   npm-audit:
     runs-on: ubuntu-latest

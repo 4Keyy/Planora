@@ -61,6 +61,8 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
+      # Both diagnostics must use the broker UID, even during cold boot.
+      # The start period delays failure accounting but does not delay the first probe.
       rabbitmq:
         image: rabbitmq:3.13-management-alpine
         env:
@@ -69,9 +71,10 @@ jobs:
         ports:
           - 5672:5672
         options: >-
-          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-cmd "su-exec rabbitmq rabbitmq-diagnostics -q ping && su-exec rabbitmq rabbitmq-diagnostics -q check_port_listener 5672"
           --health-interval 10s
-          --health-timeout 5s
+          --health-timeout 24s
+          --health-start-period 60s
           --health-retries 5
 
     strategy:
@@ -111,6 +114,31 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify the API matrix row and Swagger tool manifest
+        shell: python
+        env:
+          INDEX: ${{ strategy.job-index }}
+          TOTAL: ${{ strategy.job-total }}
+          SERVICE: ${{ matrix.service }}
+          PROJECT: ${{ matrix.project }}
+          DLL: ${{ matrix.dll }}
+        run: |
+          import json, os, xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          services = "auth category todo messaging realtime collaboration".split()
+          service = services[int(os.environ["INDEX"])]
+          project = f"Services/{service.title()}Api/Planora.{service.title()}.Api"
+          assembly = Path(project).name
+          if (int(os.environ["TOTAL"]) != len(services) or service != os.environ["SERVICE"]
+                  or project != os.environ["PROJECT"] or assembly + ".dll" != os.environ["DLL"]
+                  or not Path(project, assembly + ".csproj").is_file()):
+              raise SystemExit("Expected one matching project per API in matrix order")
+          tool = json.loads(Path(".config/dotnet-tools.json").read_text())["tools"]["swashbuckle.aspnetcore.cli"]
+          package = ET.parse("Directory.Packages.props").find(".//PackageVersion[@Include='Swashbuckle.AspNetCore']")
+          if "swagger" not in tool["commands"] or tool["version"] != package.attrib["Version"]:
+              raise SystemExit("Swagger CLI and Swashbuckle package must match")
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -175,6 +203,26 @@ jobs:
           # Parse the JSON to confirm structure; jq returns non-zero on bad JSON.
           jq -e '.openapi and .info.title and .paths' openapi/${{ matrix.service }}.json > /dev/null
 
+      - name: Require this API's OpenAPI 3.0 document and at least one operation
+        shell: python
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          import json, os, re
+          from pathlib import Path
+
+          service = os.environ["SERVICE"]
+          doc = json.loads(Path("openapi", service + ".json").read_text(encoding="utf-8-sig"))
+          version = "v1.0.0" if service == "auth" else "v1"
+          methods = {"get", "put", "post", "delete", "patch", "head", "options", "trace"}
+          if (not re.fullmatch(r"3\.0\.\d+", doc["openapi"])
+                  or doc["info"]["title"] != f"Planora {service.title()} API"
+                  or doc["info"]["version"] != version
+                  or not any(path.startswith("/") and isinstance(item, dict)
+                             and any(isinstance(item.get(m), dict) and item[m].get("responses") for m in methods)
+                             for path, item in doc["paths"].items())):
+              raise SystemExit(f"Wrong or empty OpenAPI document for {service}")
+
       - name: Show document summary
         run: |
           echo "::group::${{ matrix.service }} summary"
@@ -195,4 +243,5 @@ jobs:
         with:
           name: openapi-${{ matrix.service }}
           path: openapi/${{ matrix.service }}.json
+          if-no-files-found: error
           retention-days: 30

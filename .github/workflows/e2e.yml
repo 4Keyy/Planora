@@ -56,6 +56,18 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
+      - name: Verify the six-shard matrix before startup
+        shell: python
+        env:
+          INDEX: ${{ strategy.job-index }}
+          TOTAL: ${{ strategy.job-total }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          import os
+          index = int(os.environ["INDEX"])
+          if os.environ["TOTAL"] != "6" or not 0 <= index < 6 or int(os.environ["SHARD"]) != index + 1:
+              raise SystemExit("Expected shards 1 through 6 in matrix order")
+
       - name: Create e2e environment
         shell: bash
         run: |
@@ -85,13 +97,14 @@ jobs:
             "http://127.0.0.1:5132/todos/health"
             "http://127.0.0.1:5132/messaging/health"
             "http://127.0.0.1:5132/realtime/health"
+            "http://127.0.0.1:5132/collaboration/health"
             "http://127.0.0.1:8025/livez"
           )
 
           for endpoint in "${endpoints[@]}"; do
             echo "Waiting for ${endpoint}"
             for attempt in {1..90}; do
-              if curl --fail --silent --show-error "${endpoint}" > /dev/null; then
+              if code=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "${endpoint}") && [[ "$code" == 200 ]]; then
                 break
               fi
 
@@ -169,7 +182,7 @@ jobs:
 
       # Install Chromium explicitly; setup-node caches npm, not browser binaries.
       - name: Install Playwright browsers (chromium)
-        run: npx playwright install --with-deps chromium
+        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
         working-directory: frontend
 
       # T2.6 — build + start the Next.js frontend so the `ui` project can
