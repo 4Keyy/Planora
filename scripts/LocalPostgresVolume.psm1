@@ -38,6 +38,35 @@ function Get-LocalPostgresVolumeArgs {
     return '-f', $overlay
 }
 
+# Call only after volume selection, including on an ordinary checkout.
+function Test-LocalPostgresRetentionHold {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Root, [AllowEmptyString()][string]$Expected)
+
+    $ErrorActionPreference = 'Stop'
+    $path = Join-Path $Root 'local-data/postgres-retention-hold.txt'
+    try {
+        $attributes = [IO.File]::GetAttributes($path)
+    } catch [IO.FileNotFoundException] {
+        return $false
+    } catch [IO.DirectoryNotFoundException] {
+        return $false
+    }
+
+    $file = [IO.FileInfo]::new($path)
+    if (!$Expected -or ($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)) -or
+        ($file.Directory.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 132) {
+        throw 'PostgreSQL retention hold requires a selected restore and a small regular file.'
+    }
+    $lines = [IO.File]::ReadAllLines($path)
+    if ($lines.Length -ne 1 -or ![string]::Equals($lines[0], $Expected, [StringComparison]::Ordinal)) {
+        throw 'PostgreSQL retention hold must contain only the selected verified volume name.'
+    }
+
+    Write-Warning 'Local restore hold active. Retention__Enabled=false for the APIs launched by this run. Check any already running services separately.'
+    return $true
+}
+
 function Assert-LocalPostgresTargets {
     [CmdletBinding()]
     param([AllowEmptyString()][string]$Expected)
@@ -74,4 +103,4 @@ function Assert-LocalPostgresMount {
     }
 }
 
-Export-ModuleMember -Function 'Get-LocalPostgresVolumeArgs', 'Assert-LocalPostgresTargets', 'Assert-LocalPostgresMount'
+Export-ModuleMember -Function 'Get-LocalPostgresVolumeArgs', 'Test-LocalPostgresRetentionHold', 'Assert-LocalPostgresTargets', 'Assert-LocalPostgresMount'

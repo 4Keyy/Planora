@@ -1124,7 +1124,15 @@ function Start-DotnetService {
     $logArg = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($svcLog)
     $cmd = "dotnet run --project '$projectArg' -c $BuildConfiguration --no-launch-profile --no-build 2>&1 | Tee-Object -LiteralPath '$logArg' | Out-Null"
 
-    $wrapperId = Start-TrackedService -ServiceName $Name -Mode Local -RunId $script:LaunchId -Command $cmd -WorkingDirectory $RepoRoot
+    # Only the API wrapper inherits the override. Leave gateway and frontend alone.
+    $holdApi = $RetentionHold -and $Name -ne 'api-gateway'
+    $previousRetention = $env:Retention__Enabled
+    try {
+        if ($holdApi) { Set-Item -LiteralPath Env:Retention__Enabled -Value 'false' -ErrorAction Stop }
+        $wrapperId = Start-TrackedService -ServiceName $Name -Mode Local -RunId $script:LaunchId -Command $cmd -WorkingDirectory $RepoRoot
+    } finally {
+        if ($holdApi) { $env:Retention__Enabled = $previousRetention }
+    }
     if ($wrapperId -isnot [int] -or $wrapperId -le 4) { throw "Cannot confirm launch of $Name." }
     Write-OK "$Name starting (PID $wrapperId, port $Port)"
     Write-Info "Log: $svcLog"
@@ -1361,8 +1369,9 @@ try {
     Import-Module (Join-Path $RepoRoot 'scripts/LocalPostgresVolume.psm1') -Force -ErrorAction Stop
     $VolumeArgs = @(Get-LocalPostgresVolumeArgs -Root $RepoRoot)
     Assert-LocalPostgresTargets -Expected $env:PLANORA_LOCAL_POSTGRES_VOLUME
+    $RetentionHold = Test-LocalPostgresRetentionHold -Root $RepoRoot -Expected $env:PLANORA_LOCAL_POSTGRES_VOLUME
 } catch {
-    Write-Fail "Cannot verify the local PostgreSQL volume. Check Docker and local-data/postgres-volume.txt."
+    Write-Fail "Cannot verify the local PostgreSQL volume. Check Docker, local-data/postgres-volume.txt and any local-data/postgres-retention-hold.txt."
     try { Stop-Transcript | Out-Null } catch {}
     exit 1
 }

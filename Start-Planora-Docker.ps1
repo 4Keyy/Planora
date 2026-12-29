@@ -384,7 +384,14 @@ function Start-AppServices {
     $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
 
     $svcArgs = @("-f", $ComposeFile) + $VolumeArgs + @("up", "-d") + $AppServices
-    $null = docker compose @svcArgs 2>&1
+    # Override Compose interpolation only while launching the application tier.
+    $previousRetention = $env:Retention__Enabled
+    try {
+        if ($RetentionHold) { Set-Item -LiteralPath Env:Retention__Enabled -Value 'false' -ErrorAction Stop }
+        $null = docker compose @svcArgs 2>&1
+    } finally {
+        if ($RetentionHold) { $env:Retention__Enabled = $previousRetention }
+    }
     if ($LASTEXITCODE -ne 0) {
         Write-Fail "docker compose up for application services failed"
         return $false
@@ -708,8 +715,9 @@ try {
     $VolumeArgs = @(Get-LocalPostgresVolumeArgs -Root $RepoRoot)
     Import-Module (Join-Path $RepoRoot 'scripts/LocalAvatarVolume.psm1') -Force -ErrorAction Stop
     $VolumeArgs += @(Get-LocalAvatarVolumeArgs -Root $RepoRoot -Expected $env:PLANORA_LOCAL_POSTGRES_VOLUME)
+    $RetentionHold = Test-LocalPostgresRetentionHold -Root $RepoRoot -Expected $env:PLANORA_LOCAL_POSTGRES_VOLUME
 } catch {
-    Write-Fail "Cannot verify local PostgreSQL or avatars. Check Docker and the restore selections in local-data."
+    Write-Fail "Cannot verify local PostgreSQL or avatars. Check Docker, the restore selections and any local-data/postgres-retention-hold.txt."
     try { Stop-Transcript | Out-Null } catch {}
     exit 1
 }

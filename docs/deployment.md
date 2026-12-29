@@ -67,7 +67,12 @@ if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -D
 ```
 
 Set the required values in a new file before starting. On an existing installation,
-preserve the current credentials and verify the target volumes first.
+preserve the current credentials. Confirm the Docker context and ownership of
+the Compose project, fixed container names, ports and volumes before startup or
+shutdown. Back up persistent data and Auth uploads before recreating containers.
+The base Compose file keeps uploads in the Auth container's writable layer.
+Review retention settings before starting the APIs. Compose defaults to
+`Retention__Enabled=true`, `Retention__RunOnStartup=true` and `Retention__DryRun=false`.
 
 If this machine uses a verified PostgreSQL restore, use either
 `Start-Planora-Docker.ps1` or `Start-Planora-Local.ps1`. Both read the exact Docker
@@ -83,7 +88,26 @@ If the selection is missing while a labeled volume exists, or the selected
 volume is unavailable, the launchers stop. Check the Docker context and the
 verified inventory before correcting the selection. Keep the original volumes
 offline. A checkout without a selection or labeled volumes keeps the default
-Compose storage.
+Compose storage. That default can reuse an existing project volume. The
+PostgreSQL selection does not switch Redis or RabbitMQ volumes.
+
+### Pause retention on a restored copy
+
+Before the first launch, stop any clients that can write to the copy and check
+automatic restarts. Keep an independent backup. To pause startup and scheduled
+retention, put the exact selected volume name from `local-data/postgres-volume.txt`
+on the only line of `local-data/postgres-retention-hold.txt`. Do not add spaces,
+comments or blank lines. Both Windows launchers reject an unmatched hold before
+stopping host jobs.
+
+A matching hold prints a warning and sets `Retention__Enabled=false` for the
+six APIs on launch. Confirm the effective settings on all six. This does not
+prevent migrations, user deletions or other writes. Existing processes, direct
+Compose commands and independent deployments are outside this control.
+
+Review the data, backup and intended retention policy before removing the hold.
+Relaunch the APIs to resume normal retention. Running processes keep their
+previous settings until restarted or recreated.
 
 ### Restored avatars
 
@@ -117,12 +141,13 @@ Compose requires `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `RABBITMQ_USER`,
 and service-key values across the services. See [Configuration](configuration.md)
 for the distinction between Compose variables and ASP.NET configuration keys.
 
-Manual orchestration for a default installation without a selected restore
+Manual orchestration for a fresh, isolated installation with unused names, ports and volumes
 
 ```powershell
-docker compose --env-file .env up -d --build
-docker compose ps
-docker compose logs todo-api --tail=100
+docker compose --env-file .env -f docker-compose.yml up -d --build
+if ($LASTEXITCODE) { throw 'Compose startup failed' }
+docker compose --env-file .env -f docker-compose.yml ps
+docker compose --env-file .env -f docker-compose.yml logs todo-api --tail=100
 npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
@@ -156,20 +181,22 @@ The migrator selects six names: `auth`, `category`, `todo`, `messaging`,
 `realtime`, `collaboration`. It reads ASP.NET connection-string configuration;
 there is no `AUTH_DATABASE`-style fallback in the implementation.
 
+Check each `ConnectionStrings__<Service>Database` independently. The migrator
+does not use the launchers' Docker volume selection. Preview only against
+confirmed targets. This command connects to each database.
+
 ```powershell
-# Configure ConnectionStrings__<Service>Database in the process first.
 dotnet run --project tools/Planora.Migrator -- --all --list-pending
-dotnet run --project tools/Planora.Migrator -- --service todo
-dotnet run --project tools/Planora.Migrator -- --all
 ```
 
-`--list-pending` still connects to the DB. It does not create a migration for a
-service with no compiled migrations. Before applying anything, the runner
-rejects a service if its applied migration history contains IDs absent from the
-compiled migration set. This detects missing historical files, not arbitrary
-schema/model drift. Services are processed independently; `--all` is not a
-transaction spanning six databases. Exit codes: `0` success, `64` invalid
-arguments, `70` one or more service operations failed.
+The preview requires a compiled chain with a reviewed baseline and checks
+that applied history forms a prefix of that chain. It does not prepare or
+validate the physical schema. An explicit apply (`--service todo` for Todo or
+`--all` for all six, without `--list-pending`) can create databases and invokes
+the service startup guards. Back up the targets and verify the upgrade on
+restored copies first. Services run independently, with no cross-database
+transaction. Exit codes are `0` for success, `64` for invalid arguments and
+`70` for a service operation failure.
 
 Additional operations are `--backfill-collaboration` (Todo and Collaboration
 connections required) and `--upgrade-collaboration-replies` (Collaboration
@@ -184,10 +211,10 @@ MessagePack is centrally pinned to 2.5.307, retaining the SignalR-compatible 2.5
 
 | Workflow | Trigger / current behavior |
 |---|---|
-| [`ci.yml`](../.github/workflows/ci.yml) | Push on configured branches and PR to main/develop: Markdown/offline links; .NET restore/build/test; frontend npm ci/lint/types/coverage/build |
-| [`e2e.yml`](../.github/workflows/e2e.yml) | Path-filtered push to main, PR to main/develop, or manual dispatch: Compose stack, production frontend, Playwright API/Chromium UI, isolated Mailpit SMTP; skipped/retried counts in summary, redacted output and failure PNGs only |
+| [`ci.yml`](../.github/workflows/ci.yml) | Push on configured branches and PR to main/develop: Markdown/offline links, PowerShell and Python checks, .NET restore/build/test including broker restart, frontend npm ci/lint/types/coverage/build |
+| [`e2e.yml`](../.github/workflows/e2e.yml) | Path-filtered push to main, PR to main/develop, or manual dispatch: Compose stack, production frontend, six Playwright API/Chromium UI shards, isolated Mailpit SMTP. Skips and incomplete reports fail the shard. Artifacts include failure PNGs, numeric geometry frames and redacted startup diagnostics on stack failure |
 | [`security.yml`](../.github/workflows/security.yml) | Secret/dependency scanning, CodeQL, Trivy, SBOM; production npm high/critical audit blocks, full npm graph is advisory with summary; frontend SBOM attested on push |
-| [`openapi.yml`](../.github/workflows/openapi.yml) | Path-filtered PR or manual: Swagger + Spectral for all six HTTP services; Testing skips Todo/Collaboration startup migrations |
+| [`openapi.yml`](../.github/workflows/openapi.yml) | Path-filtered PR or manual: Swagger + Spectral for all six HTTP services; the `Testing` environment skips database preparation in Todo, Collaboration and Realtime |
 | [`migrations.yml`](../.github/workflows/migrations.yml) | Path-filtered PR or manual: SQL artifacts for all six DB-owning services; EF CLI 10.0.8 after restore/Release build |
 | [`perf-smoke.yml`](../.github/workflows/perf-smoke.yml) | Manual k6 login/todo-list scenarios; absolute thresholds, no relative-baseline comparison implementation |
 | [`cd.yml`](../.github/workflows/cd.yml) | `v*` tag or manual ref: preflight, migration runner, service matrix, gateway, public health smoke |
