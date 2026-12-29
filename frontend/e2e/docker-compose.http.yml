@@ -4,6 +4,12 @@ x-test-retention: &test-retention
   Retention__RunOnStartup: "false"
 
 services:
+  rabbitmq:
+    healthcheck:
+      # On empty storage an early root CLI can create a cookie the broker cannot read.
+      test: ["CMD", "su-exec", "rabbitmq", "rabbitmq-diagnostics", "-q", "check_port_listener", "5672"]
+      timeout: 12s
+      start_period: 60s
   mailpit:
     image: axllent/mailpit:v1.31.4@sha256:b68349e3a014b90c5610bfb26b2ae36f3892d7b8cf25ee140c6c71c98d2fcf48
     ports:

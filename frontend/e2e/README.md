@@ -16,6 +16,10 @@ production rate limits remain unchanged. Failure screenshots go to
 reports in `playwright-report` are private and may contain disposable credentials
 or action links. Do not publish them.
 
+The HTTP test overlay runs the AMQP listener check as `rabbitmq` so early
+diagnostics cannot leave root-owned credentials on a fresh volume. The first
+minute allows for a cold boot. Clients can start as soon as the check succeeds.
+
 ## Local setup on Windows
 
 Use a disposable checkout on a dedicated machine or runner with no existing

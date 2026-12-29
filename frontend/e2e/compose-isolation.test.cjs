@@ -90,6 +90,15 @@ test('disposable stacks keep their own names, storage and loopback ports', t => 
   }
 });
 
+test('a cold broker checks the AMQP listener as its own user', t => {
+  const { rabbitmq } = render(t, 'broker', 42430).services;
+  assert.deepEqual(rabbitmq.healthcheck.test, [
+    'CMD', 'su-exec', 'rabbitmq', 'rabbitmq-diagnostics', '-q', 'check_port_listener', '5672',
+  ]);
+  assert.equal(rabbitmq.healthcheck.timeout, '12s');
+  assert.equal(rabbitmq.healthcheck.start_period, '1m0s');
+});
+
 test('missing local settings never fall back to the development ports or project', t => {
   for (const key of ['E2E_RUN_ID', 'E2E_FRONTEND_PORT', 'E2E_GATEWAY_PORT', 'E2E_MAILPIT_PORT']) {
     render(t, 'incomplete', 42330, key);
