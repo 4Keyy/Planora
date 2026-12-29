@@ -458,9 +458,12 @@ CSS (`.dropdown-surface` in `globals.css`) and kept mounted through its exit by
    100ms the drift took. A list that cascades inside a scroller keeps a bottom padding of at least
    the drift. Placement (`useFixedPopoverPosition`) shows the whole sheet wherever it fits —
    below, above, or laid over its trigger — and scrolls only a sheet taller than the viewport.
-6. **Ordinary dialogs follow the same rules.** `Overlay` (and through it "Choose categories"
-   and the shortcuts sheet) and `ConfirmDialog` fade their scrim with
-   `.backdrop-surface` and raise the dialog 8px with `.dialog-surface` — `base` in, `fast` out.
+6. **Ordinary dialogs open in the centre.** Category filters, keyboard shortcuts and
+   confirmations rise 20px from 95% scale on `SPRING_LAYOUT`. They close in 160ms.
+   Reduced motion keeps only the fade. The scrim uses `TWEEN_FAST`.
+   Standard centred panels use `tokens.radius.xl` without measuring their bounds.
+   A card morph still measures the panel at rest. After scrolling an offscreen
+   trigger into view, only a fold back to it needs its new rectangle.
    While a dialog folds away it lets clicks through to the page it is uncovering. The task
    editor and the category editor's `animateFromOrigin` overlay share the card-to-dialog
    timing: `SPRING_LAYOUT` in, 220ms `EASE_STANDARD` back to the pressed card or button,

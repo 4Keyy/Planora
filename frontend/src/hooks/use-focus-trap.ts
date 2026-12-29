@@ -3,14 +3,10 @@ import { useCallback, useEffect, useEffectEvent, useState } from "react"
 // Activation order survives re-renders and excludes dialogs still animating out.
 const activeTraps: { container: HTMLElement; returnTo: HTMLElement | null }[] = []
 
-const FOCUSABLE_SELECTOR = [
-  "a[href]",
-  "button:not([disabled])",
-  "textarea:not([disabled])",
-  "input:not([disabled])",
-  "select:not([disabled])",
-  '[tabindex]:not([tabindex="-1"])',
-].join(",")
+// A native button can also opt out of Tab (e.g. the palette's scope chip).
+// Apply the exclusions to every branch so wrapping uses the actual end stops.
+const FOCUSABLE_SELECTOR =
+  ':is(a[href], button, textarea, input, select, [tabindex]):not(:disabled, [type="hidden"], [tabindex^="-"])'
 
 /**
  * Focus management for a custom modal dialog. When `active` becomes true it remembers the element

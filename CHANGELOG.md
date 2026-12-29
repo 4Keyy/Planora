@@ -53,6 +53,8 @@ All notable changes to Planora are documented here. Format follows [Keep a Chang
 
 ### Fixed
 
+- Search keeps keyboard focus inside the palette when a scope chip or a **Show all** button is present.
+
 - Dropdowns: Priority, Due date, Category and Share in the New task panel (Tasks and Dashboard), and the completed page's date filter, no longer show a scrollbar. Opening upward flashed one for about 100ms — the content's 4px entrance drift reached past the sheet's edge — and a sheet taller than the room on either side of its trigger (the calendar, mid-screen) was capped with a scrollbar for good. The sheet is now a clipping frame round its own scroller, and it opens wherever all of it fits: below, above, or laid over its trigger like a native select; only a sheet taller than the window scrolls. Measured at 1440×900, 1280×640 and 390×844, every picker opening up and down: no frame with a scrollbar. `useFixedPopoverPosition`, `.dropdown-frame`.
 - Task grids: switching filters quickly could leave a full column, an empty one and a full one, and the order across columns stopped being the sort order, because a card stayed in the column it was first dealt to. Every card is now placed on one box by a transform and the grid re-deals in the list's order on every change, gliding each card from wherever it is — even mid-flight — to its new place; no column is left empty while one to its right has cards. Tab now follows the sort order too.
 - Tests: `share-all-friends` stopped failing on "autosaves that payload" — the audience map's unmocked closeness request signed the test's store out, which switched the editor's autosave off.
@@ -105,6 +107,8 @@ All notable changes to Planora are documented here. Format follows [Keep a Chang
 - Notice accessibility: mark the positioning list as presentational so status/alert children keep their announcements without an invalid list structure; verified with axe on the production landing in Chromium and WebKit.
 
 ### Performance
+
+- Centred dialogs skip a layout measurement on open and reopen. A reduced-motion fade also skips the second trigger measurement after scrolling the trigger into view.
 
 - Opening a task: the first open of a session appeared 300ms after the press however warm its code was, and now appears in about 20ms like every other. Each screen declared its own lazy import of the editor and the warm-up used yet another, so the bundler fetched the editor twice — the dialog still waited for its own copy — and `next/dynamic` (`React.lazy`) suspends on its first render even when the module is in memory, while React holds back what replaces a fallback for 300ms. One import (`edit-todo-modal/lazy.tsx`) now serves the dialog and the warm-up, which runs on every screen that opens the editor once it is idle or at the first press (`hooks/use-warm-editor.ts`), and a loaded editor renders at once. The dialog also grows out of its card on the compositor — one `transform` handed to the browser as a Web Animation — instead of on the main thread that is mounting it, where it stuttered at 83–100ms frames on a desktop.
 

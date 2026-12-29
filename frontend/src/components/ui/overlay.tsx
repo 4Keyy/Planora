@@ -8,6 +8,7 @@ import { useExitPresence } from "@/hooks/use-exit-presence"
 import { useFocusTrap } from "@/hooks/use-focus-trap"
 import { useScrollLock } from "@/hooks/use-scroll-lock"
 import { DURATION_FAST, DURATION_UI, SPRING_LAYOUT, TWEEN_FAST } from "@/lib/animations"
+import { tokens } from "@/lib/design-tokens"
 import { takeOriginShape } from "@/lib/shared-origin"
 import { cornerRadius, dropMorph, measureAtRest, morphFrom, useOriginMorph } from "@/hooks/use-origin-morph"
 import { cn } from "@/lib/utils"
@@ -130,7 +131,7 @@ function OriginDialog({
       // start a smooth page scroll *after* we measured the landing rectangle.
       if (control && live && live.height > 0 && (live.bottom <= 0 || live.top >= window.innerHeight)) {
         control.scrollIntoView({ block: "center", behavior: "instant" })
-        live = control.getBoundingClientRect()
+        if (grow) live = control.getBoundingClientRect()
       }
       // The grid may have reflowed or the sheet changed height while open.
       // Use the last known rectangle when the original control went away.
@@ -159,7 +160,11 @@ function OriginDialog({
     // shared origin. Filters and confirmations must leave it intact.
     const origin = fromOrigin ? takeOriginShape() : null
     source.current = origin?.source
-    const { rect, radius } = measureAtRest(node)
+    // Centred drops and fades only need the rounded-xl token. Keep the
+    // untransformed measurement for a live morph or a custom corner radius.
+    const { rect, radius } = (!reduce && origin) || !node.classList.contains("rounded-xl")
+      ? measureAtRest(node)
+      : { rect: null, radius: parseFloat(tokens.radius.xl) }
     const next = reduce
       ? dropMorph(radius, 0, 1)
       : origin && rect

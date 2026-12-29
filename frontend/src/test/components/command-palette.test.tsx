@@ -847,6 +847,10 @@ describe("CommandPalette — searching", () => {
     const user = await openPalette()
     await user.type(field(), "book")
     expect(options().filter((o) => o.textContent?.startsWith("Book number"))).toHaveLength(6)
+    await user.tab({ shift: true })
+    expect(within(screen.getByRole("group", { name: "Show" })).getAllByRole("button").at(-1)).toHaveFocus()
+    await user.tab()
+    expect(field()).toHaveFocus()
     await user.click(screen.getByText("Show all 8"))
     expect(screen.getByRole("button", { name: "Tasks, 8 results" })).toHaveAttribute("aria-pressed", "true")
     expect(options().filter((o) => o.textContent?.startsWith("Book number"))).toHaveLength(8)
@@ -1718,6 +1722,17 @@ describe("CommandPalette — narrowing", () => {
     expect([list.scrollTop, preview.scrollTop]).toEqual([90, 90])
     await user.keyboard("{Enter}")
     expect(push).toHaveBeenCalledWith("/branch/t1")
+  })
+
+  it("wraps Tab in a narrowed search without landing on the pointer-only chip", async () => {
+    const user = await openPalette()
+    await user.keyboard("#trav{Tab}")
+    expect(field()).toHaveAccessibleName("Search in Travel")
+    const back = screen.getByRole("button", { name: "All results" })
+    await user.tab({ shift: true })
+    expect(back).toHaveFocus()
+    await user.tab()
+    expect(field()).toHaveFocus()
   })
 
   it("limits the search with # and narrows into a category with Tab", async () => {

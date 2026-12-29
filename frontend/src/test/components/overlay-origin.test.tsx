@@ -5,6 +5,7 @@ import type { MotionValue } from "framer-motion"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Overlay } from "@/components/ui/overlay"
 import { DURATION_FAST, DURATION_UI, EASE_STANDARD, SPRING_LAYOUT, TWEEN_FAST } from "@/lib/animations"
+import { tokens } from "@/lib/design-tokens"
 import { forgetOrigin, rememberOrigin, takeOrigin } from "@/lib/shared-origin"
 
 /**
@@ -233,6 +234,35 @@ describe("Overlay opening from a card", () => {
     expect(takeOrigin()).toEqual({ left: 40, top: 120, width: 350, height: 120 })
   })
 
+  it.each([false, true])("skips panel geometry on a centred open and interrupted exit (reduced motion: %s)", async reduce => {
+    motion.reduce = reduce
+    motion.holdExits = true
+    const sheet = (open: boolean) => <Overlay open={open} onClose={vi.fn()} title="Filter">body</Overlay>
+    const view = render(sheet(true))
+    const panel = dialog()
+    view.rerender(sheet(false))
+    view.rerender(sheet(true))
+    expect(dialog()).toBe(panel)
+    expect(opens()).toHaveLength(2)
+    expect(exits()).toHaveLength(1)
+    const reads = vi.mocked(HTMLElement.prototype.getBoundingClientRect).mock.contexts
+    expect(reads.filter(node => node === panel)).toHaveLength(0)
+    // The scaled panel compensates its radius to keep the visible corners round.
+    const startRadius = parseFloat(tokens.radius.xl) / (reduce ? 1 : 0.95)
+    await waitFor(() => expect(parseFloat(panel.style.borderRadius)).toBe(startRadius))
+    act(() => opens()[1].value.set(1))
+    await waitFor(() => expect(panel.style.borderRadius).toContain(tokens.radius.xl))
+  })
+
+  it("preserves a custom corner radius on a centred fade", async () => {
+    motion.reduce = true
+    render(<>
+      <style>{".rounded-sm { border-top-left-radius: 6px }"}</style>
+      <Overlay open onClose={vi.fn()} title="Filter" className="rounded-sm">body</Overlay>
+    </>)
+    await waitFor(() => expect(dialog().style.borderRadius).toContain("6px"))
+  })
+
   it("consumes the card but only fades under reduced motion", async () => {
     motion.reduce = true
     recordCard()
@@ -281,11 +311,14 @@ describe("Overlay opening from a card", () => {
       const panel = dialog()
       await waitFor(() => expect(panel).toHaveFocus())
       panel.getBoundingClientRect = () => new DOMRect(50, 80, 400, 400)
+      const bounds = vi.spyOn(card, "getBoundingClientRect")
       top = -620
       motion.holdExits = true
       view.rerender(sheet(false))
       expect(card.scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: "center", behavior: "instant" })
       expect(card).toHaveFocus()
+      // Only a fold needs the destination rectangle after scrolling.
+      expect(bounds).toHaveBeenCalledTimes(reduce ? 1 : 2)
       act(() => exits()[0].value.set(0))
       if (reduce) expect(panel.style.transform).toBe("none")
       else await waitFor(() => expect(panel.style.transform).toContain("translateX(-50px) translateY(-30px)"))

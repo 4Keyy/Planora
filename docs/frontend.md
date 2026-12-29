@@ -758,6 +758,11 @@ The opening frame sets initial focus only when focus is still outside the
 dialog. A control selected earlier keeps focus even if the dialog has no
 preferred initial field.
 
+The trap skips controls with a negative `tabindex`, including native buttons.
+In a narrowed search with results, Shift+Tab from the field wraps to **All results**
+or to **Details** when the preview scrolls. The chip’s remove button and the
+**Show all** shortcut stay outside the Tab order.
+
 ---
 
 ## 10. Performance
