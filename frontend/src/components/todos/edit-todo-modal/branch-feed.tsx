@@ -43,6 +43,7 @@ function formatTyping(names: string[]): string {
 
 // Snappy spring for subtask micro-interactions (toggle pop, card enter/exit).
 const SPRING_SNAP = SPRING_STANDARD
+const BRANCH_POLL_MS = 9000
 
 // Activity-rail geometry. The rail line is centred at RAIL_CENTER within a wrapper that pads its
 // content by RAIL_GUTTER, and every marker is centred on that same x so avatars and system-event
@@ -499,6 +500,7 @@ function BranchTimeline({
   // the seed count from the parent DTO to avoid a race condition where plain (Todo-status)
   // subtasks are silently ignored because the guard ran before the list loaded.
   const subtasksLoadedRef = useRef(false)
+  const subtaskSnapshotAt = useRef<number | null>(null)
 
   const setSubtaskBusy = (id: string, on: boolean) => {
     const pending = subtaskPendingRef.current
@@ -518,6 +520,7 @@ function BranchTimeline({
   // Fetch the parent's subtasks and merge by id, so server truth flows in (other users' edits,
   // completions, the inherited category) without flickering away an in-flight optimistic change.
   const loadSubtasks = useCallback(async () => {
+    const requestedAt = Date.now()
     const protectedIds = new Set(subtaskPendingRef.current)
     activeSubtaskRead.current = protectedIds
     try {
@@ -558,8 +561,10 @@ function BranchTimeline({
       // instead of falling back to the parent DTO seed. Set after setSubtasks so any subsequent
       // synchronous read of openSubtaskCount already reflects the fetched data.
       subtasksLoadedRef.current = true
+      subtaskSnapshotAt.current = requestedAt
     } catch {
-      /* a missing/forbidden parent simply yields no subtasks */
+      // Keep the last known count for completion, but retry on the next branch signal.
+      if (activeSubtaskRead.current === protectedIds) subtaskSnapshotAt.current = null
     } finally {
       if (activeSubtaskRead.current === protectedIds) activeSubtaskRead.current = null
     }
@@ -633,7 +638,7 @@ function BranchTimeline({
   // 9s cadence is a backstop for missed room events, including actions in another tab.
   useEffect(() => {
     if (editingId || editingGenesis) return
-    const id = setInterval(() => { void mergeLatest(); void loadSubtasks() }, 9000)
+    const id = setInterval(() => { void mergeLatest(); void loadSubtasks() }, BRANCH_POLL_MS)
     return () => clearInterval(id)
   }, [mergeLatest, loadSubtasks, editingId, editingGenesis])
 
@@ -648,9 +653,17 @@ function BranchTimeline({
       (payload) => {
         if (sameUserId(payload.actorId, viewerId)) return
         void mergeLatest()
-        void loadSubtasks()
+        // Comments cannot mutate the subtask list. Keep the full refresh for activity,
+        // new event types and recovery, including a failed read after a good snapshot.
+        const commentOnly = payload.action === "comment.added" ||
+          payload.action === "comment.updated" || payload.action === "comment.deleted"
+        const age = subtaskSnapshotAt.current === null ? -1 : Date.now() - subtaskSnapshotAt.current
+        // A paused or throttled poll cannot repair a missed subtask event on schedule.
+        if (!commentOnly || editingId || editingGenesis || age < 0 || age >= BRANCH_POLL_MS) {
+          void loadSubtasks()
+        }
       },
-      [mergeLatest, loadSubtasks, viewerId],
+      [mergeLatest, loadSubtasks, viewerId, editingId, editingGenesis],
     ),
   )
 

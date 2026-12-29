@@ -488,7 +488,7 @@ describe("BranchFeed", () => {
     expectConversationOnce()
     expect(screen.queryByText("Original venue")).toBeNull()
     serve([reply, child])
-    await notifyBranch()
+    await notifyBranch("subtask.changed")
     expectConversationOnce()
     await waitFor(() => expect(screen.queryByText("Book the venue")).toBeNull())
     expectConversationOnce()
@@ -500,8 +500,78 @@ describe("BranchFeed", () => {
     expectConversationOnce()
   })
 
+  it("catches up from a missed signal on the next comment when polling is paused for edits", async () => {
+    const user = hoverUser()
+    serve([message({ id: "c-own", authorId: ME, content: "Meet at ten", isOwn: true })], [subtask()])
+    renderFeed({ isOwner: false })
+    await user.hover(await screen.findByText("Meet at ten"))
+    await user.click(screen.getByRole("button", { name: "Edit message" }))
+    const editor = screen.getByDisplayValue("Meet at ten")
+    await user.type(editor, " sharp")
+    api.fetchSubtasks.mockResolvedValue([])
+    await notifyBranch()
+    await waitFor(() => expect(screen.queryByText("Book the venue")).toBeNull())
+    expect(api.fetchSubtasks).toHaveBeenCalledTimes(2)
+    expect(editor).toHaveValue("Meet at ten sharp")
+  })
+
+  it("catches up from a missed signal when the browser defers the poll", async () => {
+    const now = vi.spyOn(Date, "now")
+    try {
+      serve([], [subtask()])
+      const view = renderFeed()
+      await screen.findByText("Book the venue")
+      now.mockReturnValue(Date.now() + 9000)
+      await notifyBranch()
+      expect(api.fetchSubtasks).toHaveBeenCalledTimes(2)
+      view.unmount()
+    } finally { now.mockRestore() }
+  })
+
+  it("retries a failed subtask refresh on the next comment and then reuses the result", async () => {
+    serve([], [subtask()])
+    renderFeed()
+    await screen.findByText("Book the venue")
+    api.fetchSubtasks.mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue([subtask({ title: "Recovered venue" })])
+    await notifyBranch("subtask.changed")
+    expect(screen.getByText("Book the venue")).toBeInTheDocument()
+    await notifyBranch()
+    expect(await screen.findByText("Recovered venue")).toBeInTheDocument()
+    await notifyBranch()
+    expect(api.fetchSubtasks).toHaveBeenCalledTimes(3)
+  })
+
+  it("refreshes messages without rereading a loaded subtask list on every comment", async () => {
+    // Keep animation frames live. Advance only the branch reconciliation callback.
+    const intervals = vi.spyOn(globalThis, "setInterval")
+    try {
+      serve([], [subtask()])
+      const view = renderFeed()
+      await screen.findByText("Book the venue")
+      expect(api.fetchSubtasks).toHaveBeenCalledTimes(1)
+      for (const action of ["comment.added", "comment.updated", "comment.deleted"]) {
+        await notifyBranch(action)
+      }
+      expect(api.fetchComments).toHaveBeenCalledTimes(4)
+      expect(api.fetchSubtasks).toHaveBeenCalledTimes(1)
+
+      await notifyBranch("subtask.changed")
+      await notifyBranch("branch.activity")
+      await notifyBranch("future.action")
+      expect(api.fetchSubtasks).toHaveBeenCalledTimes(4)
+      const poll = intervals.mock.calls.find(([, ms]) => ms === 9000)?.[0]
+      if (typeof poll !== "function") throw new Error("Missing branch poll")
+      await act(async () => { poll() })
+      expect(api.fetchComments).toHaveBeenCalledTimes(8)
+      expect(api.fetchSubtasks).toHaveBeenCalledTimes(5)
+      view.unmount()
+    } finally { intervals.mockRestore() }
+  })
+
   it.each([0, 7])("reserves catch-up reads for changes after opening at key %i", async refreshKey => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    // The branch interval is longer than either catch-up window.
     try {
       const view = renderFeed({ refreshKey })
       await act(async () => vi.advanceTimersByTimeAsync(4000))
@@ -531,7 +601,7 @@ describe("BranchFeed", () => {
     renderFeed()
     await screen.findByText("Book the venue")
     api.fetchSubtasks.mockReturnValueOnce(before.promise).mockReturnValueOnce(during.promise)
-    await notifyBranch()
+    await notifyBranch("subtask.changed")
     await user.click(screen.getByRole("button", { name: "Delete subtask" }))
     expectConversationOnce()
     await waitFor(() => expect(screen.queryByText("Book the venue")).toBeNull())
@@ -539,7 +609,7 @@ describe("BranchFeed", () => {
     expect(screen.getByText("From first poll")).toBeInTheDocument()
     expect(screen.queryByText("Book the venue")).toBeNull()
     expectConversationOnce()
-    await notifyBranch()
+    await notifyBranch("subtask.changed")
     await act(async () => deleting.resolve())
     await act(async () => during.resolve([subtask(), subtask({ id: "s-2", title: "From second poll" })]))
     expect(await screen.findByText("From second poll")).toBeInTheDocument()
@@ -572,7 +642,7 @@ describe("BranchFeed", () => {
     expect(api.updateSubtask).toHaveBeenCalledWith(b.id, { title: "Sent" })
     const read = Promise.withResolvers<Todo[]>()
     api.fetchSubtasks.mockReturnValueOnce(read.promise)
-    await notifyBranch()
+    await notifyBranch("subtask.changed")
     await act(async () => second.resolve())
     await act(async () => read.resolve([a, b, subtask({ id: "new", title: "Added elsewhere" })]))
     await act(async () => first.reject(new Error("Write refused")))
@@ -1275,9 +1345,9 @@ function activityTexts() {
   return screen.getAllByText(/^Activity \d+$/).map(el => el.textContent)
 }
 
-async function notifyBranch() {
+async function notifyBranch(action = "comment.added") {
   const onChange = vi.mocked(useBranchRoom).mock.calls.at(-1)![1]
   await act(async () => onChange({
-    action: "comment.added", taskId: TODO_ID, entityId: "new", actorId: "another-user", timestamp: "2026-10-26T09:00:00Z",
+    action, taskId: TODO_ID, entityId: "new", actorId: "another-user", timestamp: "2026-10-26T09:00:00Z",
   }))
 }
