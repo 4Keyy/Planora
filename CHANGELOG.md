@@ -53,6 +53,8 @@ All notable changes to Planora are documented here. Format follows [Keep a Chang
 
 ### Fixed
 
+- New task refreshes stale categories on reopen after an interrupted read, even if a category was created in the meantime. Duplicate confirmations no longer restart the pending list request.
+
 - Search keeps keyboard focus inside the palette when a scope chip or a **Show all** button is present.
 
 - Dropdowns: Priority, Due date, Category and Share in the New task panel (Tasks and Dashboard), and the completed page's date filter, no longer show a scrollbar. Opening upward flashed one for about 100ms — the content's 4px entrance drift reached past the sheet's edge — and a sheet taller than the room on either side of its trigger (the calendar, mid-screen) was capped with a scrollbar for good. The sheet is now a clipping frame round its own scroller, and it opens wherever all of it fits: below, above, or laid over its trigger like a native select; only a sheet taller than the window scrolls. Measured at 1440×900, 1280×640 and 390×844, every picker opening up and down: no frame with a scrollbar. `useFixedPopoverPosition`, `.dropdown-frame`.

@@ -364,7 +364,12 @@ wording, and `test/quality/api-contract.contract.test.ts` fails when app code im
 Task lists and open forms mostly use component state. There is no query-cache
 framework. `use-categories.ts` keeps the viewer's category list in memory per account,
 read once when the session is restored, shared by every screen and dropped on sign-out
-(see `docs/features.md` § Categories). `use-friends.ts` shares a 60-second cache and in-flight read within the current viewer.
+(see `docs/features.md` § Categories). The 60-second lifetime starts with a successful
+full read. A confirmed edit updates the visible selection and keeps the original
+timestamp. If a stale refresh fails offline, opening New task again retries the read
+without discarding the draft. A duplicate confirmation leaves that request running.
+
+`use-friends.ts` shares a 60-second cache and in-flight read within the current viewer.
 It pages at 100 entries, bounded to 50 pages. A viewer change hides the old list immediately;
 responses from an old viewer or an invalidated generation are discarded before caching or
 paging further. `invalidateFriends()` is called after relevant profile mutations. Category-filter preferences in `localStorage` are separately

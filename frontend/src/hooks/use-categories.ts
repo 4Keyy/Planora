@@ -149,13 +149,18 @@ export function setCachedCategories(next: Category[] | ((current: Category[]) =>
   const current = snapshot()
   // A creation can beat the first read. Show confirmed rows while recovering
   // the rest, without reporting a partial list as complete to category filters.
-  const partial = typeof next === "function" && current?.status !== "ready"
-  const needsRefresh = typeof next === "function" && (partial || inflight?.userId === userId)
-  const value = typeof next === "function" ? next(current?.value ?? EMPTY) : next
+  const edit = typeof next === "function"
+  const partial = edit && current?.status !== "ready"
+  const refreshing = edit && inflight?.userId === userId
+  const value = edit ? next(current?.value ?? EMPTY) : next
+  // A repeated confirmation must not cancel the read already recovering the list.
+  if (refreshing && value === current?.value) return
+  // A single edit cannot renew the full list's TTL if revalidation fails.
+  const at = edit ? current?.at ?? 0 : Date.now()
   inflight?.controller.abort()
   inflight = null
-  publish({ userId, value: value.filter(isValid), at: Date.now(), status: partial ? "loading" : "ready" })
-  if (needsRefresh) void load(true).catch(() => undefined)
+  publish({ userId, value: value.filter(isValid), at, status: partial ? "loading" : "ready" })
+  if (partial || refreshing) void load(true).catch(() => undefined)
 }
 
 function subscribe(listener: () => void) {

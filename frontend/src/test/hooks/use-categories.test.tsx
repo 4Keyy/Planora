@@ -328,6 +328,25 @@ describe("use-categories", () => {
     expect(get).toHaveBeenCalledTimes(3)
   })
 
+  it("does not restart a recovery read when the same creation is confirmed twice", async () => {
+    const initial = Promise.withResolvers<ReturnType<typeof ok>>()
+    const recovery = Promise.withResolvers<ReturnType<typeof ok>>()
+    get.mockReturnValueOnce(initial.promise).mockReturnValueOnce(recovery.promise).mockResolvedValue(ok([HOME, WORK]))
+    signIn()
+    const { result } = renderHook(() => useCategories(true))
+    await act(() => result.current.onCategoryCreated(HOME))
+    const signal = get.mock.calls[1][1].signal as AbortSignal
+    await act(() => result.current.onCategoryCreated(HOME))
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(signal.aborted).toBe(false)
+    expect(result.current.status).toBe("loading")
+    expect(result.current.categories).toEqual([HOME])
+    await act(async () => recovery.resolve(ok([HOME, WORK])))
+    await act(async () => initial.resolve(ok([])))
+    expect(result.current.status).toBe("ready")
+    expect(result.current.categories).toEqual([HOME, WORK])
+  })
+
   it("preserves display order and a newer edit when a confirmed creation arrives twice", async () => {
     const later = { ...WORK, displayOrder: 3 }
     get.mockResolvedValueOnce(ok([later]))

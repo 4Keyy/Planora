@@ -4,7 +4,7 @@ import { AxiosError, AxiosHeaders } from "axios"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { AuthGuard } from "@/components/auth-guard"
 import { CreateTodoPanel } from "@/components/todos/create-todo-panel"
-import { resetCategoriesCache, useCategories } from "@/hooks/use-categories"
+import { getCachedCategories, resetCategoriesCache, useCategories } from "@/hooks/use-categories"
 import { api } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
 
@@ -107,6 +107,44 @@ describe("New task with the shared category read", () => {
     fireEvent.click(button("Category"))
     expect(button("Studio")).toHaveAttribute("aria-pressed", "true")
     expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
+  it("refreshes a stale list on reopening after a creation and an interrupted connection", async () => {
+    const local = { id: "local", name: "Local" }
+    const limited = new AxiosError("Limited", "ERR_BAD_REQUEST", undefined, undefined, {
+      status: 429, statusText: "", config: { headers: new AxiosHeaders() },
+      headers: { "retry-after": "2" }, data: {},
+    })
+    vi.mocked(api.get).mockResolvedValueOnce(response("Home")).mockRejectedValueOnce(limited)
+      .mockRejectedValue(new AxiosError("Offline", "ERR_NETWORK"))
+    vi.spyOn(api, "post").mockResolvedValueOnce({ ...response("Local"), data: local })
+    signIn("one")
+    await getCachedCategories()
+    vi.setSystemTime(Date.now() + 60_000)
+    render(<AuthGuard><Panel /></AuthGuard>)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    fireEvent.change(title(), { target: { value: "Prepare" } })
+    fireEvent.click(button("Category"))
+    const search = screen.getByRole("searchbox")
+    fireEvent.change(search, { target: { value: "Local" } })
+    fireEvent.keyDown(search, { key: "Enter" })
+    await act(async () => fireEvent.click(button("Create")))
+    expect(button("Clear category")).toBeEnabled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1998) })
+    expect(api.get).toHaveBeenCalledTimes(2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1 + 600 + 1500 + 4000) })
+    expect(api.get).toHaveBeenCalledTimes(6)
+
+    fireEvent.click(button("Close create task panel"))
+    const remote = response("Remote")
+    remote.data.items.push(local, { id: "Home", name: "Home" })
+    vi.mocked(api.get).mockResolvedValueOnce(remote)
+    await act(async () => fireEvent.click(button("Open create task panel")))
+    expect(api.get).toHaveBeenCalledTimes(7)
+    fireEvent.click(button("Category"))
+    expect(button("Remote")).toBeEnabled()
+    expect(button("Local")).toHaveAttribute("aria-pressed", "true")
+    expect(title()).toHaveValue("Prepare")
   })
 
   it("discards the previous draft and a late success while the next account is choosing", async () => {
