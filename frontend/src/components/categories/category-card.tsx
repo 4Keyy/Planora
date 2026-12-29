@@ -1,6 +1,6 @@
 "use client"
 
-import { forwardRef, useId, useState, type CSSProperties } from "react"
+import { forwardRef, useId, useRef, useState, type CSSProperties } from "react"
 import { AnimatePresence, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { Folder, ListTodo, Trash2 } from "lucide-react"
@@ -39,7 +39,8 @@ export const CategoryCard = forwardRef<HTMLDivElement, {
   } as CSSProperties
   const [isDeleteZoneHovered, setIsDeleteZoneHovered] = useState(false)
   const [isDeleteZoneFocused, setIsDeleteZoneFocused] = useState(false)
-  const [entrancePending, setEntrancePending] = useState(true)
+  // Consume the stagger once. Completing the entrance changes no visible card content.
+  const entrancePending = useRef(true)
   const timeline = useEnter("card", { at: arrival?.at ?? 0, index: arrival?.index ?? 0 })
   const arrives = arrival !== undefined && timeline.className !== undefined
   const springDelay = arrives ? 0 : Math.min(arrival?.index ?? 0, 8) * 0.04
@@ -52,9 +53,12 @@ export const CategoryCard = forwardRef<HTMLDivElement, {
       // Size layout would scale the rounded surface as neighbours leave the grid.
       layout="position"
       initial={arrives ? false : VARIANTS_CARD.hidden}
-      animate={{
-        ...VARIANTS_CARD.visible,
-        transition: reduce ? { duration: 0 } : { ...SPRING_RESPONSIVE, delay: entrancePending ? springDelay : 0 },
+      animate="entered"
+      variants={{
+        entered: () => ({
+          ...VARIANTS_CARD.visible,
+          transition: reduce ? { duration: 0 } : { ...SPRING_RESPONSIVE, delay: entrancePending.current ? springDelay : 0 },
+        }),
       }}
       exit={VARIANTS_CARD.exit}
       whileHover={isDeleteZoneHovered ? undefined : HOVER_LIFT}
@@ -63,8 +67,8 @@ export const CategoryCard = forwardRef<HTMLDivElement, {
         layout: reduce ? { duration: 0 } : SPRING_LAYOUT,
         default: reduce ? { duration: 0 } : SPRING_RESPONSIVE,
       }}
-      onAnimationComplete={() => setEntrancePending(false)}
-      onHoverStart={() => setEntrancePending(false)}
+      onAnimationComplete={() => { entrancePending.current = false }}
+      onHoverStart={() => { entrancePending.current = false }}
       onClick={(e) => {
         rememberOrigin(e.currentTarget.querySelector<HTMLElement>("[data-category-card]") ?? e.currentTarget)
         onEdit()

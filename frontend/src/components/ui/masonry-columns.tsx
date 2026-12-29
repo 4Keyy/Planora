@@ -1,8 +1,11 @@
 "use client"
 
 import {
+  createContext,
   forwardRef,
+  memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -424,7 +427,8 @@ export function MasonryColumns<T>({
 
   return (
     <motion.div ref={boxRef} className={cn("w-full", className)} style={measured ? { ...boxStyle, height: boxHeight } : boxStyle}>
-      <AnimatePresence initial>
+      {/* The grid positions rows itself. Only a row entering or leaving needs new presence. */}
+      <AnimatePresence initial presenceAffectsLayout={false}>
         {items.map((item, index) => {
           const key = keys[index]
           const place = placeOf(key)
@@ -469,16 +473,47 @@ interface MasonryItemProps {
  * arrival is handled, so it does not rise a second time on its own entrance.
  */
 const MasonryItem = forwardRef<HTMLDivElement, MasonryItemProps>(function MasonryItem(
-  { id, register, x, y, width, order, entranceAt, children },
+  { order, entranceAt, children, ...place },
+  forwarded,
+) {
+  const entrance = useEnter("card", { at: entranceAt ?? 0, index: order })
+  const arrives = entranceAt !== undefined && entrance.className !== undefined
+  return (
+    <RowContent.Provider value={children}>
+      <MasonryFrame
+        {...place}
+        ref={forwarded}
+        arrivalClass={arrives ? entrance.className : undefined}
+        arrivalStyle={entrance.style}
+        delay={arrives ? 0 : Math.min(order, 8) * ENTRANCE_STAGGER_S}
+      />
+    </RowContent.Provider>
+  )
+})
+
+// A single pending toggle recreates every renderItem result. Pass fresh content through
+// the stable motion frame without comparing or caching the card's props and handlers.
+const RowContent = createContext<ReactNode>(null)
+function RowBody() {
+  return useContext(RowContent)
+}
+
+type FrameProps = Omit<MasonryItemProps, "children" | "order" | "entranceAt"> & {
+  arrivalClass?: string
+  arrivalStyle?: CSSProperties
+  delay: number
+}
+
+const MasonryFrame = memo(forwardRef<HTMLDivElement, FrameProps>(function MasonryFrame(
+  { id, register, x, y, width, arrivalClass, arrivalStyle, delay },
   forwarded,
 ) {
   const present = useIsPresent()
-  const entrance = useEnter("card", { at: entranceAt ?? 0, index: order })
-  const arrives = entranceAt !== undefined && entrance.className !== undefined
+  const arrives = arrivalClass !== undefined
   // Moving a keyed node to the end of the grid restarts its CSS animations.
   // Retire only the completed timeline's class, keeping the child and its context mounted.
   const [finished, setFinished] = useState<CSSProperties | null>(null)
-  const entering = arrives && finished !== entrance.style
+  const entering = arrives && finished !== arrivalStyle
   const ref = useCallback(
     (node: HTMLDivElement | null) => {
       register(id, node)
@@ -504,7 +539,7 @@ const MasonryItem = forwardRef<HTMLDivElement, MasonryItemProps>(function Masonr
         ...SPRING_STANDARD,
         /* Stagger across the grid in reading order, capped at eight steps. Uncapped, the
            ninth card waited 360ms. */
-        delay: arrives ? 0 : Math.min(order, 8) * ENTRANCE_STAGGER_S,
+        delay,
         // A card turning back while it was leaving grows back to its size without a bounce.
         scale: SPRING_LAYOUT,
       }}
@@ -513,17 +548,17 @@ const MasonryItem = forwardRef<HTMLDivElement, MasonryItemProps>(function Masonr
           not keep an invisible row registered in the outer AnimatePresence. */}
       <PresenceContext.Provider value={null}>
         <div
-          className={entering ? entrance.className : undefined}
-          style={entering ? entrance.style : undefined}
+          className={entering ? arrivalClass : undefined}
+          style={entering ? arrivalStyle : undefined}
           onAnimationEnd={entering ? (event) => {
-            if (event.target === event.currentTarget && event.animationName === "enter-rise" && entrance.style) {
-              setFinished(entrance.style)
+            if (event.target === event.currentTarget && event.animationName === "enter-rise" && arrivalStyle) {
+              setFinished(arrivalStyle)
             }
           } : undefined}
         >
-          {arrives ? <ArrivalHandled>{children}</ArrivalHandled> : children}
+          {arrives ? <ArrivalHandled><RowBody /></ArrivalHandled> : <RowBody />}
         </div>
       </PresenceContext.Provider>
     </motion.div>
   )
-})
+}))
