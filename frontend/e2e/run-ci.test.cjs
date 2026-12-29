@@ -67,3 +67,12 @@ test('preserves expected failures and completed retries, rejects global errors a
   assert.equal(completedRun({ ...report(skipped), stats: report(passed).stats }), false);
   assert.equal(completedRun(null), false);
 });
+
+test('every attempt needs a valid outcome even when a later retry passed', () => {
+  const withRetry = first => report({
+    ...passed, status: 'flaky', results: [first, { retry: 1, status: 'passed' }],
+  });
+  assert.equal(completedRun(withRetry({ retry: 0 })), false);
+  assert.equal(completedRun(withRetry({ retry: 0, status: 'unknown' })), false);
+  assert.equal(completedRun(withRetry({ retry: 0, status: 'timedOut' })), true);
+});

@@ -373,7 +373,11 @@ nothing. `e2e/run-ci.test.cjs`, run first, checks streaming and the completion r
 Even when Playwright exits successfully, the wrapper requires a readable JSON
 report with at least one test, consistent counts, no global errors and a completed
 expected outcome for every reported test. A successful retry counts and remains
-visible in the summary. Discovery, skips and interrupted runs cannot pass this gate.
+visible in the summary. Every attempt must have a recognized outcome and
+consecutive retry index. The final attempt must match the expected outcome.
+Discovery, skips and interrupted runs cannot pass this gate. The text
+reporter masks cookies and CSRF header values in request logs and JSON.
+This redaction does not inspect images or arbitrary attachments.
 CI can upload failure PNGs, selected numeric card geometry frames and
 redacted stack startup diagnostics. HTML reports, traces, video, mail bodies
 and sink data are not published. Local HTML reports are private and may contain

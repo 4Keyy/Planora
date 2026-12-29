@@ -31,3 +31,13 @@ test('redacts opaque action tokens and rotated passwords in JSON errors', () => 
     assert(!redact(JSON.stringify({ [key]: 'opaque-fixture-value' })).includes('opaque-fixture-value'));
   }
 });
+
+test('does not print session cookies or CSRF headers from a request log', () => {
+  for (const header of ['Cookie', 'set-cookie', 'X-CSRF-Token', 'x-xsrf-token']) {
+    const value = 'refresh_token=demo; XSRF-TOKEN=test';
+    const line = '  - ' + header + ': ' + value;
+    assert.equal(redact(line), '  - ' + header + ': [REDACTED]');
+    const json = JSON.stringify({ [header]: value, status: 403 });
+    assert.equal(redact(json), JSON.stringify({ [header]: '[REDACTED]', status: 403 }));
+  }
+});

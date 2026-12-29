@@ -26,13 +26,15 @@ function run(args, { env = process.env, stdout = process.stdout, stderr = proces
 
 // A successful Playwright exit also covers discovery and skipped-only selections.
 // Check the actual attempts while the private report is still available.
+const attemptStatuses = new Set(['passed', 'failed', 'timedOut', 'skipped', 'interrupted']);
 function completedRun(report) {
   let expected = 0;
   let flaky = 0;
   try {
     const summary = aggregate(report, test => {
       const last = test.results.at(-1);
-      if (!test.results.every((attempt, index) => attempt.retry === index)) return;
+      if (!test.results.every((attempt, index) =>
+        attempt.retry === index && attemptStatuses.has(attempt.status))) return;
       if (!last || !['passed', 'failed'].includes(last.status) || last.status !== test.expectedStatus) return;
       if (test.status === 'expected') expected++;
       if (test.status === 'flaky' && last.retry > 0) flaky++;
