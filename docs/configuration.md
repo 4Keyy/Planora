@@ -231,8 +231,9 @@ so it can reach a service that recovered during the break. This policy adds no
 write retries and does not change the rate limits.
 
 Gateway and services return `429` with matching `Retry-After` and JSON `retryAfter` seconds
-from the rejecting lease's metadata (rounded up, at least 1); missing or non-positive
-metadata uses 60. See [API rate limits](API.md#rate-limits) for the response body.
+from the rejecting lease. Local durations round up. Redis adds one to the reported
+whole seconds, including zero, to cover the last blocked second. The fallback is
+60 seconds when neither value is usable. See [API rate limits](API.md#rate-limits) for the response body.
 
 ## Service Ports
 

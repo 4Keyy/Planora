@@ -32,10 +32,11 @@ This map is organized by ownership boundary. It intentionally avoids generated a
 | `Planora.sln` | backend solution | gateway, six services, building blocks, gRPC contracts, tests |
 | `Directory.Build.props` | shared .NET project defaults | `net10.0`, nullable, warnings as errors |
 | `Directory.Packages.props` | central NuGet versions | ASP.NET Core, EF Core, MediatR, Ocelot, Serilog, test packages |
-| `global.json` | pinned .NET SDK | keeps CI and the local SDK on one band |
+| `global.json` | .NET SDK selection | `10.0.100` with `rollForward: latestMajor` allows later major SDKs. CI requests `10.0.x`. |
 | `coverage.runsettings` | .NET coverage configuration | excludes generated/migration/program files |
 | `stryker-config.json`, `stryker-auth.json` | mutation-testing configuration | one general run, one scoped to Auth |
 | `Start-Planora-Docker.ps1` | Docker backend launcher | preflight, Compose, frontend |
+| `scripts/LocalPostgresVolume.psm1`, `scripts/LocalAvatarVolume.psm1` | [Local restore selection](deployment.md#local-startup) | Both launchers use `docker-compose.local-postgres.yml` for a selected restore. Docker mode also uses `deploy/compose/avatars.yml`. |
 | `Start-Planora-Local.ps1` | full local launcher (host processes) | infra in Docker, `dotnet run` services + gateway, `npm run dev` frontend, health gating, `-Lan` sharing |
 | `.editorconfig` | unified charset / EOL / indentation / C# analyzer severity hints | applies to every file in the repo |
 | `.gitleaks.toml`, `.gitleaksignore` | gitleaks ruleset extension and allowlist | Planora-specific secret detectors + env-var-interpolation allowlist |
@@ -48,7 +49,7 @@ This map is organized by ownership boundary. It intentionally avoids generated a
 | `tools/Planora.Migrator` | one-shot guarded EF Core migration runner CLI | `Program.cs`, `CollaborationBackfill.cs`, `Dockerfile` |
 | `tools/outbox` | sanitized single-processor rollout preflight; live enforcement remains T14 | `validate-topology.mjs`, `validate-topology.test.mjs`, `README.md` |
 | `deploy/fly` | Fly.io app manifests + bootstrap scripts | nine `*.fly.toml`, `setup.ps1`, `set-secrets.ps1`, `.env.fly.example`, `README.md` |
-| `perf` | k6 load-test scenarios and baseline | `k6/lib/api.js`, `k6/scenarios/{login,todo-list}.js`, `README.md` |
+| `perf` | k6 load-test scenarios and baseline | `k6/lib/api.js`, `k6/scenarios/{ordinary,login,todo-list}.js`, `README.md` |
 | `docs/INVARIANTS.md` | closed-form architectural invariants | `INV-OWN-*`, `INV-COMM-*`, `INV-AUTH-*`, `INV-AZ-*`, `INV-OBS-*`, `INV-FLOW-*` |
 
 > `deploy/fly/outbox-worker.fly.toml` is checked in but **reserved**: it points at
@@ -440,8 +441,9 @@ a `layout.tsx` only — a gap worth closing rather than a convention.
 | `frontend/src/test/hooks` | hook tests, including `use-list-navigation`, [use-new-task-shortcut](../frontend/src/test/hooks/use-new-task-shortcut.test.tsx) and [use-task-actions](../frontend/src/test/hooks/use-task-actions.test.tsx) (every page rule a task action can take) |
 | `frontend/src/test/lib`, `store`, `types`, `utils`, `app` | the rest of the frontend suite |
 | `frontend/src/test/quality` | the contract tests: `design-tokens.contract.test.ts`, `usability-contract.test.tsx`, `text-limits.contract.test.ts` and `api-contract.contract.test.ts` (runtime response schemas against the C# DTOs) |
-| `frontend/e2e/auth-todos-sharing-hidden.api.spec.ts` | Docker-backed auth/sharing/hidden flow through the API Gateway |
-| `frontend/e2e/ui` | browser specs for the five auth routes, profile update, and the tasks page |
+| `frontend/e2e/*.api.spec.ts` | Auth, sharing and hidden tasks, frozen audiences and native avatar uploads through the gateway |
+| `frontend/e2e/run-ci.cjs` | Redacts Playwright output and validates each shard report |
+| `frontend/e2e/ui` | Chromium flows including auth, profile, task motion, dashboard and archive. See the [suite catalog](../frontend/e2e/README.md#scope-of-the-suites). |
 
 ## Documentation
 

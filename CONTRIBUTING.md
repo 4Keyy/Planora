@@ -38,7 +38,8 @@ From the repository root, create a local file only on first setup:
 This first-time copy fails if the destination exists. If you already have a
 local file, skip the copy and compare key names with the template. Preserve
 intentional retention settings. Fill in the required values privately and
-check the cleanup mode before starting either launcher.
+check the cleanup mode and [storage selection](docs/deployment.md#local-startup)
+before starting either launcher.
 
 For local services:
 
@@ -97,11 +98,11 @@ npm --prefix frontend run build
 if (-not $? -or $LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
 ```
 
-For auth/todos/sharing/hidden-flow changes, run the Docker-backed e2e suite:
+For auth/todos/sharing/hidden-flow changes, prepare the [disposable E2E stack](frontend/e2e/README.md)
+with fresh fixtures, the HTTP/SMTP overlay, Mailpit, Chromium and a running
+production frontend build. These tests write data. Run in the prepared test terminal.
 
 ```powershell
-docker compose --env-file .env up -d --build
-if (-not $? -or $LASTEXITCODE -ne 0) { throw 'Compose startup failed' }
 npm --prefix frontend run e2e
 if (-not $? -or $LASTEXITCODE -ne 0) { throw 'End-to-end tests failed' }
 ```

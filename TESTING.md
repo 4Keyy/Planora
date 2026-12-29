@@ -14,6 +14,9 @@ This root file is the short test summary. The full guide is [`docs/testing.md`](
 
 ## Backend
 
+Use disposable test stores. Check `PLANORA_TEST_POSTGRES` and any broker
+fixture settings before running tests. Some suites may start Docker containers.
+
 ```powershell
 dotnet restore Planora.sln
 dotnet build Planora.sln
@@ -58,41 +61,41 @@ Configuration).
 
 ## E2E
 
+Playwright writes data. First prepare the [disposable E2E stack](frontend/e2e/README.md)
+with the HTTP/SMTP overlay, Mailpit, Chromium and a built, running Next.js
+frontend. Run this from the prepared checkout's root in the test terminal.
+
 ```powershell
-docker compose --env-file .env up -d --build
 npm --prefix frontend run e2e
 ```
 
-Playwright has `api` (gateway HTTP) and `ui` (Chromium) projects. The latter
-needs a separately built/running Next.js server; configuration does not launch
-it. The frontend must already be running. An unreachable frontend or a non-successful
-reachability response fails the prerequisite check; selected optional investigations
-have their own explicit skip conditions. Follow
-[`frontend/e2e/README.md`](frontend/e2e/README.md) and inspect skipped tests.
+The `api` project uses gateway HTTP and Chromium for avatar decoding.
+The `ui` project uses Chromium. Playwright starts neither server. A failed
+frontend request or final non-2xx response fails the reachability check.
+Inspect local skips separately. CI rejects skips and incomplete reports.
 
 E2E config:
 
 - `frontend/playwright.config.ts`
-- `frontend/e2e/auth-todos-sharing-hidden.api.spec.ts`
+- `frontend/e2e/*.api.spec.ts` and `frontend/e2e/ui/*.ui.spec.ts`
 - `.github/workflows/e2e.yml`
 
 ## Load / Performance (k6)
 
-On-demand load scenarios live in `perf/k6/` (helpers in `lib/`, scenarios in `scenarios/`). Run any scenario against a running Docker stack:
-
-```powershell
-docker compose --env-file .env up -d --build
-k6 run perf/k6/scenarios/todo-list.js -e API_BASE_URL=http://127.0.0.1:5132
-```
-
-See [`perf/README.md`](perf/README.md) for thresholds, baselines, and CI integration via `.github/workflows/perf-smoke.yml` (manual dispatch).
+Use [the k6 guide](perf/README.md#local-invocation) for fresh disposable stores,
+loopback HTTP with `perf/docker-compose.http.yml`, and independent measurements.
+Start with `ordinary.js`. The manual `perf-smoke.yml` workflow runs `login.js`
+and `todo-list.js`.
 
 ## CI
 
-`.github/workflows/ci.yml` runs markdown lint/link checks, backend restore/build/test, and frontend lint/type-check/test/build.
+`.github/workflows/ci.yml` runs Markdown lint/link checks, PowerShell launcher and
+publish configuration tests, Python checks, backend restore/build/test and
+frontend lint/type-check/test/build. Broker restart coverage requires separate
+seed and verification results on either side of the restart.
 
 `.github/workflows/e2e.yml` starts Docker and a production Next.js frontend and
-runs both API and UI Playwright projects.
+runs both Playwright projects across six shards with one worker per shard.
 
 `.github/workflows/security.yml` runs Gitleaks (with Planora-specific rules in `.gitleaks.toml`), CodeQL SAST, Trivy IaC scanning, NuGet vulnerability checks, npm audit, and a CycloneDX SBOM artifact job.
 

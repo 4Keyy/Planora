@@ -517,8 +517,9 @@ gateway's address in `ForwardedHeaders:KnownProxies` in Docker or on Fly.
 
 Gateway and service rejections return `429` with `Retry-After` and JSON
 `{ "error": "Too many requests. Please try again later.", "retryAfter": <seconds> }`.
-Both values use the rejecting lease's `RetryAfter` metadata, rounded up to whole seconds
-(at least 1). Missing or non-positive metadata falls back to 60 seconds. This also applies
+Local limits round positive delays up to whole seconds. Redis limits include the
+final blocked second, so zero seconds remaining in Redis means wait one second.
+Without usable metadata the fallback is 60 seconds. This rule also applies
 to the hourly avatar window. The `data` policy is defined but not attached to the inspected
 controllers.
 

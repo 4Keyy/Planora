@@ -23,7 +23,10 @@ This guide is for contributors working inside the Planora codebase.
 
 ## Local Workflow
 
-Recommended loop:
+Before starting, check [storage and restore selection](deployment.md#local-startup).
+The default Compose project may reuse existing volumes. A selected restore
+requires the expected six databases on loopback port 5433. The custom ports
+described below apply only without a selected restore.
 
 ```powershell
 .\Start-Planora-Local.ps1
@@ -82,22 +85,17 @@ HTTP/SMTP stack and production frontend with disposable fixture credentials.
 Do not reuse a user's environment file or running stack. Fixed container names
 and ports require a dedicated machine/runner or coordinated owner-provided overrides.
 
-For migration-touching changes:
+For migration changes, verify the six target connection strings independently
+of launcher settings. The [migration preview](deployment.md#schema-initialization-and-migration-runner)
+connects to the databases and inspects history.
 
 ```powershell
-# Preview pending migrations without applying them
 dotnet run --project tools/Planora.Migrator -- --all --list-pending
-
-# Apply, after setting ConnectionStrings__*Database env vars
-dotnet run --project tools/Planora.Migrator -- --all
 ```
 
-For performance regression sniffing:
-
-```powershell
-docker compose --env-file .env up -d --build
-k6 run perf/k6/scenarios/todo-list.js -e API_BASE_URL=http://127.0.0.1:5132
-```
+For performance checks, follow the [k6 setup](../perf/README.md#local-invocation)
+with disposable stores and the dedicated `perf/docker-compose.http.yml` overlay
+for loopback HTTP. Each load scenario writes data.
 
 For documentation-only changes:
 
@@ -339,22 +337,18 @@ not configuration.
 
 1. Change the domain/entity in the owning service.
 2. Change EF configuration in that service's Infrastructure project.
-3. If schema evolution must be auditable, generate a local migration in the owning service.
+3. For schema changes, generate and review a migration and snapshot in the owning service. Check the explicit `.gitignore` exceptions.
 4. Update `docs/database.md`.
 5. Add repository/handler tests if behavior changes.
 
 Do not create cross-service foreign keys. IDs may reference another service's concept, but the owning service must validate through service contracts.
 
-`.gitignore` still lists `**/Migrations/**`, but that pattern no longer describes the policy:
-schema evolution needs a reviewed migration policy, and Todo and Realtime already have tracked migration folders despite the ignore. Todo validates its reviewed chain and verifies legacy baseline equivalence before adoption. **Never delete a `Migrations/`
-folder during a cleanup** — `Planora.Migrator` treats an applied migration that is missing from the
-compiled assembly as drift and refuses to apply anything for that service (`INV-FLOW-5`).
-
-What happens at boot differs per service, and it matters when you add the first migration to one:
+All six services have tracked migrations. Preserve their historical files.
+`Planora.Migrator` rejects applied history that is not a prefix of the compiled chain.
 
 | Service | At startup | Consequence |
 |---|---|---|
-| Auth, Category, Collaboration, Messaging | `DatabaseStartup.EnsureReadyAsync` finds no tracked migrations and calls `EnsureCreatedAsync` | Adding the first migration changes the startup path; reconcile a deliberate baseline for existing model-created databases. Recreate only explicitly disposable development data. |
+| Auth, Category, Collaboration, Messaging | Service-specific guards use `VersionedDatabaseStartup` for history, schema and migration checks | Validate adoption against a restored copy before upgrading an existing schema |
 | Todo | `TodoDatabaseStartup` validates history/schema, then applies the reviewed chain | Verify empty databases, equivalent baselines and rejected incompatible schemas |
 | Realtime | Configured non-`Testing` hosts prepare PostgreSQL before event subscriptions; fresh/managed schemas use `DatabaseStartup`, compatible model-created schemas are verified without adopting history | Unknown history or incompatible existing schemas fail closed. Model-created databases still require an explicit migration plan before a schema upgrade; see `database.md` |
 
@@ -389,7 +383,9 @@ detail: [`database.md`](database.md).
 Run E2E only on a disposable stack with fresh fixture credentials. Fixed Compose
 container names and ports require a dedicated machine/runner or coordinated
 owner-provided overrides. CI uses `node e2e/run-ci.cjs` to redact captured output
-and publishes only failure PNGs; keep local HTML reports private because they
+and checks each shard report. [CI artifacts](../frontend/e2e/README.md#ci) include
+failure screenshots, selected geometry data and redacted diagnostics for failed
+stack startup. Keep local HTML reports private because they
 can contain disposable credentials and action links. See [testing](testing.md).
 
 ## Documentation Rules

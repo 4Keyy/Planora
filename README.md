@@ -226,8 +226,15 @@ try { $rng.GetBytes($b) } finally { $rng.Dispose() }
 
 ### 2. Start the backend with Docker Compose
 
+Use the command below only for a fresh, isolated installation. Check the Docker
+context, Compose project, container names, ports and volumes first. Existing
+volumes may be reused and startup can migrate data. The base file does not
+persist Auth uploads outside its container. Before restarting an existing stack,
+review [local storage and restore selection](docs/deployment.md#local-startup).
+For a verified restore use a Windows launcher. Plain Compose bypasses that selection.
+
 ```bash
-docker compose up --build
+docker compose -f docker-compose.yml up --build
 ```
 
 Compose starts PostgreSQL, Redis, RabbitMQ, the six APIs and the gateway. A gateway response
@@ -253,28 +260,29 @@ On Windows, **`Start-Planora-Local.ps1`** orchestrates the whole stack for fast 
 preflight (auto-resolving a .NET 10 SDK and starting Docker if needed), brings up the infrastructure
 containers, builds the solution, then launches every backend service + the gateway and the Next.js
 frontend as host processes. It polls the APIs and gateway at `/health`, checks the frontend
-when enabled and stops this run's host jobs on Ctrl+C. Data volumes survive `-Clean`.
+when enabled and stops this run's host jobs on Ctrl+C. Both Windows launchers
+use the [local storage checks](docs/deployment.md#local-startup). Data volumes survive `-Clean`.
 
 ```powershell
-.\Start-Planora-Local.ps1                 # fresh restart (rebuilds), data preserved
+.\Start-Planora-Local.ps1                 # restart with a rebuild
 .\Start-Planora-Local.ps1 -SkipBuild      # fastest restart — reuse existing build output
 .\Start-Planora-Local.ps1 -Clean          # clean rebuild, preserve data volumes
 .\Start-Planora-Local.ps1 -Lan            # also share on your Wi-Fi/LAN (prints a share URL)
 .\Start-Planora-Local.ps1 -Prod           # LAN share, but Release builds + a real `next build`
 .\Start-Planora-Local.ps1 -SkipFrontend   # backend + gateway only
-.\Start-Planora-Local.ps1 -Stop           # stop everything this script started
+.\Start-Planora-Local.ps1 -Stop           # stop tracked Local jobs, keep infrastructure
 .\Start-Planora-Local.ps1 -Help           # all options (Get-Help … -Full for annotated docs)
 ```
 
 | Flag | Effect |
 |---|---|
 | *(none)* | Stop verified host jobs in this checkout, check required ports, rebuild the solution and start the stack. |
-| `-Clean` | Clear `bin`/`obj`, run `dotnet restore` and rebuild infrastructure images with `--no-cache`. Both launchers try to clear `frontend/.next` unless `-SkipFrontend` is set. |
+| `-Clean` | Clear `bin`/`obj`, run `dotnet restore` and request a `--no-cache` build for infrastructure. The three base services use prebuilt images. Both launchers try to clear `frontend/.next` unless `-SkipFrontend` is set. |
 | `-SkipBuild` | Skip `dotnet build`; start from existing output (`--no-build`). |
 | `-SkipFrontend` | Start the backend + gateway only. Leave any running frontend and its build directory alone. |
 | `-NoBrowser` | Do not open the browser when the frontend is ready. |
 | `-Lan` | Check firewall rules for `3000` and `5132` and probe LAN reachability from the host. |
-| `-Prod` | Everything `-Lan` does, in a production configuration: Release backend builds, `ASPNETCORE_ENVIRONMENT=Production`, the Redis-backed distributed rate limiter, and `next build` + `next start` instead of the dev server. A local run terminates no TLS, so it serves plain HTTP and sets `Security__RequireHttps=false` to keep the auth cookies usable. |
+| `-Prod` | Everything `-Lan` does, in a production configuration: Release backend builds, `ASPNETCORE_ENVIRONMENT=Production`, Redis-backed service rate limits (gateway counters stay in memory), and `next build` + `next start` instead of the dev server. A local run terminates no TLS, so it serves plain HTTP and sets `Security__RequireHttps=false` to keep the auth cookies usable. |
 | `-ExitAfterHealthCheck` | Poll the gateway and API `/health` endpoints and the frontend when enabled, then stop this run's host jobs. |
 | `-Stop` | Stop this checkout's tracked Local jobs. Infrastructure and volumes stay in place. |
 
@@ -340,7 +348,8 @@ Each service has its own global 250/minute budget and stricter named policies.
 `planora:rl:<service>:global:<partition>` and `planora:rl:<service>:<policy>:<partition>`;
 the scope defaults to the lower-case application name and supports `RateLimiting__Scope`
 overrides. Gateway counters remain in-memory. A `429` returns matching `Retry-After`
-and JSON `retryAfter` seconds from the rejecting lease (rounded up, minimum 1; fallback 60).
+and JSON `retryAfter` seconds. Local delays round up. Redis adds one second to include
+the final blocked second. Missing usable metadata defaults to 60 seconds.
 See [rate-limit policies](docs/auth-security.md#rate-limiting) and
 [backend configuration](docs/configuration.md#rate-limiting).
 
@@ -370,9 +379,10 @@ Main CI also runs on eligible docs-only pushes. Workflow triggers and outputs:
 
 | Workflow | Runs on | What it does |
 |---|---|---|
-| [`ci.yml`](.github/workflows/ci.yml) | configured push branches and PRs to main/develop | markdown lint + offline link check, the backend build (`-warnaserror`) and tests, the frontend lint / type-check / test / build pipeline, coverage artefacts |
+| [`ci.yml`](.github/workflows/ci.yml) | configured push branches and PRs to main/develop | markdown lint + offline link check, PowerShell and Python checks, the backend build (`-warnaserror`) and tests including broker restart, the frontend lint / type-check / test / build pipeline, coverage artefacts |
 | [`security.yml`](.github/workflows/security.yml) | push, pull request, and weekly | **gitleaks**, **CodeQL**, **Trivy** IaC scanning, `dotnet list package --vulnerable`, `npm audit`, and CycloneDX SBOM artifacts; the frontend SBOM is attested on push |
-| [`e2e.yml`](.github/workflows/e2e.yml) | Path-filtered main pushes and PRs to main/develop, or manual dispatch | Playwright API and UI flows against Docker and a disposable SMTP sink |
+| [`nuget-vuln-pr.yml`](.github/workflows/nuget-vuln-pr.yml) | nightly at 03:00 UTC or manual dispatch | Tracks NuGet advisories in one issue and closes it after a successful clean scan. |
+| [`e2e.yml`](.github/workflows/e2e.yml) | Path-filtered main pushes and PRs to main/develop, or manual dispatch | Six Playwright shards run API and UI flows against Docker and a disposable SMTP sink |
 | [`openapi.yml`](.github/workflows/openapi.yml) | Path-filtered PRs to main/develop or manual dispatch | Swagger/Spectral artifacts for all six HTTP services |
 | [`migrations.yml`](.github/workflows/migrations.yml) | PRs to main/develop matching migration, persistence, entity, migrator, package or workflow paths, or manual dispatch | Generates SQL for six services. Applying it and verifying the resulting schema are separate steps. |
 | [`perf-smoke.yml`](.github/workflows/perf-smoke.yml) | manual dispatch only | k6 absolute-threshold scenarios against Docker |

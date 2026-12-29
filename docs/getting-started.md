@@ -55,6 +55,11 @@ GRPC_SERVICE_KEY=<at-least-16-characters>
 
 ## 2. Choose A Launch Mode
 
+First check [storage and restore selection](deployment.md#local-startup).
+Both launchers can reuse existing Compose volumes. For a verified PostgreSQL
+restore, both require the selected volume and Docker mode also requires
+[verified avatars](deployment.md#restored-avatars). Keep the originals offline.
+
 ### Option A: Docker Backend + Local Frontend
 
 ```powershell
@@ -65,7 +70,7 @@ What the script does:
 
 - loads `.env` into the process environment;
 - verifies Docker, `.env`, `JWT_SECRET`, Node, and npm;
-- stops existing Planora processes;
+- stops tracked host jobs for the selected services in this checkout and checks the frontend port when enabled;
 - starts `postgres`, `redis`, `rabbitmq`, all backend services, and the API Gateway through Docker Compose;
 - runs the Next.js frontend locally on port `3000`;
 - checks health endpoints.
@@ -91,59 +96,55 @@ Evidence: `Start-Planora-Local.ps1`, `scripts/PidManager.psm1`, `scripts/PortChe
 
 ### Clean Mode
 
-Both launch scripts support `-Clean`:
+For a clean rebuild, use the command for your launch mode.
 
 ```powershell
 .\Start-Planora-Docker.ps1 -Clean
 .\Start-Planora-Local.ps1 -Clean
 ```
 
-The scripts describe `-Clean` as a rebuild/cleanup of code artifacts or images. They explicitly do not wipe database volumes.
+`-Clean` rebuilds artifacts or images and preserves data volumes.
+It does not protect uploads stored only in a container's writable layer.
 
 ### Stopping and help
 
 Both launchers also accept `-Stop` and `-Help`:
 
-- `Start-Planora-Local.ps1 -Stop` stops every process the launcher started and
-  frees their ports, leaving infrastructure containers and data volumes untouched.
-- `Start-Planora-Docker.ps1 -Stop` stops the host frontend and runs
-  `docker compose down` (containers + network only); data volumes are preserved.
+- `Start-Planora-Local.ps1 -Stop` stops this checkout's tracked Local jobs.
+  Infrastructure containers and data volumes stay in place.
+- `Start-Planora-Docker.ps1 -Stop` stops the tracked Docker frontend and runs
+  `docker compose down --remove-orphans` for the project. Named volumes remain.
+- Ctrl+C and `-ExitAfterHealthCheck` stop this run's host jobs and leave containers running.
 - `-Help` on either prints the full option list and exits. Both also support
   `-SkipFrontend`, `-NoBrowser`, and `-ExitAfterHealthCheck`.
 
 `-SkipBuild`, `-Lan`, and `-Prod` exist on `Start-Planora-Local.ps1` only.
-`-Lan` opens the Windows Firewall for ports `3000` and `5132` (inbound, LocalSubnet
-only — it asks for elevation once), self-tests that the LAN IP actually answers, and
-prints a share URL another device on the same Wi-Fi can open.
+`-Lan` checks Windows Firewall rules for ports `3000` and `5132` and may request
+elevation to allow inbound connections from the local subnet. A successful host
+probe still needs verification from the intended client.
 
 ### Production-config run (`-Prod`)
 
-`Start-Planora-Local.ps1 -Prod` shares on the LAN exactly like `-Lan`, but runs the whole stack in a
-production configuration: Release backend builds, `ASPNETCORE_ENVIRONMENT=Production` (production
-error handling, logging and middleware), the Redis-backed distributed rate limiter, and a real
-Next.js production build (`next build` + `next start`) instead of the dev server. Because a local run
-terminates no TLS it serves plain HTTP on the LAN and sets `Security__RequireHttps=false` so the
-browser still accepts the auth cookies; real deployments keep `Secure` cookies behind their HTTPS
-front door. The first production frontend build adds about a minute to startup.
+`Start-Planora-Local.ps1 -Prod` implies `-Lan` and serves plain HTTP with
+`Security__RequireHttps=false`. Use only a trusted test network and disposable
+credentials. It runs Release builds with `ASPNETCORE_ENVIRONMENT=Production`,
+Redis-backed service limits, in-memory gateway limits and `next build` + `next start`.
+This local mode provides no TLS or [deployment readiness check](deployment.md#confirmed-rollout-blockers).
 
 ### Schema Bootstrap On First Start
 
-All six services prepare their configured stores during startup. Todo uses guarded migration-history/schema validation; Realtime prepares its optional durable log before subscriptions start. `DatabaseStartup.EnsureReadyAsync` looks at what the assembly ships: if it
-carries EF migrations it applies the pending ones with `MigrateAsync`, and if it carries none it
-creates the schema from the current EF model with `EnsureCreatedAsync` and logs a warning saying so.
+All six services have tracked EF migrations and snapshots. Normal startup may
+change the configured databases. Preserve backups and inspect schema or history
+errors on a restored copy before attempting an upgrade.
 
-Which path each service takes today:
+| Service | Startup path |
+|---|---|
+| Auth, Category, Messaging, Collaboration | Service-specific guards use `VersionedDatabaseStartup` to check history and schema before migration or compatible adoption |
+| Todo | `TodoDatabaseStartup` validates its reviewed chain and legacy schema before migration or adoption |
+| Realtime | `RealtimeDatabaseStartup` prepares the optional durable store and verifies compatible model-created schemas without adopting their history |
 
-| Service | Migrations in the repository | Startup path |
-|---|---|---|
-| Todo | reviewed historical chain and snapshot migration | `TodoDatabaseStartup`; validates history/schema before migration or compatible baseline adoption |
-| Realtime | yes — `20260615211750_InitialRealtimeNotifications` | `RealtimeDatabaseStartup`; initializes the configured durable log |
-| Auth, Category, Messaging, Collaboration | no | `EnsureCreatedAsync` |
-
-`.gitignore` carries `**/Migrations/**`, so a migration you generate locally stays yours by default;
-the Todo and Realtime files predate that rule, are tracked, and must not be deleted in a cleanup.
-Do not mix the two paths on one persistent database — see
-[`database.md`](database.md#startup-and-schema-initialization).
+New migration files must match the explicit exceptions in `.gitignore`.
+Review the [database startup rules](database.md#startup-and-schema-initialization).
 
 ## 3. Verify The System
 

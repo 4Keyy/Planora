@@ -10,8 +10,9 @@ folder. The config does not start servers; prepare the stack before running test
 
 The suite runs with one worker, `fullyParallel: false`, a 180-second test timeout,
 10-second expectation timeout and two retries on CI (zero locally). Auth setup
-respects one `Retry-After` cooldown before retrying a rate-limited request;
-production rate limits remain unchanged. Failure screenshots go to
+respects one `Retry-After` cooldown of up to 61 seconds plus a 100 ms margin
+before retrying a rate-limited request. A missing header defaults to 60 seconds.
+Production rate limits remain unchanged. Failure screenshots go to
 `test-results/playwright`; trace and video recording are disabled. Local HTML
 reports in `playwright-report` are private and may contain disposable credentials
 or action links. Do not publish them.
@@ -29,6 +30,9 @@ name alone does not isolate it. If a stack is already running on this machine,
 ask its owner for coordinated overrides before starting anything; do not reuse
 its environment file, containers, volumes, servers or real credentials.
 
+Check the Docker context and start with clean terminals. Inherited environment
+variables can override file settings. Use a fresh project name even when no
+containers are running, since stopped stacks can leave named volumes behind.
 Commands below start from that disposable repository root. Use separate
 PowerShell terminals for the server and test runner. Create a fresh `.env.e2e`
 from `.env.example`, configuring fresh fixture values for the required database,
@@ -36,10 +40,12 @@ Redis, RabbitMQ, JWT and service-key settings. Generate the mandatory SMTP
 password in the backend terminal without printing it:
 
 ```powershell
-if (Test-Path -LiteralPath '.env.e2e') {
+$fixtureRoot = (Get-Location).ProviderPath
+$fixtureEnv = Join-Path $fixtureRoot '.env.e2e'
+if (Test-Path -LiteralPath $fixtureEnv) {
     throw 'Choose a fresh disposable checkout before creating E2E configuration.'
 }
-Copy-Item -LiteralPath '.env.example' -Destination '.env.e2e'
+[IO.File]::Copy((Join-Path $fixtureRoot '.env.example'), $fixtureEnv, $false)
 # Configure fresh fixture credentials in .env.e2e before starting the stack.
 $e2eSmtpBytes = New-Object byte[] 32
 $e2eSmtpRng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
@@ -50,15 +56,22 @@ $env:E2E_SMTP_PASSWORD = ([BitConverter]::ToString($e2eSmtpBytes)).Replace('-', 
 Terminal 1 — backend:
 
 ```powershell
-docker compose --env-file .env.e2e -f docker-compose.yml -f frontend/e2e/docker-compose.http.yml up -d --build
-docker compose --env-file .env.e2e -f docker-compose.yml -f frontend/e2e/docker-compose.http.yml ps
+$project = 'planora-e2e-' + [guid]::NewGuid().ToString('N')
+if ((Get-Location).ProviderPath -ne $fixtureRoot) { throw 'Return to the disposable checkout' }
+$fixtureHash = (Get-FileHash -LiteralPath $fixtureEnv).Hash
+$compose = @('compose', '-p', $project, '--env-file', $fixtureEnv,
+    '-f', 'docker-compose.yml', '-f', 'frontend/e2e/docker-compose.http.yml')
+docker @compose up -d --build --wait
+if ($LASTEXITCODE) { throw 'Check the disposable services before testing' }
+docker @compose ps
+if ($LASTEXITCODE) { throw 'Cannot confirm disposable stack status' }
 Invoke-WebRequest http://127.0.0.1:5132/health
 Invoke-WebRequest http://127.0.0.1:8025/livez
 ```
 
 `docker-compose.http.yml` is the disposable HTTP/SMTP test overlay: it allows
 Auth cookies over loopback HTTP, adds the local browser origins to gateway CORS,
-and configures Auth to send real SMTP mail to Mailpit. The Mailpit v1.31.4 image
+disables retention in the six APIs and configures Auth to send real SMTP mail to Mailpit. The Mailpit v1.31.4 image
 is pinned by digest, its API is published only at `127.0.0.1:8025`, and SMTP is
 not published to the host. SMTP authenticates with the random fixture password;
 plaintext transport is limited to this disposable test network. The sink has
@@ -76,7 +89,7 @@ Pop-Location
 $env:NEXT_PUBLIC_API_URL = "http://127.0.0.1:5132"
 $env:NEXT_DIST_DIR = ".next-e2e"
 npm --prefix frontend run build
-npm --prefix frontend run start -- -p 3000
+npm --prefix frontend run start -- -H 127.0.0.1 -p 3000
 ```
 
 Use a production build for production CSP/chunk/hydration behavior. Development
@@ -102,9 +115,20 @@ After the run, stop the frontend in its terminal, then stop only the disposable
 stack using the same backend terminal and configuration:
 
 ```powershell
-docker compose --env-file .env.e2e -f docker-compose.yml -f frontend/e2e/docker-compose.http.yml down --remove-orphans
-Remove-Item -LiteralPath '.env.e2e'
-Remove-Item Env:E2E_SMTP_PASSWORD
+& {
+    if ($project -notmatch '^planora-e2e-[a-f0-9]{32}$' -or $compose[2] -ne $project) {
+        throw 'Check the original disposable Compose project before stopping it'
+    }
+    if ((Get-Location).ProviderPath -ne $fixtureRoot -or $compose[4] -ne $fixtureEnv -or
+        $fixtureEnv -ne (Join-Path $fixtureRoot '.env.e2e') -or
+        (Get-FileHash -LiteralPath $fixtureEnv).Hash -ne $fixtureHash) {
+        throw 'Check the original disposable checkout and configuration'
+    }
+    docker @compose down
+    if (-not $? -or $LASTEXITCODE -ne 0) { throw 'Check the disposable project before cleanup' }
+    Remove-Item -LiteralPath $fixtureEnv -ErrorAction Stop
+    Remove-Item Env:E2E_SMTP_PASSWORD
+}
 ```
 
 The suite does not delete every fixture account/task. Keep its remaining data
@@ -170,9 +194,9 @@ before attempting cleanup. An HTTP 502 during cleanup still fails the test.
 The broker health check waits for the AMQP listener on port 5672 so the
 first consumers can connect on a cold start.
 
-After stopping Next.js, use `docker @compose down` in the original backend
-terminal for this run only. The project volumes retain test data. Follow the
-credential cleanup above. The default CI workflow uses its own two-file setup.
+After stopping Next.js, run the cleanup block above in the original backend
+terminal with this run's three-file `$compose` array. The project volumes retain
+test data. The default CI workflow uses its own two-file setup.
 
 ## Authentication fixtures and prerequisite failures
 
@@ -193,7 +217,7 @@ from logs or production mailboxes.
 | `E2E_DISPOSABLE_PROJECT` | required with outage container | Declared disposable Compose project; inspect must match project/service labels and running state before stop/start by immutable ID |
 
 UI files call `requireFrontendReachable()` before running. An unreachable frontend
-or a response ≥500 fails the suite; required services cannot silently turn a run
+or a final non-2xx response fails the probe. Required services cannot silently turn a run
 green through skipped tests. The probe alone does not prove that the complete
 frontend/backend stack is healthy. Reset/verification flows also require Mailpit
 and successful SMTP delivery. Inspect test totals and the process exit code.

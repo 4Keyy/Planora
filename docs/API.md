@@ -173,18 +173,22 @@ partitioned limiter — a request must satisfy every window that applies to it:
 | auth | 60 requests/minute | `auth:` + client IP | paths under `/auth/api/v1/auth` only; `OPTIONS` preflights bypass it |
 
 Both gateway windows are fixed windows of one minute. Gateway and service rejections are
-`429 Too Many Requests` with matching `Retry-After` and JSON `retryAfter` values: the seconds
-until the rejecting window resets, from the lease's `RetryAfter` metadata, rounded up to
-whole seconds (minimum 1). Missing or non-positive metadata falls back to 60 seconds.
-For example, a lease reporting 12 seconds returns `Retry-After: 12` and
+`429 Too Many Requests` with matching `Retry-After` and JSON `retryAfter` seconds.
+The server rounds a positive local `TimeSpan` up to whole seconds. For Redis
+it adds one to the nonnegative whole-second value because the expiry second
+is still blocked. A Redis value of `0` gives a one-second wait. Without usable
+metadata the server returns 60 seconds.
+
+For a local delay of 12 seconds the response has `Retry-After: 12` and
 `{ "error": "Too many requests. Please try again later.", "retryAfter": 12 }`.
+A Redis value of 12 gives 13 in both places.
 
 The gateway and browser-facing API policies expose `Retry-After` to allowed origins.
 The web client prefers the header (seconds or HTTP date). If it is unavailable on
-a 429, the category, friend list and token refresh clients also accept a positive integer
+a 429, the CSRF, category, friend list and token refresh clients also accept a positive integer
 `retryAfter` from the JSON body. Category and friend list reads stop automatic retries for delays
-over a minute. Refresh waits between one second and five minutes, with a one-minute
-fallback when the delay is unknown. A CSRF failure carries only the header and status.
+over 61 seconds. Refresh waits between one second and five minutes, with a one-minute
+fallback when the delay is unknown. The CSRF helper retains only status and retry metadata.
 
 ## Gateway Route Map
 

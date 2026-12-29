@@ -23,13 +23,9 @@ No. The backend is split into Auth, Todo, Category, Collaboration, Messaging, Re
 
 ### Is there a public production deployment guide?
 
-Yes. The production target is **Fly.io**; the per-app manifests live in
-[`../deploy/fly/`](../deploy/fly/), the CD workflow at
-[`.github/workflows/cd.yml`](../.github/workflows/cd.yml), and the
-zero-to-deployable walkthrough in
-[`deployment.md`](deployment.md) "Bootstrap workflow — zero to deployable
-in three commands". Migration governance is centralized in
-[`tools/Planora.Migrator/`](../tools/Planora.Migrator/).
+The [deployment guide](deployment.md) describes the Fly.io target,
+[manifests](../deploy/fly/), [CD workflow](../.github/workflows/cd.yml)
+and [migration runner](../tools/Planora.Migrator/).
 
 Production activation also requires resolving the [confirmed rollout blockers](deployment.md#confirmed-rollout-blockers), configuring actual service addresses/ports and choosing frontend hosting. Optional telemetry exporters remain disabled without their endpoints; core database/broker/JWT requirements are not optional.
 
@@ -53,7 +49,7 @@ npm --prefix frontend run dev
 
 ### Can I run backend services locally instead of in Docker?
 
-Yes. Use:
+Yes. Review [local storage and restore selection](deployment.md#local-startup) first.
 
 ```powershell
 .\Start-Planora-Local.ps1
@@ -113,11 +109,15 @@ No. Keep machine-specific tooling, credentials, caches and private working notes
 
 ### Are EF migrations committed?
 
-Todo and Realtime have tracked migrations; generated migration paths are nevertheless ignored for new untracked files. Auth, Category, Collaboration and Messaging currently use model bootstrap when no local migrations are compiled. Todo validates its reviewed chain and adopts only equivalent legacy baselines. Realtime initializes its configured durable store at startup. See [Database](database.md).
+All six services have tracked EF migrations and snapshots. `.gitignore` lists
+explicit exceptions for reviewed files. Check [startup and adoption rules](database.md#startup-and-schema-initialization)
+before upgrading existing data.
 
 ### Is there e2e browser testing?
 
-Yes. Playwright has an API project for `auth-todos-sharing-hidden.api.spec.ts` and a Chromium UI project under `frontend/e2e/ui`. UI specs cover auth routes, profile and tasks. CI builds/starts the frontend plus Compose stack. See [Testing](testing.md) for setup, scope and measured results.
+Yes. Playwright covers auth, sharing, frozen audiences and avatar uploads in
+the API project and browser flows in Chromium. Prepare a [disposable stack](../frontend/e2e/README.md)
+before running the suite. See [Testing](testing.md) for scope and measured results.
 
 ### How do I report a security issue?
 

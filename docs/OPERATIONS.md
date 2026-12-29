@@ -29,6 +29,10 @@ The operator-facing entry point. For the full background read:
 
 ## Local Operations
 
+Check [storage and restore selection](deployment.md#local-startup) before either
+launcher. Confirm the Docker context and ownership of the project, containers,
+ports and volumes. Keep the original data offline during a restore drill.
+
 Start Docker backend containers plus local frontend:
 
 ```powershell
@@ -42,7 +46,7 @@ Next.js frontend as host processes (health-gated; Ctrl+C for graceful shutdown):
 .\Start-Planora-Local.ps1                # full stack on the host
 .\Start-Planora-Local.ps1 -SkipBuild     # fastest restart (reuse existing build)
 .\Start-Planora-Local.ps1 -Lan           # also share on the Wi-Fi/LAN (prints the URL)
-.\Start-Planora-Local.ps1 -Stop          # stop everything it started
+.\Start-Planora-Local.ps1 -Stop          # stop tracked Local jobs, keep infrastructure
 .\Start-Planora-Local.ps1 -Help          # all flags (Get-Help … -Full for annotated docs)
 ```
 

@@ -44,7 +44,7 @@ The sections below distinguish configured gates, observed results and test gaps.
 | Load / perf scenarios | `perf/k6/scenarios`, `perf/k6/lib`, `perf/README.md` | k6 (JavaScript) |
 | Perf CI dispatch | `.github/workflows/perf-smoke.yml` | workflow_dispatch only |
 | Migration script artifacts | `.github/workflows/migrations.yml` | `dotnet ef migrations script --idempotent`, six DB-owning services; EF CLI 10.0.8 after restore/Release build |
-| OpenAPI artifacts | `.github/workflows/openapi.yml` | `dotnet swagger tofile`, all six HTTP services; Testing skips Todo/Collaboration startup migrations |
+| OpenAPI artifacts | `.github/workflows/openapi.yml` | `dotnet swagger tofile`, all six HTTP services use dedicated schema factories without starting the application host |
 
 ## Backend Commands
 
@@ -208,8 +208,9 @@ project drives a real Chromium browser against Next.js; helpers create/verify
 accounts through the gateway and SMTP mail delivered to a disposable Mailpit sink.
 This is separate from the UI-audit scripts, which route API calls to fixtures and
 cannot establish backend integration correctness. The suite uses one worker, a
-180-second test timeout and two retries on CI; auth setup respects one
-`Retry-After` cooldown without changing the application's rate limits.
+180-second test timeout and two retries on CI. Auth setup allows one cooldown
+after HTTP 429, up to 61 seconds plus a 100 ms margin. A missing `Retry-After`
+defaults to 60 seconds. The application limits stay in force.
 
 API flow exercised by `frontend/e2e/auth-todos-sharing-hidden.api.spec.ts`:
 
@@ -271,6 +272,12 @@ waiting for a later mount, answered once, expiring — and `shortcuts-overlay.te
 `frontend/src/test/quality/usability-contract.test.tsx` also verifies the create panel: collapsed, it shows "New task" with "Date, category, audience" and advertises no key (C requests title focus through the page-scoped hook); opened by pointer, its title is NOT focused — a field lights up only after a click or a keystroke — and the first printable key pressed from nowhere moves focus into the title. `todo-heavy-components.test.tsx` covers the edges of that type-to-focus rule (Ctrl/Cmd chords, Space, another field, an open selector popover) and locks the task card's control rail: the circle in the middle row of a `1fr auto 1fr` grid with a 106px active rail, the eye always aligned below it in the same rail with its hit area moved 6px down, and a completed card with no empty chip row. `src/test/store/toast.test.ts` covers the notice store (durations, repeats counted, clocks stopping while read, actions, in-place updates, the limit), `dashboard-primitives.test.tsx` the undo offer through the stack (including the window holding while the stack is read), and `segment-error.test.tsx` the crash and offline scenes.
 
 `frontend/src/test/lib/audience-map.test.ts` covers the audience map's geometry and rules: at most twelve seats on the first circle and the rest outward one gap apart, no two seats closer than a seat and a name from 3 to 150 friends, every seat exactly on its circle and evenly round it, who sits where (the closest first; a friend chosen from far out brought in while the eleven closest keep their seats; an older list's overflow next), the short way round, stable per-id phases, the twelve-by-name limit (`toggleAudience`) and the opening view — 10% closer than the plain fit, framed on the first circle's middle, never past the frame or farther than before (`openingView`, `framedZoom`). `audience-map.test.tsx` drives the map itself — chips and seats, All friends and Only you, the counter, the seats and chips locked at twelve, the refusal note and its timeout, and the map without chips whose seats are the buttons, and the folded dock (inert until opened, `aria-expanded`/`aria-controls`, tools nearest the toggle first). `audience-motion.test.tsx` covers the shared motion: the on-screen check (no without IntersectionObserver, so the drift never runs in jsdom), the clock, the drift's reach, and a thread's life — drawn, reeled in before it goes, gone at once under reduced motion, light and ripple only when allowed. `share-all-friends.test.tsx` checks the same All friends rules through the New task panel's map and the task editor; it mocks `use-friend-affinity`, whose real request failed in jsdom, made the client's refresh sign the store out and so switched the editor's autosave off. `ui-wrappers.test.tsx` covers `dealColumns` (list order, shortest then leftmost within a row, a near-equal row dealt left to right, no skipped column, a card higher than the one before it only to its right and within `ROW_PX`, a card placed by the cards before it only) and `MasonryColumns` with jsdom's missing layout stubbed (`offsetHeight` from each card's `data-h`, a 900px `clientWidth`): one box in list order, a fresh deal that keeps mounted cards, the server's CSS-grid paint (`renderToString`) and breakpoints. `utils/sort-tasks.test.ts` covers hidden tasks: after every open task, the hidden urgent ones after the last open urgent task or heading the hidden tier, the card's urgency rule, in-work order and held places. The plate crossfade waits in `todo-heavy-components.test.tsx` allow 4 s: an outgoing value stays mounted until its exit finishes, which can take longer than `waitFor`'s default second while the whole suite loads the machine.
+
+`frontend/src/test/components/edit-todo-modal-clear.test.tsx` counts branch
+renders with a stub feed during portal attachment and focus setup. It checks
+focus restoration after exit and isolates pending owner, viewer and note
+changes across task switches. `checkModal` in
+`frontend/e2e/ui/_motion-pagination-modal.ts` measures browser latency.
 
 The signed-in pages are driven through their real handlers with stand-in cards, panels and
 editors that expose those handlers as buttons: `test/app/dashboard-page.test.tsx`,
@@ -354,7 +361,7 @@ npm --prefix frontend run e2e:report
 Verification/reset tokens come from delivered mail, not application logs or stored
 hashes. The full auth/sharing flow requires successful email verification because
 friendship requests require verified active users. An unavailable frontend or a
-response >=500 fails the reachability hook; required services cannot silently skip
+response outside the 2xx range fails the reachability hook. Required services cannot silently skip
 the browser suite. Inspect test totals and the process exit code before claiming success.
 
 CI invokes `node e2e/run-ci.cjs --shard=N/6` from `frontend/`; arguments after the
@@ -367,7 +374,8 @@ Even when Playwright exits successfully, the wrapper requires a readable JSON
 report with at least one test, consistent counts, no global errors and a completed
 expected outcome for every reported test. A successful retry counts and remains
 visible in the summary. Discovery, skips and interrupted runs cannot pass this gate.
-CI uploads only failure PNGs. HTML reports, traces, video, mail bodies
+CI can upload failure PNGs, selected numeric card geometry frames and
+redacted stack startup diagnostics. HTML reports, traces, video, mail bodies
 and sink data are not published. Local HTML reports are private and may contain
 disposable credentials or action links, so do not upload them. The workflow cleans
 up the disposable stack and `.env.e2e` after the run.
@@ -593,26 +601,24 @@ initial advisory stage. Refresh budgets only after reviewing an intentional size
 
 ## Performance / Load (k6)
 
-The k6 baseline lives in [`perf/k6/`](../perf/k6/). Two scenarios ship today; both share `lib/api.js` (CSRF bootstrap, register, login) so new scenarios extend the lib instead of duplicating boilerplate.
+Three scripts in [`perf/k6/`](../perf/k6/) share the CSRF, registration and
+login helpers in `lib/api.js`. Start with the single-reader scenario.
 
 | Scenario | Endpoint(s) | Stage profile | Key thresholds |
 |---|---|---|---|
+| `scenarios/ordinary.js` | Authenticated Todo list | 65 reads with one VU, 1 s apart, 2 min deadline | 65 reads, all checks pass, Todo p95 < 400 ms and p99 < 800 ms, HTTP failures < 1% |
 | `scenarios/login.js` | `POST /auth/api/v1/auth/login` after CSRF fetch and one-time register | warmup 10s @ 1 VU → ramp 20s @ 5 VUs → steady 30s @ 10 VUs | `login p95<800ms`, `p99<1500ms` (steady), `csrf p95<200ms`, `http_req_failed<1%` |
 | `scenarios/todo-list.js` | `GET /todos/api/v1/todos?pageNumber=1&pageSize=20` (real auth context) | warmup 10s @ 1 VU → steady 30s @ 10 VUs | `todo_list p95<400ms`, `p99<800ms`, `http_req_failed<1%` |
 
-Run locally against the Docker stack:
+Follow the [local invocation guide](../perf/README.md#local-invocation).
+Each independent run needs fresh disposable storage. Use the
+[`perf/docker-compose.http.yml` overlay](../perf/docker-compose.http.yml)
+only on an isolated loopback HTTP stack. The scripts register accounts.
+A 429 interrupts the run and must be investigated before comparing latency.
 
-```powershell
-docker compose --env-file .env up -d --build
-k6 run perf/k6/scenarios/todo-list.js -e API_BASE_URL=http://127.0.0.1:5132
-
-# With JSON output for later diffing against a baseline:
-k6 run --out json=perf/results/todo-list.json `
-  perf/k6/scenarios/todo-list.js `
-  -e API_BASE_URL=http://127.0.0.1:5132
-```
-
-[`.github/workflows/perf-smoke.yml`](../.github/workflows/perf-smoke.yml) reproduces the same flow in CI on `workflow_dispatch` — load tests are deliberately not on every PR. Absolute latency numbers are hardware-bound; the value is in catching `+20%`-class regressions on the same runner class. Baselines, when established for a release-candidate hardware shape, live under `perf/baselines/`.
+[`perf-smoke.yml`](../.github/workflows/perf-smoke.yml) runs on manual dispatch.
+The thresholds above are absolute. Compare runs on equivalent hardware.
+The repository has no automatic percentage regression comparison.
 
 ## Migration Script Artifacts (per PR)
 
@@ -806,8 +812,9 @@ HTTP 200 from the gateway, all six service probes and Mailpit.
 `.github/workflows/e2e.yml` runs both Playwright projects on path-filtered pushes to
 main, pull requests to main/develop, and manual dispatch. Push and PR paths match. It starts the Docker stack using temporary
 environment secrets, waits for gateway health, installs Chromium, builds and
-starts Next.js, runs `node e2e/run-ci.cjs`, publishes redacted diagnostics and
-only failure PNGs, and cleans up frontend/containers and `.env.e2e`. The suite runs in
+starts Next.js and runs `node e2e/run-ci.cjs`. Artifacts can include redacted
+startup diagnostics, failure PNGs and numeric card geometry frames. CI cleans
+up the frontend, containers and `.env.e2e`. The suite runs in
 six shards — one job each, with its own Docker stack and a 75-minute limit, and whole
 spec files per shard. With one worker it runs for well over two hours: every run on
 `main` until 2026-10-26 hit the former single job's 30-minute limit about half-way
