@@ -203,8 +203,10 @@ documented purpose where a filter is configured.
 
 **INV-DATA-5.** With `RealtimeDatabase` configured, accepted `NotificationEvent` payloads
 are persisted before SignalR push and deduplicated by unique `SourceEventId` while the row
-exists. Once task or recipient cleanup commits, the deletion guard prevents subsequent
-inserts and their push calls. Without that connection string, the null store performs
+exists. Once task, linked subtask or recipient cleanup commits, the deletion guard
+prevents subsequent inserts and their push calls for that scope. The consumer checks
+the current Todo content audience before each task-scoped reservation, including
+redelivery, even on ephemeral hosts. Without that connection string, the null store performs
 ephemeral push and has no persistence, deduplication or deletion guards.
 
 - The [store](../Services/RealtimeApi/Planora.Realtime.Infrastructure/Services/NotificationStore.cs)

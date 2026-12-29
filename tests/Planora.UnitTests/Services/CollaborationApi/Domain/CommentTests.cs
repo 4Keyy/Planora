@@ -99,6 +99,42 @@ public class CommentTests
         Assert.Empty(comment.DomainEvents);
     }
 
+    [Fact]
+    public void SystemActivity_WithoutActorId_CannotReintroduceAnUnlinkedNameOnReplay()
+    {
+        var source = Guid.NewGuid();
+        var child = Guid.NewGuid();
+        Comment Replay() => Comment.CreateSystemActivity(_taskId, Guid.Empty, "Old actor",
+            "completed a subtask: Draft", source, child);
+
+        var first = Replay();
+        first.RemoveSystemActor(_authorId);
+        var replay = Replay();
+
+        Assert.Equal("Someone completed a subtask: Draft", first.Content);
+        Assert.Equal(first.Content, replay.Content);
+        Assert.Equal(first.Id, replay.Id);
+        Assert.Equal(child, replay.SourceSubtaskId);
+        Assert.Null(replay.SystemActorId);
+        Assert.Null(replay.SystemActorNameLength);
+    }
+
+    [Fact]
+    public void SystemActivity_ErasureOnlyRemovesTheLinkedPrefixOnce()
+    {
+        const string activity = "completed a subtask: Same 🧪";
+        var entry = Comment.CreateSystemActivity(_taskId, _authorId, " Same 🧪 ", activity, Guid.NewGuid());
+        entry.RemoveSystemActor(Guid.NewGuid());
+        Assert.Equal($"Same 🧪 {activity}", entry.Content);
+        Assert.Equal(_authorId, entry.SystemActorId);
+
+        entry.RemoveSystemActor(_authorId);
+        entry.RemoveSystemActor(_authorId);
+        Assert.Equal($"Someone {activity}", entry.Content);
+        Assert.Null(entry.SystemActorId);
+        Assert.Null(entry.SystemActorNameLength);
+    }
+
     // Note: the genesis comment (task description) is no longer a stored Comment — it is the
     // single-source-of-truth TodoItem.Description, synthesised into the timeline on read. The
     // former CreateGenesis / UpdateGenesisContent domain methods were removed with that change.

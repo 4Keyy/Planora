@@ -52,11 +52,30 @@ public sealed class AllFriendsSnapshotPolicyTests
     [Fact]
     public async Task ContentAudience_PreservesCancellation()
     {
-        var task = TodoItem.Create(Guid.NewGuid(), "frozen", isPublic: true, allFriendsSnapshotAt: DateTime.UtcNow);
+        var task = TodoItem.Create(Guid.NewGuid(), "frozen", isPublic: true,
+            sharedWithUserIds: [Guid.NewGuid()], allFriendsSnapshotAt: DateTime.UtcNow);
         var friends = new Mock<IFriendshipService>();
         friends.Setup(x => x.GetFriendshipsAsync(task.UserId, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new OperationCanceledException());
         await Assert.ThrowsAsync<OperationCanceledException>(() => RealtimeAudience.ResolveContentAsync(task, friends.Object, default));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EmptyContentAudience_PreservesCancellationWithoutCallingAuth(bool frozen)
+    {
+        var task = TodoItem.Create(Guid.NewGuid(), "empty", isPublic: frozen,
+            allFriendsSnapshotAt: frozen ? DateTime.UtcNow : null);
+        var friends = new Mock<IFriendshipService>(MockBehavior.Strict);
+        var token = new CancellationToken(canceled: true);
+
+        var error = await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            RealtimeAudience.ResolveContentAsync(task, friends.Object, token));
+        Assert.Equal(token, error.CancellationToken);
+        var audience = await RealtimeAudience.ResolveContentAsync(task, friends.Object, CancellationToken.None);
+        Assert.Equal(task.UserId, Assert.Single(audience));
+        friends.VerifyNoOtherCalls();
     }
 
     [Fact]

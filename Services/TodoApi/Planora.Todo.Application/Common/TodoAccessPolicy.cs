@@ -9,9 +9,11 @@ namespace Planora.Todo.Application.Common;
 /// with the dynamic All friends fallback restricted to public rows not yet backfilled.</summary>
 public static class TodoAccessPolicy
 {
+    internal static bool HasDynamicAudience(TodoItem todo) =>
+        todo.IsPublic && todo.AllFriendsSnapshotAt == null;
+
     public static bool HasFriendVisibility(TodoItem todo, Guid viewerId) =>
-        todo.SharedWith.Any(share => share.SharedWithUserId == viewerId) ||
-        (todo.IsPublic && todo.AllFriendsSnapshotAt == null);
+        HasDynamicAudience(todo) || todo.SharedWith.Any(share => share.SharedWithUserId == viewerId);
 
     public static async Task<bool> CanAccessAsync(TodoItem todo, Guid viewerId,
         IFriendshipService friendshipService, CancellationToken cancellationToken) =>

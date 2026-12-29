@@ -1,5 +1,13 @@
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using Planora.BuildingBlocks.Application.Messaging.Events;
+using Planora.BuildingBlocks.Domain.Exceptions;
+using Planora.Collaboration.Application.Features.IntegrationEvents;
+using Planora.Collaboration.Domain.Enums;
+using Planora.Collaboration.Infrastructure.Persistence;
+using Planora.Collaboration.Infrastructure.Persistence.Repositories;
 using Planora.BuildingBlocks.Application.Context;
 using Planora.Collaboration.Application.DTOs;
 using Planora.Collaboration.Application.Features.Comments.Queries.GetComments;
@@ -52,6 +60,63 @@ public sealed class CommentActivityIdentityQueryTests
             Assert.Equal(JsonValueKind.Null, absentIdentity.ValueKind);
         }
         Assert.Equal(text, Assert.Single(items, item => item.Id == legacy.Id).Content);
+    }
+
+    [Fact]
+    [Trait("TestType", "Security")]
+    public async Task RepeatedErasure_RemovesQuoteAndActorBeforeRead_AndRevokedViewerCannotReadAgain()
+    {
+        var task = Guid.NewGuid();
+        var owner = Guid.NewGuid();
+        var viewer = Guid.NewGuid();
+        var erased = Guid.NewGuid();
+        var child = Guid.NewGuid();
+        await using var db = new CollaborationDbContext(new DbContextOptionsBuilder<CollaborationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var original = Comment.Create(task, erased, "Former", "Old message");
+        var reply = Comment.CreateReply(task, viewer, "Viewer", "Keep reply",
+            ReplyTargetType.Comment, original.Id, erased, original.AuthorName, original.Content);
+        var activity = Comment.CreateSystemActivity(task, erased, "Former", "completed a subtask: Draft",
+            Guid.NewGuid(), child);
+        db.Comments.AddRange(original, reply, activity);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var comments = new CommentRepository(db);
+        var consumer = new UserDeletedEventConsumer(comments, NullLogger<UserDeletedEventConsumer>.Instance);
+        var deletion = new UserDeletedIntegrationEvent(erased, "synthetic@example.test");
+        await consumer.HandleAsync(deletion, CancellationToken.None);
+        db.ChangeTracker.Clear();
+        await consumer.HandleAsync(deletion, CancellationToken.None);
+
+        var access = new Mock<ITaskAccessService>();
+        access.SetupSequence(a => a.CheckCommentAccessAsync(task, viewer, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TaskAccessResult(true, true, owner, [owner, viewer], "", null))
+            .ReturnsAsync(new TaskAccessResult(true, false, owner, [], "", null));
+        var users = new Mock<IUserService>(MockBehavior.Strict);
+        users.Setup(u => u.GetUserProfilesAsync(It.Is<IEnumerable<Guid>>(ids => ids.SequenceEqual(new[] { viewer })),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, UserProfile>());
+        var handler = new GetCommentsQueryHandler(comments,
+            Mock.Of<ICurrentUserContext>(u => u.UserId == viewer), access.Object, users.Object);
+
+        var page = await handler.Handle(new GetCommentsQuery(task), CancellationToken.None);
+        var items = page.Value!.Items.ToArray();
+        Assert.Equal(2, items.Length);
+        var remaining = Assert.Single(items, i => i.Id == reply.Id);
+        Assert.Equal("Keep reply", remaining.Content);
+        Assert.Null(remaining.ReplyToId);
+        Assert.Null(remaining.ReplyToAuthorId);
+        Assert.Null(remaining.ReplyToAuthorName);
+        Assert.Null(remaining.ReplyToPreview);
+        var note = Assert.Single(items, i => i.Id == activity.Id);
+        Assert.Equal("Someone completed a subtask: Draft", note.Content);
+        Assert.Equal(child, note.SourceSubtaskId);
+        Assert.Equal(Guid.Empty, note.AuthorId);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() =>
+            handler.Handle(new GetCommentsQuery(task), CancellationToken.None));
+        Assert.Single(users.Invocations);
     }
 
     [Fact]

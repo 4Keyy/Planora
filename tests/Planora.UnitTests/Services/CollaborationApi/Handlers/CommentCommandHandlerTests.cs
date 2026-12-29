@@ -108,6 +108,8 @@ public sealed class CommentCommandHandlerTests
         Assert.Equal(quotedAuthor, dto.ReplyToAuthorId);
         Assert.Equal("Anna M", dto.ReplyToAuthorName);
         Assert.Equal("Original message text", dto.ReplyToPreview);
+        Assert.All(fixture.OutboxMessages.Where(m => m.Type.Contains("NotificationEvent")),
+            m => Assert.Null(JsonSerializer.Deserialize<NotificationEvent>(m.Content)!.SourceSubtaskId));
         Assert.False(dto.ReplyToDeleted);
 
         // Quoted author gets the dedicated reply notification; the other participant the generic one;
@@ -196,6 +198,36 @@ public sealed class CommentCommandHandlerTests
         Assert.Equal(subtaskAuthor, dto.ReplyToAuthorId);
         Assert.Equal("Collect the hiring numbers", dto.ReplyToPreview);
         Assert.Single(fixture.OutboxMessages, m => m.Type.Contains("NotificationEvent") && m.Content.Contains("comment.reply"));
+    }
+
+    [Fact]
+    [Trait("TestType", "Regression")]
+    public async Task AddComment_OnlyTheDirectSubtaskReplyNotificationCarriesTheChildKey()
+    {
+        var fixture = new Fixture();
+        var owner = Guid.NewGuid();
+        var creator = Guid.NewGuid();
+        var child = Guid.NewGuid();
+        fixture.GrantAccess(owner, [owner, creator, fixture.UserId]);
+        fixture.Access.Setup(x => x.GetSubtaskBriefAsync(fixture.TaskId, child, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SubtaskBrief(true, "Draft", creator));
+
+        var result = await fixture.AddHandler().Handle(
+            new AddCommentCommand(fixture.TaskId, "Reply", "subtask", child), CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(creator, result.Value!.ReplyToAuthorId);
+        var notices = fixture.OutboxMessages.Where(m => m.Type == typeof(NotificationEvent).AssemblyQualifiedName)
+            .Select(m => JsonSerializer.Deserialize<NotificationEvent>(m.Content)!).ToArray();
+        Assert.Equal(2, notices.Length);
+        var direct = Assert.Single(notices, n => n.Type == NotificationType.CommentReply);
+        Assert.Equal(creator, direct.UserId);
+        Assert.Equal(fixture.TaskId, direct.TaskId);
+        Assert.Equal(child, direct.SourceSubtaskId);
+        var general = Assert.Single(notices, n => n.Type == NotificationType.CommentAdded);
+        Assert.Equal(owner, general.UserId);
+        Assert.Equal(fixture.TaskId, general.TaskId);
+        Assert.Null(general.SourceSubtaskId);
     }
 
     [Fact]

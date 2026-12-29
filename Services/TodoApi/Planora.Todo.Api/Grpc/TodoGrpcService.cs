@@ -55,8 +55,22 @@ public class TodoGrpcService : TodoService.TodoServiceBase
             return new CheckTaskCommentAccessResponse { Exists = false, HasAccess = false, OwnerId = string.Empty };
         }
 
-        var hasAccess = await TodoAccessPolicy.CanAccessAsync(
-            todoItem, requesterId, _friendshipService, context.CancellationToken);
+        // The participant list already uses a fresh, uncached snapshot of accepted
+        // friendships. Use that same decision for the requester on this RPC only.
+        // Never consult Auth for an outsider with no stored or legacy visibility.
+        var token = context.CancellationToken;
+        token.ThrowIfCancellationRequested();
+        var eligible = todoItem.UserId == requesterId || TodoAccessPolicy.HasFriendVisibility(todoItem, requesterId);
+        var participants = eligible
+            ? await RealtimeAudience.ResolveContentAsync(todoItem, _friendshipService, token, _logger)
+            : Array.Empty<Guid>();
+        token.ThrowIfCancellationRequested();
+        // An owner-only list can mean GetFriendships failed. In this case only,
+        // confirm the requester separately without adding anyone to the list.
+        var hasAccess = participants.Contains(requesterId) ||
+            (participants.Count == 1 &&
+                await TodoAccessPolicy.CanAccessAsync(todoItem, requesterId, _friendshipService, token));
+        token.ThrowIfCancellationRequested();
 
         var response = new CheckTaskCommentAccessResponse
         {
@@ -70,11 +84,7 @@ public class TodoGrpcService : TodoService.TodoServiceBase
         };
 
         if (hasAccess)
-        {
-            var participants = await RealtimeAudience.ResolveContentAsync(
-                todoItem, _friendshipService, context.CancellationToken, _logger);
             response.ParticipantIds.AddRange(participants.Select(id => id.ToString()));
-        }
 
         return response;
     }
@@ -108,7 +118,8 @@ public class TodoGrpcService : TodoService.TodoServiceBase
         {
             Exists = true,
             Title = subtask.Title,
-            AuthorId = subtask.UserId.ToString(),
+            // UserId anchors branch ownership. Match the subtask byline even when a collaborator added it.
+            AuthorId = (subtask.CreatedByUserId ?? subtask.UserId).ToString(),
         };
     }
 

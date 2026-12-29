@@ -383,11 +383,13 @@ Retain the wider schema in that case and coordinate a roll-forward.
 
 The system actor migration adds nullable `SystemActorId` and `SystemActorNameLength`
 to `collaboration.comments` and a partial index on the actor ID. New creation and
-activity events keep the exact display-name length in UTF-16 code units. Account
-erasure replaces only that prefix with `Someone` and clears both fields, including
-on retained soft-deleted activity. The action, title, source subtask and replay key
-survive. The API still reports an empty author ID for system comments. A historical
-sentence without a link cannot be assigned safely by display name and remains intact.
+activity events with a known actor keep the exact display-name length in UTF-16
+code units. A missing actor ID or blank name produces the `Someone` prefix with
+no link. Account erasure replaces only the linked prefix with `Someone` and
+clears both fields, including on retained soft-deleted activity. The action, title,
+source subtask and replay key survive. The API still reports an empty author ID
+for system comments. A historical sentence without a link cannot be assigned
+safely by display name and remains intact.
 
 Apply the schema before switching all consumers. Allow for the index build and the
 exclusive table lock during schema changes. Downgrade refuses to drop either column
@@ -457,7 +459,10 @@ index on `(TaskId, SourceSubtaskId)`. Apply before switching consumers. Plan for
 the table lock during schema change and index creation. Databases without EF
 history need prior operator review if the child column is absent.
 
-Todo sends both IDs for subtask creation and completion. Realtime handles
+Todo sends both IDs for subtask creation and completion. Collaboration also
+sends the pair on a direct `comment.reply` to a subtask. Other participants'
+`comment.added` notices and replies to ordinary comments remain parent-scoped.
+Realtime handles
 `SubtaskDeletedIntegrationEvent` under the same advisory lock as the parent
 task. It stores a scope-3 marker keyed by the first 16 bytes of SHA-256 over
 the two .NET GUID byte sequences, parent first. The delete matches both UUID

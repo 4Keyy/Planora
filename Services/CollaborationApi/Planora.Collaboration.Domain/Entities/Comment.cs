@@ -203,9 +203,10 @@ namespace Planora.Collaboration.Domain.Entities
         public static Comment CreateSystemActivity(Guid taskId, Guid actorId, string? actorName,
             string activity, Guid sourceEventId, Guid? sourceSubtaskId = null)
         {
-            var name = string.IsNullOrWhiteSpace(actorName) ? "Someone" : actorName.Trim();
-            var comment = CreateSystem(taskId, $"{name} {activity}", sourceSubtaskId, sourceEventId);
-            if (actorId != Guid.Empty && !string.IsNullOrWhiteSpace(actorName))
+            // An unlinked name cannot be checked against erasure receipts or removed later.
+            var name = actorId == Guid.Empty || string.IsNullOrWhiteSpace(actorName) ? null : actorName.Trim();
+            var comment = CreateSystem(taskId, $"{name ?? "Someone"} {activity}", sourceSubtaskId, sourceEventId);
+            if (name is not null)
             {
                 comment.SystemActorId = actorId;
                 comment.SystemActorNameLength = name.Length;

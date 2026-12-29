@@ -221,7 +221,8 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.AddCommen
                             : $"{authorName} replied to your message",
                         NotificationType.CommentReply,
                         taskId,
-                        authorId)
+                        authorId,
+                        sourceSubtaskId: target.Type == ReplyTargetType.Subtask ? target.Id : null)
                     : new NotificationEvent(
                         recipientId,
                         "New comment",

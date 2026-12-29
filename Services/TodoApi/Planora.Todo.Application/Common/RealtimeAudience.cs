@@ -46,15 +46,20 @@ namespace Planora.Todo.Application.Common
             CancellationToken cancellationToken,
             ILogger? logger = null)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var audience = new HashSet<Guid> { todo.UserId };
-            if (!todo.IsPublic && todo.SharedWith.Count == 0)
+            var dynamicAudience = TodoAccessPolicy.HasDynamicAudience(todo);
+            if (!dynamicAudience && todo.SharedWith.Count == 0)
                 return audience.Where(id => id != Guid.Empty).ToArray();
 
             try
             {
                 var friendships = await friendshipService.GetFriendshipsAsync(todo.UserId, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                // One lookup per friend instead of scanning all shares for each one.
+                var shares = dynamicAudience ? null : todo.SharedWith.Select(s => s.SharedWithUserId).ToHashSet();
                 foreach (var friendId in AllFriendsSnapshotAudience.Current(friendships))
-                    if (TodoAccessPolicy.HasFriendVisibility(todo, friendId))
+                    if (shares is null || shares.Contains(friendId))
                         audience.Add(friendId);
             }
             catch (OperationCanceledException)

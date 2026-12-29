@@ -35,8 +35,11 @@ public sealed class NotificationDeletionPostgresTests
         var sibling = Activity(parent, Guid.NewGuid());
         var otherParent = Activity(Guid.NewGuid(), child);
         var legacy = Activity(parent, null);
-        var keep = new[] { sibling, otherParent, legacy, Event(user, parent) };
-        foreach (var item in keep.Append(removed))
+        NotificationEvent Reply(Guid? source) =>
+            new(user, "Reply", "Reply", NotificationType.CommentReply, parent, Guid.NewGuid(), source);
+        var directReply = Reply(child);
+        var keep = new[] { sibling, otherParent, legacy, Event(user, parent), Reply(null) };
+        foreach (var item in keep.Append(removed).Append(directReply))
             await DeliverAsync(database, item, Mock.Of<INotificationService>());
 
         await using var db = NewContext(database);
@@ -55,6 +58,8 @@ public sealed class NotificationDeletionPostgresTests
 
         var late = new Mock<INotificationService>(MockBehavior.Strict);
         await DeliverAsync(database, removed, late.Object);
+        await DeliverAsync(database, directReply, late.Object);
+        await DeliverAsync(database, Reply(child), late.Object);
         await DeliverAsync(database, pending, late.Object);
         await DeliverAsync(database, Activity(parent, child), late.Object);
         var anotherUser = Activity(parent, child);
@@ -131,7 +136,7 @@ public sealed class NotificationDeletionPostgresTests
         var options = new DbContextOptionsBuilder<RealtimeDbContext>(database.Options<RealtimeDbContext>())
             .AddInterceptors(failure).Options;
         await using var db = new RealtimeDbContext(options, Mock.Of<IDomainEventDispatcher>());
-        var handler = new NotificationEventHandler(NullLogger<NotificationEventHandler>.Instance, Store(db), push.Object);
+        var handler = Handler(db, evt, push.Object);
         await handler.HandleAsync(evt, token);
         Assert.True(failure.Triggered);
         await DeliverAsync(database, evt, push.Object);
@@ -170,7 +175,7 @@ public sealed class NotificationDeletionPostgresTests
             });
         await using (var db = NewContext(database))
         {
-            var handler = new NotificationEventHandler(NullLogger<NotificationEventHandler>.Instance, Store(db), push.Object);
+            var handler = Handler(db, evt, push.Object);
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => handler.HandleAsync(evt, stop.Token));
         }
         var first = Assert.IsType<NotificationPayload>(Assert.Single(push.Invocations).Arguments[0]);
@@ -216,7 +221,7 @@ public sealed class NotificationDeletionPostgresTests
             var options = new DbContextOptionsBuilder<RealtimeDbContext>(database.Options<RealtimeDbContext>())
                 .AddInterceptors(failure).Options;
             await using var db = new RealtimeDbContext(options, Mock.Of<IDomainEventDispatcher>());
-            var handler = new NotificationEventHandler(NullLogger<NotificationEventHandler>.Instance, Store(db), push.Object);
+            var handler = Handler(db, evt, push.Object);
             await handler.HandleAsync(evt, timeout.Token);
         }
 
@@ -251,7 +256,7 @@ public sealed class NotificationDeletionPostgresTests
         var options = new DbContextOptionsBuilder<RealtimeDbContext>(database.Options<RealtimeDbContext>())
             .AddInterceptors(failure).Options;
         await using var db = new RealtimeDbContext(options, Mock.Of<IDomainEventDispatcher>());
-        var handler = new NotificationEventHandler(NullLogger<NotificationEventHandler>.Instance, Store(db), push.Object);
+        var handler = Handler(db, evt, push.Object);
 
         await handler.HandleAsync(evt, timeout.Token);
 
@@ -542,8 +547,16 @@ public sealed class NotificationDeletionPostgresTests
     private static async Task DeliverAsync(TemporaryDatabase database, NotificationEvent @event, INotificationService push)
     {
         await using var db = NewContext(database);
-        var handler = new NotificationEventHandler(NullLogger<NotificationEventHandler>.Instance, Store(db), push);
-        await handler.HandleAsync(@event);
+        await Handler(db, @event, push).HandleAsync(@event);
+    }
+
+    private static NotificationEventHandler Handler(RealtimeDbContext db, NotificationEvent evt, INotificationService push)
+    {
+        var access = new Mock<ITaskBranchAuthorizer>(MockBehavior.Strict);
+        var requester = evt.ActorId == Guid.Empty ? evt.UserId : evt.ActorId;
+        access.Setup(a => a.GetAudienceAsync(evt.TaskId, requester, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([evt.UserId]);
+        return new NotificationEventHandler(NullLogger<NotificationEventHandler>.Instance, Store(db), push, access.Object);
     }
 
     private static RealtimeDbContext NewContext(TemporaryDatabase database) =>

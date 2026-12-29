@@ -83,7 +83,9 @@ public sealed class CreateSubtaskOutboxPostgresTests
             handler.Handle(Command(seed.Parent.Id), requestCancellation.Token));
 
         Assert.Equal(requestCancellation.Token, thrown.CancellationToken);
-        Assert.Equal(2, outbox.AttemptedMessages.Count);
+        // Only the branch signal precedes the lookup. Cancellation must stop the first notice too.
+        var attempted = Assert.Single(outbox.AttemptedMessages);
+        Assert.Equal(typeof(RealtimeSyncIntegrationEvent).AssemblyQualifiedName, attempted.Type);
         await AssertRolledBackAsync(database, seed, timeout.Token);
     }
 

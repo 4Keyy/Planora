@@ -44,9 +44,25 @@ public sealed class NotificationHubDeliveryPostgresTests
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var token = timeout.Token;
-        await using var app = await StartAsync(user, other, Mock.Of<ITaskBranchAuthorizer>(), token);
+        var access = new Mock<ITaskBranchAuthorizer>(MockBehavior.Strict);
+        access.Setup(a => a.GetAudienceAsync(task, user, token)).ReturnsAsync(Array.Empty<Guid>());
+        await using var app = await StartAsync(user, other, access.Object, token);
         await using var recipient = await Peer.ConnectAsync(app, user, token);
         await using var stranger = await Peer.ConnectAsync(app, other, token);
+
+        // A pending message is not a grant. Neither replay nor a first late arrival
+        // should be pushed or reserved while the recipient has lost access.
+        await DispatchAsync(evt);
+        await DispatchAsync(new NotificationEvent(user, "Title", "Late", NotificationType.CommentAdded, task));
+        Assert.Empty(await recipient.DrainAsync());
+        Assert.Empty(await stranger.DrainAsync());
+        await using (var denied = Context())
+        {
+            Assert.Equal(note.Id, (await denied.Notifications.AsNoTracking().SingleAsync(token)).Id);
+            Assert.Equal(1, (await denied.NotificationDeliveries.AsNoTracking().SingleAsync(token)).AttemptCount);
+        }
+
+        access.Setup(a => a.GetAudienceAsync(task, user, token)).ReturnsAsync([user]);
         await DispatchAsync(evt);
         await DispatchAsync(evt);
 
@@ -77,7 +93,7 @@ public sealed class NotificationHubDeliveryPostgresTests
         {
             await using var db = Context();
             var handler = new NotificationEventHandler(NullLogger<NotificationEventHandler>.Instance, Store(db),
-                app.Services.GetRequiredService<NotificationService>());
+                app.Services.GetRequiredService<NotificationService>(), access.Object);
             await handler.HandleAsync(notification, token);
         }
     }

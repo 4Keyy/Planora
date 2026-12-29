@@ -448,7 +448,8 @@ main-rail row so it is never lost, and rejoins its thread once earlier messages 
 | Live refresh | quoted author identity is re-resolved from Auth on every read (rename-safe); for **comment** targets the preview is re-read from the live target in one batched query per page (edits propagate) |
 | Target deletion | the reply **survives** with its snapshot. Comment targets: detected live on read (missing row ⇒ `replyToDeleted`). Subtask targets: `SubtaskDeletedEventConsumer` flags quoting replies via `MarkSubtaskReplyTargetsDeletedAsync` — without touching `UpdatedAt`, so the cascade never fakes an "edited" badge |
 | Security | the target is validated against the same branch (cross-branch ids ⇒ `404`, same as missing — no probing oracle); subtask targets are verified by Todo over `GetSubtaskBrief` gRPC (fail-closed `503` when Todo is down) |
-| Notifications | the quoted author receives a dedicated `ReplyAdded` ("… replied to your message/subtask"); every other participant gets the usual `CommentAdded` |
+| Subtask author | `GetSubtaskBrief` uses the creator (`CreatedByUserId`) for the quote and account cleanup. Only a legacy child with no creator recorded falls back to the parent owner. |
+| Notifications | the quoted author receives `comment.reply` when still in the current audience. Other recipients get `comment.added`. The respondent is excluded. |
 
 Backend: `Comment.CreateReply` / `TruncatePreview` / `MarkReplyTargetDeleted` (Collaboration
 domain), `AddCommentCommand(ReplyToType, ReplyToId)` + handler target resolution,
@@ -1524,8 +1525,20 @@ an in-app toast, and (for high-signal events) a native OS notification.
 
 - **Actor exclusion:** a notification is only ever sent to participants *other than* the person who
   triggered the event — you never notify yourself, and never see a dot for your own action.
-- **Recipients** = the task's audience (owner + shared-with + the owner's friends when public),
-  resolved where the visibility model lives (`RealtimeAudience`), minus the actor.
+- **Recipients** come from Todo's current content audience, excluding the actor.
+  Before storing a task notification or retrying a pending push, Realtime asks
+  Todo for the audience again using the actor, or the recipient for events
+  without an actor ID. An absent task or denied requester suppresses delivery.
+  If only the owner is listed and the recipient is missing, Auth may have
+  failed to list friendships. Realtime checks the recipient's access separately
+  unless that recipient was already the requester. A denial ends the attempt.
+  An ambiguous result or an unavailable Todo RPC triggers the broker's retry
+  policy. A second lookup alone never authorizes a push.
+  This check also applies to ephemeral pushes. It leaves previously stored
+  notifications and sends already in flight unchanged.
+- A direct `comment.reply` to a subtask carries its ID internally so deleting the
+  child also clears that notice. The parent reply and generic `comment.added`
+  notices for the other participants survive.
 - The viewer preference and status routes use the same completion events for a shared parent task. Repeating an existing personal completion keeps the original timestamp and adds no events.
 - **Review milestone (author-only):** when every participant except the author has completed a
   public/shared task, the author gets `task.review` if **all subtasks are also done**, otherwise
@@ -1604,6 +1617,13 @@ typing presence.
   path cheap, but the `AreFriendsAsync` authorization check is never cached — every access decision
   uses a live friendship lookup. Snapshot creation, direct-share validation and list selection use uncached accepted friendships.
   Public join and subtask-creator mutations also require current branch access.
+- **Branch access and notification delivery.** For each eligible requester,
+  `CheckTaskCommentAccess` uses one fresh accepted-friend list for both the
+  requester and the participants. A private or frozen task with no shares
+  needs no list. An owner-only result can also indicate a failed lookup.
+  In that case a non-owner needs an independent `AreFriends` check, which
+  never expands the list. Each task notification and retry requests current
+  access separately. No permission is reused across recipients.
 - The frontend holds **one** SignalR connection and never opens a second during an automatic
   reconnect (e.g. a token refresh mid-reconnect).
 

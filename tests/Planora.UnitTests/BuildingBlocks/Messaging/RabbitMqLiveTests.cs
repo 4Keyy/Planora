@@ -5,10 +5,16 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Planora.BuildingBlocks.Application.Messaging;
+using Planora.BuildingBlocks.Application.Messaging.Events;
 using Planora.BuildingBlocks.Application.Outbox;
 using Planora.BuildingBlocks.Infrastructure.Messaging;
 using Planora.BuildingBlocks.Infrastructure.Outbox;
+using Planora.Realtime.Application.Handlers;
+using Planora.Realtime.Application.Interfaces;
+using Planora.Realtime.Application.Response;
+using Planora.Realtime.Domain.Entities;
 using Planora.Todo.Infrastructure.Persistence;
 using Planora.UnitTests.BuildingBlocks.Retention.Postgres;
 using RabbitMQ.Client;
@@ -17,6 +23,64 @@ namespace Planora.UnitTests.BuildingBlocks.Messaging;
 
 public sealed class RabbitMqLiveTests
 {
+    [RabbitFact]
+    public async Task TaskNotice_RechecksAccessOnBrokerRetry_AndOnlyPushesAfterRecovery()
+    {
+        await using var fixture = await BrokerFixture.Connect();
+        var access = new Mock<ITaskBranchAuthorizer>(MockBehavior.Strict);
+        var store = new Mock<INotificationStore>();
+        var push = new Mock<INotificationService>();
+        store.Setup(s => s.PreparePushAsync(It.IsAny<Notification>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Notification note, CancellationToken _) => NotificationPayload.From(note));
+        var handler = new NotificationEventHandler(NullLogger<NotificationEventHandler>.Instance,
+            store.Object, push.Object, access.Object);
+        var probe = new NoticeProbe(handler);
+        var services = new ServiceCollection().AddSingleton(probe).BuildServiceProvider();
+        await using var bus = new TestBus(services,
+            new RabbitMqEventBus(fixture, NullLogger<RabbitMqEventBus>.Instance, services));
+        await Subscribe<NotificationEvent, NoticeProbe>(bus.Bus, $"audit.{Guid.NewGuid():N}.notice");
+
+        foreach (var revoked in new[] { false, true })
+        {
+            var owner = Guid.NewGuid();
+            var recipient = Guid.NewGuid();
+            var task = Guid.NewGuid();
+            var notice = new NotificationEvent(recipient, "Update", "Private title", "comment.reply", task, owner);
+            // A failed friendship listing hides the recipient. The separate access check
+            // cannot authorize a push, so the first attempt must return to the broker.
+            access.SetupSequence(a => a.GetAudienceAsync(task, owner, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([owner])
+                .ReturnsAsync(revoked ? new[] { owner } : new[] { owner, recipient });
+            access.SetupSequence(a => a.GetAudienceAsync(task, recipient, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([owner])
+                .ReturnsAsync(Array.Empty<Guid>());
+
+            await bus.Bus.PublishAsync(notice);
+            await Until(() => probe.Completed.ContainsKey(notice.Id), "The broker did not complete redelivery");
+            Assert.Equal(2, probe.Completed[notice.Id]);
+            access.Verify(a => a.GetAudienceAsync(task, owner, It.IsAny<CancellationToken>()), Times.Exactly(2));
+            var expected = revoked ? Times.Never() : Times.Once();
+            store.Verify(s => s.PreparePushAsync(It.Is<Notification>(n =>
+                n.SourceEventId == notice.Id && n.UserId == recipient), It.IsAny<CancellationToken>()), expected);
+            push.Verify(s => s.SendToUserAsync(It.Is<NotificationPayload>(p =>
+                p.TaskId == task && p.UserId == recipient), It.IsAny<CancellationToken>()), expected);
+            store.Verify(s => s.CompletePushAsync(It.IsAny<Guid>(), recipient, It.IsAny<CancellationToken>()), expected);
+        }
+    }
+
+    private sealed class NoticeProbe(NotificationEventHandler handler) : IIntegrationEventHandler<NotificationEvent>
+    {
+        private readonly ConcurrentDictionary<Guid, int> _attempts = new();
+        public ConcurrentDictionary<Guid, int> Completed { get; } = new();
+
+        public async Task HandleAsync(NotificationEvent message, CancellationToken cancellationToken)
+        {
+            var attempt = _attempts.AddOrUpdate(message.Id, 1, (_, value) => value + 1);
+            await handler.HandleAsync(message, cancellationToken);
+            Completed[message.Id] = attempt;
+        }
+    }
+
     [RabbitFact]
     public async Task OnePublish_ReachesThreeSubscribers_AndReplicasShareWork()
     {
