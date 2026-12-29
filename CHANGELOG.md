@@ -53,6 +53,8 @@ All notable changes to Planora are documented here. Format follows [Keep a Chang
 
 ### Fixed
 
+- Switching tasks preserves pending title and category edits on the original task. A late note response can no longer overwrite the next task's draft.
+
 - New task refreshes stale categories on reopen after an interrupted read, even if a category was created in the meantime. Duplicate confirmations no longer restart the pending list request.
 
 - Search keeps keyboard focus inside the palette when a scope chip or a **Show all** button is present.
@@ -109,6 +111,8 @@ All notable changes to Planora are documented here. Format follows [Keep a Chang
 - Notice accessibility: mark the positioning list as presentational so status/alert children keep their announcements without an invalid list structure; verified with axe on the production landing in Chromium and WebKit.
 
 ### Performance
+
+- The editor skips a second render when the focus trap attaches. Updating one card's pending state no longer re-renders motion frames across the entire grid.
 
 - Centred dialogs skip a layout measurement on open and reopen. A reduced-motion fade also skips the second trigger measurement after scrolling the trigger into view.
 

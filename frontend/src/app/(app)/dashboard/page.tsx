@@ -977,7 +977,7 @@ export default function DashboardPage() {
               const update = (prev: Todo[]) => prev.map(t => t.id === editingTodo.id ? { ...t, description: desc } : t)
               setTodos(update)
               setStatsTodos(update)
-              setEditingTodo(prev => prev ? { ...prev, description: desc } : null)
+              setEditingTodo(prev => prev?.id === editingTodo.id ? { ...prev, description: desc } : prev)
             }}
             onLeave={editingTodo ? async () => handleLeave(editingTodo.id) : undefined}
             onStartWork={editingTodo ? async () => handleJoin(editingTodo.id) : undefined}

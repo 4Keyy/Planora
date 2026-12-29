@@ -585,7 +585,7 @@ export default function CompletedTasksPage() {
           onDuplicate={() => handleDuplicate(editingTodo.id)}
           onDescriptionChange={(desc) => {
             setTodos((prev) => prev.map(t => t.id === editingTodo.id ? { ...t, description: desc } : t))
-            setEditingTodo(prev => prev ? { ...prev, description: desc } : null)
+            setEditingTodo(prev => prev?.id === editingTodo.id ? { ...prev, description: desc } : prev)
           }}
         />
       )}

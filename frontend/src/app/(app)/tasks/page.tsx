@@ -1114,7 +1114,7 @@ function ViewerTasks() {
               const update = (prev: Todo[]) => prev.map(t => t.id === editingTodo.id ? { ...t, description: desc } : t)
               setTodos(update)
               setCompletedPreview(update)
-              setEditingTodo(prev => prev ? { ...prev, description: desc } : null)
+              setEditingTodo(prev => prev?.id === editingTodo.id ? { ...prev, description: desc } : prev)
             }}
             onLeave={() => actions.stopWork(editingTodo, (work) => {
               markChanged(work.todo.id)

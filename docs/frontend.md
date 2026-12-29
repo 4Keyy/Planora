@@ -405,6 +405,27 @@ affinity, a failed read leaves the map ordering friends by name. The cache is sc
 invalidated generation cannot populate it or clear a newer in-flight request. Disabled
 hooks and hooks belonging to a different viewer expose no cached affinity.
 
+The task dialog reuses the editor body when the portal attaches the focus
+trap and the editor's props are unchanged. The editor initializes its local
+fields once per task. Refreshing the same task keeps the draft intact.
+When a different task replaces it, the outgoing autosave hooks flush pending
+edits through their original callbacks. The next task gets its own owner and
+viewer baselines. A late note response cannot replace the next draft's description.
+
+Owner field saves and Author's Note writes run in submission order within
+an open editor. A note enters the queue immediately. After a note is submitted,
+field saves omit the description so an older value cannot replace the note.
+Clearing a note still sends an empty string. A rejected write leaves independent
+queued changes eligible to run. Pending owner and viewer edits are bound to
+the session in which the draft was opened.
+
+Branch events refresh the conversation immediately. For comment creation,
+edits and deletions the editor reuses a successful subtask read less than
+nine seconds old while regular polling is active. It refreshes both lists
+after a failed or stale read, during a poll pause, on subtask or activity
+events and on unknown actions. The nine-second reconciliation interval stays
+in place when no message or note is being edited.
+
 `useAutosave` debounces by 600 ms by default, serializes writes, compares against
 the last saved baseline and sends a newer value after the current save succeeds.
 It exposes `idle`, `saving`, `saved` and `error`; errors retry on a later edit or
@@ -822,6 +843,10 @@ are the list's. Cards are children of one box, placed by `x`/`y` motion values;
 every move glides on `SPRING_LAYOUT` from the card's current speed, a leaving
 card fades in place under one `AnimatePresence`, and a card whose height changes
 pushes the cards below it in step and is re-dealt around 180ms after it settles.
+Each row passes the current card through a local React context. Its memoized
+motion frame can skip content-only updates while the card receives fresh
+props and event handlers. The grid owns placement, so changes to other rows
+do not need to invalidate every presence context.
 During pending visibility or completion changes, the card suppresses its hover
 lift while still handling pointer exit. Leaving the card before the request
 finishes must not lift it when the response arrives.

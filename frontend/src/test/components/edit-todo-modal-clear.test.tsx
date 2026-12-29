@@ -1,15 +1,23 @@
-import { act, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { AnimatePresence } from "framer-motion"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { EditTodoModal } from "@/components/todos/edit-todo-modal"
 import { useAuthStore } from "@/store/auth"
+import { useTaskActions } from "@/hooks/use-task-actions"
+import { api } from "@/lib/api"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
 import type { Category } from "@/types/category"
 import { EMPTY_GUID, TodoPriority, TodoStatus, type Todo, type UpdateTodoPayload } from "@/types/todo"
 
 // The branch is a feed of its own; here it only has to hand the modal a note to save.
-const branch = vi.hoisted(() => ({ onSaveDescription: undefined as ((text: string) => Promise<void>) | undefined }))
+const branch = vi.hoisted(() => ({
+  render: vi.fn(),
+  onSaveDescription: undefined as ((text: string) => Promise<void>) | undefined,
+}))
 vi.mock("@/components/todos/edit-todo-modal/branch-feed", () => ({
   BranchFeed: (props: { onSaveDescription?: (text: string) => Promise<void> }) => {
+    branch.render()
     branch.onSaveDescription = props.onSaveDescription
     return <div data-testid="branch-feed" />
   },
@@ -20,6 +28,7 @@ vi.mock("@/hooks/use-friends", () => ({ useFriendList: () => ({ friendStatus: "r
 vi.mock("@/lib/api", () => ({
   api: {
     post: vi.fn(),
+    put: vi.fn(),
     get: vi.fn().mockResolvedValue({ data: { items: [], totalCount: 0 } }),
     patch: vi.fn(),
     interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
@@ -60,21 +69,32 @@ const ownerTodo = (overrides: Partial<Todo> = {}): Todo => ({
 })
 
 function renderModal(todo: Todo, onSave: (payload: UpdateTodoPayload) => Promise<void>) {
-  return render(
+  return render(modal(todo, onSave))
+}
+
+function modal(
+  todo: Todo,
+  onSave: (payload: UpdateTodoPayload) => Promise<void>,
+  onSaveViewerPreference = vi.fn(),
+  onDescriptionChange = vi.fn(),
+) {
+  return (
     <EditTodoModal
       todo={todo}
       categories={categories}
       onClose={vi.fn()}
       onSave={onSave}
-      onSaveViewerPreference={vi.fn()}
+      onSaveViewerPreference={onSaveViewerPreference}
+      onDescriptionChange={onDescriptionChange}
       onCreateCategory={vi.fn().mockResolvedValue(undefined)}
       onDeleteCategory={vi.fn()}
-    />,
+    />
   )
 }
 
-describe("EditTodoModal clearing a category and the Author's Note", () => {
+describe("EditTodoModal lifecycle, category and Author's Note", () => {
   beforeEach(() => {
+    branch.render.mockClear()
     branch.onSaveDescription = undefined
     useAuthStore.setState({
       user: { userId: "owner-1", email: "owner@example.com", firstName: "Owner", lastName: "User" },
@@ -84,6 +104,264 @@ describe("EditTodoModal clearing a category and the Author's Note", () => {
       hasRestoredSession: true,
       roles: ["User"],
     })
+  })
+
+  it.each([
+    { isPublic: false, sharedWithUserIds: [] },
+    { isPublic: true, sharedWithUserIds: ["friend"] },
+    { isPublic: false, sharedWithUserIds: undefined },
+  ])("opens with one branch render through portal and focus setup for %o", async (sharing) => {
+    const onSave = vi.fn()
+    renderModal(ownerTodo(sharing), onSave)
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open page" })).toHaveFocus())
+    expect(branch.render).toHaveBeenCalledTimes(1)
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it("exits without rebuilding the branch or saving and returns focus to the trigger", async () => {
+    const onSave = vi.fn()
+    const frame = (open: boolean) => (
+      <>
+        <button>Open task</button>
+        <AnimatePresence>{open && modal(ownerTodo(), onSave)}</AnimatePresence>
+      </>
+    )
+    const view = render(frame(false))
+    const trigger = screen.getByRole("button", { name: "Open task" })
+    trigger.focus()
+    view.rerender(frame(true))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open page" })).toHaveFocus())
+
+    branch.render.mockClear()
+    view.rerender(frame(false))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(trigger).toHaveFocus()
+    expect(branch.render).not.toHaveBeenCalled()
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it("finishes a note write after close without notifying a page that has opened another editor", async () => {
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => { finish = resolve })
+    const save = vi.fn(() => pending)
+    const updateOpenEditor = vi.fn()
+    const first = render(modal(ownerTodo(), save, vi.fn(), updateOpenEditor))
+    const saving = branch.onSaveDescription!("First note")
+    first.unmount()
+    const saveNext = vi.fn().mockResolvedValue(undefined)
+    render(modal(ownerTodo({ id: "todo-2", title: "Next" }), saveNext, vi.fn(), updateOpenEditor))
+
+    await act(async () => {
+      finish()
+      await saving
+    })
+
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ description: "First note" }))
+    expect(updateOpenEditor).not.toHaveBeenCalled()
+    await act(() => branch.onSaveDescription!("Second note"))
+    expect(updateOpenEditor).toHaveBeenCalledExactlyOnceWith("Second note")
+  })
+
+  it("isolates a late note save when opening the next task in the same dialog", async () => {
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => { finish = resolve })
+    const first = vi.fn(() => pending)
+    const second = vi.fn().mockResolvedValue(undefined)
+    const view = renderModal(ownerTodo(), first)
+    const saving = branch.onSaveDescription!("First note")
+    view.rerender(modal(ownerTodo({ id: "todo-2", title: "Next", description: "Second note" }), second))
+    await act(async () => {
+      finish()
+      await saving
+    })
+
+    fireEvent.click(screen.getByRole("heading", { name: "Next" }))
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Renamed" } })
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+    view.unmount()
+
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).toHaveBeenCalledTimes(1)
+    expect(second).toHaveBeenCalledWith(expect.objectContaining({ title: "Renamed", description: "Second note" }))
+  })
+
+  it("flushes the pending title to its own task when opening another task before debounce", async () => {
+    const first = vi.fn().mockResolvedValue(undefined)
+    const second = vi.fn().mockResolvedValue(undefined)
+    const view = renderModal(ownerTodo(), first)
+    fireEvent.click(screen.getByRole("heading", { name: "Plan the week" }))
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Before switch" } })
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+    const close = screen.getByRole("button", { name: "Close task" })
+    close.focus()
+    view.rerender(modal(ownerTodo({ id: "todo-2", title: "Next" }), second))
+    expect(close).toHaveFocus()
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(first).toHaveBeenCalledWith(expect.objectContaining({ title: "Before switch" }))
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Next" })).toBeVisible())
+    view.unmount()
+    expect(second).not.toHaveBeenCalled()
+  })
+
+  it("does not flush a previous viewer's category into a new session", async () => {
+    const onSave = vi.fn()
+    const preference = vi.fn().mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    const shared = ownerTodo({ userId: "someone-else", isPublic: true })
+    const view = render(modal(shared, onSave, preference))
+    await user.click(screen.getByRole("button", { name: "Work" }))
+    await user.click(await screen.findByRole("button", { name: "Home" }))
+
+    expect(preference).not.toHaveBeenCalled()
+    advanceSessionEpoch()
+    view.unmount()
+    expect(preference).not.toHaveBeenCalled()
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it("flushes a viewer category to the shared task before switching to an owned task", async () => {
+    const onSave = vi.fn()
+    const preference = vi.fn().mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    const shared = ownerTodo({ userId: "someone-else", isPublic: true })
+    const view = render(modal(shared, onSave, preference))
+    await user.click(screen.getByRole("button", { name: "Work" }))
+    await user.click(await screen.findByRole("button", { name: "Home" }))
+
+    view.rerender(modal(ownerTodo({ id: "todo-2" }), onSave))
+    view.unmount()
+    expect(preference).toHaveBeenCalledTimes(1)
+    expect(preference).toHaveBeenCalledWith({ viewerCategoryId: "cat-2" })
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  // Exercise the page's actual save action. Hold only the first HTTP response,
+  // so an overlapping second PUT would finish before it.
+  function pendingOwnerWrite(failure?: Error) {
+    const task = ownerTodo()
+    const { result } = renderHook(() => useTaskActions({ viewerId: task.userId }))
+    const applied = vi.fn()
+    const put = vi.mocked(api.put).mockReset()
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    put.mockImplementationOnce(async () => {
+      await gate
+      if (failure) throw failure
+      return { data: task }
+    }).mockResolvedValue({ data: task })
+    const view = renderModal(task, payload => result.current.save(task, payload, applied))
+    return { put, release, applied, view }
+  }
+
+  function rename() {
+    fireEvent.click(screen.getByRole("heading", { name: "Plan the week" }))
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Edited" } })
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+  }
+
+  it.each(["Updated note", ""])("keeps the submitted note %j when close flushes a pending title", async note => {
+    const { put, release, view } = pendingOwnerWrite()
+    rename()
+    const saving = branch.onSaveDescription!(note)
+    expect(put).toHaveBeenCalledWith("/todos/api/v1/todos/todo-1", expect.objectContaining({ description: note }))
+    view.unmount()
+    const started = put.mock.calls.length
+    await act(async () => {
+      release()
+      await saving
+    })
+
+    expect(put).toHaveBeenCalledTimes(2)
+    const flushed = put.mock.calls[1][1] as UpdateTodoPayload
+    expect(flushed.title).toBe("Edited")
+    expect(flushed.description).toBeUndefined()
+    expect(started).toBe(1)
+  })
+
+  it("preserves a cleared note during category autosave while its response is pending", async () => {
+    const { put, release, view } = pendingOwnerWrite()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "Work" }))
+    await user.click(await screen.findByRole("button", { name: "Home" }))
+    const saving = branch.onSaveDescription!("  ")
+    expect(put.mock.calls[0][1]).toMatchObject({ description: "" })
+    act(() => { window.dispatchEvent(new Event("pagehide")) })
+    const started = put.mock.calls.length
+    await act(async () => {
+      release()
+      await saving
+    })
+    view.unmount()
+
+    expect(put).toHaveBeenCalledTimes(2)
+    const category = put.mock.calls[1][1] as UpdateTodoPayload
+    expect(category.categoryId).toBe("cat-2")
+    expect(category.description).toBeUndefined()
+    expect(started).toBe(1)
+  })
+
+  it.each([false, true])("waits for the title PUT before sending the newer note (title fails: %s)", async fails => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const { put, release, applied, view } = pendingOwnerWrite(fails ? new Error("Save refused") : undefined)
+      rename()
+      act(() => { vi.advanceTimersByTime(599) })
+      expect(put).not.toHaveBeenCalled()
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(put.mock.calls[0][1]).toMatchObject({ title: "Edited" })
+      const saving = branch.onSaveDescription!("Updated note")
+      // Hold the first response beyond three more debounce windows.
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_800) })
+      const before = [put.mock.calls.length, applied.mock.calls.length]
+      await act(async () => {
+        release()
+        await saving
+      })
+      expect(before).toEqual([1, 0])
+      expect(put).toHaveBeenCalledTimes(2)
+      expect(put.mock.calls[1][1]).toMatchObject({ description: "Updated note" })
+      expect(applied).toHaveBeenCalledTimes(fails ? 1 : 2)
+
+      // An explicit close still flushes a previously failed field change.
+      await act(async () => { view.unmount() })
+      expect(put).toHaveBeenCalledTimes(fails ? 3 : 2)
+      if (fails) {
+        const retry = put.mock.calls[2][1] as UpdateTodoPayload
+        expect(retry.title).toBe("Edited")
+        expect(retry.description).toBeUndefined()
+      }
+      expect(applied).toHaveBeenCalledTimes(2)
+    } finally { vi.useRealTimers() }
+  })
+
+  it("reports a rejected note without replaying it or dropping the waiting title", async () => {
+    const failure = new Error("Save refused")
+    const { put, release, view } = pendingOwnerWrite(failure)
+    rename()
+    const saving = branch.onSaveDescription!("Not saved")
+    view.unmount()
+    release()
+    await expect(saving).rejects.toBe(failure)
+    expect(put).toHaveBeenCalledTimes(2)
+    expect(put.mock.calls[1][1]).toMatchObject({ title: "Edited" })
+    expect((put.mock.calls[1][1] as UpdateTodoPayload).description).toBeUndefined()
+  })
+
+  it.each(["before", "after"])("skips a stale title when the session changes %s unmount", async when => {
+    const { put, release, view } = pendingOwnerWrite()
+    rename()
+    const saving = branch.onSaveDescription!("Updated note")
+    if (when === "before") advanceSessionEpoch()
+    view.unmount()
+    if (when === "after") advanceSessionEpoch()
+    expect(put).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      release()
+      await saving
+    })
+    expect(put).toHaveBeenCalledTimes(1)
   })
 
   it("sends the empty GUID, the server's clear value, when the owner picks No category", async () => {

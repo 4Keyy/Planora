@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import Link from "next/link"
 import { useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
@@ -21,6 +21,7 @@ import { PageMetaPanel }    from "./page-meta-panel"
 import { useScrollLock } from "@/hooks/use-scroll-lock"
 import { PresenceRow } from "@/components/ui/presence-row"
 import { TASK_TITLE_MAX } from "@/lib/limits"
+import { sessionSignal } from "@/lib/session-epoch"
 import { Button } from "@/components/ui/button"
 import {
   getPriorityString,
@@ -84,6 +85,72 @@ export interface TodoEditorProps {
 
 /** Props for the modal wrapper — same as the editor but the close handler is required. */
 export type EditTodoModalProps = Omit<TodoEditorProps, "variant"> & { onClose: () => void }
+
+// A field flush and an immediate note save both replace the page's copy from
+// the PUT response. Keep their requests in order, even while the dialog closes.
+function createDraft(id: string) {
+  // Logout can invalidate the session before unmount flushes this draft.
+  const session = sessionSignal()
+  let tail: Promise<void> | undefined
+  let noteEdited = false
+  return {
+    id,
+    session,
+    write(save: TodoEditorProps["onSave"], payload: UpdateTodoPayload, note = false) {
+      // A late flush can still hold the pre-edit description. From the first
+      // note submission onward only the note editor may write that field.
+      if (note) noteEdited = true
+      const body = !note && noteEdited ? { ...payload, description: undefined } : payload
+      const send = async () => {
+        session.throwIfAborted()
+        await save(body)
+      }
+      // A rejected request still belongs to its caller. Do not retry it or
+      // discard a separate change queued behind it.
+      const next = tail ? tail.then(send, send) : send()
+      tail = next
+      return next.finally(() => { if (tail === next) tail = undefined })
+    },
+  }
+}
+
+// Only the save channels remount on task changes. Their cleanup flushes the old
+// draft with its original callbacks, without replacing the focused controls.
+function EditorAutosave({
+  todo, isOwner, ownerPayload, categoryId, canManageViewerCategory, onSave, onSaveViewerPreference,
+}: Pick<TodoEditorProps, "todo" | "onSave" | "onSaveViewerPreference"> & {
+  isOwner: boolean
+  ownerPayload: UpdateTodoPayload
+  categoryId: string | null
+  canManageViewerCategory: boolean
+}) {
+  const ownerAutosave = useAutosave<UpdateTodoPayload>({
+    value: ownerPayload,
+    enabled: isOwner,
+    onSave,
+    // Title is the only required field; an empty title is never persisted (and the
+    // inline editor already reverts blank titles, so this is a belt-and-braces guard).
+    validate: (p) => (p.title ?? "").trim().length > 0,
+    // The description is owned by the branch's "Author's Note" editor, which persists
+    // it on its own. Excluding it here prevents a duplicate write when a note is saved.
+    isEqual: samePayloadExceptDescription,
+  })
+
+  const viewerAutosave = useAutosave<string | null>({
+    value: categoryId || null,
+    enabled: !isOwner && canManageViewerCategory,
+    onSave: (viewerCategoryId) => onSaveViewerPreference({ viewerCategoryId }),
+  })
+
+  // Match the server snapshot once, leaving subsequent same-task edits alone.
+  useEffect(() => {
+    ownerAutosave.reset(todoToOwnerPayload(todo))
+    viewerAutosave.reset(todo.categoryId ?? null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [todo.id])
+
+  return null
+}
 
 /**
  * The full task editor body — title, the inline meta strip (priority / due date / category /
@@ -195,9 +262,14 @@ export function TodoEditor({
   // page confirms the result. Share one pending operation between the pill and the feed.
   const [pendingWork, setPendingWork] = useState<boolean | null>(null)
   const workRequest = useRef<symbol | null>(null)
+  const noteRequest = useRef<symbol | null>(null)
   useLayoutEffect(() => {
     setPendingWork(null)
-    return () => { workRequest.current = null }
+    return () => {
+      workRequest.current = null
+      // The write still belongs to the old task. Its page may already host a new editor.
+      noteRequest.current = null
+    }
   }, [todo.id])
   const effectiveInProgress = pendingWork ?? inProgress
 
@@ -250,13 +322,12 @@ export function TodoEditor({
   const titleH1Ref       = useRef<HTMLHeadingElement>(null)
   const [titleDraft, setTitleDraft] = useState(title)
 
-  // Initialise the editor's local fields from the task — ONLY when switching to a different task
-  // (todo.id). Deliberately NOT on every todo field change: the editor owns these fields while open,
-  // and after an autosave the parent may feed back the saved task (e.g. the standalone page updates
-  // its `todo` state). Re-seeding on those updates made the controls "snap back" — most visibly
-  // visibility flipping friends→private when the saved data (isPublic:false, sharedWith:[]) is
-  // indistinguishable from private. Seeding once per task keeps the user's selection stable.
-  useEffect(() => {
+  // Seed the fields once per task, before the next task's autosave mounts.
+  // Same-id refreshes must preserve local edits, including an empty friends picker.
+  const [draft, setDraft] = useState(() => createDraft(todo.id))
+  if (draft.id !== todo.id) {
+    setDraft(createDraft(todo.id))
+    setDescription(todo.description ?? "")
     setTitle(todo.title)
     setTitleDraft(todo.title)
     setPriority(getPriorityString(todo.priority))
@@ -267,8 +338,7 @@ export function TodoEditor({
     setSharedIds(todo.isPublic ? [] : (todo.sharedWithUserIds ?? []))
     setAllFriends(!!todo.isPublic)
     setAllFriendsIds(frozenCircleOf(todo))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [todo.id])
+  }
 
   // Escape key — peel back popover, then title edit, then (modal only) close.
   useEffect(() => {
@@ -342,31 +412,21 @@ export function TodoEditor({
 
   const ownerPayload = useMemo(() => buildOwnerPayload(), [buildOwnerPayload])
 
-  const ownerAutosave = useAutosave<UpdateTodoPayload>({
-    value: ownerPayload,
-    enabled: isOwner,
-    onSave,
-    // Title is the only required field; an empty title is never persisted (and the
-    // inline editor already reverts blank titles, so this is a belt-and-braces guard).
-    validate: (p) => (p.title ?? "").trim().length > 0,
-    // The description is owned by the branch's "Author's Note" editor, which persists
-    // it on its own. Excluding it here prevents a duplicate write when a note is saved.
-    isEqual: samePayloadExceptDescription,
-  })
-
-  const viewerAutosave = useAutosave<string | null>({
-    value: categoryId || null,
-    enabled: !isOwner && canManageViewerCategory,
-    onSave: (viewerCategoryId) => onSaveViewerPreference({ viewerCategoryId }),
-  })
-
-  // Re-anchor both baselines whenever the edited task changes, so switching tasks
-  // never persists the old task's values against the new one.
-  useEffect(() => {
-    ownerAutosave.reset(todoToOwnerPayload(todo))
-    viewerAutosave.reset(todo.categoryId ?? null)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [todo.id])
+  const autosave = (
+    <EditorAutosave
+      key={todo.id}
+      todo={todo}
+      isOwner={isOwner}
+      ownerPayload={ownerPayload}
+      categoryId={categoryId}
+      canManageViewerCategory={canManageViewerCategory}
+      onSave={payload => draft.write(onSave, payload)}
+      onSaveViewerPreference={payload => {
+        draft.session.throwIfAborted()
+        return onSaveViewerPreference(payload)
+      }}
+    />
+  )
 
   // Persist a description edit from the branch's "Author's Note" immediately to the
   // task (the single source of truth) — no modal close, other fields untouched.
@@ -374,7 +434,10 @@ export function TodoEditor({
     const trimmed = newDescription.trim()
     // An empty note is sent as "" — the server reads `null` as "unchanged", so a note cleared
     // to nothing used to come back on the next load.
-    await onSave(buildOwnerPayload(trimmed))
+    const request = Symbol()
+    noteRequest.current = request
+    await draft.write(onSave, buildOwnerPayload(trimmed), true)
+    if (noteRequest.current !== request) return
     setDescription(trimmed)
     onDescriptionChange?.(trimmed)
   }
@@ -573,6 +636,7 @@ export function TodoEditor({
           </div>
           <div style={{ background: "var(--pl-gray-100)" }} className="hidden w-px flex-shrink-0 lg:block" />
           <div className="flex min-w-0 flex-col max-lg:h-[clamp(420px,70dvh,760px)] lg:flex-1 lg:pl-6">
+            {autosave}
             {branchNode}
           </div>
         </div>
@@ -666,6 +730,7 @@ export function TodoEditor({
 
       {/* ── (4) Branch panel ── (flex-fills the container; scrolls internally) */}
       <div className="flex flex-1 flex-col px-4 pb-5 pt-4 sm:px-6" style={{ minHeight: 0 }}>
+        {autosave}
         {branchNode}
       </div>
     </div>
@@ -684,6 +749,9 @@ export const EDITOR_DIALOG_GEOMETRY = {
   gutter: 16,
   heightRatio: 0.9,
 } as const
+
+// Attaching the focus trap updates the wrapper before paint. Reuse the unchanged editor tree.
+const ModalEditor = memo(TodoEditor)
 
 /**
  * In-place dialog wrapper around {@link TodoEditor} — backdrop, centred card, and close-on-backdrop.
@@ -788,7 +856,7 @@ export function EditTodoModal(props: EditTodoModalProps) {
             zIndex: 1,
           }}
         >
-          <TodoEditor variant="modal" {...props} />
+          <ModalEditor variant="modal" {...props} />
         </motion.div>
       </div>
     </ModalPortal>
