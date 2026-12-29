@@ -74,8 +74,9 @@ try {
     }
     $launcher = Get-Content -LiteralPath (Join-Path $root 'Start-Planora-Docker.ps1') -Raw
     $at = $launcher.IndexOf('$VolumeArgs += @(Get-LocalAvatarVolumeArgs')
-    if ($at -lt $launcher.IndexOf('Get-LocalPostgresVolumeArgs -Root') -or
-        $at -gt $launcher.IndexOf('if (-not (Stop-PlanoraProcesses)')) { throw 'Avatar check is missing or late.' }
+    $postgres = $launcher.IndexOf('Get-LocalPostgresVolumeArgs -Root')
+    $stop = $launcher.IndexOf('if (-not (Stop-PlanoraProcesses)')
+    if ($postgres -lt 0 -or $at -le $postgres -or $at -ge $stop) { throw 'Avatar check is missing or late.' }
     'Avatar selection checks passed.'
 } finally {
     $env:PLANORA_AUTH_AVATARS = $saved

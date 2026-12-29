@@ -97,8 +97,17 @@ try {
 
     foreach ($mode in 'Docker','Local') {
         $script = Get-Content -LiteralPath (Join-Path $root "Start-Planora-$mode.ps1") -Raw
+        # The mode label also contains "if ($Stop)". Only the top-level stop branch
+        # must finish before the launcher selects a volume for a new start.
+        $tokens = $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($script, [ref]$tokens, [ref]$errors)
+        $stop = @($ast.EndBlock.Statements | Where-Object {
+            $_ -is [System.Management.Automation.Language.IfStatementAst] -and
+                $_.Clauses[0].Item1.Extent.Text -eq '$Stop'
+        })
         $selection = $script.IndexOf('Get-LocalPostgresVolumeArgs -Root')
-        if ($selection -lt $script.IndexOf('if ($Stop) {') -or $selection -gt $script.IndexOf('if (-not (Stop-PlanoraProcesses)')) {
+        if ($errors -or $stop.Count -ne 1 -or $selection -lt $stop[0].Extent.EndOffset -or
+            $selection -ge $script.IndexOf('if (-not (Stop-PlanoraProcesses)')) {
             throw "$mode must validate the volume before stopping jobs."
         }
         if (!$script.Contains('docker compose -f $ComposeFile @VolumeArgs up -d postgres redis rabbitmq') -or

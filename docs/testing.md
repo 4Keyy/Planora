@@ -642,9 +642,11 @@ Extraction requires no database credentials. Test service startup, migrations
 and readiness independently. The workflow checks the JSON with
 `jq -e '.openapi and .info.title and .paths'` after extraction.
 
-Before extraction, each job checks its matrix row and the Swagger CLI version
-against the API package. The OpenAPI 3.0 document must identify the expected
-API and include an operation with responses. Spectral still blocks errors.
+Before extraction, each job checks the six-service matrix, including the
+project, database and connection string key. The Swagger CLI version must
+match the API package. A database creation error stops extraction. The
+OpenAPI 3.0 document must identify the expected API and include an HTTP
+operation with a response description or reference. Spectral blocks errors.
 
 The OpenAPI workflow starts PostgreSQL, Redis and RabbitMQ service containers.
 For `rabbitmq:3.13-management-alpine`, both the ping and the AMQP listener
@@ -752,9 +754,10 @@ node --test --test-concurrency=1 .github/scripts/nuget-vulnerability-report.test
 ```
 
 Both live RabbitMQ restart phases require a fresh TRX with exactly one pass
-for the expected test. Conflicting counters, missing reports and skipped tests
-fail the job. The reports remain under `coverage/backend`. The frontend job
-also checks the disposable Compose configuration before linting.
+for the expected test. Conflicting counters, duplicate results, runner
+errors, missing reports and skipped tests fail the job. The reports remain
+under `coverage/backend`. The frontend job also checks the disposable
+Compose configuration before linting.
 
 Documentation:
 

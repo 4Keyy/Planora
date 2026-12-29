@@ -20,6 +20,18 @@ class RestartResultTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify(report(phase), "seed" if phase == "verify" else "verify")
 
+    def test_rejects_extra_results_and_run_errors_despite_passing_counters(self):
+        for phase in PHASES:
+            data = report(phase)
+            for broken in (
+                data.replace("</Results>", "</Results><Results/>"),
+                data.replace("</Results>", '<TestResultAggregation outcome="Failed"/></Results>'),
+                data.replace("</ResultSummary>", '<RunInfos><RunInfo outcome="Error"/></RunInfos></ResultSummary>'),
+                data.replace("</ResultSummary>", "<Output><ErrorInfo><Message>error</Message></ErrorInfo></Output></ResultSummary>"),
+            ):
+                with self.subTest(phase=phase, report=broken), self.assertRaises(ValueError):
+                    verify(broken, phase)
+
     def test_conflicting_outcome_counters_cannot_confirm_a_restart(self):
         for key in ("timeout", "inconclusive", "passedButRunAborted", "notRunnable",
                     "disconnected", "warning", "completed", "inProgress", "pending"):

@@ -19,11 +19,16 @@ function New-PlanoraPublishInputs([string]$Folder) {
     }
 }
 
-function Test-PlanoraPublishedSettings([string]$Folder) {
-    $actual = @(Get-ChildItem -LiteralPath $Folder -File -Recurse -Filter 'appsettings*.json' | ForEach-Object { $_.Name })
-    if (Compare-Object $public $actual) { throw "Unexpected settings in $Folder" }
-    $files = @(Get-ChildItem -LiteralPath $Folder -File -Recurse)
-    if ($files.Name -notcontains 'static-probe.txt') { throw 'Public static asset missing' }
+function Test-PlanoraPublishedSettings([string]$Folder, [string]$Prefix = '') {
+    # ASP.NET loads the exact path on Linux. A matching leaf elsewhere is not enough.
+    $files = @(Get-ChildItem -LiteralPath $Folder -File -Recurse -Force)
+    $paths = @($files | ForEach-Object {
+        $_.FullName.Substring($Folder.Length + 1).Replace([IO.Path]::DirectorySeparatorChar, [char]'/')
+    })
+    $expected = @($public | ForEach-Object { $Prefix + $_ })
+    $actual = @($paths | Where-Object { $_ -match '(^|/)appsettings[^/]*\.json$' })
+    if (Compare-Object $expected $actual -CaseSensitive) { throw "Unexpected settings in $Folder" }
+    if ($paths -cnotcontains ($Prefix + 'wwwroot/static/fixture/static-probe.txt')) { throw 'Public static asset missing' }
     if ($files.Name -match '^(avatars|uploads)-probe') { throw 'Runtime upload in artifact' }
     foreach ($manifest in $files | Where-Object Name -Like '*.staticwebassets*.json') {
         if ((Get-Content -LiteralPath $manifest.FullName -Raw) -match '(avatars|uploads)-probe') {
@@ -57,7 +62,7 @@ try {
         $result = Join-Path $work 'image'
         docker --context $DockerContext buildx build --network=none --output "type=local,dest=$result" $context.FullName
         if ($LASTEXITCODE) { throw 'Synthetic Docker build failed' }
-        Test-PlanoraPublishedSettings $result
+        Test-PlanoraPublishedSettings $result -Prefix 'Services/TestApi/Planora.Test.Api/'
         'Docker directory context excludes local settings and runtime uploads.'
     }
 } finally {

@@ -16,9 +16,17 @@ def verify(data, phase):
     run = ET.fromstring(data)
     if run.tag != "{" + NS["t"] + "}TestRun":
         raise ValueError("unexpected report type")
-    result, = run.findall("t:Results/t:UnitTestResult", NS)
+    results, = run.findall("t:Results", NS)
+    result, = results
+    if result.tag != "{" + NS["t"] + "}UnitTestResult":
+        raise ValueError("unexpected restart result type")
     summary, = run.findall("t:ResultSummary", NS)
     counts, = summary.findall("t:Counters", NS)
+    # A runner error or a second result must not disappear behind a passing unit-test counter.
+    if (any(info.get("outcome") in {"Error", "Failed", "Aborted", "Timeout"}
+            for info in summary.findall("t:RunInfos/t:RunInfo", NS))
+            or any("".join(error.itertext()).strip() for error in run.findall(".//t:ErrorInfo", NS))):
+        raise ValueError("restart run reported an error")
     if (result.get("testName") != PREFIX + PHASES[phase] or result.get("outcome") != "Passed"
             or summary.get("outcome") != "Completed"
             or any(counts.get(k) != "1" for k in ("total", "executed", "passed"))
