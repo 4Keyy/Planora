@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useLayoutEffect, useRef, useState } from "react"
+import { sessionSignal } from "@/lib/session-epoch"
 import { fetchComments } from "@/lib/api"
 import type { TodoComment } from "@/types/todo"
 
@@ -36,7 +37,20 @@ export function useCommentPages(todoId: string, silent = false) {
   const generation = useRef(0)
   const knownTotal = useRef(0)
   useLayoutEffect(() => { knownTotal.current = timeline.totalCount }, [timeline.totalCount])
-  useEffect(() => () => { generation.current++ }, [])
+  const session = sessionSignal()
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = !session.aborted
+    const retire = () => {
+      mounted.current = false
+      generation.current += 1
+    }
+    session.addEventListener("abort", retire, { once: true })
+    return () => {
+      session.removeEventListener("abort", retire)
+      retire()
+    }
+  }, [session, todoId])
 
   // A page click or initial load can overlap a room refresh of the same page. Reuse
   // the newest successful response for both callers so pagination still advances.
@@ -61,6 +75,8 @@ export function useCommentPages(todoId: string, silent = false) {
   }, [todoId, silent])
 
   const load = useCallback(async function loadPage(page: number, replace: boolean, onLoaded?: () => void): Promise<void> {
+    // A save can settle after the branch has closed or the account has changed.
+    if (!mounted.current || session.aborted) return
     if (replace) generation.current++
     const current = generation.current
     const totalAtStart = knownTotal.current
@@ -83,12 +99,13 @@ export function useCommentPages(todoId: string, silent = false) {
     } finally {
       if (current === generation.current) setPending(false)
     }
-  }, [readPage])
+  }, [readPage, session])
 
   const reload = useCallback((onLoaded?: () => void) => load(1, true, onLoaded), [load])
   const loadMore = () => load(Math.floor(timeline.prefixLength / COMMENT_PAGE_SIZE) + 1, false)
 
   const readLatest = useCallback(async (): Promise<CommentPage | undefined> => {
+    if (!mounted.current || session.aborted) return
     const current = generation.current
     const order = ++sequence.current
     const lastPage = (count: number) => Math.max(1, Math.ceil(count / COMMENT_PAGE_SIZE))
@@ -118,7 +135,7 @@ export function useCommentPages(todoId: string, silent = false) {
     }
     latestTail.current = order
     return { items: [...first.items, ...tail.items], totalCount: tail.totalCount }
-  }, [readPage, reload])
+  }, [readPage, reload, session])
 
   const addPosted = (comment: TodoComment) => setTimeline(prev => {
     if (prev.items.some(c => c.id === comment.id)) return prev

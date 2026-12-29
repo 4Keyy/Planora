@@ -419,6 +419,14 @@ Clearing a note still sends an empty string. A rejected write leaves independent
 queued changes eligible to run. Pending owner and viewer edits are bound to
 the session in which the draft was opened.
 
+When the editor closes with writes in progress, reopening the same task
+in that session waits for the earlier queue before sending more changes.
+That editor sends changed fields relative to its opening snapshot and
+subsequent successful edits. Date bounds and audience settings travel as
+groups. Independent tasks and new logins do not wait for the old queue.
+This ordering applies within one browser context. A closed branch cannot
+start a new comment read on completion of an earlier note save.
+
 Branch events refresh the conversation immediately. For comment creation,
 edits and deletions the editor reuses a successful subtask read less than
 nine seconds old while regular polling is active. It refreshes both lists

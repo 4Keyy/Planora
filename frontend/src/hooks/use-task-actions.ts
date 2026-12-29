@@ -9,7 +9,7 @@ import {
 import type { PendingAction } from "@/components/ui/undo-bar"
 import { AUTHOR_COMPLETED_TOAST, describeError, isAuthorAlreadyCompletedError } from "@/lib/errors"
 import { useToastStore } from "@/store/toast"
-import { isCompletedTodoStatus, isTodoOwner, toApiTodoStatus, type Todo, type UpdateTodoPayload } from "@/types/todo"
+import { isCompletedTodoStatus, isTodoOwner, type Todo, type UpdateTodoPayload } from "@/types/todo"
 import { applyCategoryPatch } from "@/utils/todo-utils"
 
 /** What the viewer-preference endpoint says about the viewer's completion once it has saved it. */
@@ -159,8 +159,8 @@ export interface TaskActions {
     description?: string,
   ) => Promise<void>
   /**
-   * Saves the editor's changes with the task's status as it is — the editor never sends one; work
-   * and completion move it. `apply` gets the saved task, its category cleared when the editor
+   * Saves the editor's fields without replaying a possibly stale status. Only work and completion
+   * actions change it. `apply` gets the saved task, its category cleared when the editor
    * cleared it, and the task as the page held it. A failure is thrown on after its notice, so the
    * editor's autosave shows its error state.
    */
@@ -369,17 +369,20 @@ export function useTaskActions(options: TaskActionsOptions): TaskActions {
 
     const save: TaskActions["save"] = async (todo, payload, apply) => {
       if (!todo) return
+      const session = sessionSignal()
       try {
-        const res = await api.put<ApiResponse<Todo>>(`/todos/api/v1/todos/${todo.id}`, {
-          ...payload,
-          status: toApiTodoStatus(todo.status),
-        })
+        // A delayed autosave must not reopen a task completed elsewhere.
+        const fields = { ...payload }
+        delete fields.status
+        const res = await api.put<ApiResponse<Todo>>(`/todos/api/v1/todos/${todo.id}`, fields)
+        if (session.aborted) return
         const updated = parseApiResponse(res.data)
         // A success that carries no task would replace the card with nothing.
         if (!updated?.id) throw new Error("Invalid response from server")
         // The server echoes the old category when the editor clears it: show the clearing.
         await apply(applyCategoryPatch({ ...updated }, payload.categoryId), todo)
       } catch (error) {
+        if (session.aborted) throw error
         log("Failed to update todo:", error)
         fail("Couldn't save changes", error)
         throw error
@@ -388,10 +391,15 @@ export function useTaskActions(options: TaskActionsOptions): TaskActions {
 
     const saveViewerCategory: TaskActions["saveViewerCategory"] = async (todo, viewerCategoryId, apply) => {
       if (!todo) return
+      const session = sessionSignal()
       try {
         await setViewerPreference(todo.id, { viewerCategoryId, updateViewerCategory: true })
-        if (apply) await apply(await fetchTaskById(todo.id), todo)
+        if (apply && !session.aborted) {
+          const full = await fetchTaskById(todo.id)
+          if (!session.aborted) await apply(full, todo)
+        }
       } catch (error) {
+        if (session.aborted) throw error
         log("Failed to update viewer preference:", error)
         fail("Couldn't save your category", error)
         throw error

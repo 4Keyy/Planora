@@ -547,7 +547,7 @@ describe("Dashboard", () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { priority: 5 }))
   })
 
-  it("saves the editor's changes with the task's status, and tells the editor when that fails", async () => {
+  it("saves the editor's changes without submitting status, and tells the editor when that fails", async () => {
     const user = userEvent.setup()
     active = [task({ status: TodoStatus.InProgress })]
     vi.mocked(api.put).mockResolvedValueOnce({ data: task({ title: "Renamed", status: TodoStatus.InProgress }) })
@@ -556,7 +556,7 @@ describe("Dashboard", () => {
     await user.click(within(await screen.findByRole("article", { name: "Write the report" })).getByRole("button", { name: "Edit" }))
     await screen.findByRole("dialog", { name: "Editing Write the report" })
     await act(() => editor.props!.onSave({ title: "Renamed" } as UpdateTodoPayload))
-    expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { title: "Renamed", status: "inprogress" })
+    expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { title: "Renamed" })
     expect(await screen.findByRole("article", { name: "Renamed" })).toBeInTheDocument()
 
     vi.mocked(api.put).mockRejectedValueOnce(new Error("Title is too long"))

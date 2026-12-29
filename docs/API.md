@@ -1128,12 +1128,15 @@ What that means per field — and, where a field can be cleared, how:
 fields, leaving no way to express "remove it". They are the explicit erase signal, and they win over
 any value sent alongside them.
 
-The trap is the other direction. The editor's owner autosave is debounced but sends the **whole
-task**, not a diff, which is safe for the fields above and destructive for the two a full payload
-always fills in: `sharedWithUserIds: []` silently un-shares the task, and a full payload built from a
-task with no date must set `clearDueDate: true` or it drops the very date it meant to preserve.
-`frontend/src/components/todos/edit-todo-modal/utils.ts:todoToOwnerPayload` builds that complete,
-correct payload once so the editor and the task list's priority shortcut cannot disagree about it.
+The owner's editor omits `status` on field saves. Replaying a status from a stale card
+can reopen or complete a task that changed elsewhere. Explicit work and completion
+actions still change the status. The editor uses `todoToOwnerPayload` for its initial
+comparison. When reopened during an earlier save, it sends only the groups of fields
+edited since that snapshot. A note edit can clear the description with an empty string.
+
+When updating a named audience, an empty `sharedWithUserIds` array removes the named
+shares. For a public task the server manages the frozen audience. Omit unrelated
+fields on partial updates and send date bounds together when changing a range.
 
 A **non-owner** with friend-visible access may send `status` and nothing else. Any other field in the
 body — including `clearDueDate` or `clearRequiredWorkers` set to `true` — is rejected with `403`
@@ -1417,8 +1420,9 @@ is capped at 200 by the create validator. Success `201 Created`, with `authorNam
 display. Errors: `403` if the caller cannot see the parent or the parent is itself a subtask; `404`
 if the parent does not exist.
 
-Creating a subtask posts no system comment in the parent's branch, but it does notify every other
-participant (`subtask.added`) and pushes a live branch refresh.
+Creating a subtask queues a branch refresh without adding a system comment. Todo queues
+`subtask.added` for other members of the parent task’s current content audience. If Auth
+cannot list accepted friendships, only the owner remains in that audience.
 
 Deleting a parent soft-deletes its whole subtask subtree in the same unit of work. A subtask can also
 be deleted on its own by its creator as well as by the parent's owner, and that removes exactly the
@@ -1450,8 +1454,11 @@ a flag the client should interpret — the data is genuinely not in the response
 
 Gateway prefix: `/collaboration/api/v1/comments`. All routes require bearer auth.
 
-The Collaboration service owns the task **comment timeline**. It does not own tasks:
-read/add/update authorise against the task via `TodoService.CheckTaskCommentAccess`, which applies owner or friend-visible public/direct-sharing access. Delete fetches the same result but currently checks existence plus comment-author/task-owner identity without testing `HasAccess`; a former participant can therefore delete their own comment after losing branch access. See [IDOR coverage](security-idor-coverage.md#known-findings-and-missing-regressions).
+Collaboration owns the task **comment timeline**. It checks access through
+`TodoService.CheckTaskCommentAccess` for reads, additions, updates and deletions.
+A non-owner needs an accepted friendship and a stored share. Legacy public tasks without
+a frozen audience allow current friends. Deletion also requires the comment author or
+task owner. See [IDOR coverage](security-idor-coverage.md#known-findings-and-missing-regressions).
 
 The pinned **"Author's Note"** (the task description) is **not** stored here. It is the single
 source of truth on the task (`TodoItem.Description`, owned by Todo) and is synthesised into the
@@ -1571,13 +1578,20 @@ If the original has disappeared, the request returns `404` without creating a re
 queuing notifications. If the reply commits first, subsequent account cleanup detaches
 the quote and preserves the respondent's message.
 
-Success `201 Created`: `CommentDto` (with the populated reply block). On success a
-`NotificationEvent` is fanned out (via outbox → RabbitMQ → Realtime/SignalR) to every other
-participant; the quoted author receives a dedicated `comment.reply` notification ("… replied to your
-message/subtask") instead of the generic `comment.added`. Errors: `400` validation / invalid reply
-target type; `403` no access; `404` task, target comment, or target subtask not found (cross-branch
-target ids return `404` exactly like missing ones — no probing oracle); `503` if the Todo
-validation call is unavailable.
+A successful request returns `201 Created` and a `CommentDto` with the reply details.
+Collaboration queues one event for each other member of the audience returned by Todo.
+A quoted author in that audience receives `comment.reply` instead of `comment.added`.
+
+If Auth cannot list accepted friendships, Todo limits notification recipients to the
+owner. The owner can still post. An otherwise eligible collaborator can post only if a
+separate current friendship check succeeds. That check adds no recipients. The owner’s
+own comment then queues no recipient events. A collaborator’s comment queues one for
+the owner. Realtime checks task access again on each delivery attempt. Retrying delivery
+cannot recreate a notification that was never queued.
+
+Invalid input or an invalid reply type returns `400`. Denied access returns `403`. A
+missing task, comment or subtask returns `404`, including targets in another branch.
+An unavailable required Todo validation returns `503`.
 
 > **The task description (Author's Note) is edited on the task, not here.** Use
 > `PUT /todos/api/v1/todos/{id}` with the new `description` (owner only). There is no genesis
@@ -1771,7 +1785,9 @@ notifications named their time `occurredOn`; the client still reads `occurredOn`
 `frontend/src/test/quality/api-contract.contract.test.ts` fails when the pushed fields and the
 client's `NotificationPayload` differ.
 
-Notification `type` discriminators (the actor is **always excluded** from recipients):
+The notification types below list eligible recipients. The actor is always excluded.
+Task events use the current content audience, which can narrow to the owner when Auth
+is unavailable. Realtime checks access again before each task delivery attempt.
 
 | `type` | Raised when | Recipients | OS notification |
 |---|---|---|---|
@@ -1830,5 +1846,6 @@ by design (CSRF token, register, login, refresh, validate-token, password reset 
 `auth.AuthService/GetFriendships` is additive and protected by the existing service-key
 interceptor. It returns accepted `friend_id` values with nullable UTC `accepted_at`. Todo
 snapshot creation/backfill and list/share validation call it without the friend-ID cache.
-Malformed IDs or dates fail the entire lookup; a failed lookup never creates an empty audience.
+Malformed IDs or dates fail the entire lookup. A failed lookup cannot create an empty
+stored snapshot. A temporary owner-only audience for notifications leaves stored shares intact.
 The snapshot stamp is persisted internally, not supplied by the HTTP client.

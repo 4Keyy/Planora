@@ -204,7 +204,7 @@ describe("Branch page", () => {
     expect(await opened()).toHaveAttribute("data-categories", "0")
   })
 
-  it("saves the owner's edits with the task's status unchanged", async () => {
+  it("saves the owner's edits without submitting status", async () => {
     const user = userEvent.setup()
     vi.mocked(fetchTaskById).mockResolvedValue(task({ status: TodoStatus.InProgress }))
     vi.mocked(api.put).mockResolvedValue({ data: task({ title: "Renamed", status: TodoStatus.InProgress }) })
@@ -213,7 +213,7 @@ describe("Branch page", () => {
 
     await user.click(screen.getByRole("button", { name: "Save" }))
 
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { title: "Renamed", status: "inprogress" }))
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { title: "Renamed" }))
     expect(await screen.findByRole("region", { name: "Editing Renamed" })).toBeInTheDocument()
   })
 

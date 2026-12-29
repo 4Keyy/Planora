@@ -261,6 +261,97 @@ describe("EditTodoModal lifecycle, category and Author's Note", () => {
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
   }
 
+  it.each(["Updated note", ""])("waits for the closed editor's note %j before a title in the same task", async note => {
+    const { view, release } = pendingOwnerWrite()
+    const saving = branch.onSaveDescription!(note)
+    view.unmount()
+    const next = vi.fn<(p: UpdateTodoPayload) => Promise<void>>().mockResolvedValue(undefined)
+    const reopened = renderModal(ownerTodo(), next)
+    rename()
+    reopened.unmount()
+    const early = next.mock.calls.length
+    await act(async () => { release(); await saving })
+
+    expect(early).toBe(0)
+    expect(next).toHaveBeenCalledExactlyOnceWith({ title: "Edited" })
+  })
+
+  it.each([false, true])("keeps a reopened note independent of the previous title (failed: %s)", async failed => {
+    const { view, release } = pendingOwnerWrite(failed ? new Error("Save refused") : undefined)
+    rename()
+    view.unmount()
+    const next = vi.fn().mockResolvedValue(undefined)
+    renderModal(ownerTodo(), next)
+    const saving = branch.onSaveDescription!("New note")
+    const early = next.mock.calls.length
+    await act(async () => { release(); await saving })
+
+    expect(early).toBe(0)
+    expect(next).toHaveBeenCalledExactlyOnceWith({ description: "New note" })
+  })
+
+  it("drains the last edit behind a running PUT before a reopened editor saves", async () => {
+    const gate = Promise.withResolvers<void>()
+    const save = vi.fn<(p: UpdateTodoPayload) => Promise<void>>()
+      .mockReturnValueOnce(gate.promise).mockResolvedValue(undefined)
+    const view = renderModal(ownerTodo(), save)
+    rename()
+    act(() => { window.dispatchEvent(new Event("pagehide")) })
+    fireEvent.click(screen.getByRole("heading", { name: "Edited" }))
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Before close" } })
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+    view.unmount()
+    const next = renderModal(ownerTodo(), save)
+    rename()
+    next.unmount()
+    const early = save.mock.calls.length
+    await act(async () => { gate.resolve(); await gate.promise })
+
+    expect(early).toBe(1)
+    expect(save.mock.calls.map(([p]) => p.title)).toEqual(["Edited", "Before close", "Edited"])
+  })
+
+  it("retires the reopened editor's queue without making a new session wait", async () => {
+    const { view, release } = pendingOwnerWrite()
+    const saving = branch.onSaveDescription!("Prior session")
+    view.unmount()
+    const stale = vi.fn().mockResolvedValue(undefined)
+    const reopened = renderModal(ownerTodo(), stale)
+    rename()
+    reopened.unmount()
+    advanceSessionEpoch()
+    const fresh = vi.fn().mockResolvedValue(undefined)
+    const current = renderModal(ownerTodo(), fresh)
+    rename()
+    current.unmount()
+    const immediate = fresh.mock.calls.length
+    await act(async () => { release(); await saving })
+
+    expect(stale).not.toHaveBeenCalled()
+    expect(immediate).toBe(1)
+    expect(fresh).toHaveBeenCalledTimes(1)
+  })
+
+  it("waits for a previous viewer category write and reread before saving another choice", async () => {
+    const gate = Promise.withResolvers<void>()
+    const save = vi.fn().mockReturnValueOnce(gate.promise).mockResolvedValue(undefined)
+    const shared = ownerTodo({ userId: "someone-else", isPublic: true })
+    const user = userEvent.setup()
+    const first = render(modal(shared, vi.fn(), save))
+    await user.click(screen.getByRole("button", { name: "Work" }))
+    await user.click(await screen.findByRole("button", { name: "Home" }))
+    first.unmount()
+    const second = render(modal(shared, vi.fn(), save))
+    await user.click(screen.getByRole("button", { name: "Work" }))
+    await user.click(await screen.findByRole("button", { name: "No category" }))
+    second.unmount()
+    const early = save.mock.calls.length
+    await act(async () => { gate.resolve(); await gate.promise })
+
+    expect(early).toBe(1)
+    expect(save.mock.calls).toEqual([[{ viewerCategoryId: "cat-2" }], [{ viewerCategoryId: null }]])
+  })
+
   it.each(["Updated note", ""])("keeps the submitted note %j when close flushes a pending title", async note => {
     const { put, release, view } = pendingOwnerWrite()
     rename()

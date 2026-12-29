@@ -543,15 +543,45 @@ describe("useTaskActions — duplicate", () => {
 })
 
 describe("useTaskActions — save", () => {
-  it("saves the editor's changes with the task's status and hands back the saved task", async () => {
+  it("ignores an earlier session's successful response and preserves its original rejection silently", async () => {
+    const apply = vi.fn()
+    const refused = new Error("Refused")
+    vi.mocked(api.put).mockResolvedValueOnce({ data: task() }).mockRejectedValueOnce(refused)
+    const actions = actionsFor()
+    const saving = actions.save(task(), { title: "One" }, apply)
+    const failed = actions.save(task(), { title: "Two" }, apply)
+    advanceSessionEpoch()
+    await saving
+    await expect(failed).rejects.toBe(refused)
+    expect(apply).not.toHaveBeenCalled()
+    expect(toasts()).toEqual([])
+  })
+
+  it.each([
+    [TodoStatus.Pending, TodoStatus.Done],
+    [TodoStatus.InProgress, TodoStatus.Pending],
+    [TodoStatus.Done, TodoStatus.InProgress],
+  ])("does not undo a status transition from %s to %s while an editor is open", async (old, current) => {
+    const held = task({ status: old })
+    const answer = task({ title: "Renamed", status: current })
+    vi.mocked(api.put).mockResolvedValue({ data: answer })
+    const apply = vi.fn()
+
+    await actionsFor().save(held, { title: "Renamed" }, apply)
+
+    expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { title: "Renamed" })
+    expect(apply).toHaveBeenCalledWith(answer, held)
+  })
+
+  it("omits status even when a caller includes it and hands back the saved task", async () => {
     const answer = task({ title: "Renamed", status: TodoStatus.InProgress })
     vi.mocked(api.put).mockResolvedValue({ data: answer })
     const apply = vi.fn()
     const held = task({ status: TodoStatus.InProgress })
 
-    await actionsFor().save(held, { title: "Renamed" }, apply)
+    await actionsFor().save(held, { title: "Renamed", status: "todo" }, apply)
 
-    expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { title: "Renamed", status: "inprogress" })
+    expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { title: "Renamed" })
     expect(apply).toHaveBeenCalledWith(answer, held)
     expect(titles()).toEqual([])
   })
@@ -594,6 +624,23 @@ describe("useTaskActions — save", () => {
 })
 
 describe("useTaskActions — saveViewerCategory", () => {
+  it.each(["patch", "read"])("retires a viewer category response when the session changes during %s", async phase => {
+    vi.mocked(setViewerPreference).mockResolvedValue({
+      todoId: "f-1", hiddenByViewer: false, viewerCategoryId: null, completedByViewer: null, ownerCompleted: false,
+    })
+    vi.mocked(fetchTaskById).mockImplementationOnce(async () => {
+      if (phase === "read") advanceSessionEpoch()
+      return friends()
+    })
+    const apply = vi.fn()
+    const saving = actionsFor().saveViewerCategory(friends(), null, apply)
+    if (phase === "patch") advanceSessionEpoch()
+    await saving
+    expect(fetchTaskById).toHaveBeenCalledTimes(phase === "patch" ? 0 : 1)
+    expect(apply).not.toHaveBeenCalled()
+    expect(toasts()).toEqual([])
+  })
+
   it("files the task under the viewer's category and hands back the task read again", async () => {
     vi.mocked(setViewerPreference).mockResolvedValue({ todoId: "f-1", hiddenByViewer: false, viewerCategoryId: "cat-2", completedByViewer: null, ownerCompleted: false })
     const full = friends({ categoryId: "cat-2" })

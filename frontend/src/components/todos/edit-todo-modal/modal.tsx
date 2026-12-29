@@ -87,29 +87,72 @@ export interface TodoEditorProps {
 export type EditTodoModalProps = Omit<TodoEditorProps, "variant"> & { onClose: () => void }
 
 // A field flush and an immediate note save both replace the page's copy from
-// the PUT response. Keep their requests in order, even while the dialog closes.
-function createDraft(id: string) {
-  // Logout can invalidate the session before unmount flushes this draft.
+// the PUT response. A reopened editor can still be seeded from the old card.
+// Keep only unfinished writes here, isolated even across logins by the same user.
+const closing = new WeakMap<AbortSignal, Map<string, Promise<void>>>()
+
+// Only the reopened editor needs a delta. Send a date range and an audience as
+// units so their explicit clears cannot be separated from their other fields.
+function reopenedFields(before: UpdateTodoPayload, next: UpdateTodoPayload, note: boolean) {
+  const { title, priority, categoryId, description, dueDate, dueDateStart, clearDueDate, ...audience } = next
+  const body: UpdateTodoPayload = note ? { description } : {}
+  if (title !== before.title) body.title = title
+  if (priority !== before.priority) body.priority = priority
+  if (categoryId !== before.categoryId) body.categoryId = categoryId
+  if (dueDate !== before.dueDate || dueDateStart !== before.dueDateStart || clearDueDate !== before.clearDueDate) {
+    Object.assign(body, { dueDate, dueDateStart, clearDueDate })
+  }
+  if (next.isPublic !== before.isPublic || next.requiredWorkers !== before.requiredWorkers ||
+      next.clearRequiredWorkers !== before.clearRequiredWorkers ||
+      JSON.stringify(next.sharedWithUserIds) !== JSON.stringify(before.sharedWithUserIds)) {
+    Object.assign(body, audience)
+  }
+  return body
+}
+
+function createDraft(todo: Todo) {
+  const { id } = todo
   const session = sessionSignal()
-  let tail: Promise<void> | undefined
+  let tail = closing.get(session)?.get(id)
+  let baseline: UpdateTodoPayload | undefined = tail ? todoToOwnerPayload(todo) : undefined
   let noteEdited = false
+
+  const enqueue = (save: () => Promise<void>) => {
+    const send = async () => {
+      session.throwIfAborted()
+      await save()
+    }
+    const next = tail ? tail.then(send, send) : send()
+    tail = next
+    return next.finally(() => { if (tail === next) tail = undefined })
+  }
+
   return {
     id,
     session,
+    enqueue,
+    close(flush: () => Promise<void>) {
+      if (!tail || session.aborted) return
+      const pending = closing.get(session) ?? new Map<string, Promise<void>>()
+      closing.set(session, pending)
+      // The hook can still have a second edit behind its running write. Its
+      // idempotent flush joins the entire drain, including that final edit.
+      const done: Promise<void> = Promise.allSettled([tail, flush()]).then(() => {
+        if (pending.get(id) === done) pending.delete(id)
+      })
+      pending.set(id, done)
+    },
     write(save: TodoEditorProps["onSave"], payload: UpdateTodoPayload, note = false) {
-      // A late flush can still hold the pre-edit description. From the first
-      // note submission onward only the note editor may write that field.
       if (note) noteEdited = true
-      const body = !note && noteEdited ? { ...payload, description: undefined } : payload
-      const send = async () => {
-        session.throwIfAborted()
-        await save(body)
-      }
-      // A rejected request still belongs to its caller. Do not retry it or
-      // discard a separate change queued behind it.
-      const next = tail ? tail.then(send, send) : send()
-      tail = next
-      return next.finally(() => { if (tail === next) tail = undefined })
+      return enqueue(async () => {
+        if (baseline) {
+          const fields = reopenedFields(baseline, payload, note)
+          if (Object.keys(fields).length) await save(fields)
+          baseline = payload
+        } else {
+          await save(!note && noteEdited ? { ...payload, description: undefined } : payload)
+        }
+      })
     },
   }
 }
@@ -117,8 +160,9 @@ function createDraft(id: string) {
 // Only the save channels remount on task changes. Their cleanup flushes the old
 // draft with its original callbacks, without replacing the focused controls.
 function EditorAutosave({
-  todo, isOwner, ownerPayload, categoryId, canManageViewerCategory, onSave, onSaveViewerPreference,
+  draft, todo, isOwner, ownerPayload, categoryId, canManageViewerCategory, onSave, onSaveViewerPreference,
 }: Pick<TodoEditorProps, "todo" | "onSave" | "onSaveViewerPreference"> & {
+  draft: ReturnType<typeof createDraft>
   isOwner: boolean
   ownerPayload: UpdateTodoPayload
   categoryId: string | null
@@ -127,7 +171,7 @@ function EditorAutosave({
   const ownerAutosave = useAutosave<UpdateTodoPayload>({
     value: ownerPayload,
     enabled: isOwner,
-    onSave,
+    onSave: payload => draft.write(onSave, payload),
     // Title is the only required field; an empty title is never persisted (and the
     // inline editor already reverts blank titles, so this is a belt-and-braces guard).
     validate: (p) => (p.title ?? "").trim().length > 0,
@@ -139,8 +183,11 @@ function EditorAutosave({
   const viewerAutosave = useAutosave<string | null>({
     value: categoryId || null,
     enabled: !isOwner && canManageViewerCategory,
-    onSave: (viewerCategoryId) => onSaveViewerPreference({ viewerCategoryId }),
+    onSave: viewerCategoryId => draft.enqueue(() => onSaveViewerPreference({ viewerCategoryId })),
   })
+
+  const flush = isOwner ? ownerAutosave.flush : viewerAutosave.flush
+  useEffect(() => () => draft.close(flush), [draft, flush])
 
   // Match the server snapshot once, leaving subsequent same-task edits alone.
   useEffect(() => {
@@ -324,9 +371,9 @@ export function TodoEditor({
 
   // Seed the fields once per task, before the next task's autosave mounts.
   // Same-id refreshes must preserve local edits, including an empty friends picker.
-  const [draft, setDraft] = useState(() => createDraft(todo.id))
+  const [draft, setDraft] = useState(() => createDraft(todo))
   if (draft.id !== todo.id) {
-    setDraft(createDraft(todo.id))
+    setDraft(createDraft(todo))
     setDescription(todo.description ?? "")
     setTitle(todo.title)
     setTitleDraft(todo.title)
@@ -415,16 +462,14 @@ export function TodoEditor({
   const autosave = (
     <EditorAutosave
       key={todo.id}
+      draft={draft}
       todo={todo}
       isOwner={isOwner}
       ownerPayload={ownerPayload}
       categoryId={categoryId}
       canManageViewerCategory={canManageViewerCategory}
-      onSave={payload => draft.write(onSave, payload)}
-      onSaveViewerPreference={payload => {
-        draft.session.throwIfAborted()
-        return onSaveViewerPreference(payload)
-      }}
+      onSave={onSave}
+      onSaveViewerPreference={onSaveViewerPreference}
     />
   )
 
@@ -437,7 +482,7 @@ export function TodoEditor({
     const request = Symbol()
     noteRequest.current = request
     await draft.write(onSave, buildOwnerPayload(trimmed), true)
-    if (noteRequest.current !== request) return
+    if (draft.session.aborted || noteRequest.current !== request) return
     setDescription(trimmed)
     onDescriptionChange?.(trimmed)
   }

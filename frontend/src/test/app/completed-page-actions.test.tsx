@@ -251,7 +251,7 @@ describe("Completed page actions", () => {
     await waitFor(() => expect(toastTitles()).toContain("Couldn't delete task"))
   })
 
-  it("saves the editor's changes with the task's status", async () => {
+  it("saves the editor's changes without submitting status", async () => {
     archive = [done()]
     vi.mocked(api.put).mockResolvedValue({ data: done({ title: "Filed the final report" }) })
     render(<CompletedTasksPage />)
@@ -260,7 +260,7 @@ describe("Completed page actions", () => {
     await screen.findByRole("dialog", { name: "Editing Filed the report" })
     await act(() => editor.props!.onSave({ title: "Filed the final report" } as UpdateTodoPayload))
 
-    expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { title: "Filed the final report", status: "done" })
+    expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { title: "Filed the final report" })
     expect(await screen.findByRole("article", { name: "Filed the final report" })).toBeInTheDocument()
   })
 

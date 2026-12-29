@@ -1,8 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { WorkerJoinButton } from "@/components/todos/worker-join-button"
 import { TaskComments } from "@/components/todos/task-comments"
+import { useCommentPages } from "@/hooks/use-comment-pages"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
 import type { TodoComment } from "@/types/todo"
 
 // ── API mocks ──────────────────────────────────────────────────────────────────
@@ -248,6 +250,41 @@ const mockFetch = fetchComments as ReturnType<typeof vi.fn>
 const mockAdd = addComment as ReturnType<typeof vi.fn>
 const mockUpdate = updateComment as ReturnType<typeof vi.fn>
 const mockDelete = deleteComment as ReturnType<typeof vi.fn>
+
+describe("useCommentPages after a pending note save", () => {
+  it("retires in-flight requests and skips follow-up pages on logout", async () => {
+    const gate = Promise.withResolvers<{ items: TodoComment[]; totalCount: number }>()
+    mockFetch.mockReset().mockReturnValue(gate.promise)
+    const { result } = renderHook(() => useCommentPages("todo-1", true))
+    const loaded = vi.fn()
+    let pending!: Promise<unknown[]>
+    act(() => { pending = Promise.all([result.current.reload(loaded), result.current.readLatest()]) })
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    advanceSessionEpoch()
+    await act(async () => {
+      gate.resolve({ items: [], totalCount: 51 })
+      await pending
+    })
+    expect(loaded).not.toHaveBeenCalled()
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(["close", "session"])("does not start a retired reload after %s", async reason => {
+    mockFetch.mockReset().mockResolvedValue({ items: [], totalCount: 0 })
+    const { result, unmount } = renderHook(() => useCommentPages("todo-1", true))
+    const { reload, loadMore, readLatest } = result.current
+    await act(async () => { await reload() })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    if (reason === "close") unmount()
+    else advanceSessionEpoch()
+    await act(async () => {
+      await reload()
+      await loadMore()
+      await readLatest()
+    })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+})
 
 describe("TaskComments", () => {
   beforeEach(() => {

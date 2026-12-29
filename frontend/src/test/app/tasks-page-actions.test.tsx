@@ -537,7 +537,7 @@ describe("Tasks page actions", () => {
     expect(toastTitles()).toContain("Couldn't create task")
   })
 
-  it("saves the editor's changes with the task's status and updates the card", async () => {
+  it("saves the editor's changes without submitting status and updates the card", async () => {
     const user = userEvent.setup()
     active = [task({ status: TodoStatus.InProgress })]
     vi.mocked(api.put).mockResolvedValue({ data: task({ title: "Renamed", status: TodoStatus.InProgress }) })
@@ -545,7 +545,7 @@ describe("Tasks page actions", () => {
 
     await user.click(within(await openEditor("Write the report")).getByRole("button", { name: "Save" }))
 
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { title: "Renamed", status: "inprogress" }))
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/todos/api/v1/todos/t-1", { title: "Renamed" }))
     expect(await card("Renamed")).toBeInTheDocument()
   })
 
