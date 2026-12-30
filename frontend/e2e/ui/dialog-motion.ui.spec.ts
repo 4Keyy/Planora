@@ -81,38 +81,53 @@ function assertFade(evidence: FadeRecording, opening: boolean, reduce: boolean) 
   const { actionTime } = evidence;
   if (actionTime === null) throw new Error('Missing dialog action marker');
   const frames = evidence.frames.filter(frame => frame.time >= actionTime);
-  const visible = frames.filter(frame => frame.dialog !== null);
-  expect(visible.length, 'The recorder observes the moving dialog').toBeGreaterThan(2);
-  const opacity = visible.map(frame => frame.dialog!.opacity);
+  const mounted = frames.filter(frame => frame.dialog !== null);
+  const samples = frames.slice(0, 4).map(frame =>
+    `${Math.round(frame.time - actionTime)}ms=${frame.dialog?.opacity ?? 'absent'}`).join(', ');
+  expect(mounted.length, `The recorder observes the moving dialog (${opening ? 'open' : 'close'}: ${samples})`).toBeGreaterThan(2);
+  const opacity = mounted.map(frame => frame.dialog!.opacity);
   for (let i = 1; i < opacity.length; i++) {
     expect(opening ? opacity[i] - opacity[i - 1] : opacity[i - 1] - opacity[i], 'Opacity never flashes backwards').toBeGreaterThanOrEqual(-0.00001);
   }
+  // A mounted element can have positive opacity while hidden or collapsed.
+  const fading = mounted.some(({ dialog }) => dialog!.visible && dialog!.opacity > 0 && dialog!.opacity < 1);
   if (opening) {
     expect(opacity.at(-1)).toBe(1);
-    expect(opacity.some(value => value > 0 && value < 1), 'Entrance paints intermediate opacity').toBe(true);
+    expect(fading, 'Entrance paints intermediate opacity').toBe(true);
+    const firstVisible = frames.findIndex(frame => frame.dialog?.visible);
+    expect(frames.slice(firstVisible).every(frame => frame.dialog?.visible), 'An opening dialog stays visible once shown').toBe(true);
   } else {
     // Overlay keeps its opacity tween under reduced motion, only scale is removed.
-    const fading = visible.some(({ dialog }) => dialog!.visible && dialog!.opacity > 0 && dialog!.opacity < 1);
     expect(fading, 'Exit paints intermediate opacity before unmount').toBe(true);
     expect(opacity.at(-1)!, 'Exit opacity decreases after the action').toBeLessThan(opacity[0]);
     expect(frames.at(-1)?.dialog).toBeNull();
     const firstAbsent = frames.findIndex(frame => frame.dialog === null);
     expect(frames.slice(firstAbsent).every(frame => frame.dialog === null), 'A closed dialog never flashes back into the DOM').toBe(true);
+    const firstHidden = frames.findIndex(frame => !frame.dialog?.visible);
+    expect(frames.slice(firstHidden).every(frame => !frame.dialog?.visible), 'A closing dialog never becomes visible again').toBe(true);
   }
-  if (reduce) expect(visible.every(frame => Math.abs(frame.dialog!.scale - 1) < 0.00001)).toBe(true);
+  if (reduce) expect(mounted.every(frame => Math.abs(frame.dialog!.scale - 1) < 0.00001)).toBe(true);
 }
 
 test('motion probe: exit needs visible fade evidence in both motion modes', () => {
-  const trace = (values: Array<number | null>): FadeRecording => ({
+  const trace = (values: Array<number | null>, hiddenAt = -1): FadeRecording => ({
     actionTime: 1,
     frames: values.map((opacity, time) => ({ time, dialog: opacity === null ? null :
-      { opacity, visible: opacity > 0, scale: 1, transformAnimations: 0 } })),
+      { opacity, visible: opacity > 0 && time !== hiddenAt, scale: 1, transformAnimations: 0 } })),
   });
   for (const reduce of [false, true]) {
     assertFade(trace([1, 1, 0.6, 0.1, null]), false, reduce);
     expect(() => assertFade(trace([0.6, 1, 1, 1, null]), false, reduce)).toThrow(/intermediate opacity/);
     expect(() => assertFade(trace([1, 1, 0.2, null]), false, reduce)).toThrow(/recorder observes/);
     expect(() => assertFade(trace([1, 1, 0.6, 0.1, null, 0.05, null]), false, reduce)).toThrow(/flashes back/);
+    assertFade(trace([null, null, 0, 0.4, 1]), true, reduce);
+    assertFade(trace([1, 1, 0.6, 0, 0, null]), false, reduce);
+    expect(() => assertFade(trace([null, 0, 0.5, 1], 2), true, reduce)).toThrow(/intermediate opacity/);
+    expect(() => assertFade(trace([null, 0.2, null, 0.6, 1]), true, reduce)).toThrow(/stays visible/);
+    expect(() => assertFade(trace([null, 0.2, 0.4, 0.6, 1], 2), true, reduce)).toThrow(/stays visible/);
+    expect(() => assertFade(trace([null, 0, 0.6, 1, null]), true, reduce)).toThrow(/stays visible/);
+    expect(() => assertFade(trace([1, 1, 0.6, 0.2, null], 2), false, reduce)).toThrow(/becomes visible again/);
+    expect(() => assertFade(trace([1, 1, 0.6, 0.2, null], 1), false, reduce)).toThrow(/becomes visible again/);
   }
 });
 
