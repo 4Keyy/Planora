@@ -11,7 +11,7 @@
     "github-slugger": "2.0.0",
     "markdown-it": "15.0.3",
     "markdownlint-cli2": "0.24.0",
-    "parse5": "8.1.0"
+    "parse5": "8.1.1"
   },
   "overrides": {
     "re2js": "2.8.8",
