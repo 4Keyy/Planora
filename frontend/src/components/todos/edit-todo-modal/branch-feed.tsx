@@ -786,7 +786,8 @@ function BranchTimeline({
     setComposeMode("text")
     setPlusMenuOpen(false)
     setReplyDraft(draft)
-    setTimeout(() => composeRef.current?.focus(), 50)
+    // The textarea stays mounted. A delayed focus can steal the next keystroke.
+    composeRef.current?.focus()
   }, [])
 
   const cancelReply = useCallback(() => setReplyDraft(null), [])
@@ -1036,13 +1037,11 @@ function BranchTimeline({
     // draft over, not throw it away (especially handy when promoting a message into a description).
     setPlusMenuOpen(false)
     setReplyDraft(null) // a description/subtask draft is never a reply
-    setTimeout(() => {
-      const el = composeRef.current
-      if (!el) return
-      el.focus()
-      // Caret to the end of the preserved text.
-      el.setSelectionRange(el.value.length, el.value.length)
-    }, 50)
+    const el = composeRef.current
+    if (!el) return
+    el.focus()
+    // Caret to the end of the preserved text.
+    el.setSelectionRange(el.value.length, el.value.length)
   }
 
   const exitComposeMode = () => {

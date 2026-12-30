@@ -418,6 +418,10 @@ Starting a reply drops any special compose mode and slides a **"Replying to" chi
 compose box (height-animated, nothing jumps): quoted author's avatar + name, a one-line excerpt,
 an amber `SUBTASK` badge when quoting a subtask, and an ✕ to cancel — `Esc` cancels the reply
 first, then (pressed again) the compose mode, without closing the modal.
+Reply, Subtask and Description focus the composer immediately. If the user
+then moves to another control, focus stays there. Deleting the quoted subtask
+leaves the quote in place. Sending against a missing target shows the error
+and preserves the draft.
 
 **Rendering — nested sub-branches, not a flat stream.** Replies do **not** sit inline on the main
 rail. Each reply is grouped into a **sub-branch (thread) hanging beneath its root** — the top-level

@@ -120,8 +120,16 @@ test("demo preserves reply threads and independent same-title subtasks after reo
 test("a deleted reply target shows the error and preserves the draft", async ({ page }) => {
   await openBranch(page)
   await replyToSubtask(page)
-  await subtaskCard(page, subtask).getByRole("button", { name: "Delete subtask" }).press("Enter")
   const composer = page.getByPlaceholder(/Write in branch/)
+  const dialog = page.getByRole("dialog")
+  const chip = dialog.getByRole("button", { name: "Cancel reply" })
+  const title = dialog.getByText(subtask, { exact: true })
+  await expect(composer).toBeFocused()
+  await expect(chip).toBeVisible()
+  await expect(title).toHaveCount(2) // the subtask and its quote
+  await subtaskCard(page, subtask).getByRole("button", { name: "Delete subtask" }).press("Enter")
+  await expect(title).toHaveCount(1) // only the quote remains
+  await expect(chip).toBeVisible()
   await composer.fill("Keep this draft")
   await page.getByRole("button", { name: "Send message" }).click()
   await expect(page.getByText("The item you replied to is no longer available.")).toBeVisible()

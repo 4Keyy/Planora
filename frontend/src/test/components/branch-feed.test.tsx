@@ -283,6 +283,33 @@ describe("BranchFeed", () => {
     expect(api.addComment).not.toHaveBeenCalled()
   })
 
+  it.each(["reply", "subtask"] as const)("does not steal focus back after starting a %s", async mode => {
+    serve([], [subtask()])
+    renderFeed()
+    const title = await screen.findByText("Book the venue")
+    fireEvent.mouseEnter(title)
+    const remove = screen.getByRole("button", { name: "Delete subtask" })
+    const composer = screen.getByPlaceholderText(/Write in branch/)
+    fireEvent.change(composer, { target: { value: "Keep this draft" } })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      if (mode === "reply") {
+        fireEvent.click(screen.getByRole("button", { name: "Reply to subtask" }))
+      } else {
+        fireEvent.click(screen.getByRole("button", { name: "Add a subtask or attachment" }))
+        fireEvent.click(screen.getByRole("button", { name: /Subtask Add a step/ }))
+      }
+      const focusedOnEntry = document.activeElement === composer
+      act(() => remove.focus())
+      await act(async () => vi.advanceTimersByTimeAsync(100))
+      expect(remove).toHaveFocus()
+      expect(focusedOnEntry).toBe(true)
+      expect(composer).toHaveValue("Keep this draft")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("replies to a message with a quote of it, and Escape drops the reply first", async () => {
     const user = hoverUser()
     serve([message()])
