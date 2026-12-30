@@ -260,6 +260,17 @@ The fixture keeps login data in memory and uses the existing Retry-After helper.
 
 `frozen-audience.api.spec.ts` creates four real verified users and covers frozen All friends snapshots, explicit refresh, child inheritance, direct/gRPC comment access, immediate revocation, cleanup and re-friending, plus retained SignalR sockets and durable notification boundaries. `avatar-native-upload.api.spec.ts` uploads a real PNG through the gateway and verifies all three stored WebP variants with browser decoding and a spoofed MIME rejection. These flows require the real disposable services and never mock API access decisions.
 
+`ui/dialog-motion.ui.spec.ts` checks the filter and confirmation dialogs with
+mock API responses in both motion modes. Playwright advances the page clock
+through each interaction and the settling window. The exit also uses a Web
+Animation on the document timeline. The test pauses that animation and seeks
+it on each frame using its own start time and playback rate. This keeps the
+original keyframes, easing and JavaScript deadline in sync on busy workers.
+
+The pre-input sample is excluded. The test requires at least three mounted
+samples, an intermediate opacity and a monotonic fade. Recorded times are
+virtual. Measure physical frame pacing separately with a live clock.
+
 `ui/motion-geometry.ui.spec.ts` is included in the UI project and covers
 create-panel focus, task-card controls and navbar geometry in a real browser.
 Its rail matrix uses two fresh verified accounts and real friendship, task, worker,

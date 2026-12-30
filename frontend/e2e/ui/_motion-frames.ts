@@ -280,11 +280,15 @@ export async function finishFrames(page: Page, options: FrameWindow = {}): Promi
   return { ...result, frames };
 }
 
-export function finishDialogFrames(page: Page) {
-  return collectFrames(page);
+const MAX_RECORDING_MS = 8_000;
+
+/** Drive the same settling checks on the dialog test's paused Playwright clock. */
+export async function finishDialogFrames(page: Page) {
+  const [evidence] = await Promise.all([collectFrames(page), page.clock.runFor(MAX_RECORDING_MS)]);
+  return evidence;
 }
 
-async function collectFrames(page: Page, { minMs = 1800, maxMs = 8000 }: FrameWindow = {}): Promise<RecordedFrames> {
+async function collectFrames(page: Page, { minMs = 1800, maxMs = MAX_RECORDING_MS }: FrameWindow = {}): Promise<RecordedFrames> {
   const evidence = await page.evaluate(async ({ minMs, maxMs }) => {
     const win = window as RecordingWindow;
     const state = win.motionRecording;

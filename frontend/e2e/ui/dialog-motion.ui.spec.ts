@@ -80,7 +80,8 @@ type FadeRecording = { actionTime: number | null; frames: Pick<FrameEvidence['fr
 function assertFade(evidence: FadeRecording, opening: boolean, reduce: boolean) {
   const { actionTime } = evidence;
   if (actionTime === null) throw new Error('Missing dialog action marker');
-  const frames = evidence.frames.filter(frame => frame.time >= actionTime);
+  // The paused clock gives the pre-input baseline and the input the same timestamp.
+  const frames = evidence.frames.filter(frame => frame.time > actionTime);
   const mounted = frames.filter(frame => frame.dialog !== null);
   const samples = frames.slice(0, 4).map(frame =>
     `${Math.round(frame.time - actionTime)}ms=${frame.dialog?.opacity ?? 'absent'}`).join(', ');
@@ -111,7 +112,7 @@ function assertFade(evidence: FadeRecording, opening: boolean, reduce: boolean) 
 
 test('motion probe: exit needs visible fade evidence in both motion modes', () => {
   const trace = (values: Array<number | null>, hiddenAt = -1): FadeRecording => ({
-    actionTime: 1,
+    actionTime: 0,
     frames: values.map((opacity, time) => ({ time, dialog: opacity === null ? null :
       { opacity, visible: opacity > 0 && time !== hiddenAt, scale: 1, transformAnimations: 0 } })),
   });
@@ -119,6 +120,7 @@ test('motion probe: exit needs visible fade evidence in both motion modes', () =
     assertFade(trace([1, 1, 0.6, 0.1, null]), false, reduce);
     expect(() => assertFade(trace([0.6, 1, 1, 1, null]), false, reduce)).toThrow(/intermediate opacity/);
     expect(() => assertFade(trace([1, 1, 0.2, null]), false, reduce)).toThrow(/recorder observes/);
+    expect(() => assertFade(trace([1, 0.988181, 0.131047, null, null]), false, reduce)).toThrow(/recorder observes/);
     expect(() => assertFade(trace([1, 1, 0.6, 0.1, null, 0.05, null]), false, reduce)).toThrow(/flashes back/);
     assertFade(trace([null, null, 0, 0.4, 1]), true, reduce);
     assertFade(trace([1, 1, 0.6, 0, 0, null]), false, reduce);
@@ -131,14 +133,54 @@ test('motion probe: exit needs visible fade evidence in both motion modes', () =
   }
 });
 
+// The exit uses a document-timeline animation plus a JS deadline. Pause it in
+// the same turn as the layout effect, before a slow Playwright round trip.
+async function watchExitClock(page: Page) {
+  return page.evaluateHandle(() => {
+    const dialog = document.querySelector('[role="dialog"][aria-modal="true"][data-state="open"]');
+    if (!dialog) throw new Error('Expected an open dialog');
+    let synced = false;
+    const observer = new MutationObserver(() => {
+      if (dialog.getAttribute('data-state') !== 'closed') return;
+      observer.disconnect();
+      const exit = dialog.getAnimations().find(animation =>
+        animation.effect instanceof KeyframeEffect && animation.effect.getKeyframes().some(frame => frame.opacity != null));
+      if (!exit?.effect || exit.playState !== 'running') return;
+      // foldFromOrigin anchors the animation to performance.now(), the same
+      // virtual clock as RAF and the deadline, even when document time differs.
+      const start = exit.startTime;
+      const end = exit.effect.getComputedTiming().endTime;
+      if (start !== performance.now() || typeof end !== 'number' || !Number.isFinite(end) || end <= 0) return;
+      exit.pause();
+      const advance = (time: number) => {
+        if (exit.playState !== 'paused') return;
+        const elapsed = (time - start) * exit.playbackRate;
+        exit.currentTime = elapsed;
+        if (elapsed < end) requestAnimationFrame(advance);
+      };
+      requestAnimationFrame(advance);
+      synced = true;
+    });
+    observer.observe(dialog, { attributes: true, attributeFilter: ['data-state'] });
+    return () => synced;
+  });
+}
+
 async function record(page: Page, info: TestInfo, name: string, action: () => Promise<unknown>, opening: boolean, reduce: boolean) {
-  await startDialogFrames(page);
-  await markAction(page);
-  await action();
-  const evidence = await finishDialogFrames(page);
-  await saveEvidence(info, name, evidence);
-  await page.screenshot({ path: info.outputPath(`${name}.png`) });
-  assertFade(evidence, opening, reduce);
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
+  try {
+    await startDialogFrames(page);
+    await markAction(page);
+    const exit = opening ? null : await watchExitClock(page);
+    await action();
+    const evidence = await finishDialogFrames(page);
+    await saveEvidence(info, name, evidence);
+    await page.screenshot({ path: info.outputPath(`${name}.png`) });
+    if (exit) expect(await exit.evaluate(synced => synced()), 'Exit starts on the page clock').toBe(true);
+    assertFade(evidence, opening, reduce);
+  } finally {
+    await page.clock.resume();
+  }
 }
 
 for (const reduce of [false, true]) {
@@ -148,6 +190,7 @@ for (const reduce of [false, true]) {
       await page.emulateMedia({ reducedMotion: reduce ? 'reduce' : 'no-preference' });
       await page.setViewportSize({ width: 1280, height: 900 });
       await mockApi(context, baseURL);
+      await page.clock.install();
       await installMotionFrames(context);
     });
 
