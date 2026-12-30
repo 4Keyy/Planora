@@ -21,6 +21,7 @@ function Initialize-JobApi {
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace Planora {
@@ -58,6 +59,16 @@ namespace Planora {
         static extern bool AssignProcessToJobObject(SafeFileHandle job, IntPtr process);
         [DllImport("kernel32.dll", SetLastError=true)]
         static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder image, ref uint size);
+
+        public static string ImagePath(IntPtr process) {
+            // The process handle is valid before the loader publishes its module list.
+            var path = new StringBuilder(32768);
+            uint size = (uint)path.Capacity;
+            if (!QueryFullProcessImageName(process, 0, path, ref size)) throw new Win32Exception();
+            return path.ToString();
+        }
 
         public static SafeFileHandle Create(string name, IntPtr wrapper) {
             var job = CreateJobObject(IntPtr.Zero, name);
@@ -179,7 +190,12 @@ function Write-ServicePid($Record) {
 
 function New-WrapperStartInfo($Command, $WorkingDirectory) {
     $psi = [Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    # A 32-bit launcher on 64-bit Windows has its System32 access redirected.
+    # Select the actual system directory so the handle and launch path agree.
+    $system = if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+        [Environment]::GetFolderPath([Environment+SpecialFolder]::SystemX86)
+    } else { [Environment]::SystemDirectory }
+    $psi.FileName = Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'
     $psi.WorkingDirectory = $WorkingDirectory
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
@@ -195,6 +211,8 @@ function New-WrapperStartInfo($Command, $WorkingDirectory) {
 }
 
 function New-ServiceWrapper($StartInfo) { [Diagnostics.Process]::Start($StartInfo) }
+
+function Get-WrapperImage($Wrapper) { [Planora.LauncherJobs]::ImagePath($Wrapper.Handle) }
 
 function New-ServiceGroup($Name, $Wrapper) {
     [Planora.LauncherJobs]::Create($Name, $Wrapper.Handle)
@@ -222,7 +240,12 @@ function Start-TrackedService {
             throw "Already tracked: $ServiceName"
         }
         Initialize-JobApi
-        $wrapper = New-ServiceWrapper (New-WrapperStartInfo $Command $WorkingDirectory)
+        $startInfo = New-WrapperStartInfo $Command $WorkingDirectory
+        $wrapper = New-ServiceWrapper $startInfo
+        $image = Get-WrapperImage $wrapper
+        if (-not [string]::Equals($image, $startInfo.FileName, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Cannot verify the Windows PowerShell executable for '$ServiceName'."
+        }
         $record = [pscustomobject]@{
             Version = 1
             Checkout = $script:checkout
@@ -231,7 +254,7 @@ function Start-TrackedService {
             RunId = $RunId
             ProcessId = $wrapper.Id
             StartTicks = $wrapper.StartTime.ToUniversalTime().Ticks
-            Image = $wrapper.MainModule.FileName
+            Image = $image
             Group = ''
         }
         $record.Group = Get-JobName $record

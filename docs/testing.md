@@ -48,6 +48,20 @@ The sections below distinguish configured gates, observed results and test gaps.
 
 ## Backend Commands
 
+### Windows launcher
+
+Run these checks from the repository root in Windows PowerShell 5.1 or PowerShell 7.
+The first uses synthetic records. The second starts eight idle PowerShell wrappers
+under a temporary directory for PID records, checks their Windows Job Objects and
+stops only that run. It does not start the application, Docker or a database.
+
+```powershell
+& .\tests\PidManager.Tests.ps1
+& .\tests\PidManager.Windows.Tests.ps1
+```
+
+### Application tests
+
 Run from the repository root in an isolated checkout. The solution includes tests
 that create and drop PostgreSQL databases, exercise deletion policies and publish
 broker messages. Check fixture ownership before starting the suite. A local

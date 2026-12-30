@@ -88,6 +88,8 @@ try {
     $state.ReplaceOnOpen = $null
     $state.Handle = $null
     $state.Trees = $null
+    $state.LoaderReady = $true
+    $state.ImageOverride = $null
     & $module {
         param($Data)
         $script:fixture = $Data
@@ -110,12 +112,17 @@ try {
             $inputPipe | Add-Member ScriptMethod Close {}
             $wrapper = [pscustomobject]@{
                 Id = 101
-                MainModule = @{ FileName = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' }
+                MainModule = @{ FileName = $(if ($fixture.LoaderReady) { $StartInfo.FileName }) }
+                ProcessImage = $StartInfo.FileName
                 StartTime = [datetime]::new(638372512345678901L, [DateTimeKind]::Utc)
                 StandardInput = $inputPipe
             }
             $wrapper | Add-Member ScriptMethod Dispose {}
             return $wrapper
+        }
+        function script:Get-WrapperImage($Wrapper) {
+            if ($null -ne $fixture.ImageOverride) { return $fixture.ImageOverride }
+            return $Wrapper.ProcessImage
         }
         function script:New-ServiceGroup {
             param($Name, $Wrapper)
@@ -342,6 +349,34 @@ try {
         Expect (Stop-Fixture) 'NotFound'
     }
 
+    Check 'a newly created wrapper can be tracked before the module list is ready' {
+        $state.LoaderReady = $false
+        $state.Started = $false
+        try {
+            Expect (Start-Fixture) 101
+            Expect $state.Started $true
+            $published = [IO.File]::ReadAllText($path) | ConvertFrom-Json
+            Expect $published.Image $state.Launches[-1].FileName
+        } finally {
+            $state.LoaderReady = $true
+            if ([IO.File]::Exists($path)) { Expect (Stop-Fixture) 'Stopped' }
+        }
+    }
+    Check 'an absent or different process image never releases the wrapper' {
+        foreach ($image in '', 'C:\Other\powershell.exe') {
+            $state.ImageOverride = $image
+            $state.Started = $false
+            $rejected = $false
+            try { $null = Start-Fixture } catch { $rejected = $true }
+            finally {
+                $state.ImageOverride = $null
+                if ([IO.File]::Exists($path)) { $null = Stop-Fixture }
+            }
+            Expect $rejected $true
+            Expect $state.Started $false
+        }
+    }
+
     $dockerFixture = @{ Exit = 17; Calls = 0; Args = @(); Success = 0; Errors = @() }
     function Write-Step {}
     function Write-Info {}
@@ -406,6 +441,7 @@ try {
         }
     }
     . ([scriptblock]::Create((Get-FunctionText $localAst Start-DotnetService)))
+    $RetentionHold = $true
     foreach ($BuildConfiguration in 'Debug','Release') {
         Check "Local dotnet wrapper $BuildConfiguration" {
             function Test-Path { return $true }
