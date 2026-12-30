@@ -1,10 +1,10 @@
 # Cloud.ru single-server deployment
 
 This overlay reuses the root Compose stack and adds the Next.js image and Caddy
-HTTPS edge. It is a temporary single-server setup, without high availability.
-See [production requirements](../../docs/production.md) and the
-[migration checkpoint](../../docs/audits/planora-deep-audit/results/CLOUDRU_20261106.md)
-for actual verification status. Configuration files alone do not certify a release.
+HTTPS edge. The original host has been retired. This configuration describes
+a single-server option without high availability. Use a newly provisioned host
+under your control. Verify [production requirements](../../docs/production.md)
+and [recovery](../../docs/backup-recovery.md) before directing traffic to it.
 
 ## Configuration and build
 

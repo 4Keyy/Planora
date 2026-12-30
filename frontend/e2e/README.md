@@ -8,8 +8,10 @@ folder. The config does not start servers; prepare the stack before running test
 | `api` | `*.api.spec.ts` | `APIRequestContext` and Chromium for avatar decoding | Gateway at `E2E_API_URL`, default `http://127.0.0.1:5132`, plus backend dependencies and Mailpit |
 | `ui` | `*.ui.spec.ts` | Desktop Chrome / Chromium | Next.js at `E2E_FRONTEND_URL`, default `http://127.0.0.1:3000`, plus gateway/backend stack |
 
-The suite runs with one worker, `fullyParallel: false`, a 180-second test timeout,
-10-second expectation timeout and two retries on CI (zero locally). Auth setup
+The defaults are one worker, `fullyParallel: false`, a 180-second test timeout,
+a 10-second expectation timeout and two retries on CI (zero locally). Some
+specs override these settings. The full motion regression matrix has a
+30-minute test timeout and disables retries. Auth setup
 respects one `Retry-After` cooldown of up to 61 seconds plus a 100 ms margin
 before retrying a rate-limited request. A missing header defaults to 60 seconds.
 Production rate limits remain unchanged. Failure screenshots go to
@@ -226,6 +228,21 @@ and successful SMTP delivery. Inspect test totals and the process exit code.
 
 ## Scope of the suites
 
+Distinguish a real service response from a controlled browser response.
+For example, [cold session restoration](ui/session-restore.ui.spec.ts)
+exercises a real gateway rate limit on the disposable stack. The separate
+[two-tab check](../../tools/ui-audit/session-isolation.mjs) supplies its own
+refresh responses and belongs outside the Playwright totals.
+
+| Refresh result in a newly opened tab | What to check in the original tab |
+|---|---|
+| Network failure or a generic 503 | The open task draft keeps its value and accepts more input |
+| 401 or 204 | The session ends and the draft is no longer visible |
+
+In all four controlled cases the new tab attempts one refresh and cannot
+display the protected editor. These cases do not exercise the server's
+cookie handling or the live rate-limit recovery path.
+
 `auth-todos-sharing-hidden.api.spec.ts` covers registration, email verification,
 friendship creation and shared tasks through the gateway. It checks anonymous
 access denial, separate category lists and the viewer's task category before
@@ -297,9 +314,10 @@ replace real-service end-to-end checks. See
 
 [`.github/workflows/e2e.yml`](../../.github/workflows/e2e.yml) starts Docker, waits
 for configured health endpoints, installs Chromium, builds/starts Next.js and runs
-both projects on relevant pushes to `main`, pull requests or manual dispatch, in six
-shards (one job each, `--shard=N/6`, 75-minute limit): with one worker the whole suite
-runs well over two hours. From `frontend/`, `node e2e/run-ci.cjs` streams child
+both projects on path-filtered pushes to `main`, matching pull requests to
+`main` or `develop`, and manual dispatch. The six jobs each use
+`--shard=N/6` and a 75-minute job limit. From `frontend/`,
+`node e2e/run-ci.cjs` streams child
 stdout/stderr line by line, redacting action-link query tokens, JWTs and secret JSON
 fields in each line, so a job stopped by its time limit still shows the tests it ran.
 Each shard stops with a failed status after its first definitive failed test
@@ -323,6 +341,19 @@ which keeps its actors and cleanup together. Each shard still has one worker.
 After changing suite boundaries, run `npx playwright test --list --reporter=json`
 and compare the IDs with the union of the six `--shard=N/6` lists.
 Each shard should contain tests and each ID should appear exactly once.
+
+Use the same revision, Playwright version, projects and selection flags for
+discovery and execution. Check the six summaries from the same commit and
+workflow attempt. Each selected test contributes one final outcome, even
+when it runs more than once. For example, a test that passes on its third
+attempt adds one flaky outcome, one retried test and two retry attempts.
+Do not add those retries to the test count.
+
+Check that expected, flaky, unexpected and skipped outcomes add up to the
+selected total. Record global errors separately. A green run can include
+flaky outcomes. Counts alone cannot prove the identity of every executed
+test. If case-level traceability matters, compare the discovered IDs with
+the private execution records before they are discarded.
 
 CI generates no HTML report, trace or video. It uploads failure PNG screenshots
 (one artifact per shard) and, for failed stack startup, a separate bounded diagnostic

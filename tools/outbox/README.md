@@ -1,9 +1,9 @@
 # Outbox topology snapshot preflight
 
 The current outbox processor requires one active processor per service database.
-This local validator checks a sanitized inventory and proposed rollout before the
-live release gate is integrated in T14. It does not contact Docker, Fly, a database
-or any production service, and it cannot acquire or enforce runtime ownership.
+This local validator checks a sanitized inventory and a proposed rollout.
+It reads only the supplied file. Operators must verify runtime ownership
+in the target environment before releasing a change.
 
 ```powershell
 node tools/outbox/validate-topology.mjs path/to/sanitized-inventory.json
@@ -67,7 +67,7 @@ timestamp and pass it off as observed evidence.
   previous processor to exit. Overlapping strategies, autoscaling and automatic
   starts are rejected. All nested fields are required; unknown fields fail.
 
-## Evidence boundary and T14 handoff
+## Verifying the deployment
 
 The validator verifies the shape and consistency of a supplied snapshot. It
 cannot authenticate the collector, discover omitted processes, verify aliases,
@@ -75,12 +75,12 @@ prove that the declared rollout is actually followed, or prevent topology change
 after collection. `inventoryComplete: true` is a collector attestation that needs
 independent evidence; it is not a discovery mechanism.
 
-T14 must implement authoritative collection, inspect actual immutable IDs and
-database mappings, bind the evidence to the reviewed release, and enforce the
-stop-before-start sequence with fresh checks around each transition. The current
-CD `bluegreen` strategy and Fly minimum-machine settings do not prove this
-precondition. No live release gate has been executed by these fixture tests.
+Collect instance IDs and database mappings from the deployment platform.
+Match them to the reviewed revision. Verify that the previous processor has
+stopped before starting its replacement, then collect a new inventory.
+The CD `bluegreen` strategy can overlap instances. Fly minimum-machine settings
+do not cap their number. Check [broker delivery](../../docs/OPERATIONS.md#broker-transition-checks)
+separately.
 
-Multi-instance claiming/leases remain outside T01. The processor still has
-at-least-once delivery: a crash after publication can cause redelivery even with
-a single processor, so consumer idempotency remains required.
+Even with one active processor, a crash between publication and recording
+success can cause redelivery. Consumers must handle repeated events safely.

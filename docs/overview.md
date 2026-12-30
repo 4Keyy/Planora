@@ -1,15 +1,11 @@
 # Overview
 
-Planora is a personal productivity and sharing system. The visible product is a Next.js web app; the backend is split into .NET 10 services behind an Ocelot API Gateway.
+Planora combines personal task lists and shared discussions. One task can
+appear in several people's lists. Its owner controls who can work on it.
+Each reader can organise it independently.
 
-The core workflow is:
-
-1. A user registers or logs in.
-2. The frontend keeps the access token in memory and relies on an httpOnly refresh cookie for session restoration.
-3. The user creates categories and todos.
-4. Todos can be private or shared with accepted friends.
-5. A shared todo can be hidden per viewer; hidden shared/public todos are redacted by the backend.
-6. Friends can exchange messages and receive realtime notifications.
+Start with [what happens when an owner withdraws access](#share-tasks-with-friends).
+For a local walkthrough, see [Getting started](getting-started.md).
 
 <!-- contents:start -->
 ## Contents
@@ -47,14 +43,13 @@ The core workflow is:
 
 ## Audiences
 
-Planora documentation is written for four groups:
-
-| Audience | What they need |
+| Question | Follow the decision |
 |---|---|
-| User | Understand what the app does and how to run it locally. |
-| New developer | Understand service boundaries, frontend flow, API routes, and data ownership. |
-| Experienced engineer | Evaluate architecture, failure modes, security model, database boundaries, and extension points. |
-| Contributor | Know how to add features safely and what tests/checks to run. |
+| Can a new friend read earlier tasks? | [Audience snapshots](features.md#frozen-all-friends-audience) and the [access checks](security-idor-coverage.md#todo-api) |
+| What does hiding a task actually do? | [Viewer preferences](#hide-a-shared-task) and [search visibility](design-system.md#search-visibility-and-input) |
+| How quickly can someone type into search? | [Measurements and limitations](frontend.md#search-timing) |
+| Which session failures are counted? | [Product events](features.md#product-analytics-events) and the [two-tab recovery check](frontend.md#two-tabs-one-draft) |
+| Can I run this deployment? | [Deployment prerequisites](deployment.md), [known limitations](known-limitations.md) and [recovery](backup-recovery.md) |
 
 ## Domain Model
 
@@ -169,20 +164,45 @@ Most of this is reachable without the mouse: `C` opens the New task panel and re
 
 ### Share Tasks With Friends
 
-The user sends a friend request, the other user accepts, and then todos can be shared with accepted friends. The frontend exposes all-friends visibility inside `Share With`, while selected-friend sharing persists `TodoItemShare` rows. Todo creation/update checks the accepted friend list via Auth gRPC before persisting direct shares.
+**Book the train** starts as a private task. The owner shares it with one
+accepted friend. That friend opens the thread. While the thread is open,
+the owner switches the task back to **Private**.
 
-`IsPublic` on a task means "every accepted friend", not "the internet": `GetPublicTodosQueryHandler` resolves the viewer's friend list over gRPC first and only ever returns tasks owned by those friends. The editor preserves All friends as `isPublic: true` with an empty client share list and unlimited workers. Named sharing sends selected friend IDs; private mode clears the audience. The UI labels are Private, All friends and Shared, rather than Public.
+1. **Sharing.** Todo validates the selected friend against Auth and stores
+   the share. The friend can contribute without becoming the owner.
+   Choosing **All friends** instead would save a snapshot of the current
+   audience. Someone who becomes a friend tomorrow would not be added by
+   an ordinary title edit. See [the legacy exception](auth-security.md#frozen-all-friends-authorization).
+2. **Withdrawal.** The owner clears the share. Subsequent reads use the
+   [current audience](../Services/TodoApi/Planora.Todo.Application/Common/TodoAccessPolicy.cs).
+   A friendship alone no longer qualifies. Collaboration asks Todo for
+   permission before reading or writing comments.
+3. **Open screens.** A former recipient can still receive a
+   [content-free change signal](features.md#live-sync-and-branch-presence).
+   On the branch page a failed access check with `403` replaces the editor
+   with “This task isn't here.” Open search removes the match while checking
+   access and ignores late copies of that row. A connection loss can delay
+   the update. A transient `503` is not proof of withdrawal.
+4. **Recovery.** On reconnect the branch and open search check again. They
+   cannot recall a title someone has already seen. The permission boundary
+   is the server check, independent of how fast the screen catches up.
 
-Implementation:
-
-- `Services/AuthApi/Planora.Auth.Api/Controllers/FriendshipsController.cs`
-- `Services/TodoApi/Planora.Todo.Application/Features/Todos/Commands/CreateTodo/CreateTodoCommandHandler.cs`
-- `Services/TodoApi/Planora.Todo.Application/Features/Todos/Commands/UpdateTodo/UpdateTodoCommandHandler.cs`
-- `GrpcContracts/Protos/auth.proto`
+The [API scenario](../frontend/e2e/frozen-audience.api.spec.ts) changes
+friendship and checks both the former recipient and a remaining viewer.
+It covers a different route to losing access than the switch to Private.
+The [branch tests](../frontend/src/test/app/branch-page-edges.test.tsx)
+supply a denial after an update or reconnect. The
+[task-list tests](../frontend/src/test/app/todos-page.test.tsx) distinguish a
+denial from a temporary outage. These checks cover separate parts of the flow.
 
 ### Hide A Shared Task
 
-For shared/public tasks, hidden state is viewer-specific. A hidden shared task returns a redacted DTO with title `Hidden task`, empty/default sensitive fields, preserved viewer category metadata, and non-content visual state for shared/urgent card frames. This is enforced in the backend by `HiddenTodoDtoFactory`, not only in the UI.
+Hiding changes the viewer's own display. It leaves the task shared and
+does not revoke permission. The default task list and detail response
+mask a hidden shared task as `Hidden task` while preserving visual cues
+and the viewer's category. The [command palette](design-system.md#search-visibility-and-input)
+can request searchable content for tasks that this viewer may still read.
+See [how the projections differ](features.md#task-read-surfaces).
 
 Implementation:
 
@@ -193,7 +213,11 @@ Implementation:
 
 ### Restore A Browser Session
 
-The frontend persists user metadata and expiration timestamps in session storage, but not the raw access token or refresh token. On reload, it validates the in-memory token if present or calls the refresh endpoint using the httpOnly cookie.
+The frontend keeps user metadata and expiry times in session storage. The
+access token lives in memory and the refresh token in an httpOnly cookie.
+On reload the client normally needs that cookie to renew its session. A
+temporary outage while opening a new tab should leave a draft in a working
+tab intact. See [the two-tab check](frontend.md#two-tabs-one-draft).
 
 Implementation:
 
@@ -219,14 +243,14 @@ The table distinguishes unsupported product surfaces from current implementation
 
 | Not supported | How the code says so |
 |---|---|
-| **Anonymous task publishing.** There is no anonymous task-reading surface | Feed/detail/branch paths require authentication and normally accepted friendship for non-owners. The API supports `IsPublic`; its join path currently allows any authenticated caller and returns a full DTO, an authorization inconsistency documented in [auth-security.md](auth-security.md). |
+| **Anonymous task publishing.** | Feed, detail, branch and join require authentication. A non-owner needs current friendship and a stored share, except for the [legacy All friends fallback](auth-security.md#frozen-all-friends-authorization). |
 | **A dark theme.** The product ships one palette | `frontend/src/app/globals.css` defines its tokens on `:root` only, with no `.dark` block and no `prefers-color-scheme` branch; `tailwind.config.ts` sets `darkMode: ["class"]` but no source file uses a `dark:` utility |
 | **Restoring a deleted task.** Delete is final once the undo window closes | `TodosController` exposes `DELETE /{id}` and no inverse. `BaseEntity.Restore()` exists but nothing in the Todo service calls it, and the retention purge removes soft-deleted rows for good after `SoftDeleteGraceDays` |
 | **Nested subtasks.** The tree is exactly two levels deep | `TodoItem.CreateSubtask` throws `BusinessRuleViolationException` when the parent is itself a subtask |
 | **Category hierarchies in the product.** Categories are a flat list | `Category` carries `ParentCategoryId` and `SubCategories`, but `frontend/src/types/category.ts` has no parent field and no surface sets one |
 | **Recurring tasks and reminders.** A task has dates, not a schedule | No recurrence rule, repeat field, or due-date notifier exists anywhere in `Services/TodoApi` |
 | **File attachments on tasks or messages.** The only upload in the product is an avatar | `IFormFile` appears twice in the whole solution — the `UsersController.UploadAvatar` parameter and the `UploadAvatarCommand` that carries it, which are the two halves of one avatar upload; `Message.AttachmentUrls` is a column the API never writes |
-| **Third-party analytics.** Events are allowlisted and logged, never shipped out | `AnalyticsController.cs` hands events to `IBusinessEventLogger`; no SDK, no analytics table |
+| **A built-in analytics warehouse.** | Auth accepts a small allowlist of [product events](features.md#product-analytics-events) through structured logging. Storage and export depend on the configured logging pipeline. |
 
 ## Confirmed Limitations
 

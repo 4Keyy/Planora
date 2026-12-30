@@ -1,6 +1,7 @@
 # Authorization And IDOR Coverage Map
 
-Source audit: **2026-10-06**, baseline `8b072a9f3da0e57e1aecfce0e814d780506b3078`.
+The original baseline was `8b072a9f` on 6 October 2026. Individual rows track
+later changes, including frozen audiences and access checks on redelivery.
 This maps implemented authorization and actual test evidence, including identifiers
 in paths, queries and bodies. It does not certify that every cross-user scenario has a
 regression test. See [API.md](API.md) for contracts and [auth-security.md](auth-security.md)
@@ -63,10 +64,12 @@ catch-all but no explicit collection-root mapping. See the API route caveat.
 
 ## Todo API
 
-The normal non-owner view rule requires current friendship with the owner **and**
-a public task or direct share. A public task is not normally readable by any
-authenticated stranger. Main-list reads use a 30-second cached friend-id set; detail
-and command paths can use a live check. The exceptions below are material.
+[TodoAccessPolicy](../Services/TodoApi/Planora.Todo.Application/Common/TodoAccessPolicy.cs)
+requires current friendship and a stored share for non-owners. Only legacy public
+tasks without a snapshot retain a dynamic audience. The main list uses uncached
+accepted friendships. Cached IDs used to route change signals do not authorize
+a read. See the [projection rules](features.md#task-read-surfaces) and the
+[frozen-audience regressions](../tests/Planora.UnitTests/Services/TodoApi/Handlers/AllFriendsSnapshotHandlersTests.cs).
 
 Sources: [TodosController](../Services/TodoApi/Planora.Todo.Api/Controllers/TodosController.cs),
 [Todo handlers](../Services/TodoApi/Planora.Todo.Application/Features/Todos/).
@@ -75,19 +78,20 @@ and [TodoCommandHandlerExpandedTests](../tests/Planora.UnitTests/Services/TodoAp
 
 | Gateway method/path | Implemented rule | Evidence / limit |
 |---|---|---|
-| `GET /todos/api/v1/todos`, `/public`, `/category/{categoryId}` | own rows or eligible audience; viewer projection depends on query | ownership/query suites; main-list cached friendship creates a short revocation window |
-| `GET /todos/api/v1/todos/{id}` | owner or current friend with public/share access; hidden DTO redaction | `GetTodoById_ShouldRejectSharedTodo_WhenFriendshipNoLongerExists`; explicit regression |
+| `GET /todos/api/v1/todos`, `/public` | main list includes own and eligible shared tasks, friend feed checks the current audience | `Lists_ExcludeLaterFriendAndRedactAudienceForSnapshotFriend` and [API scenario](../frontend/e2e/frozen-audience.api.spec.ts) |
+| `GET /todos/api/v1/todos?categoryId=…`, `/category-counts` | list visibility with the viewer's category for shared tasks. Counts cover active top-level tasks | [category projection](features.md#task-read-surfaces) |
+| `GET /todos/api/v1/todos/{id}` | owner or eligible current friend, hidden DTO redaction | `GetTodoById_ShouldRejectSharedTodo_WhenFriendshipNoLongerExists`, `LaterFriend_IsDeniedOnEveryRuntimeSurface` |
 | `POST /todos/api/v1/todos` | owner from caller; supplied owner is discarded | command suite; category/share checks are separate |
 | `PUT /todos/api/v1/todos/{id}` (top level) | owner edits content; eligible non-owner changes their own completion | ownership/expanded suites; viewer can reopen own completion unless author globally completed task |
 | `DELETE /todos/api/v1/todos/{id}` (top level) | owner-only | expanded suite; implementation/suite |
 | `PATCH /todos/api/v1/todos/{id}/hidden` | **owner-only**; shared owner uses own preference, private owner uses entity flag | expanded suite; not an arbitrary viewer mutation |
 | `PATCH /todos/api/v1/todos/{id}/viewer-preferences` | visible non-owner's own state; owner rejected; foreign viewer category rejected | expanded suite; no body-supplied viewer id; author-global Done blocks reopening |
-| `POST /todos/api/v1/todos/{id}/join` | owner shortcut; public non-owner bypasses friendship guard; full DTO returned | **AZ-01**: normal visibility and hidden redaction are not applied |
+| `POST /todos/api/v1/todos/{id}/join` | regular-task owner shortcut, non-owner access checked before joining or returning an existing worker. All friends IDs omitted for non-owners. Separate from [hidden-card masking](auth-security.md#hidden-shared-todo-privacy) | `LaterFriend_IsDeniedOnEveryRuntimeSurface`, `SnapshotFriend_ReceivesPublicDtosWithNoAudienceIds` |
 | `POST /todos/api/v1/todos/{id}/leave` | removes caller's worker row | worker/command suites; no supplied worker target |
 | `GET /todos/api/v1/todos/{id}/subtasks` | current parent access | `GetSubtasks_RejectsViewerWithoutAccessToPrivateParent`; explicit regression |
 | `POST /todos/api/v1/todos/{id}/subtasks` | owner or eligible friend; child owned by parent owner, creator recorded; no nesting | `CreateSubtask_RejectsForeignParent`, `CreateSubtask_ByNonFriendOnSharedParent_ThrowsForbidden`, `CreateSubtask_BySharedFriend_Succeeds`, `CreateSubtask_RejectsNestingUnderSubtask` |
-| `PUT /todos/api/v1/todos/{id}` (subtask) | parent owner/creator edit; visible participants globally complete/reopen | `UpdateSubtask_TitleByCreator_Succeeds`, `UpdateTodo_NonOwnerCompletesSubtask_GloballyNotPerViewer`; **AZ-02**, creator shortcut precedes current access |
-| `DELETE /todos/api/v1/todos/{id}` (subtask) | parent owner/creator delete; stranger denied | `DeleteSubtask_ByCreator_Succeeds`, `DeleteSubtask_ByNonCreatorNonOwner_ThrowsForbidden`; **AZ-02**, revoked creator still accepted |
+| `PUT /todos/api/v1/todos/{id}` (subtask) | parent owner or creator with current access edits, visible participants globally complete/reopen | `CreatorWithoutCurrentAccess_CannotRenameOrDeleteTheirSubtask`, `UpdateTodo_NonOwnerCompletesSubtask_GloballyNotPerViewer` |
+| `DELETE /todos/api/v1/todos/{id}` (subtask) | parent owner or creator with current access | `DeleteSubtask_ByCreator_Succeeds`, `CreatorWithoutCurrentAccess_CannotRenameOrDeleteTheirSubtask` |
 | `POST /todos/api/v1/todos/{id}/duplicate` | owner/eligible current friend, new copy owned by caller; no subtask duplication | `DuplicateTodo_ByParticipant_OnPublicFriendTask_CopiesUnderDuplicator`, `DuplicateTodo_ByNonFriendOnPublicTask_ThrowsForbidden` |
 
 ## Collaboration API
@@ -174,7 +178,8 @@ Actual contracts: [auth.proto](../GrpcContracts/Protos/auth.proto),
 | Contract | Implemented trust | Evidence |
 |---|---|---|
 | `auth.AuthService/AreFriends`, `/GetFriendIds`, `/GetFriendships`, `/GetUserAvatarsBatch`, `/GetUserProfilesBatch`, `/GetUserInfo` | shared service key; payload user ids are trusted internal inputs | [AuthGrpcServiceTests](../tests/Planora.UnitTests/Services/AuthApi/Grpc/AuthGrpcServiceTests.cs), [ServiceKeyInterceptorTests](../tests/Planora.UnitTests/BuildingBlocks/Grpc/ServiceKeyInterceptorTests.cs) |
-| `todo.TodoService/CheckTaskCommentAccess` | key plus owner/friend and public/share rule for supplied requester | Todo gRPC source; caller must supply its authenticated requester |
+| `todo.TodoService/CheckTaskCommentAccess` | key and current task access for the supplied requester | `GrpcAccessAndParticipants_UseSnapshotAndDoNotExposeContentOnDenial`, caller must supply its authenticated requester |
+| `todo.TodoService/GetTodosByCategory` | key, user and stored category. Returns the user's own top-level tasks | [Query handler](../Services/TodoApi/Planora.Todo.Application/Features/Todos/Queries/GetTodosByCategory/GetTodosByCategoryQueryHandler.cs) |
 | `todo.TodoService/GetSubtaskBrief` | key plus parent/child scope; no independent bearer identity | source; Collaboration checks branch access first |
 | `category.CategoryService/GetCategoryById` | key; response owner checked by client where needed | [CategoryGrpcServiceTests](../tests/Planora.UnitTests/Services/CategoryApi/Grpc/CategoryGrpcServiceTests.cs) |
 | Messaging / Realtime RPCs | key; trusted internal recipient/sender payloads | [MessagingGrpcServiceTests](../tests/Planora.UnitTests/Services/MessagingApi/Grpc/MessagingGrpcServiceTests.cs), [RealtimeGrpcServiceTests](../tests/Planora.UnitTests/Services/RealtimeApi/Grpc/RealtimeGrpcServiceTests.cs) |
@@ -184,14 +189,28 @@ correctness or deployed transport encryption.
 
 ## Known Findings And Missing Regressions
 
-The frozen-audience change addresses AZ-01, AZ-02 and AZ-04 with central live-friend
-authorization and uncached list selection. AZ-03 now requires current branch access
-before author/owner deletion. Its regression first reproduced the unauthorized
-deletion, then passed alongside the existing handler and PostgreSQL outbox checks.
+The frozen-audience change addresses AZ-01, AZ-02 and AZ-04 with current
+friendship checks and uncached list selection. The [PostgreSQL revocation tests](../tests/Planora.UnitTests/Services/TodoApi/Infrastructure/FriendshipRevocationPostgresTests.cs)
+cover cleanup of shares and worker slots, rollback when a signal cannot be
+saved, and reprocessing the same event without changing the result. AZ-03
+requires current branch access before an author or task owner can delete a comment.
 
 AZ-05/AZ-06 are covered by current-audience/session checks and the
 [monitor regressions](../tests/Planora.UnitTests/Services/RealtimeApi/Infrastructure/RealtimeSessionMonitorTests.cs).
-Live transport/backplane acceptance is tracked in the [T06 report](audits/planora-deep-audit/results/T06.md).
+
+Two isolated nodes using a disposable Redis backplane delivered branch activity
+and typing only to the current audience after share or friendship removal.
+Both idle connections closed when Redis stopped. An independent WebSocket
+check on 27–28 December 2026 used a local Kestrel host and controlled identities.
+After revocation, the owner continued receiving events while the former viewer
+received none. A separate single-node RabbitMQ 3.13.7 run interrupted a
+consumer between delivery and acknowledgement. Retrying delivered the same
+notification ID again with `isReplay`. There can be two frames for one record.
+
+These checks do not establish production failover, the maximum time to close
+a socket, or operator recovery from a dead-letter queue. See the
+[monitor behaviour](#realtime-api-and-hub) and [authorization scenario](../frontend/e2e/frozen-audience.api.spec.ts).
+
 Stamp TTL behavior, public token-validation discrepancies, IP quotas and
 dependency advisories are described in [the security reference](auth-security.md#known-security-gaps--clarifications).
 Passing a broader suite does not remove these source findings.

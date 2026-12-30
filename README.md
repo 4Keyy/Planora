@@ -4,59 +4,41 @@
 
 # Planora
 
-**Organise. Share. Collaborate — in real time.**
-
-**Planora is a personal productivity & task-collaboration platform**, with six
-**.NET 10 services** behind an **Ocelot API gateway** and a **Next.js 16** frontend.
-
-The repository implements database-per-service, CQRS, gRPC contracts, event
-dispatch, JWT authentication and optional telemetry. The [architecture reference](docs/architecture.md) distinguishes implemented behaviour
-from architectural policies.
+**A shared task with a separate view for each person.**
 
 [![CI](https://github.com/4Keyy/Planora/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/4Keyy/Planora/actions/workflows/ci.yml)
+[![E2E](https://github.com/4Keyy/Planora/actions/workflows/e2e.yml/badge.svg?branch=main)](https://github.com/4Keyy/Planora/actions/workflows/e2e.yml)
 [![Security Scan](https://github.com/4Keyy/Planora/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/4Keyy/Planora/actions/workflows/security.yml)
-[![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
-[![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)](https://nextjs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![License: Source-Available](https://img.shields.io/badge/license-Source--Available%20(Study--Only)-red.svg)](LICENSE)
 
-**Docs:** [Overview](docs/overview.md) · [Architecture](docs/architecture.md) ·
-[API](docs/API.md) · [Database](docs/database.md) · [Features](docs/features.md) ·
-[Invariants](docs/INVARIANTS.md) · [Configuration](docs/configuration.md) ·
-[Observability](docs/observability.md) · [Operations](docs/OPERATIONS.md)
+[Run locally](docs/getting-started.md) · [Product guide](docs/overview.md) ·
+[Architecture](ARCHITECTURE.md) · [Design](docs/design-system.md) ·
+[Tests](TESTING.md) · [All guides](docs/index.md)
 
 </div>
 
----
-
-> **Before deployment:** review [known limitations](docs/known-limitations.md) and [backup and recovery](docs/backup-recovery.md). Release readiness requires verified infrastructure and a successful restore drill.
+Planora helps friends plan work together. Share a task, discuss it in a thread
+and take on a subtask. Each person can file the task under their own category
+or hide it from view without changing what the others see.
 
 ## ✨ Why Planora
 
-Planora combines collaborative task management with a service-based backend
-and a keyboard-oriented frontend.
+Suppose you share **Book the train** with a friend. They open the discussion
+and you change the task back to **Private**. What happens to the open tab?
 
-- **Independent services.** Six APIs own separate stores and communicate through
-  typed gRPC and RabbitMQ. Architecture tests check selected dependency rules;
-  they do not prove every runtime data-access boundary.
-- **Authentication controls.** Rotating refresh tokens, in-memory access tokens,
-  httpOnly cookies, double-submit CSRF, service JWT validation, service keys,
-  PBKDF2 password hashing and optional TOTP with recovery codes. Current access
-  and revocation limits are recorded in the [security reference](docs/auth-security.md).
-- **Observability support.** Serilog and OpenTelemetry registrations, correlation
-  identifiers and custom instruments. Exported data depends on the configured
-  collectors and service-specific logging setup.
-- **Keyboard and collaboration.** Next.js 16 App Router, shared motion tokens,
-  command palette, quick capture, live task branches, SignalR notifications and
-  a WebGL ribbon background.
-- **Windows development tooling.** The PowerShell launcher checks prerequisites,
-  starts services, polls their endpoints and handles shutdown.
-  Check [database prerequisites](docs/getting-started.md) and each service's startup
-  logs before relying on a fresh stack.
-- **Configured quality checks.** Backend unit/architecture/error-handling tests,
-  frontend coverage gates, Playwright API/UI suites and security workflows.
-  The [known limitations](docs/known-limitations.md) records actual results and open gaps.
+- Todo checks the audience on the next read. A former participant cannot
+  regain access just by keeping the page open.
+- A live signal prompts the page to check again. A confirmed denial closes
+  the editor. Search drops the affected match while it checks access.
+- If the connection breaks, the screen can lag behind the server. Reconnecting
+  triggers another check. Data already displayed cannot be recalled.
+
+[Trace the example](docs/overview.md#share-tasks-with-friends) ·
+[See how access is tested](frontend/e2e/frozen-audience.api.spec.ts) ·
+[Check the limits](docs/known-limitations.md)
+
+**Before running locally**, read the [setup guide](docs/getting-started.md)
+and [study-only licence](LICENSE). For a deployment, verify the target
+infrastructure and perform a [restore drill](docs/backup-recovery.md).
 
 ## 🚀 Feature tour
 
@@ -83,24 +65,14 @@ behind it in **[`docs/design-system.md`](docs/design-system.md)**.
 
 ## 🏗️ Architecture
 
-```text
-                          ┌──────────────────┐
-        Browser ───HTTP──▶│  Ocelot Gateway  │  JWT · rate limit · CORS · health
-                          └────────┬─────────┘
-             ┌─────────────┬───────┼────────────┬──────────────┬───────────────┐
-             ▼             ▼       ▼            ▼              ▼               ▼
-        ┌─────────┐  ┌─────────┐ ┌──────────┐ ┌───────────┐ ┌──────────────┐ ┌──────────┐
-        │  Auth   │  │  Todo   │ │ Category │ │ Messaging │ │ Collaboration│ │ Realtime │
-        │  API    │  │  API    │ │   API    │ │    API    │ │     API      │ │   API    │
-        └────┬────┘  └────┬────┘ └────┬─────┘ └─────┬─────┘ └──────┬───────┘ └────┬─────┘
-             │            │           │             │              │              │
-          auth_db      todo_db     category_db   messaging_db  collaboration_db  realtime_db
-             └────────── gRPC (x-service-key) ──────────┴──── RabbitMQ event bus ─┘
-```
+The Next.js client connects to an Ocelot gateway. Six .NET services own
+their data. They use gRPC for synchronous checks and RabbitMQ for events.
+For example, Collaboration asks Todo whether a reader may open a thread.
+It never needs a second copy of the owner's sharing rules.
 
-Each service is a **vertical slice** — `Domain → Application → Infrastructure → Api` — and shares
-cross-cutting concerns (logging, telemetry, error handling, outbox/inbox, auth, caching) through
-the `BuildingBlocks` projects.
+The [system diagram](docs/architecture.md#system-diagram) shows how the
+services communicate. The [codebase map](docs/codebase-map.md) locates the
+handlers, contracts and shared infrastructure behind each path.
 
 | Service | Responsibility | Data store | Local port |
 |---|---|---|---|
@@ -118,15 +90,16 @@ management UI `15672`) on `127.0.0.1`. Host processes use their own bind setting
 
 ### Engineering principles
 
-Planora holds itself to a set of closed-form [architectural invariants](docs/INVARIANTS.md),
-the most important being:
+The [architectural invariants](docs/INVARIANTS.md) define the following boundaries.
 
 - **Database-per-service** — services should use gRPC or events for cross-service reads.
   [NetArchTest](https://www.nuget.org/packages/NetArchTest.Rules) checks selected static dependencies.
   Runtime data access needs separate verification.
 - **Identity owned by Auth only** — every service validates the shared JWT locally and honours
   security-stamp revocation.
-- **Event delivery** — a shared Outbox dispatcher combines signaling with polling. Transaction boundaries and Inbox registration vary by service; the [known limitations](docs/known-limitations.md) records duplicate-delivery and partial-write gaps. These patterns do not establish an exactly-once guarantee.
+- **Event delivery** — the shared outbox dispatcher combines signalling and polling.
+  Transaction boundaries and inbox registration vary by service. See the
+  [limits on delivery](docs/known-limitations.md) for duplicate events and partial writes.
 - **Defense in depth** — gateway JWT *plus* per-service JWT, an `x-service-key` header on every
   gRPC hop, CSRF double-submit, access tokens held in memory only, refresh tokens in httpOnly cookies.
 

@@ -376,7 +376,7 @@ door in `.../Infrastructure/Outbox`. Subscriptions are registered explicitly in 
 | Todo API | `CategoryDeletedIntegrationEvent`, `UserDeletedIntegrationEvent`, `FriendshipRemovedIntegrationEvent` |
 | Category API | `UserDeletedIntegrationEvent` |
 | Collaboration API | `TaskCreatedIntegrationEvent`, `TaskActivityIntegrationEvent`, `TaskDeletedIntegrationEvent`, `SubtaskDeletedIntegrationEvent`, `UserDeletedIntegrationEvent` |
-| Realtime API | `NotificationEvent`, `RealtimeSyncIntegrationEvent`, `TaskDeletedIntegrationEvent`, `UserDeletedIntegrationEvent` |
+| Realtime API | `NotificationEvent`, `RealtimeSyncIntegrationEvent`, `TaskDeletedIntegrationEvent`, `SubtaskDeletedIntegrationEvent`, `UserDeletedIntegrationEvent` |
 
 Auth and Messaging subscribe to nothing; they are publishers only.
 
@@ -391,7 +391,7 @@ with an independently bound quorum `.dlq`. Distinct service subscribers receive 
 copies instead of competing on an event-named queue. Quorum dead-letter transfer uses
 `at-least-once` and `reject-publish`; verifying broker support, migrating old queues/backlogs
 and reconciling historical effects remain deployment gates. See the
-[topology transition procedure](audits/planora-deep-audit/results/evidence/t05-topology-transition.md).
+[broker transition checks](OPERATIONS.md#broker-transition-checks).
 
 Publishers via outbox:
 

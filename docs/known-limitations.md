@@ -60,11 +60,14 @@ Passing unit tests does not establish production readiness or exhaustive securit
 - Live broker tests need a separately verified RabbitMQ fixture and explicit restart
   orchestration. CI now provisions this fixture and runs the two restart facts separately;
   skips in the general suite must be reconciled with those explicit seed/verify results.
-- The deep audit remains open, with pending per-file review, integration and operational
-  gates. Local regression success and a verified local startup do not certify the release.
-- The complete local secret-history scan remains red pending provenance/usage/revocation decisions;
-  do not suppress historical matches merely to obtain a successful security check. See
-  [the security checkpoint](audits/planora-deep-audit/results/T12.md).
+- Before a release, verify recovery of all service stores, key material, uploads and
+  [broker state](OPERATIONS.md#broker-transition-checks) on the intended infrastructure.
+  Successful CI runs cannot establish the state of a running deployment.
+- The operational use of historical development credentials remains unresolved.
+  Reconcile their provenance and affected environments with the operator. Replace
+  any active credentials through a controlled cutover and verify recovery and client
+  access. Keep the values private. A clean scan of newer commits cannot establish
+  that older values were never used. See [secret management](secrets-management.md).
 - Browser suites require explicit frontend, gateway and test SMTP endpoints. Inspect skips
   and retries; discovery or a successful retry is not a clean first-pass result.
 - Frontend pages and the task editor have directory-specific coverage ratchets. Keep these

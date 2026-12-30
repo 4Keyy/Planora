@@ -1,26 +1,27 @@
 # Planora Frontend
 
-How the Next.js application is put together, which patterns are load-bearing, and which
-mistakes this codebase has already made so the next one does not repeat them.
+How the Next.js client handles sessions, data, keyboard input and rendering.
+Two examples connect implementation choices to repeatable checks —
+[keeping a draft through a failed restore](#two-tabs-one-draft) and
+[responding to a search before every dependency is ready](#search-timing).
 
 For every visual value — colour, type, space, motion, elevation — see
 [`design-system.md`](design-system.md). This page covers the architecture around it.
 
-| | |
+| Area | Implementation |
 |---|---|
 | Framework | Next.js 16 App Router (exact version in the lockfile) |
 | React | React / React DOM 19 |
-| Language | TypeScript 5.9.3, `strict`, `@/*` → `src/*` |
-| Styling | Tailwind 3.4.19; semantic scales derived from `lib/design-tokens.ts` |
-| Motion | framer-motion 11.18.2 |
+| Language | TypeScript 5.9, `strict`, `@/*` → `src/*` |
+| Styling | Tailwind 3.4, semantic scales derived from `lib/design-tokens.ts` |
+| Motion | framer-motion 11 |
 | Primitives | Radix Slot, Dropdown Menu and Popover; custom modal/focus-management components |
-| State | Zustand 5.0.15 |
+| State | Zustand 5 |
 | Realtime | SignalR over the gateway |
-| Tests | Vitest + Testing Library; Playwright for e2e and the audit harness |
+| Tests | Vitest and Testing Library for the client, Playwright for browser scenarios |
 
-Versions above are from `frontend/package-lock.json`, verified on 2026-10-06.
-`package.json` generally specifies compatible ranges. Use `npm ci` to reproduce
-the locked dependency graph; read both files when upgrading.
+See [declared ranges](../frontend/package.json) and the [resolved graph](../frontend/package-lock.json).
+Use `npm ci` in an isolated checkout to reproduce the locked versions.
 
 ---
 
@@ -224,6 +225,30 @@ end on a session change, and a new session cannot join an old refresh promise.
 These checks protect client state. They cannot undo a write already accepted by
 the server.
 
+### Two tabs, one draft
+
+A new tab has a refresh cookie but no in-memory token. If its refresh request
+loses the connection, signing out every tab could discard a draft in a working
+session. Retrying blindly could reuse a cookie the server already rotated.
+
+The [auth store](../frontend/src/store/auth.ts) closes the new tab's guard on
+a transport failure or ordinary `503` without broadcasting logout. A `401`
+or an empty `204` ends the session across tabs. Rate limiting and an explicit
+`REFRESH_UNAVAILABLE` have their own retry rules in the
+[store tests](../frontend/src/test/store/auth.test.ts).
+
+The [two-tab browser check](../tools/ui-audit/session-isolation.mjs) enters
+a draft first, then intercepts refresh in the second tab. All four cases
+require a single attempt and block the protected screen in the new tab.
+For an outage, the check also types another character into the original draft.
+For a rejected or absent session, it checks that both tabs return to sign-in.
+
+On 28 December 2026 the local Chromium check passed two of four cases before
+the change. The frontend at `76ea9e5b` passed four of four in Chromium
+Headless Shell and four of four in Chrome. These runs used controlled
+responses. They test browser behaviour, not live token rotation. See the
+[local commands and prerequisites](../tools/ui-audit/README.md).
+
 ---
 
 ## 4. Data access
@@ -283,10 +308,9 @@ so a mutation or a password is never sent twice.
 
 ### Task actions
 
-A task's actions are written once, in `hooks/use-task-actions.ts`, and every page that shows tasks
-— Dashboard, Tasks, the archive, the branch page and the landing console — wires them to its own
-state (audit FE-24). The hook sends the request, refuses what the author has closed and says what
-happened; the page passes an `apply` callback that puts the server's answer into its lists, and runs
+`hooks/use-task-actions.ts` handles task mutations on Dashboard, Tasks, the
+archive, the branch page and the landing console. Each surface supplies an
+`apply` callback that merges the server response into its own view. It runs
 before the success notice so the notice never describes a list that has not changed yet. Whatever
 `apply` throws is the action's failure. An action takes the task as the page holds it now and
 does nothing when that is `undefined` — a card removed while its handler was on its way — so pages
@@ -888,6 +912,64 @@ one frame. Existing transform targets, transitions and layout projection remain
 unchanged. Geometry-only elements keep their CSS opacity; caller-owned motion
 values and SVG tags retain native behavior. Do not bypass the facade for a new
 HTML fade without checking its native-animation completion in the browser.
+
+### Search timing
+
+When someone presses Ctrl+K and types, waiting for the friend list would
+delay a title match. Reusing the last task list instead could expose an
+old match after a share was withdrawn. The [palette](../frontend/src/components/command-palette/index.tsx)
+refreshes open and completed tasks independently and uses available category
+and friend data as it arrives. [Visibility rules](design-system.md#search-visibility-and-input)
+still apply.
+
+**Cost of the choice.** In the controlled workload each opening used one
+open-task read and one completed-task read, with no request per keystroke.
+Four openings in one scenario meant eight task reads plus one category and
+one friend read. That is ten requests for these four resources, compared with
+four if every list were reused after the first opening. The latter is a
+hypothetical request count with stale task visibility. It was not the
+timing baseline. Retries and live invalidations can add reads.
+
+**Local comparison, 28 December 2026.** The two frontend trees correspond
+to `d7afcba3` and `60ff8550`. The sample contained 320 openings, split
+equally across builds. Rows below show **baseline → candidate p95 in ms**.
+The first-input measure includes Playwright's focus check and key dispatch.
+The frame gap is the longest interval between sampled callbacks, including
+the first frame. Neither measures physical display latency.
+
+| Width | Input | Opening | First input | Last result change | Longest frame gap |
+|---|---|---|---:|---:|---:|
+| 390 px | Keyboard | First | 33 → 29 | 116 → 114 | 31 → 33 |
+| 390 px | Keyboard | Repeat | 16 → 20 | 69 → 65 | 22 → 19 |
+| 390 px | Pointer | First | 50 → 50 | 114 → 109 | 30 → 25 |
+| 390 px | Pointer | Repeat | 24 → 24 | 66 → 66 | 23 → 23 |
+| 1440 px | Keyboard | First | 33 → 30 | 175 → 166 | 100 → 105 |
+| 1440 px | Keyboard | Repeat | 20 → 19 | 143 → 135 | 57 → 62 |
+| 1440 px | Pointer | First | 62 → 58 | 204 → 206 | 95 → 109 |
+| 1440 px | Pointer | Repeat | 31 → 33 | 133 → 141 | 77 → 55 |
+
+Each build used two runs. For each width and input method, five scenarios
+(empty, populated, delayed categories, delayed friends and unavailable data)
+gave 10 first and 30 repeat observations. In both builds the matching task
+appeared before the delayed response in all 16 applicable first openings.
+The comparison additionally measured panel visibility, focus and time to
+enter the full query. All 48 p95 comparisons met the limit for an increase,
+the larger of 16 ms and 10% of baseline. For example, 95 → 109 ms passed
+by 2 ms even though
+the gap exceeded 100 ms. This does not establish smooth 60 FPS or a
+speedup on every interaction.
+
+To repeat the experiment, use two isolated production builds, the same
+browser and controlled API fixtures. Run [search-timing.mjs](../tools/ui-audit/search-timing.mjs)
+from the repository root with `--base` pointing to the appropriate local
+frontend, `--width 390` and then `--width 1440`, each with
+`--fresh-browser --settle-ms 750 --trace-driver checked`. The recorded
+browser was Chromium Headless Shell 160.0.8195.19. The delayed response
+waited 600 ms after both the request and opening action. Collect two
+independent pairs using the [comparison instructions](../tools/ui-audit/README.md).
+Pool samples per row, sort each measurement and take rank `ceil(0.95 × n)`
+counting from one. With ten samples p95 is the maximum. Recompute from
+fresh samples when evaluating a new build.
 
 ### Landing sandbox boundary
 

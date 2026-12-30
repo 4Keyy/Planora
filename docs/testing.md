@@ -48,6 +48,21 @@ The sections below distinguish configured gates, observed results and test gaps.
 
 ## Backend Commands
 
+Run from the repository root in an isolated checkout. The solution includes tests
+that create and drop PostgreSQL databases, exercise deletion policies and publish
+broker messages. Check fixture ownership before starting the suite. A local
+address or a development profile provides no guarantee of isolation.
+
+| Fixture | When configured | When unavailable |
+|---|---|---|
+| `PLANORA_TEST_POSTGRES` | Use a verified disposable server with permission to create test databases | Some provider cases skip. The active-list fixture can start PostgreSQL with Testcontainers |
+| `PLANORA_TEST_RABBIT_FIXTURE` | Use a dedicated test broker and the matching fixture file | Live delivery checks cannot be credited |
+| `PLANORA_TEST_RABBIT_RESTART_PHASE` | Select one restart phase on that same disposable broker | The normal invocation skips the seed and verification cases |
+
+To inspect the CI report logic without running application tests, use the
+[offline checks](#ci-checks). For the full backend suite, first review the
+[PostgreSQL and broker setup](#retention-policies-on-a-real-postgresql).
+
 ```powershell
 dotnet restore Planora.sln
 dotnet build Planora.sln
@@ -179,17 +194,25 @@ the random disposable credentials; this is separate from the message-delivery te
 
 ## Frontend Commands
 
-Scripts are defined in `frontend/package.json`.
+Use Node.js 22 with the [frontend scripts](../frontend/package.json)
+and their [lockfile](../frontend/package-lock.json).
+Run in an idle checkout. `npm ci` replaces installed dependencies and a Next.js
+build can update `next-env.d.ts` even with a separate output directory. Do not
+reuse a running server's build output.
 
 ```powershell
-Push-Location frontend
-npm ci
-Pop-Location
+npm --prefix frontend ci
 npm --prefix frontend run lint
 npm --prefix frontend run type-check
-npm --prefix frontend run test
 npm --prefix frontend run test:coverage
 npm --prefix frontend run build
+```
+
+For a focused check without coverage, use a test path relative to `frontend/`.
+This example checks client-side ordering against the common list fixture.
+
+```powershell
+npm --prefix frontend test -- src/test/utils/active-list-order.contract.test.ts
 ```
 
 Watch mode:
@@ -198,9 +221,9 @@ Watch mode:
 npm --prefix frontend run test:watch
 ```
 
-Read the final test summary and process exit code, including failed collection,
-skipped tests and coverage-threshold failures. The dated result above is a baseline;
-the command should not have a hardcoded expected number of files or tests.
+Read the process exit code and the final test summary together. Report failed
+collection, skipped cases and coverage failures separately. A focused selection
+cannot establish that the full suite met the [coverage thresholds](#coverage-configuration).
 
 ## Playwright E2E
 
@@ -635,7 +658,13 @@ uploaded SQL files. Artifact generation is not proof of a successful production 
 
 ## OpenAPI Artifacts (per PR)
 
-When a PR changes anything in `BuildingBlocks/**`, `Services/**`, `GrpcContracts/**`, `.config/dotnet-tools.json`, `Directory.Packages.props`, or the workflow itself, [`.github/workflows/openapi.yml`](../.github/workflows/openapi.yml) extracts a fresh `swagger.json` for all six HTTP services (auth, category, todo, messaging, realtime, collaboration) via the `Swashbuckle.AspNetCore.Cli` local tool (`dotnet swagger tofile`). Each artifact is uploaded with 30-day retention.
+[OpenAPI](../.github/workflows/openapi.yml) runs manually or on pull requests
+to `main` or `develop` touching `BuildingBlocks/**`, `Services/**`,
+`GrpcContracts/**`, `.config/dotnet-tools.json`, `.spectral.yaml`,
+`Directory.Packages.props` or the workflow itself. Each job extracts
+`swagger.json` with `dotnet swagger tofile` for one HTTP service. Review all
+six artifacts (Auth, Category, Todo, Messaging, Realtime and Collaboration)
+within the 30-day retention period.
 
 The CLI finds `SwaggerHostFactory.CreateHost()` in each API assembly. This
 host registers the same MVC controllers, filters and Swagger settings as the
@@ -696,38 +725,33 @@ Confirmed test areas from file paths:
 
 Backend coverage:
 
-- configured by `coverage.runsettings`;
-- outputs Cobertura and JSON;
-- excludes test assemblies, generated/bin/obj/migration/designer/program files, and common test libraries.
-- no numeric backend coverage threshold is configured in the CI job or runsettings;
-  collecting a report alone does not enforce the frontend's 85% policy on .NET.
+[`coverage.runsettings`](../coverage.runsettings) collects Cobertura and JSON
+and skips auto-properties, test assemblies and the listed library, generated,
+migration and startup paths. Neither the file nor the CI job imposes a
+numeric .NET coverage threshold.
 
 Frontend coverage:
 
-- configured in `frontend/vitest.config.ts`;
-- provider: V8;
-- includes `src/**/*.{ts,tsx}`;
-- excludes only tests. Until 2026-10-27 it also left out `src/app/**` and
-  `src/components/todos/edit-todo-modal/**` (audit FE-26), so nothing noticed when the
-  pages or the task editor lost coverage — the dashboard page had none at all;
-- thresholds, per glob (`coverage.thresholds`): everything outside the pages and the
-  editor keeps ≥85% statements, branches, functions and lines; the editor and each page
-  directory (`_landing`, `auth`, and under `(app)` `branch`, `categories`, `dashboard`,
-  `profile`, `tasks`) are held at their measured level less half a point, rounded down —
-  a ratchet: raise a number when tests raise coverage, never lower one. Vitest checks the
-  global numbers against every file, so they too are the measured level of the whole
-  frontend (88 / 81 / 79 / 85 lines / functions / branches / statements). Globs use `*`
-  for the `(app)` segment, because picomatch reads parentheses as a pattern group. The
-  root layout and landing composition (`src/app/*.tsx`) are framework entry points that
-  the build and the E2E landing specs exercise; they are held at their low measured level;
-- on 2026-10-27, after the subtask keyboard-delete tests, 166 files / 2,168 tests measured
-  lines 89.06%, statements 86.17%, branches 79.55% and functions 82.32% over the whole
-  frontend, and at least 70% of lines in every page directory and the editor (dashboard
-  78.1, tasks 73.5, profile 74.7, branch 87.6, categories 70.4, landing 75.4, editor 79.5);
-- per-test timeout: 15 s (`testTimeout`). The heaviest jsdom tests render whole editors,
-  panels and pages; under V8 instrumentation with every worker busy they ran past Vitest's
-  default 5 s on an ordinary laptop, failing different tests on every run (on an unchanged
-  `HEAD` too). A test that genuinely hangs still fails, at 15 s.
+[V8 coverage settings](../frontend/vitest.config.ts) include TypeScript and
+TSX under `src/` except `src/test/**` and `src/**/*.test.*`. The global floor
+applies across the covered source. Group thresholds apply in addition.
+
+| Scope | Lines | Functions | Branches | Statements |
+|---|---:|---:|---:|---:|
+| Entire frontend | 88% | 81% | 79% | 85% |
+| Outside `src/app` and `src/components/todos/edit-todo-modal` | 85% | 85% | 85% | 85% |
+| Task editor | 79% | 64% | 67% | 73% |
+
+Route groups have their own limits in `coverage.thresholds`. The `*` segment
+matches the literal `(app)` directory because picomatch treats parentheses as
+a pattern group. Check the glob against changed paths when moving a component.
+
+A threshold sets a minimum. To detect a drop above that minimum, compare
+the current report with the baseline for the same scope. For a change
+to a critical path, inspect the affected branches in `frontend/coverage` and
+the assertions covering them. Compare runs using the same include rules,
+coverage provider and test selection. The configured 15-second test timeout
+applies even when instrumentation slows a jsdom render.
 
 `TodoApiTestFactory` runs Todo API in ASP.NET Core TestServer, replaces persistence
 with EF InMemory and substitutes gRPC/RabbitMQ/Redis dependencies. Each factory instance has an
@@ -763,15 +787,19 @@ errors, missing reports and skipped tests fail the job. The reports remain
 under `coverage/backend`. The frontend job also checks the disposable
 Compose configuration before linting.
 
-Documentation:
+The documentation job runs the checker tests, dependency audit, Markdown link
+checks and lint. In a disposable checkout, use the following commands at the root.
+The dependency audit contacts the configured registry.
 
 ```powershell
-Push-Location tools/docs
-npm ci --ignore-scripts
-npm test
-npm run check
-Pop-Location
+npm --prefix tools/docs ci --ignore-scripts
+npm --prefix tools/docs test
+npm --prefix tools/docs audit --audit-level=high
+npm --prefix tools/docs run check
 ```
+
+The [link checker](../tools/docs/README.md) uses Git-listed paths. Validate
+external references and commands inside examples separately.
 
 Backend (with a `postgres:16-alpine` service container and `PLANORA_TEST_POSTGRES` set, so the retention
 policies run live — see "Retention policies on a real PostgreSQL"):
@@ -818,21 +846,14 @@ starts Next.js and runs `node e2e/run-ci.cjs`. Artifacts can include redacted
 startup diagnostics, failure PNGs and numeric card geometry frames. CI cleans
 up the frontend, containers and `.env.e2e`. The suite runs in
 six shards, each with its own Docker stack and a 75-minute limit.
-The full suite takes over two hours with one worker. Every run on
-`main` until 2026-10-26 hit the former single job's 30-minute limit about half-way
-through the browser specs and was cancelled, and four 45-minute shards still cut two
-off before their summaries — Playwright balances shards by test count, and the live
-motion matrices (`motion-geometry`, `motion-regressions`) take tens of minutes each.
-`compact-rail.ui.spec.ts` therefore runs in parallel mode, so its independent width/DPR cases
-are dealt to shards one by one (900 seconds each), and the motion regression matrix runs once
-(`retries: 0`) with 30 minutes: three 20-minute attempts used to fill its shard before Playwright
-printed why the first one failed, and a single run of its seventeen scenarios has taken from
-about 20 minutes to more. Every geometry and motion probe — the expanded-card spec, the motion
-frame recorder (`e2e/ui/_motion-frames.ts`), the height-motion spec and the regression matrix —
-reads a column as the cards the grid places absolutely in one box that share a left edge
-(`[data-masonry-card]`, since `7532703`); they used to look for column elements that no longer
-exist and failed every case that needed one. An `always()` step
-summarizes skipped tests, retried tests and retry attempts from private Playwright JSON.
+The time limit covers setup, stack startup and test execution. Test counts
+alone cannot predict runtime. The compact rail cases are independently
+shardable with a 900-second timeout per case. The full motion regression
+matrix allows 30 minutes and disables retries. For a timeout, inspect the
+last executed case and service health before changing the test budget.
+
+A step with `always()` summarizes skipped tests, retried tests and retry
+attempts from private Playwright JSON.
 Only numeric aggregates are published; the raw report is deleted. Missing or invalid
 reports are marked unavailable rather than reported as zero skips/retries.
 The config itself has no `webServer` launcher. The reachability hook fails when
@@ -864,8 +885,8 @@ dotnet stryker -f stryker-auth.json
 Only `stryker-auth.json` currently declares ignored `string` and `statement`
 mutations; the default config does not. Both use high/low/break thresholds of
 90/80/70. Reports are written to the git-ignored `StrykerOutput/` directory.
-There is no automatic mutation-test CI job or current score established by the
-documentation audit; record a dated report before claiming an achieved score.
+Mutation testing runs on demand. Record the revision, selected scope, ignored
+mutations, surviving cases and date when reporting a score.
 
 ## Security Checks
 
@@ -897,14 +918,16 @@ the issue body use solution-relative paths and omit package feed URLs,
 scanner logs and advisory URL queries and fragments. The tracker suppresses
 raw GitHub CLI errors. The scanner's stderr goes directly to the runner log.
 
-Dependabot is configured for:
-
-- npm in `/frontend`;
-- NuGet in `/`.
+[Dependabot](../.github/dependabot.yml) checks frontend npm packages,
+GitHub Actions and Docker image references on a weekly schedule. The root
+NuGet entry sets the version-update pull request limit to zero. The separate
+NuGet scans above check for known vulnerabilities.
 
 ## Manual QA Checklist
 
-Use this after feature changes or before a release.
+Use an isolated stack, synthetic accounts and a local mail sink. Identify the
+build, browser, viewport and test data. Record expected and observed behavior,
+including failures and untested cases. Keep user data and tokens out of reports.
 
 ### Auth
 

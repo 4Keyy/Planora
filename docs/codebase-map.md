@@ -47,15 +47,14 @@ This map is organized by ownership boundary. It intentionally avoids generated a
 | `scripts` | local PowerShell helpers (launcher + Phase-1 verification) | `HealthChecker.psm1`, `PidManager.psm1`, `PortChecker.psm1`, `Verify-Phase1-Prereqs.ps1`, `install-hooks.sh` |
 | `graphify-out` | optional generated knowledge graph (gitignored; absent at this audit) | `GRAPH_REPORT.md`, `wiki/index.md`, `graph.json` when generated |
 | `tools/Planora.Migrator` | one-shot guarded EF Core migration runner CLI | `Program.cs`, `CollaborationBackfill.cs`, `Dockerfile` |
-| `tools/outbox` | sanitized single-processor rollout preflight; live enforcement remains T14 | `validate-topology.mjs`, `validate-topology.test.mjs`, `README.md` |
-| `deploy/fly` | Fly.io app manifests + bootstrap scripts | nine `*.fly.toml`, `setup.ps1`, `set-secrets.ps1`, `.env.fly.example`, `README.md` |
-| `perf` | k6 load-test scenarios and baseline | `k6/lib/api.js`, `k6/scenarios/{ordinary,login,todo-list}.js`, `README.md` |
+| `tools/outbox` | [Single-processor rollout preflight](../tools/outbox/README.md) for a sanitized snapshot. Operators verify runtime ownership separately. | `validate-topology.mjs`, `validate-topology.test.mjs`, `README.md` |
+| `deploy/fly` | Fly.io app manifests and bootstrap scripts | Eight `*.fly.toml` files, `setup.ps1`, `set-secrets.ps1`, `.env.fly.example`, `README.md` |
+| `perf` | [Isolated k6 scenarios and thresholds](../perf/README.md) | `k6/lib/api.js`, `k6/scenarios/{ordinary,login,todo-list}.js`, `README.md` |
 | `docs/INVARIANTS.md` | closed-form architectural invariants | `INV-OWN-*`, `INV-COMM-*`, `INV-AUTH-*`, `INV-AZ-*`, `INV-OBS-*`, `INV-FLOW-*` |
 
-> `deploy/fly/outbox-worker.fly.toml` is checked in but **reserved**: it points at
-> `tools/Planora.Outbox.Worker/Dockerfile`, which does not exist yet. The manifest fixes the app
-> name and secret-set pattern ahead of the extraction; it must not be deployed until the project
-> is in the solution.
+> [The worker example](../deploy/fly/outbox-worker.fly.toml.example) reserves a name
+> for a possible future service. There is no standalone worker project or Dockerfile.
+> The APIs currently run the [outbox processors](architecture.md#outbox-delivery-semantics).
 
 ## Shared Backend Building Blocks
 

@@ -152,9 +152,14 @@ The forward-looking policy is enforced by `SecurityStampUsageContractTests` (Pla
 
 **INV-AZ-2.** Admin-only endpoints carry `[Authorize(Roles = "Admin")]`. Role assignment happens in Auth DB seed only. Application code never grants `Admin` from request input.
 
-**INV-AZ-3.** Hidden shared/public todos are **redacted server-side** via `HiddenTodoDtoFactory`. The frontend never receives sensitive content for a hidden todo. Visual fields (`Priority`, `IsPublic`, `HasSharedAudience`, `IsVisuallyUrgent`) are preserved for non-content frame rendering.
+**INV-AZ-3.** Default main-list and detail reads of hidden shared tasks mask
+sensitive fields on the server. `HiddenTodoDtoFactory` preserves non-content
+visual state (`Priority`, `IsPublic`, `HasSharedAudience`, `IsVisuallyUrgent`).
+Hiding is a display preference. It does not withdraw access. Search explicitly
+requests `revealHidden=true` on the list, and the join response does not use
+the hidden-card projection. Neither path grants access outside INV-AZ-9.
 
-- Evidence: `Services/TodoApi/Planora.Todo.Application/Features/Todos/HiddenTodoDtoFactory.cs`, ADR-0004.
+- Evidence: [projection rules](features.md#task-read-surfaces), [hidden task privacy](auth-security.md#hidden-shared-todo-privacy), [viewer visibility decision](DECISIONS/0004-viewer-specific-todo-visibility.md).
 
 **INV-AZ-4.** Task comment threads require an accepted friendship between the viewer and the task owner (when the task is shared/public). The comment timeline is owned by the Collaboration service, which never reads Todo's database: it authorises every comment read/write through the `TodoService.CheckTaskCommentAccess` gRPC call, which applies the central owner / live-friend-and-stored-audience rule, with dynamic public visibility restricted to legacy rows whose snapshot is null. The friendship check therefore remains mandatory and centralised in TodoApi (INV-OWN-2/3).
 

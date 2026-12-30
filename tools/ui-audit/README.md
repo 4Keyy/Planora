@@ -273,7 +273,7 @@ records animation frame callbacks and `maxGap` includes the first frame.
 Request counts are cumulative per context. Use the same scenarios, iteration
 groups and nearest-rank percentiles when comparing builds.
 
-For T11.3, concatenate the 390 and 1440 samples for each build. Pass a build
+For the search comparison, concatenate the 390 and 1440 samples for each build. Pass a build
 label after each filename, or `-` for output without a `build` field. The
 comparison requires all 80 openings in each group and the same Chrome version,
 launch mode, settling time and input tracing. It checks request counts and

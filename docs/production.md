@@ -1,10 +1,8 @@
 # Production Deployment Baseline
 
 This is the release specification for the committed deployment targets.
-The [Cloud.ru checkpoint](audits/planora-deep-audit/results/CLOUDRU_20261106.md)
-records what was verified on the temporary host. The
-[known limitations](known-limitations.md) records remaining code, migration and
-workflow gaps.
+Check the [known limitations](known-limitations.md) before selecting a target.
+Verify each requirement against the intended environment and release revision.
 
 <!-- contents:start -->
 ## Contents
@@ -20,11 +18,11 @@ workflow gaps.
 
 ## Committed target and missing pieces
 
-The automated backend deployment target is Fly.io. Nine manifests, app creation and
+The automated backend deployment target is Fly.io. Eight manifests, app creation and
 secret staging scripts, a migration CLI and `.github/workflows/cd.yml` are
 committed. The CD workflow requests blue/green service deployments after a
 migration step, then gateway deployment and health smoke. A separate Compose
-target builds the production frontend for the temporary Cloud.ru VM. The repository
+target builds the production frontend for a single Linux host. The repository
 does not have a Kubernetes/Helm or Terraform stack or a separate outbox worker.
 
 ```mermaid
@@ -56,17 +54,16 @@ must be validated from effective deployment configuration.
 
 ## Temporary Cloud.ru deployment
 
-Use the [Cloud.ru runbook](../deploy/cloudru/README.md) for the Compose host.
+The [Cloud.ru runbook](../deploy/cloudru/README.md) describes the single-host Compose option.
 Caddy serves the public HTTPS origin, forwards API paths to the gateway and
 other routes to Next.js. The databases, Redis, RabbitMQ and application services
 use the private Docker network. The Fly CD workflow does not deploy this host.
 
-The initial migration restored six PostgreSQL databases, the Redis encryption
-key ring, RabbitMQ storage and uploads, with a verified recovery copy off the VM.
-The [migration checkpoint](audits/planora-deep-audit/results/CLOUDRU_20261106.md)
-records the source checks, tested release and open acceptance items. This is a
-single-server deployment. Plan backup retention and repeat the restore drill as
-new production data accumulates.
+The original temporary host has been retired. Its initial migration covered six
+PostgreSQL databases, the Redis key ring, RabbitMQ storage and uploads. For a new host,
+verify a fresh off-host backup, rehearse [recovery](backup-recovery.md) and check
+[queue compatibility](OPERATIONS.md#broker-transition-checks) before routing traffic.
+Record the release revision, recovery point and observed downtime for that host.
 
 ## Required runtime configuration
 
@@ -152,5 +149,5 @@ schema compatibility before doing so.
 | Avatar persistence path | Upload/redeploy/serve test against the mounted volume |
 | PostgreSQL backup and retention | Provider policy plus successful restore drill |
 | Operational dashboards and SLOs | Exported metric samples, deployed rules and routing of alerts |
-| Worker extraction | Implemented worker project and controlled ownership transfer; current manifest is reserved |
-| Authorization and event reliability gaps | Reviewed code/test changes addressing the audit findings |
+| Outbox ownership | One active processor per database throughout the rollout. A separate worker would need an implementation and a controlled transfer of ownership. |
+| Authorization and event reliability | Verify access revocation, redelivery and cleanup across services on the target stack. See [known limitations](known-limitations.md). |

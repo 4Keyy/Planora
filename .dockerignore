@@ -99,7 +99,7 @@ Services/TodoApi/Planora.Todo.Infrastructure/Migrations/**
 !Services/TodoApi/Planora.Todo.Infrastructure/Migrations/20261007205138_AddAllFriendsSnapshot.Designer.cs
 !Services/TodoApi/Planora.Todo.Infrastructure/Migrations/TodoDbContextModelSnapshot.cs
 
-# Reviewed T08 migration sources.
+# Reviewed service migration sources.
 !Services/AuthApi/Planora.Auth.Infrastructure/Migrations
 Services/AuthApi/Planora.Auth.Infrastructure/Migrations/**
 !Services/AuthApi/Planora.Auth.Infrastructure/Migrations/20261103201759_InitialReviewedBaseline.cs

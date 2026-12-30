@@ -87,16 +87,23 @@ The login path runs PBKDF2 (HMAC-SHA512, 210,000 iterations) password verificati
 
 ## SLO-04 — Outbox processing freshness
 
-The integration-event outbox must drain quickly enough that downstream
-consumers see a producer's event within one minute at p95.
+The [processor](../BuildingBlocks/Planora.BuildingBlocks.Infrastructure/Outbox/OutboxProcessor.cs)
+records the age of each selected message before a processing attempt. A retry
+can contribute another observation. The histogram cannot establish when a
+consumer applied the event. A stalled processor may produce no samples at all.
 
 | Field | Value |
 |---|---|
 | SLI | `histogram_quantile(0.95, sum(rate(planora_outbox_message_age_seconds_bucket[5m])) by (le))` |
 | Objective | **p95 ≤ 60 s** over the rolling 28-day window |
-| Error budget | A p95 above 60 s for ≥ 10 minutes burns the budget. Sustained burn is the signal that the outbox processor needs to be extracted from the API process into the dedicated worker app (`deploy/fly/outbox-worker.fly.toml`). |
-| Owner | `OutboxProcessor` (currently in-process; tracked for extraction) |
+| Alert condition | If the five-minute p95 exceeds 60 s for ten minutes, inspect pending rows, retries, processor health and broker availability. Check for missing samples separately. |
+| Owner | `OutboxProcessor`, hosted by each publishing API |
 | Source | `PlanoraMetrics.OutboxMessageAge` histogram |
+
+Use the five-minute query for diagnosis. To evaluate the 28-day objective,
+aggregate bucket increments over that window before calculating the percentile.
+Check the volume of observations and gaps in collection. Do not average
+five-minute percentiles or count a missing interval as successful delivery.
 
 ## SLO-05 — Realtime notification fan-out
 

@@ -603,7 +603,24 @@ Code:
 
 ## Hidden Shared Todo Privacy
 
-The normal list/detail paths redact hidden shared/public todos server-side, including the owner's own hidden shared view. This is path-specific: the `join` handler returns an unredacted DTO, as recorded in the [coverage findings](security-idor-coverage.md#known-findings-and-missing-regressions). This protects title, description, dates, tags, shared users, completion metadata, and owner user id for non-owners. The redacted DTO still preserves non-content visual state (`Priority`, `IsPublic`, `HasSharedAudience`, and `IsVisuallyUrgent`) so hidden cards can render the same shared/urgent frame after reload. The active list's order does not give away what the redaction withholds: `TodoRepository` orders a hidden row as undated and a masked row without its status, work or creation time, so where a hidden task sits says nothing about its date or when it was made (`tests/fixtures/active-list-order.json`).
+Hiding changes a viewer's display. Withdrawing a share changes authorization.
+Default main-list and detail reads mask a hidden shared task, including the
+owner's own hidden shared view. The [masked response](../Services/TodoApi/Planora.Todo.Application/Features/Todos/HiddenTodoDtoFactory.cs)
+replaces the title with `Hidden task` and clears content, dates, tags, shared
+users and completion metadata. The empty collections and default values do
+not describe the underlying task. A non-owner also receives an empty owner
+ID. The card retains `Priority`, `IsPublic`, `HasSharedAudience` and
+`IsVisuallyUrgent`. The active list treats a hidden task as undated and excludes
+its status, work and creation time from masked ordering. See the
+[ordering fixtures](../tests/fixtures/active-list-order.json).
+
+The [command palette](../frontend/src/components/command-palette/index.tsx)
+requests `revealHidden=true` so an authorized viewer can search by content.
+The [join handler](../Services/TodoApi/Planora.Todo.Application/Features/Todos/Commands/JoinTodo/JoinTodoCommandHandler.cs)
+checks access for non-owners and omits the All friends audience IDs from
+their response. It does not apply the hidden-card projection. An account
+outside the [permitted audience](#frozen-all-friends-authorization) cannot
+regain access through either operation.
 
 Code:
 
@@ -706,12 +723,11 @@ for advisory references and verification commands.
 
 ## Frontend dependency review
 
-The compatible frontend updates include Next.js 16.3.8, sharp 0.35.5 and
-source-map-js 1.2.2. The production dependency scan (`npm audit --omit=dev`)
-reports no vulnerable packages against the current registry metadata. The full
-scan still reports development-tool vulnerabilities; this is not a claim that
-the entire package graph is clean. The [dated review](../.github/security/frontend-dependencies-2026-10.md)
-lists the remaining advisories and verification boundaries.
+The [October dependency review](../.github/security/frontend-dependencies-2026-10.md)
+covers the package versions and registry advisories at that time, including
+the distinction between production and development dependencies. For a current
+assessment, use the [lockfile](../frontend/package-lock.json) and repeat the
+[security checks](testing.md#security-checks) on the same revision.
 
 zod moved to 4.6.7 and `@hookform/resolvers` to 5.9.2 for
 [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5), which affects every zod
@@ -725,7 +741,8 @@ The `undici` override moved from 7.30.0 to 7.30.1 for three advisories the full 
 only by jsdom in the unit tests; the production graph was already clean. The
 [undici review](../.github/security/undici-2026-10.md) has the details. The same change moved
 postcss-selector-parser, used by Tailwind 3, from 6.1.4 to 6.1.5 within Tailwind's range for
-GHSA-rj75-hqrm-r3gf (moderate); with both, the full audit reports no vulnerable package.
+GHSA-rj75-hqrm-r3gf (moderate). The results in that review apply only to the
+versions and advisory data tested then.
 
 ## Frozen All friends Authorization
 

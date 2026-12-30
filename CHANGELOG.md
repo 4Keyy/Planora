@@ -291,7 +291,6 @@ that `main` did not already have. Every form test passes unchanged.
 The frontend moves to Next.js and eslint-config-next 16.4.3, zustand 5.0.16, postcss 8.5.31 and,
 for the tests, jsdom 30.1.3; the workflows move to checkout 7.0.1, setup-node 7.1.0,
 upload-artifact 7.0.2 and CodeQL 4.39.1. Nothing in the app or its tests had to change.
-`docs/audits/dependabot-2026-10-27.md` records the review.
 
 ### test(coverage): the pages and the task editor count, and cannot slip (2026-10-27)
 
@@ -625,15 +624,12 @@ saw the rest. It now reads pages of 100 until the server reports the last page, 
 reached or a page comes back short, and keeps a task that moves across a page boundary once.
 Command palette and category previews keep their intentional limits. `app/(app)/tasks/page.tsx`.
 
-### docs(audit): frontend audit, remediation plan and target state (2026-10-20)
+### docs(frontend): regression priorities (2026-10-20)
 
-Added the 2026-10-20 frontend audit under `docs/audits/frontend-2026-10-20/`: 35 verified
-findings with locations, fixes, risks, backend needs and tests; a phased remediation plan that
-keeps the user experience unchanged; measurable target-state criteria with a regression-control
-strategy; and supporting inventory, API-contract, documentation and test references. No application code changed. The highest findings: the
-Tasks page loads at most 100 active tasks, saving the profile fails after an avatar upload,
-concurrent refreshes from several tabs can revoke every session, unit tests run React 18 while
-the App Router runs React 19, and E2E never runs automatically on `main`.
+The October review identified 35 issues. Priorities included the 100-task limit,
+profile saves after avatar uploads, concurrent session refresh, React version
+parity in tests and automatic browser checks on `main`. This was a documentation
+change. See [known limitations](docs/known-limitations.md) for current constraints.
 
 ### build(deps): integrate frontend dependency updates #131, #132, #133 (2026-10-20)
 
@@ -1780,8 +1776,8 @@ utility classes, 0 invisible focus indicators across 237 focus stops.
 
 ### feat: frontend — the keyboard, the people, and the transition that explains the model (2026-09-14)
 
-The remaining signature moments from `docs/ui-audit/BLUEPRINT.md`, plus the keyboard
-model section 11.2 specified and the product did not have.
+This update completed the planned interactions and introduced keyboard navigation
+for task lists.
 
 **The list has a cursor.** `J`/`K` or the arrows move it, `Enter` opens, `Space`
 completes, `E` edits, `1`–`5` set priority, `X` gathers a selection, `Shift`+arrow
@@ -1848,7 +1844,7 @@ Tests: 905 passing, up from 718.
 
 ### feat: frontend — a command palette, undo, and the motion that makes it feel alive (2026-09-14)
 
-Five of the twelve signature moments specified in `docs/ui-audit/BLUEPRINT.md`, built.
+This release introduced five interactions, including keyboard search.
 
 **Command palette (Cmd/Ctrl+K).** The keyboard path used to stop at Tab. The palette
 searches the user's real tasks by subsequence — `bfl` finds "Book the FLights" — and
@@ -1897,9 +1893,8 @@ is worth more than that out of the 506 KB three.js spent drawing one quad
 
 ### feat: frontend — a design system that is enforced, not described (2026-09-14)
 
-The interface audit in `docs/ui-audit/` produced a defect register; this is what
-closing it changed. Every figure below is measured — statically over the source, and in
-a production build. The scan at `82846182` used nine viewports for seven routes
+The figures below come from source checks and a production build of this revision.
+The scan at `82846182` used nine viewports for seven routes
 and five for the other five routes. Across data, reduced-motion and dark-os modes,
 the matrix contained (7 × 9 + 5 × 5) × 3 = 264 cells.
 The tooling that produced them lives in `tools/ui-audit/` and re-runs on demand.
@@ -1968,7 +1963,8 @@ transcribed wrong (alert is 6.47:1, not 7.00; focus 19.80:1, not 18.88).
 Performance: JS chunks 2229.4 KB → 1814.6 KB; fonts 24 files / 492 KB → 8 / 232 KB
 Performance: three.js removed — 506.7 KB to draw one fullscreen quad, replaced by ~90
 lines of raw WebGL with a pixel-identical result
-Refs: `docs/ui-audit/RESULTS.md` for the defect-by-defect record
+
+See [interface checks](tools/ui-audit/README.md) for the current verification commands.
 
 ### fix: launcher — detect a foreign process squatting on a Planora port (2026-08-24)
 

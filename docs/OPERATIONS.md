@@ -22,6 +22,7 @@ The operator-facing entry point. For the full background read:
 - [Required Secrets](#required-secrets)
 - [Deployment](#deployment)
 - [Migration Operations](#migration-operations)
+- [Broker Transition Checks](#broker-transition-checks)
 - [Observability Operations](#observability-operations)
 - [Incident Pointers](#incident-pointers)
 - [Read also](#read-also)
@@ -109,10 +110,10 @@ rotation playbook, is in [`secrets-management.md`](secrets-management.md).
 
 ## Deployment
 
-The chosen production hosting target is Fly.io. The full deployment shape
-is committed: nine manifests under `deploy/fly/`, the bootstrap scripts
-under the same directory, and the CD workflow at
-`.github/workflows/cd.yml`. See [`deployment.md`](deployment.md) for the actual rollout steps, omitted inputs and current blockers.
+The [Fly.io directory](../deploy/fly/README.md) contains eight application
+manifests for the gateway, six APIs and the migrator, plus bootstrap scripts.
+The outbox worker is an example only. Check [deployment prerequisites](deployment.md)
+and processor ownership before triggering [CD](../.github/workflows/cd.yml).
 
 After resolving [deployment blockers](deployment.md#confirmed-rollout-blockers), an operator-authorized release tag triggers CD. Push only the intended tag:
 
@@ -161,8 +162,45 @@ flyctl machine run --rm `
 
 Exit codes: `0` success, `64` bad args, `70` one or more services failed.
 
-For PR review, the `migrations` workflow attaches a per-service idempotent
-SQL artifact whenever a schema-relevant path changes; the intended SQL artifacts need the workflow fixes documented in [Deployment](deployment.md#confirmed-rollout-blockers). The runner applies EF migrations; artifact availability has not been established by this audit.
+For a schema change, check the [migration workflow](../.github/workflows/migrations.yml)
+on the exact candidate revision. Verify that each expected SQL artifact is present
+and matches its service and migration range. Generating SQL does not apply it.
+
+## Broker Transition Checks
+
+Before upgrading an existing broker, compare the effective bindings with
+[the subscriptions registered at startup](architecture.md#asynchronous-rabbitmq).
+Take a consistent [recovery checkpoint](backup-recovery.md) first. Record the
+broker version, node identity, vhost, mounted storage, queue types, policies,
+consumers and ready and unacknowledged message counts. Keep payloads private.
+
+1. Reconcile all 14 logical subscriptions across Todo (3), Category (1),
+   Collaboration (5) and Realtime (5). For each stable subscription ID, expect
+   a durable quorum queue `planora.<id>.v1` on `planora-eventbus`, bound by
+   event type. Its durable quorum dead-letter queue appends `.dlq` and binds
+   to `planora-eventbus-dlx` by the full source queue name. Check support for
+   the configured `at-least-once` dead-letter strategy and `reject-publish`
+   overflow policy. Check capacity for retained messages.
+2. Account for pre-existing queues separately. The old name
+   `UserDeletedIntegrationEvent.UserDeletedEventConsumer` was shared across
+   Todo, Category and Collaboration. One acknowledgement cannot establish
+   all three cleanup effects. Realtime has its own user cleanup, and
+   `realtime.subtask-deleted-cleanup` has no legacy counterpart.
+3. Before any authorized transition, pause writers and consumers in the agreed
+   window. Stop on a declaration conflict, unknown backlog, mismatched storage
+   or missing subscriber. Preserve the existing queues. Do not purge them or
+   broadcast old events to the normal exchange to repair a single consumer.
+4. Rehearse on isolated storage with external delivery disabled. For every
+   event and intended destination, reconcile the original event ID with the
+   actual domain effect. Record confirmed, already applied, failed and unknown
+   outcomes separately. Resolve unknown outcomes before retrying. Any replay
+   needs a separately approved scope and proof of safe repeated handling.
+5. Before resuming traffic, verify bindings, backlog, dead letters and a
+   controlled end-to-end effect. Confirm one active outbox processor per
+   owning database using the [outbox preflight](../tools/outbox/README.md)
+   and live process inventory. On unexpected delivery, stop the transition,
+   reconcile effects and use the agreed recovery plan. Restoring a volume
+   cannot recall an external delivery.
 
 ## Observability Operations
 

@@ -275,7 +275,7 @@ The read handlers do not all apply the same viewer projection:
 | Completed-only main list | Excludes masked shared/public rows using viewer-hidden preferences and the owner's legacy hidden flag before count/page; preserves private-owner hidden completion and the stored viewer completion classification. |
 | Detail | Own task or live friend-visible access; applies hidden/category projection, but does not overlay personal completion onto the mapped status as the main list does. |
 | Public/friend feed | Accepted-friend IDs; excludes hidden preference IDs entirely; explicit DTO projection omits viewer category/completion and `DueDateStart`. |
-| Category route | Own top-level tasks with that stored category; direct mapping rather than the main list's viewer-redaction/collection-enrichment pipeline. |
+| Category filter | `GET /todos/api/v1/todos?categoryId=…` uses the main list's access and viewer projection. The internal `GetTodosByCategory` RPC looks up top-level tasks owned by the selected user in the stored category. |
 | Category counts | `GET /category-counts`: the main list's access rule and active-only filter (not done, not completed by the viewer, top-level) over tasks that sit in a category; each own task counts under its stored category and each friend's task under the viewer's personal one, so every count equals that category's active-list `totalCount`. One narrow `(id, owner, category)` projection, grouped in the handler. |
 | Friend affinity | `GET /friend-affinity`: current friends with explicit shares in either direction; only non-deleted, top-level, non-public tasks, including completed/hidden ones. One untracked projection, grouped in memory; weights `1 / (1 + max(0, ageDays) / 30)` use `updatedAt ?? createdAt`, sum before rounding to two decimals, then sort by returned score, interaction count and friend id. Friends without interactions are omitted. |
 | Subtask list | Parent owner or live friend-visible access; global child completion and per-user workers; batched current creator/worker profiles. |
@@ -781,13 +781,17 @@ row opens it through `OPEN_SHORTCUTS_EVENT`. See `docs/frontend.md` §7 for the 
 
 ### Command palette
 
-`frontend/src/components/command-palette/` — one field that reaches everything the product
-holds: the viewer's tasks (open, and the 30 most recently finished), their categories, their
-friends, six smart views, every screen and the two global actions. `index.tsx` owns state, the
-reads, the keys and the motion; `search.ts` (folding, fuzzy matching, the operators, the views,
-the deadline wording) and `sections.ts` (what the list holds for a query, a tab and a scope) are
-pure and unit-tested; `rows.tsx`, `preview.tsx` and `chrome.tsx` render; `recent.ts` keeps the
-history.
+The [command palette](../frontend/src/components/command-palette/index.tsx)
+searches the first page of up to 100 open and 30 completed tasks, plus the
+viewer's categories, friends, smart views, screens and actions. Open and
+completed tasks load independently. A delay fetching categories or friends
+does not block typing or matching a task by title. Search is bounded by the
+rows loaded into the browser. A missing result does not prove a task is gone.
+
+[Search rules](../frontend/src/components/command-palette/search.ts) handle
+normalization, ranking and operators. [Sections](../frontend/src/components/command-palette/sections.ts)
+group the results. See [hidden rows](design-system.md#search-visibility-and-input)
+and the [timing comparison](frontend.md#search-timing).
 
 | Aspect | Behaviour |
 |---|---|
@@ -1584,9 +1588,10 @@ an in-app toast, and (for high-signal events) a native OS notification.
 
 ### Purpose
 
-Reflect other users' actions in the UI the instant they happen — no manual refresh — and show who is
-typing in a branch. One SignalR connection per client carries notifications, data-sync signals and
-typing presence.
+Keep shared views current through change signals and show who is typing
+in a branch. One SignalR connection per client carries notifications, data
+sync signals and typing presence. A disconnected screen can lag behind
+the server. See [what happens when access changes](overview.md#share-tasks-with-friends).
 
 ### Implementation
 
@@ -1651,11 +1656,36 @@ Accept a small allowlist of frontend product events and log them through structu
 - Endpoint: `POST /auth/api/v1/analytics/events`
 - Requires bearer auth and CSRF.
 - `eventName` must be allowlisted.
-- `properties` must be a JSON object and max 4096 bytes.
-- Returns `202 Accepted` on success.
-- Frontend dispatch requires an access token; unauthenticated restore/login screens do not post analytics.
-- A refresh that fails has ended the session whose token would report it, so `TOKEN_REFRESH_FAILED` from the API client's 401 path and from a failed restore is kept in the tab's `sessionStorage` (the ten latest, with when it happened and whose session it was; `queueProductEvent` in `frontend/src/lib/analytics.ts`) and sent with the next session's token when a session starts or renews (`flushQueuedProductEvents`). Another account's events are dropped rather than recorded under the wrong user; the demo sandbox never sends them. A failed scheduled refresh still reports at once, because its token is still valid.
-- Frontend analytics failures are swallowed.
+- When supplied and non-null, `properties` must be a JSON object whose serialized UTF-8 form is at most 4,096 bytes.
+- [AnalyticsController](../Services/AuthApi/Planora.Auth.Api/Controllers/AnalyticsController.cs) takes the user ID from the authenticated request, passes the event to the business logger and returns `202 Accepted`. The response does not confirm export or durable storage.
+
+#### Interpreting session events
+
+The [client](../frontend/src/lib/analytics.ts) emits two of the allowlisted
+names. Neither is a count of all session restoration attempts.
+
+| Signal | Trigger | Limits |
+|---|---|---|
+| `SESSION_RESTORED` | A refresh succeeded, validation succeeded, or validation was unavailable and the client retained its token | Check `method`. The `validate_unavailable` case still needs an authenticated API request to establish access. |
+| `TOKEN_REFRESH_FAILED` | A restore, a refresh following an API rejection, or a scheduled refresh failed | Check `surface`. A rate-limited restore can succeed later. The same session can contribute more than one event. |
+
+The browser attempts scheduled-failure reporting immediately if it has a
+token. For failed restore and API refresh paths it can queue the ten latest
+events per tab. On login or renewal, it clears the queue before attempting
+delivery. A known mismatch between the queued and current user IDs discards
+that event. If either ID is unknown, the client can send the event under the
+current session. Avoid attributing such events to a particular prior account.
+Closing a tab, unavailable storage or a failed request can lose observations.
+The client sends the original occurrence time. Auth uses UTC receipt time if
+that field is absent. See the [queue tests](../frontend/src/test/lib/analytics.test.ts)
+and [request validation tests](../tests/Planora.UnitTests/Services/AuthApi/Controllers/AnalyticsControllerTests.cs).
+
+For example, one successful restore, a scheduled failure and a second successful
+restore would yield two success events and one failure event if all arrived.
+Dividing two by three would count a scheduled refresh as a restore attempt.
+A success rate needs distinct attempts and their final outcomes in the same
+time window. These signals alone supply neither a reliable denominator nor
+a way to reconcile retries. Report missing observations as unknown.
 
 Allowlisted product event names:
 

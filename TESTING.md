@@ -1,6 +1,23 @@
 # Testing
 
-This root file is the short test summary. The full guide is [`docs/testing.md`](docs/testing.md).
+Choose a check by the claim you need to verify. Run commands from the repository
+root in a development checkout with no shared services or credentials.
+
+| Question | Start here | What still needs a separate check |
+|---|---|---|
+| Can we trust the browser report? | Node checks below | Whether the browser exercised the intended cases |
+| Does the client preserve the viewer's task order? | [Client test](frontend/src/test/utils/active-list-order.contract.test.ts) and [shared fixture](tests/fixtures/active-list-order.json) | [PostgreSQL paging and time zones](docs/testing.md#retention-policies-on-a-real-postgresql) |
+| Does a deleted category stay deleted after a retry? | [PostgreSQL rollback and outbox tests](docs/testing.md#category-deletion-on-postgresql) | Event delivery to another service |
+| Does a shared task respect the viewer's permissions? | [Gateway and browser tests](frontend/e2e/README.md) | [Access checks by endpoint](docs/security-idor-coverage.md) |
+| How long does an authenticated list read take? | [Single-reader workload](perf/README.md#workloads-and-thresholds) | A representative dataset and concurrency profile |
+
+With Node.js 22, check the report parser and redaction rules without a browser,
+application server, database or broker. The summary tests create synthetic
+reports in the system temporary directory and remove their own fixtures.
+
+```powershell
+node --test frontend/e2e/report-summary.test.cjs frontend/e2e/report-redaction.test.cjs
+```
 
 <!-- contents:start -->
 ## Contents
@@ -14,8 +31,10 @@ This root file is the short test summary. The full guide is [`docs/testing.md`](
 
 ## Backend
 
-Use disposable test stores. Check `PLANORA_TEST_POSTGRES` and any broker
-fixture settings before running tests. Some suites may start Docker containers.
+Use [disposable stores](docs/testing.md#backend-commands). Verify the target
+behind `PLANORA_TEST_POSTGRES` and `PLANORA_TEST_RABBIT_FIXTURE` first.
+Some tests create and drop databases. When PostgreSQL is unspecified, the
+ordering fixture can start a container through Testcontainers.
 
 ```powershell
 dotnet restore Planora.sln
@@ -23,41 +42,29 @@ dotnet build Planora.sln
 dotnet test Planora.sln --collect:"XPlat Code Coverage" --settings coverage.runsettings
 ```
 
-Test projects:
-
-- `tests/Planora.UnitTests`
-- `tests/Planora.ErrorHandlingTests`
-
-Current Todo handler coverage includes public friend tasks without direct share rows, viewer preferences, and limited non-owner status updates.
-
-Coverage settings:
-
-- `coverage.runsettings`
+Read the summaries for both `Planora.UnitTests` and `Planora.ErrorHandlingTests`.
+The latter uses a test host with in-memory persistence. Inspect skipped provider
+tests separately. The two RabbitMQ restart cases require [separate runs around
+a broker restart](docs/testing.md#ci-checks).
 
 ## Frontend
 
+Use an idle checkout. `npm ci` replaces installed packages and the production
+build writes generated files. For an edit, run the focused Vitest selection
+first. For the full suite, `test:coverage` already runs Vitest.
+
 ```powershell
-Push-Location frontend
-npm ci
-Pop-Location
+npm --prefix frontend ci
 npm --prefix frontend run lint
 npm --prefix frontend run type-check
-npm --prefix frontend run test
 npm --prefix frontend run test:coverage
 npm --prefix frontend run build
 ```
 
-Frontend test config:
-
-- `frontend/vitest.config.ts`
-- `frontend/src/test`
-
-Current frontend coverage includes authenticated navbar menu interactions, Todo author-name enrichment for public friend tasks, hidden-card category blur, urgency border styling, and all-friends sharing inside `Share With`.
-
-The V8 gates are ≥85% statements, branches, functions and lines outside the route
-pages and the task editor. Those are in the report too and are held at their measured
-level per directory, so their coverage can only rise (`docs/testing.md`, Coverage
-Configuration).
+[Vitest](frontend/vitest.config.ts) applies thresholds to the whole frontend
+and to specific file groups. A green run means the configured floors were met.
+Coverage can decline above a floor. See [coverage configuration](docs/testing.md#coverage-configuration)
+for the scope of each check.
 
 ## E2E
 
@@ -89,22 +96,14 @@ and `todo-list.js`.
 
 ## CI
 
-`.github/workflows/ci.yml` runs Markdown lint/link checks, PowerShell launcher and
-publish configuration tests, Python checks, backend restore/build/test and
-frontend lint/type-check/test/build. Broker restart coverage requires separate
-seed and verification results on either side of the restart.
+Check the commit SHA, trigger and job summaries before reusing a result.
 
-`.github/workflows/e2e.yml` starts Docker and a production Next.js frontend and
-runs both Playwright projects across six shards with one worker per shard.
+| Workflow | How to read the result |
+|---|---|
+| [CI](.github/workflows/ci.yml) | Documentation, backend and frontend have separate jobs. The bundle budget is advisory. |
+| [E2E](.github/workflows/e2e.yml) | Path filters apply. Check [all six shards and retries](frontend/e2e/README.md#ci). |
+| [Security](.github/workflows/security.yml) | Review [blocking and advisory checks](docs/testing.md#security-checks) separately. |
+| [Migrations](.github/workflows/migrations.yml) and [OpenAPI](.github/workflows/openapi.yml) | Relevant pull requests and manual runs generate review artifacts. Validate service startup and data migration separately. |
+| [Perf Smoke](.github/workflows/perf-smoke.yml) | Manual dispatch only. A successful CI push carries no load-test result. |
 
-`.github/workflows/security.yml` runs Gitleaks (with Planora-specific rules in `.gitleaks.toml`), CodeQL SAST, Trivy IaC scanning, NuGet vulnerability checks, npm audit, and a CycloneDX SBOM artifact job.
-
-`.github/workflows/migrations.yml` attaches idempotent SQL artifacts for all six
-DB-owning services after restore/Release build with EF CLI 10.0.8.
-`.github/workflows/openapi.yml` generates six configured
-service contracts, including Collaboration's HTTP API. Metadata extraction is
-separate from validating startup or applying the generated migration scripts.
-
-`.github/workflows/perf-smoke.yml` runs the k6 scenarios on demand against the full Docker stack.
-
-See [`docs/testing.md`](docs/testing.md) for coverage details, manual QA, and recommended tests for new changes.
+See the [full testing guide](docs/testing.md) for setup, manual QA and test design.

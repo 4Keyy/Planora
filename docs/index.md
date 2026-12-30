@@ -9,6 +9,9 @@ architectural policies and release requirements are identified separately.
 |---|---|---|
 | Run Planora locally | [Getting started](getting-started.md) | [Troubleshooting](troubleshooting.md) |
 | Understand the product | [Overview](overview.md) | [Features](features.md), [glossary](glossary.md) |
+| Follow a change in task access | [Sharing example](overview.md#share-tasks-with-friends) | [Permission checks](security-idor-coverage.md#todo-api), [live updates](features.md#live-sync-and-branch-presence) |
+| Review the search interaction | [Design choices](design-system.md#search-visibility-and-input) | [Timing comparison](frontend.md#search-timing), [interface checks](../tools/ui-audit/README.md) |
+| Interpret session events | [What the client records](features.md#product-analytics-events) | [Session recovery](frontend.md#two-tabs-one-draft), [service objectives](slo.md) |
 | Change backend behaviour | [Architecture](architecture.md) | [API](API.md), [database](database.md), [invariants](INVARIANTS.md) |
 | Change the frontend | [Frontend](frontend.md) | [Design system](design-system.md), [testing](testing.md) |
 | Find source code | [Codebase map](codebase-map.md) | [Development](development.md) |

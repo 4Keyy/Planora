@@ -1,9 +1,9 @@
 # Performance Scenarios
 
-Three k6 scenarios measure login and authenticated Todo list reads.
-Their thresholds are absolute gates defined in the scripts. The repository
-has no committed numerical baseline or automated `+20%` regression comparison;
-`perf/baselines/local.md` does not exist in the audited checkout.
+Use these k6 scenarios to check a single reader, login under load or list
+reads with a shared quota. Each script applies absolute thresholds. To
+measure a change, run the baseline and candidate under comparable conditions.
+There is no automated comparison against a previous release.
 
 ## Workloads and thresholds
 
@@ -50,19 +50,27 @@ to its executable. The fixture binds to a free loopback port and checks
 registration, the CSRF cookie, token transfer, quota rejection and
 malformed responses. It uses two iterations per case.
 
-For reproducible comparison, record commit, k6 version, hardware, pool limits,
-rate-limit settings, data cardinality, warm-up state and elapsed time. Create
-an output directory before exporting results:
+If you need to retain measurements, export to a new private location outside
+the checkout. Run this **instead of** the list command above on a fresh
+fixture. The example uses two unique files in the user's temporary directory.
+Keep the raw series private and remove it when review is complete.
 
 ```powershell
-New-Item -ItemType Directory -Force perf/results | Out-Null
-k6 run -e API_BASE_URL=http://127.0.0.1:5132 `
-  --summary-export=perf/results/todo-list-summary.json `
-  --out json=perf/results/todo-list.json perf/k6/scenarios/todo-list.js
+$series = Join-Path ([IO.Path]::GetTempPath()) ("todo-list-" + [guid]::NewGuid().ToString('N'))
+k6 run --no-usage-report -e API_BASE_URL=http://127.0.0.1:5132 `
+  --summary-export="${series}-summary.json" `
+  --out "json=${series}.json" perf/k6/scenarios/todo-list.js
+if ($LASTEXITCODE) { throw 'Inspect the failed run before using its measurements' }
 ```
 
-Generated performance results are not currently ignored by a dedicated
-`perf/results/` rule; inspect Git status and keep local runs out of commits.
+Record both commit SHAs, k6 version, hardware, pool limits, rate limits,
+dataset size, warm-up state and elapsed time. Match the scenario, request
+tag and phase before comparing. For each run, report the sample count,
+failed requests and interrupted iterations alongside the median, p95 and
+p99 in milliseconds. Use the same percentile method for both runs.
+Compute each percentile over the underlying samples instead of averaging
+percentiles from separate runs. Treat a short series such as 65 reads as
+a smoke check. A few slow responses can dominate its upper percentiles.
 
 ## Interpretation and known limitations
 
@@ -94,5 +102,12 @@ Generated performance results are not currently ignored by a dedicated
 dispatch with `login`, `todo-list`, or `all`. It creates temporary secrets,
 starts Compose, polls selected health endpoints, installs k6, runs the selected
 scripts and uploads summary/raw JSON for 30 days. A failed script threshold
-fails that run. It does not seed representative data, compare a historical
-baseline, prove startup correctness, or gate every pull request.
+fails that run. Inspect the completed steps for the selected scenario.
+`all` runs login first and reuses the same stack for list reads. A failed
+login step can leave the list scenario unexecuted.
+
+The workflow uses the root Compose file over HTTP without the local cookie
+overlay above. Verify CSRF bootstrap and registration before interpreting
+latency. The workflow installs k6 from the package repository without a
+version pin. Check the actual version before comparing it with a local run.
+This job does not run `ordinary.js` or seed a populated collaboration workload.

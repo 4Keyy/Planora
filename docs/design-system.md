@@ -1491,8 +1491,27 @@ actions; `docs/features.md` § Command palette has the behaviour. The design dec
   row is still announced. Rows follow the pointer on `pointermove`, not `pointerenter`: a
   list scrolled by the keyboard slides rows under a resting pointer.
 
-The data is read once per opening, not per keystroke, and kept per account for the next
-one; a failed read still leaves a palette that navigates.
+#### Search visibility and input
+
+A person may want to find a task they hid without displaying its title
+to someone looking over their shoulder. The [palette](../frontend/src/components/command-palette/index.tsx)
+requests `revealHidden=true` for matching. This is a deliberate exception to
+[default hidden-card masking](auth-security.md#hidden-shared-todo-privacy).
+The browser can receive the text. Visual blur and the accessible name
+control presentation, while the server decides whether access still exists.
+
+| State | What the person sees or hears | What to check |
+|---|---|---|
+| First hidden match | A blurred row with a generic name. Highlight alone leaves it veiled. | An initial result cannot disclose the title through the accessible name. |
+| Pointer or arrow moves to the row | The title becomes readable without moving focus out of the input. | Change the query or move away and check that the row is veiled again. |
+| A shared task changes | Search retires the affected match while it checks access. | A late response cannot restore the old choice or send Enter to a different task. |
+| An unrelated lookup is slow | Title matches remain usable while category or friend data arrives. | Type immediately, verify focus and compare the first matching frame with the response. |
+
+Typing searches the loaded rows locally. Each opening requests fresh task
+data. Reusing category or friend metadata is a separate choice. See the
+[interaction tests](../frontend/src/test/components/command-palette.test.tsx),
+[search timing and request counts](frontend.md#search-timing) and
+[behaviour by input method](features.md#command-palette).
 
 ### `useListNavigation` — the cursor is an id
 

@@ -215,7 +215,8 @@ graphify-out/
 .build-out/
 .buildcheck/
 
-# Generated interface measurements and screenshots.
+# Local review records and generated interface measurements.
+/docs/audits/
 docs/ui-audit/shots/
 docs/ui-audit/tools/scan-*.json
 tools/ui-audit/scan-*.json
@@ -252,7 +253,7 @@ Services/TodoApi/Planora.Todo.Infrastructure/Migrations/*
 !/Services/TodoApi/Planora.Todo.Infrastructure/Migrations/20261007205138_AddAllFriendsSnapshot.cs
 !/Services/TodoApi/Planora.Todo.Infrastructure/Migrations/TodoDbContextModelSnapshot.cs
 
-# Reviewed T08 migration sources.
+# Reviewed service migration sources.
 !/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/
 /Services/AuthApi/Planora.Auth.Infrastructure/Migrations/**
 !/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/20261103201759_InitialReviewedBaseline.cs
