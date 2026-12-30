@@ -1,7 +1,7 @@
 # Planora.Migrator — one-shot EF Core migration runner.
 # Uses ASP.NET runtime libraries referenced by the service infrastructure projects.
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0.405 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101 AS build
 WORKDIR /src
 
 COPY ["Directory.Packages.props", "."]
