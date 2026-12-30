@@ -36,7 +36,7 @@
   },
   "baseline_sha": "dc6b1781a24d43d967c418de30acda10fcafb8f9",
   "session_start_sha": "915a430547e7138027704adb976bb9394ab78ffe",
-  "current_sha": "58c24791d590e6a70fc71a83b5bfdbfe6f21cb22",
+  "current_sha": "ca0a36f85b4e00ef205b12c4581392eb32d80604",
   "status": "in_progress",
   "current_task": "T13",
   "completed_tasks": [
@@ -544,7 +544,7 @@
     "2026-12-29: Keep both PostgreSQL originals and the archives intact. The launchers point to the verified migrated copy and hold retention for that copy. Do not mix or replay legacy RabbitMQ queues.",
     "2026-12-30: The owner resumed the three parallel reviews. Integrate tested CI validation changes without modifying workflow permissions, production services or release triggers. Preserve protected main and do not force push."
   ],
-  "next_step": "Verify the final outgoing history and compare the GitHub main commit and its automatic workflow results after delivery. No deployment, historical data replay or credential changes.",
+  "next_step": "Verify the follow-up main revision and its hosted checks. Preserve the open operational gates. No deployment, data replay or credential changes.",
   "commands": [
     {
       "id": "http-logging-be036-be037-20261120",
@@ -4030,6 +4030,27 @@
       "passed": 121,
       "exit_code": 0,
       "evidence": "results/T13.md"
+    },
+    {
+      "id": "dec30-hosted-shards",
+      "command": "Verify all six reports of hosted E2E run 52772475601 on ecd9740c",
+      "passed": 121,
+      "exit_code": 0,
+      "evidence": "results/T14.md"
+    },
+    {
+      "id": "dec30-client-deps",
+      "command": "Isolated frontend Vitest coverage with the updated package lock at ca0a36f8",
+      "passed": 3244,
+      "exit_code": 0,
+      "evidence": "results/T14.md"
+    },
+    {
+      "id": "dec30-node-summary",
+      "command": "Run the five Node suites for Compose isolation, bundle, redaction, reporting and completion from the repository root",
+      "passed": 31,
+      "exit_code": 0,
+      "evidence": "results/T14.md"
     }
   ],
   "audit_coverage": {
@@ -4899,10 +4920,10 @@
     }
   ],
   "remaining_gates": {
-    "T14": "Local CI subset integrated and tested. Hosted jobs, environment protection, actual backup and restore, retention dry run, route and listener inventory, delivery and archive checks remain. No automatic release.",
+    "T14": "First hosted run passed backend, frontend, E2E and security. The docs audit failed and was corrected locally. Verify follow-up workflows. Environment protection, operational restore, retention dry run, route and listener inventory, delivery and archive checks remain.",
     "T01": "DIST-009 authoritative deployment exclusivity closure in T14",
     "T05": "Working topology migration/historical replay pending T14+owner approval; complete erasure T02/T03/T04",
-    "T12": "Current files cannot establish historical use of the 29 PostgreSQL entries. Verify operational credentials, images and cutover with the operator. Rescan the full outgoing range before delivery.",
+    "T12": "Initial 353-commit scan clean. Historical operational use of 29 PostgreSQL entries remains unknown. Review affected targets and cutover with the operator.",
     "T08": "T14: inventory deployed schemas, verify full operational restore and controlled apply with owner approval",
     "T09": "Synthetic 2FA enrollment restored and verified across PostgreSQL and Redis recovery. Deployment of dedicated key storage, operational backup, capacity and OOM checks remain T02/T14.",
     "T02": "Local actor erasure now covers linked system activity. Historical rows without identity, operational key storage, and the real data retention plan require review.",
@@ -4911,7 +4932,7 @@
     "T07": "T14: verify actual proxy chain, mounted routes and gRPC listeners in the target environment.",
     "T10": "Category reads and active sorting now have a bounded SQL and gRPC path. Deploy Category before Todo. Verify mixed versions, user identity and operational quota behavior before rollout.",
     "T11": "Local interaction and search geometry passed. Preserve intermittent desktop gaps and the isolated 312 ms INP. Real mobile devices, field latency and the deployed application remain outside this check.",
-    "T13": "Passed all 121 registered local cases without retries, plus eight separate browser checks at 58c24791. Retain earlier failures. Verify hosted jobs after delivery.",
+    "T13": "Hosted E2E passed 121 tests on ecd9740c. Recheck the new frontend dependencies and reporting changes on the follow-up revision.",
     "T15": "Reconcile maintained guides with the final code and recorded package deltas after T14.",
     "T16": "Repeat acceptance after T15. Five local populated workloads passed the absolute limits for the longer samples. Short cold latency and the comparative performance baseline require separate review."
   },
@@ -5316,5 +5337,40 @@
       "58c24791d590e6a70fc71a83b5bfdbfe6f21cb22": "62ba66a9ae55b85903cb0988ae8e8b025996f4cb",
       "0f7a5ce441880623bd4158b62d77a5451af384c4": "d89d3b14c96f68b9f9dd1e9b9e3f186ce7e01307"
     }
+  },
+  "hosted_20261230": {
+    "published": "ecd9740cbd9bd3952bb67fb7d05ab0e7e2eb5ddd",
+    "original_local_tip": "733fa8df9ca99b6c16c06fd633ca05665017ba7d",
+    "published_tree": "4f649cf1aa66ef12609e7a28070bc6fd98093a23",
+    "single_parent_commits": 353,
+    "ci": {
+      "run": 52772475635,
+      "result": "failure",
+      "frontend": "success",
+      "backend": "success",
+      "docs": "npm audit rejected parse5 8.1.0"
+    },
+    "security": {
+      "run": 52772475523,
+      "jobs_passed": 7
+    },
+    "e2e": {
+      "run": 52772475601,
+      "passed_by_shard": [
+        21,
+        23,
+        19,
+        21,
+        20,
+        17
+      ],
+      "skipped": 0,
+      "unexpected": 0,
+      "flaky": 0,
+      "retries": 0,
+      "global_errors": 0
+    },
+    "follow_up_local": "ca0a36f85b4e00ef205b12c4581392eb32d80604",
+    "evidence": "results/T14.md"
   }
 }
