@@ -18,7 +18,7 @@ export default defineConfig({
     // passive effects, and the default reverse order let a component's last effect run during
     // unmount against globals that had already been put back.
     sequence: { hooks: 'list' },
-    exclude: ['e2e/**', 'playwright-report/**', 'test-results/**', 'node_modules/**', 'dist/**', '.next/**', '.next-*/**'],
+    exclude: ['e2e/**', 'playwright-report/**', 'test-results/**', 'node_modules/**', 'dist/**', '.cache/**', '.next/**', '.next-*/**'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json-summary', 'lcov'],

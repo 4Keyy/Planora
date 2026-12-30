@@ -746,6 +746,10 @@ numeric .NET coverage threshold.
 
 Frontend coverage:
 
+Vitest skips the local `frontend/.cache/` directory during test discovery.
+Run `npx vitest list --filesOnly` from `frontend/` to check which files the suite
+will execute if a test appears twice.
+
 [V8 coverage settings](../frontend/vitest.config.ts) include TypeScript and
 TSX under `src/` except `src/test/**` and `src/**/*.test.*`. The global floor
 applies across the covered source. Group thresholds apply in addition.
