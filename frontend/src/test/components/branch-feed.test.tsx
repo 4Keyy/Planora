@@ -1,6 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { ComponentProps } from "react"
+import { useState, type ComponentProps } from "react"
+import { openSubtaskCountPatch, useListCompletion } from "@/app/(app)/tasks/use-list-completion"
+import { useListNavigation } from "@/hooks/use-list-navigation"
+import { advanceSessionEpoch } from "@/lib/session-epoch"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { BranchFeed } from "@/components/todos/edit-todo-modal/branch-feed"
 import { useAuthStore } from "@/store/auth"
@@ -429,6 +432,97 @@ describe("BranchFeed", () => {
     expect(screen.queryByRole("button", { name: "Leave subtask" })).toBeNull()
   })
 
+  it.each(["create", "complete", "delete"])("uses the confirmed count on Space after closing the branch (%s)", async action => {
+    const user = userEvent.setup()
+    const creating = action === "create"
+    const child = subtask({ isWorking: true, workerCount: 1 })
+    const complete = vi.fn(async () => {})
+    serve([], creating ? [] : [child])
+    api.createSubtask.mockResolvedValue(child)
+    api.updateSubtask.mockResolvedValue({ ...child, status: "Done" })
+    api.deleteSubtask.mockResolvedValue(undefined)
+
+    function List({ editing }: { editing: boolean }) {
+      const [count, setCount] = useState(creating ? 0 : 1)
+      const row = subtask({ id: TODO_ID, parentTodoId: null, openSubtaskCount: count })
+      const completion = useListCompletion([row], ME, complete, () => false)
+      useListNavigation({
+        ids: [row.id], enabled: !editing && !completion.confirming,
+        onToggleComplete: id => completion.request([id]),
+      })
+      return editing
+        ? <BranchFeed todoId={row.id} isOwner openSubtaskCount={count} onOpenSubtaskCountChange={setCount} />
+        : completion.dialog
+    }
+
+    const view = render(<List editing />)
+    if (creating) {
+      await user.click(await screen.findByRole("button", { name: "Add a subtask or attachment" }))
+      await user.click(screen.getByRole("button", { name: /Subtask/ }))
+      await user.type(screen.getByPlaceholderText(/Add a subtask/), "Book the venue{Enter}")
+      await screen.findByText(child.title)
+    } else {
+      await user.click(await screen.findByRole("button", { name: action === "complete" ? "Complete subtask" : "Delete subtask" }))
+      expect(action === "complete" ? api.updateSubtask : api.deleteSubtask).toHaveBeenCalledOnce()
+    }
+    view.rerender(<List editing={false} />)
+    await user.keyboard("j ")
+    expect(api.fetchSubtasks).toHaveBeenCalledOnce()
+    expect(complete).toHaveBeenCalledTimes(creating ? 0 : 1)
+    expect(!!screen.queryByText(/1 unfinished subtask/)).toBe(creating)
+  })
+
+  it("reports confirmed changes once across room reads, a late create and a new session", async () => {
+    const user = userEvent.setup()
+    const report = vi.fn()
+    const create = Promise.withResolvers<Todo>()
+    api.createSubtask.mockReturnValue(create.promise)
+    renderFeed({ onOpenSubtaskCountChange: report })
+    await user.click(await screen.findByRole("button", { name: "Add a subtask or attachment" }))
+    await user.click(screen.getByRole("button", { name: /Subtask/ }))
+    await user.type(screen.getByPlaceholderText(/Add a subtask/), "Book the venue{Enter}")
+    api.fetchSubtasks.mockResolvedValue([subtask()])
+    await notifyBranch("subtask.changed")
+    await act(async () => create.resolve(subtask()))
+    expect(report.mock.calls).toEqual([[1]])
+    const remove = Promise.withResolvers<void>()
+    api.deleteSubtask.mockReturnValue(remove.promise)
+    await user.click(screen.getByRole("button", { name: "Delete subtask" }))
+    await notifyBranch("subtask.changed")
+    expect(report.mock.calls).toEqual([[1]])
+    advanceSessionEpoch()
+    await act(async () => remove.resolve())
+    expect(report.mock.calls).toEqual([[1]])
+  })
+
+  it("reports confirmed changes after close but retires the old branch read", async () => {
+    const report = vi.fn()
+    const removing = Promise.withResolvers<void>()
+    const lateRead = Promise.withResolvers<Todo[]>()
+    serve([], [subtask()])
+    api.deleteSubtask.mockReturnValue(removing.promise)
+    const view = renderFeed({ openSubtaskCount: 1, onOpenSubtaskCountChange: report })
+    await screen.findByText("Book the venue")
+    api.fetchSubtasks.mockReturnValueOnce(lateRead.promise)
+    await notifyBranch("subtask.changed")
+    await userEvent.setup().click(screen.getByRole("button", { name: "Delete subtask" }))
+    view.unmount()
+    expect(report).not.toHaveBeenCalled()
+    await act(async () => removing.resolve())
+    await act(async () => lateRead.resolve([subtask(), subtask({ id: "another" })]))
+    expect(report.mock.calls).toEqual([[0]])
+  })
+
+  it("applies the count to a late parent read without unmasking or replacing other fields", () => {
+    const row = subtask({ id: TODO_ID, parentTodoId: null, openSubtaskCount: 1 })
+    const patch = openSubtaskCountPatch(row, 0)
+    const fresh = { ...row, title: "Another title" }
+    expect(patch(fresh)).toEqual({ ...fresh, openSubtaskCount: 0 })
+    for (const other of [{ ...row, hidden: true }, { ...row, userId: "another" }, { ...row, id: "other" }]) {
+      expect(patch(other)).toBe(other)
+    }
+  })
+
   it("adds a subtask from the + menu and goes back to writing messages", async () => {
     const user = userEvent.setup()
     api.createSubtask.mockResolvedValue(subtask({ id: "s-new", title: "Order the cake" }))
@@ -464,11 +558,13 @@ describe("BranchFeed", () => {
     const user = userEvent.setup()
     serve([], [subtask({ isWorking: true, workers: [{ userId: ME, name: "Grace Hopper", avatarUrl: null }], workerCount: 1 })])
     api.updateSubtask.mockRejectedValue(new Error("The subtask was deleted"))
-    renderFeed()
+    const report = vi.fn()
+    renderFeed({ openSubtaskCount: 1, onOpenSubtaskCountChange: report })
 
     await user.click(await screen.findByRole("button", { name: "Complete subtask" }))
 
     expect(await screen.findByText("The subtask was deleted")).toBeInTheDocument()
+    expect(report).not.toHaveBeenCalled()
     expect(screen.getByRole("button", { name: "Complete subtask" })).toBeInTheDocument()
   })
 
@@ -598,7 +694,8 @@ describe("BranchFeed", () => {
     const during = Promise.withResolvers<Todo[]>()
     serve(subtaskConversation(), [subtask()])
     api.deleteSubtask.mockReturnValue(deleting.promise)
-    renderFeed()
+    const report = vi.fn()
+    renderFeed({ openSubtaskCount: 1, onOpenSubtaskCountChange: report })
     await screen.findByText("Book the venue")
     api.fetchSubtasks.mockReturnValueOnce(before.promise).mockReturnValueOnce(during.promise)
     await notifyBranch("subtask.changed")
@@ -613,6 +710,7 @@ describe("BranchFeed", () => {
     await act(async () => deleting.resolve())
     await act(async () => during.resolve([subtask(), subtask({ id: "s-2", title: "From second poll" })]))
     expect(await screen.findByText("From second poll")).toBeInTheDocument()
+    expect(report.mock.calls).toEqual([[2], [1]])
     expect(screen.queryByText("Book the venue")).toBeNull()
     expectConversationOnce()
   })

@@ -66,6 +66,8 @@ vi.mock("next/dynamic", () => ({
 }))
 
 type EditorProps = {
+  onClose: () => void
+  onOpenSubtaskCountChange: (count: number) => void
   todo: Todo
   onSave: (payload: UpdateTodoPayload) => Promise<void>
   onSaveViewerPreference: (preference: { viewerCategoryId: string | null }) => Promise<void>
@@ -535,6 +537,62 @@ describe("Tasks page actions", () => {
       await expect(panel.onSubmit!({ title: "" } as CreateTodoPayload)).rejects.toThrow("Title is required")
     })
     expect(toastTitles()).toContain("Couldn't create task")
+  })
+
+  it.each([
+    { before: 0, after: 1, late: true },
+    { before: 0, after: 1, late: false },
+    { before: 1, after: 0, late: true },
+    { before: 1, after: 0, late: false },
+  ])("keeps the branch count on Space across reopen ($before → $after, parent PUT late=$late)", async ({ before, after, late }) => {
+    active = [task({ openSubtaskCount: before })]
+    const reply = Promise.withResolvers<Todo>()
+    vi.mocked(api.put).mockResolvedValue({ data: task({ status: "Done" }) })
+      .mockImplementationOnce(async () => ({ data: await reply.promise }))
+    render(<TodosPage />)
+    await openEditor("Write the report")
+    const first = editor.props!
+    const saving = first.onSave({ title: "Renamed" } as UpdateTodoPayload)
+    expect(api.put).toHaveBeenCalledExactlyOnceWith("/todos/api/v1/todos/t-1", { title: "Renamed" })
+    act(() => first.onClose())
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    await openEditor("Write the report")
+    const reopened = editor.props!
+    const reads = vi.mocked(api.get).mock.calls.length
+    const deliver = () => act(async () => {
+      reply.resolve(task({ title: "Renamed", openSubtaskCount: before }))
+      await saving
+    })
+    if (!late) await deliver()
+    act(() => reopened.onOpenSubtaskCountChange(after))
+    act(() => reopened.onClose())
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    if (late) await deliver()
+
+    const renamed = await card("Renamed")
+    act(() => renamed.focus())
+    expect(renamed).toHaveFocus()
+    expect(api.get).toHaveBeenCalledTimes(reads)
+    await userEvent.setup().keyboard("j ")
+    expect(api.put).toHaveBeenCalledTimes(after ? 1 : 2)
+    if (after) expect(screen.getByRole("dialog")).toHaveTextContent("1 unfinished subtask")
+    else expect(api.put).toHaveBeenLastCalledWith("/todos/api/v1/todos/t-1", { status: "done" })
+  })
+
+  it("accepts a later parent count when the branch change preceded the PUT", async () => {
+    active = [task({ openSubtaskCount: 0 })]
+    vi.mocked(api.put).mockResolvedValue({ data: task({ title: "Renamed", openSubtaskCount: 0 }) })
+    render(<TodosPage />)
+    await openEditor("Write the report")
+    act(() => editor.props!.onOpenSubtaskCountChange(1))
+    await act(() => editor.props!.onSave({ title: "Renamed" } as UpdateTodoPayload))
+    act(() => editor.props!.onClose())
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    const renamed = await card("Renamed")
+    act(() => renamed.focus())
+    expect(renamed).toHaveFocus()
+    await userEvent.setup().keyboard("j ")
+    expect(api.put).toHaveBeenLastCalledWith("/todos/api/v1/todos/t-1", { status: "done" })
   })
 
   it("saves the editor's changes without submitting status and updates the card", async () => {

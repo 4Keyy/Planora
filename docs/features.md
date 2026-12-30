@@ -393,14 +393,16 @@ persists the opt-out so the warning is skipped from then on.
 | Aspect | Rule |
 |---|---|
 | Trigger | shown only when **finishing** a task (never on reopen) that has at least one open subtask, and only if the viewer has not opted out |
-| Open count | `TodoItemDto.openSubtaskCount` — subtasks not `Done` and not deleted; computed server-side via a single grouped query and surfaced by `GET /todos` (lists) and `GET /todos/{id}` (branch). The branch modal also re-derives the count from its **live, loaded** subtask list |
-| Entry points | both completion gestures are covered — the card's **quick-complete** check button (the warning fires **before** the completion animation, so "keep working" never leaves the card mid-animation) and the branch modal's **"Complete task"** action |
+| Open count | `TodoItemDto.openSubtaskCount` counts unfinished, undeleted children. The list, detail and visible owner update responses include this count. The editor uses its loaded subtask list once available. |
+| Card updates | Tasks and Dashboard update the active card after confirmed subtask creation, completion, reopening or deletion and after an accepted branch read. A failed write leaves the confirmed count intact. |
+| Entry points | Space on an active row in Tasks or Dashboard, the card's quick-complete button and the editor's **Complete task** action. The warning appears before the completion animation so that **Keep working** leaves the task in place. |
 | Opt-out | the checkbox writes a local, client-only preference (`localStorage` key `planora:pref:suppressIncompleteSubtaskWarning`); it never leaves the device and degrades to "show the warning" if storage is unavailable |
 
 Frontend: `ConfirmDialog` (extended with an optional `dontAskAgainLabel` checkbox whose state is
 passed to `onConfirm`), the shared copy/helpers in `lib/subtask-warning.ts`, the preference store in
-`lib/ui-preferences.ts`, and the guards in `todo-card.tsx` (`shouldWarnBeforeComplete`) and
-`edit-todo-modal/branch-feed.tsx` (`requestComplete`). Backend: `OpenSubtaskCount` on `TodoItemDto`,
+`lib/ui-preferences.ts`, and the guards in `todo-card.tsx` (`shouldWarnBeforeComplete`),
+`app/(app)/tasks/use-list-completion.tsx` and `edit-todo-modal/branch-feed.tsx`
+(`requestComplete`). The API returns `OpenSubtaskCount` on `TodoItemDto` using
 `ITodoRepository.GetOpenSubtaskCountsAsync` (grouped count over `ix_todo_items_parent_deleted_created`).
 
 ### Branch Replies

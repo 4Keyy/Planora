@@ -22,6 +22,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getBoolPreference, setBoolPreference, SUPPRESS_INCOMPLETE_SUBTASK_WARNING } from "@/lib/ui-preferences"
 import { INCOMPLETE_SUBTASK_DIALOG, incompleteSubtaskDescription } from "@/lib/subtask-warning"
 import { FriendAvatar } from "./friend-avatar"
+import { sessionSignal } from "@/lib/session-epoch"
 import { useCommentPages } from "@/hooks/use-comment-pages"
 import { isKeyboardFocus } from "@/components/layout/droplet"
 import { tokens } from "@/lib/design-tokens"
@@ -96,6 +97,37 @@ function isSubtaskDone(s: Todo): boolean {
   const st = String(s.status).toLowerCase()
   return st === "done" || st === "completed"
 }
+
+// The list survives the editor. Only confirmed changes belong on its card, even when a
+// write settles after close. Track identities because a room read can beat the create reply.
+function trackOpenSubtasks(count: number, report: (count: number) => void) {
+  const session = sessionSignal()
+  let open = new Set<string>()
+  const publish = (next: number) => {
+    if (session.aborted || next === count) return
+    count = next
+    report(count)
+  }
+  return {
+    read(rows: Todo[], protectedIds: Set<string>) {
+      const next = new Set<string>()
+      for (const row of rows) {
+        if (!protectedIds.has(row.id) && !isSubtaskDone(row)) next.add(row.id)
+      }
+      for (const id of protectedIds) if (open.has(id)) next.add(id)
+      open = next
+      publish(open.size)
+    },
+    write(id: string, isOpen: boolean) {
+      // Before the first successful list, new children add to the parent's seed.
+      if (open.has(id) === isOpen) return
+      if (isOpen) open.add(id)
+      else open.delete(id)
+      publish(count + (isOpen ? 1 : -1))
+    },
+  }
+}
+
 function compareSubtaskCreation(a: Todo, b: Todo): number {
   return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0
 }
@@ -150,6 +182,7 @@ interface BranchFeedProps {
   // first async load — prevents the race condition where the guard reads 0 from the empty
   // initial state and lets a completion through silently. Authoritative once subtasks are loaded.
   openSubtaskCount?: number
+  onOpenSubtaskCountChange?: (count: number) => void
   // Take the task into work (owner → In Progress, viewer → join). Hidden when undefined.
   onStartWork?: () => Promise<void>
   // Stop working / leave the task. Hidden when undefined.
@@ -404,7 +437,7 @@ export function BranchFeed(props: BranchFeedProps) {
 function BranchTimeline({
   todoId, isOwner, refreshKey, onSaveDescription,
   inProgress = false, isCompleted = false, ownerCompleted = false,
-  openSubtaskCount: seedOpenSubtaskCount = 0,
+  openSubtaskCount: seedOpenSubtaskCount = 0, onOpenSubtaskCountChange,
   onStartWork, onStopWork, onCompleteTask, onDuplicate,
 }: BranchFeedProps) {
   // One listener for the whole feed. A touch user cannot hover over the delete strip.
@@ -501,6 +534,8 @@ function BranchTimeline({
   // subtasks are silently ignored because the guard ran before the list loaded.
   const subtasksLoadedRef = useRef(false)
   const subtaskSnapshotAt = useRef<number | null>(null)
+  const [confirmed] = useState(() => onOpenSubtaskCountChange &&
+    trackOpenSubtasks(seedOpenSubtaskCount, onOpenSubtaskCountChange))
 
   const setSubtaskBusy = (id: string, on: boolean) => {
     const pending = subtaskPendingRef.current
@@ -562,13 +597,14 @@ function BranchTimeline({
       // synchronous read of openSubtaskCount already reflects the fetched data.
       subtasksLoadedRef.current = true
       subtaskSnapshotAt.current = requestedAt
+      confirmed?.read(list, protectedIds)
     } catch {
       // Keep the last known count for completion, but retry on the next branch signal.
       if (activeSubtaskRead.current === protectedIds) subtaskSnapshotAt.current = null
     } finally {
       if (activeSubtaskRead.current === protectedIds) activeSubtaskRead.current = null
     }
-  }, [todoId])
+  }, [todoId, confirmed])
 
   const isAtBottom = () => {
     const el = feedRef.current
@@ -613,6 +649,7 @@ function BranchTimeline({
   useEffect(() => {
     reloadMessages()
     void loadSubtasks()
+    return () => { activeSubtaskRead.current = null }
   }, [reloadMessages, loadSubtasks, refreshKey])
 
   // After an action bumps refreshKey, the resulting status system-comment is materialised
@@ -822,6 +859,7 @@ function BranchTimeline({
       ? { ...it, status: nextStatus === "done" ? "Done" : "Todo" } : it))
     try {
       await updateSubtask(s.id, { status: nextStatus })
+      confirmed?.write(s.id, nextStatus === "todo")
       // A "completed a subtask" system event is emitted async; pull it in shortly.
       retryTimers.current.push(setTimeout(() => { void mergeLatest() }, 600))
     } catch (e) {
@@ -899,6 +937,7 @@ function BranchTimeline({
 
     try {
       await deleteSubtask(s.id)
+      confirmed?.write(s.id, false)
     } catch (e) {
       related.forEach(c => suppressedCommentIds.current.delete(c.id))
       setSubtasks(prev => prev.some(it => it.id === s.id) ? prev : [...prev, s].sort(compareSubtaskCreation))
@@ -1030,6 +1069,7 @@ function BranchTimeline({
         // Subtasks are authored exactly like the description: from the same field. No priority.
         const created = await createSubtask(todoId, { title: content })
         activeSubtaskRead.current?.add(created.id)
+        confirmed?.write(created.id, !isSubtaskDone(created))
         setSubtasks(prev => prev.some(it => it.id === created.id) ? prev : [...prev, created])
         setNewContent("")
         // Creating a subtask closes the subtask composer and returns to plain-message mode.

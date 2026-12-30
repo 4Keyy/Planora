@@ -1008,7 +1008,7 @@ row and concludes nobody is working on the task is wrong.
 |---|---|---|
 | `workers` (`[{ userId, name, avatarUrl }]`) | `GET /{id}/subtasks` only — resolved from Auth in the same batch call as the author labels, ordered oldest-join first | `[]` |
 | `authorName`, `authorAvatarUrl` | `GET /{id}/subtasks` (batch lookup keyed by `createdByUserId ?? userId`) and `POST /{id}/subtasks` (from the caller's own JWT — the creator is the caller) | `null` |
-| `openSubtaskCount` | `GET /todos` and `GET /todos/{id}` — one grouped query per page. Always `0` for a subtask, and `0` on the masked shape a hidden task returns | `0` |
+| `openSubtaskCount` | `GET /todos` and `GET /todos/{id}` use a grouped count. An owner editing a visible parent also receives the count in `PUT /todos/{id}`. Subtasks and masked tasks return `0`. | `0` |
 
 Two consequences worth stating plainly:
 
@@ -1201,12 +1201,15 @@ of the task:
 
 `TodoItemDto` subtask aggregate: `openSubtaskCount`.
 
-- `openSubtaskCount` is the number of this task's subtasks that are still **open** (not `Done`, not
-  deleted). `0` when the task has no subtasks or every subtask is finished. It is computed with a
-  single grouped query and surfaced by the list endpoint (`GET /todos`) and the detail endpoint
-  (`GET /todos/{id}`); other list endpoints that skip the enrichment return `0`. Always `0` for a
-  subtask (subtasks have no children). The frontend uses it to warn before finishing a task that
-  still has unfinished subtasks.
+- `openSubtaskCount` counts undeleted children whose status differs from `Done`.
+  The list and detail queries group counts by parent. On an owner update of a
+  visible parent, the handler counts children already loaded for category or
+  audience changes. Otherwise it reads the count for that parent before saving.
+  The result reflects the children at the time of the read. A subtask, a masked
+  task or an endpoint without this enrichment returns `0`.
+- An owner who hides a shared parent can still have an earlier edit in flight.
+  The update response applies the same masking rule as the normal detail read,
+  retaining the owner's category without revealing the title or subtask count.
 
 Hidden toggle body — owner only, `403` for anyone else:
 

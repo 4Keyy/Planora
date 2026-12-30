@@ -165,6 +165,8 @@ export interface TaskActions {
    * editor's autosave shows its error state.
    */
   save: (todo: Held, payload: UpdateTodoPayload, apply: (saved: Todo, todo: Todo) => void | Promise<void>) => Promise<void>
+  /** Keep a confirmed branch count on parent saves already in flight, even across editor reopen. */
+  protectOpenSubtaskCount: (id: string, patch: (row: Todo) => Todo) => void
   /**
    * Files the task under the viewer's own category. With `apply`, the task is read again and handed
    * over; a page that reads its task its own way (the branch page) leaves it out and reloads after.
@@ -367,9 +369,21 @@ export function useTaskActions(options: TaskActionsOptions): TaskActions {
       }
     }
 
+    // A held parent response can predate a confirmed subtask write. Only saves that
+    // overlap that change need its patch. Later saves use their own server count.
+    type PendingSave = { id: string; session: AbortSignal; count?: (row: Todo) => Todo }
+    const saving = new Set<PendingSave>()
+    const protectOpenSubtaskCount: TaskActions["protectOpenSubtaskCount"] = (id, patch) => {
+      for (const pending of saving) {
+        if (pending.id === id && !pending.session.aborted) pending.count = patch
+      }
+    }
+
     const save: TaskActions["save"] = async (todo, payload, apply) => {
       if (!todo) return
       const session = sessionSignal()
+      const pending: PendingSave = { id: todo.id, session }
+      saving.add(pending)
       try {
         // A delayed autosave must not reopen a task completed elsewhere.
         const fields = { ...payload }
@@ -380,12 +394,15 @@ export function useTaskActions(options: TaskActionsOptions): TaskActions {
         // A success that carries no task would replace the card with nothing.
         if (!updated?.id) throw new Error("Invalid response from server")
         // The server echoes the old category when the editor clears it: show the clearing.
-        await apply(applyCategoryPatch({ ...updated }, payload.categoryId), todo)
+        const saved = applyCategoryPatch({ ...updated }, payload.categoryId)
+        await apply(pending.count?.(saved) ?? saved, todo)
       } catch (error) {
         if (session.aborted) throw error
         log("Failed to update todo:", error)
         fail("Couldn't save changes", error)
         throw error
+      } finally {
+        saving.delete(pending)
       }
     }
 
@@ -450,6 +467,6 @@ export function useTaskActions(options: TaskActionsOptions): TaskActions {
       }
     }
 
-    return { complete, startWork, stopWork, duplicate, save, saveViewerCategory, removeWithUndo, remove }
+    return { complete, startWork, stopWork, duplicate, save, protectOpenSubtaskCount, saveViewerCategory, removeWithUndo, remove }
   }, [])
 }

@@ -434,6 +434,13 @@ after a failed or stale read, during a poll pause, on subtask or activity
 events and on unknown actions. The nine-second reconciliation interval stays
 in place when no message or note is being edited.
 
+The editor reports confirmed open subtask counts to the active card in Tasks
+and Dashboard. A room update and a successful create response for the same
+child count once. An overlapping list or detail read can still update the
+rest of the card, including its visibility. A confirmed count also survives
+an earlier parent save that returns after the editor closes and reopens.
+A later save uses its own response. These updates add no HTTP requests.
+
 `useAutosave` debounces by 600 ms by default, serializes writes, compares against
 the last saved baseline and sends a newer value after the current save succeeds.
 It exposes `idle`, `saving`, `saved` and `error`; errors retry on a later edit or

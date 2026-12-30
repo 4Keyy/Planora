@@ -46,7 +46,7 @@ import { StatRow } from "@/components/ui/stat-row"
 import { DURATION_DELIBERATE, EASE_OUT_EXPO } from "@/lib/animations"
 import { useNewTaskShortcut } from "@/hooks/use-new-task-shortcut"
 import { UndoBar, useUndoableAction } from "@/components/ui/undo-bar"
-import { useListCompletion } from "../tasks/use-list-completion"
+import { openSubtaskCountPatch, useListCompletion } from "../tasks/use-list-completion"
 import { useListNavigation } from "@/hooks/use-list-navigation"
 import { usePriorityWriter } from "@/hooks/use-priority-writer"
 import { useAuthorNames } from "@/hooks/use-author-names"
@@ -169,6 +169,7 @@ export default function DashboardPage() {
     unavailable: Set<string>
     visibility: Set<string>
     priorities: Map<string, Partial<Todo>>
+    openCounts: Map<string, (row: Todo) => Todo>
   } | null>(null)
 
   // PERF: TodoCard is memoized and ignores callback identity, so the handlers it
@@ -233,7 +234,10 @@ export default function DashboardPage() {
     const { signal } = state
     if (signal?.aborted) return
     const seq = ++state.seq
-    const edits = { unavailable: new Set<string>(), visibility: new Set<string>(), priorities: new Map<string, Partial<Todo>>() }
+    const edits = {
+      unavailable: new Set<string>(), visibility: new Set<string>(),
+      priorities: new Map<string, Partial<Todo>>(), openCounts: new Map<string, (row: Todo) => Todo>(),
+    }
     pageEdits.current = edits
     const latest = () => seq === state.seq && !signal?.aborted
     state.page = page
@@ -270,7 +274,7 @@ export default function DashboardPage() {
         } else if (origin && origin !== page) hidden++
       }
       const visible = items.filter(t => !state.deleting.has(t.id) && !edits.unavailable.has(t.id))
-      if (!edits.visibility.size && !edits.priorities.size) {
+      if (!edits.visibility.size && !edits.priorities.size && !edits.openCounts.size) {
         setTodos(visible)
       } else {
         // A hide schedules a page read. The user may already have reopened
@@ -281,6 +285,7 @@ export default function DashboardPage() {
             const current = previous.find(t => t.id === item.id && sameUserId(t.userId, item.userId))
             if (current && current.hidden !== item.hidden) return current
           }
+          item = edits.openCounts.get(item.id)?.(item) ?? item
           const priority = edits.priorities.get(item.id)
           return priority && !item.hidden && sameUserId(item.userId, user?.userId)
             ? { ...item, ...priority } : item
@@ -973,6 +978,12 @@ export default function DashboardPage() {
             onSaveViewerPreference={(payload) => handleSaveViewerPreference(editingTodo.id, payload.viewerCategoryId)}
             onCreateCategory={onCategoryCreated}
             onDeleteCategory={handleDeleteCategory}
+            onOpenSubtaskCountChange={(openSubtaskCount) => {
+              const patch = openSubtaskCountPatch(editingTodo, openSubtaskCount)
+              actions.protectOpenSubtaskCount(editingTodo.id, patch)
+              pageEdits.current?.openCounts.set(editingTodo.id, patch)
+              setTodos(prev => prev.map(patch))
+            }}
             onDescriptionChange={(desc) => {
               const update = (prev: Todo[]) => prev.map(t => t.id === editingTodo.id ? { ...t, description: desc } : t)
               setTodos(update)

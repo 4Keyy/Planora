@@ -53,7 +53,7 @@ import { FIELD_LABEL_CLASS } from "@/components/ui/field-label"
 import { PageHeader } from "@/components/layout/page-header"
 import { NumberRoll } from "@/components/ui/number-roll"
 import { UndoBar, useUndoableAction } from "@/components/ui/undo-bar"
-import { useListCompletion } from "./use-list-completion"
+import { openSubtaskCountPatch, useListCompletion } from "./use-list-completion"
 import { useListNavigation } from "@/hooks/use-list-navigation"
 import { usePriorityWriter } from "@/hooks/use-priority-writer"
 import { useAuthorNames } from "@/hooks/use-author-names"
@@ -256,20 +256,24 @@ function ViewerTasks() {
   // The editor's chunk, fetched before the first open (`useWarmEditor`).
   useWarmEditor()
 
-  const activeRead = useRef<Set<string> | null>(null)
+  const activeRead = useRef<{
+    changed: Set<string>
+    counts: Map<string, (row: Todo) => Todo>
+  } | null>(null)
   const completedRead = useRef<Set<string> | null>(null)
-  const detailReads = useRef(new Map<string, symbol>())
+  const detailReads = useRef(new Map<string, { count?: (row: Todo) => Todo }>())
   const deleting = useRef(new Set<string>())
   const markChanged = useCallback((id: string) => {
-    activeRead.current?.add(id)
+    activeRead.current?.changed.add(id)
     completedRead.current?.add(id)
     detailReads.current.delete(id)
   }, [])
 
   const fetchActiveTodos = useCallback(async ({ signal, silent = false }: { signal?: AbortSignal; silent?: boolean } = {}) => {
     const changed = new Set(deleting.current)
-    activeRead.current = changed
-    const current = () => activeRead.current === changed && !signal?.aborted
+    const counts = new Map<string, (row: Todo) => Todo>()
+    activeRead.current = { changed, counts }
+    const current = () => activeRead.current?.changed === changed && !signal?.aborted
     setActiveLoading(true)
     try {
       // Keyed by id: a task created or re-sorted while the pages are being read can shift
@@ -301,7 +305,8 @@ function ViewerTasks() {
       if (!current()) return
       const enriched = await enrichTodosWithAuthorNames(all)
       if (!current()) return
-      setTodos(prev => reconcileRows(prev, enriched, changed))
+      const rows = counts.size ? enriched.map(t => counts.get(t.id)?.(t) ?? t) : enriched
+      setTodos(prev => reconcileRows(prev, rows, changed))
       setActiveLoaded(true)
       setActiveError(false)
     } catch (error) {
@@ -389,7 +394,7 @@ function ViewerTasks() {
   // flicker. Our own echoes are ignored: the local optimistic update already applied them.
   const reconcileTaskById = useCallback(async (taskId: string) => {
     if (deleting.current.has(taskId)) return
-    const read = Symbol()
+    const read: { count?: (row: Todo) => Todo } = {}
     detailReads.current.set(taskId, read)
     let fresh: Todo | null = null
     try {
@@ -426,8 +431,9 @@ function ViewerTasks() {
       return
     }
     const authorName = fresh.authorName ?? authorNameOf(fresh.userId)
-    const [enriched] = authorName ? [{ ...fresh, authorName }] : await enrichTodosWithAuthorNames([fresh])
+    const [row] = authorName ? [{ ...fresh, authorName }] : await enrichTodosWithAuthorNames([fresh])
     if (detailReads.current.get(taskId) !== read) return
+    const enriched = read.count?.(row) ?? row
     markChanged(taskId)
     const upsert = (prev: Todo[]) =>
       prev.some((t) => t.id === taskId)
@@ -1110,6 +1116,14 @@ function ViewerTasks() {
             })}
             onCompleteTask={() => handleComplete(editingTodo.id)}
             onDuplicate={() => handleDuplicate(editingTodo.id)}
+            onOpenSubtaskCountChange={(openSubtaskCount) => {
+              const patch = openSubtaskCountPatch(editingTodo, openSubtaskCount)
+              actions.protectOpenSubtaskCount(editingTodo.id, patch)
+              activeRead.current?.counts.set(editingTodo.id, patch)
+              const read = detailReads.current.get(editingTodo.id)
+              if (read) read.count = patch
+              setTodos(prev => prev.map(patch))
+            }}
             onDescriptionChange={(desc) => {
               const update = (prev: Todo[]) => prev.map(t => t.id === editingTodo.id ? { ...t, description: desc } : t)
               setTodos(update)

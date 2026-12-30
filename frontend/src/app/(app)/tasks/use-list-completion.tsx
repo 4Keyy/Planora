@@ -5,7 +5,14 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { INCOMPLETE_SUBTASK_DIALOG, incompleteSubtaskDescription, incompleteSubtaskWord } from "@/lib/subtask-warning"
 import { getBoolPreference, setBoolPreference, SUPPRESS_INCOMPLETE_SUBTASK_WARNING } from "@/lib/ui-preferences"
 import { useToastStore } from "@/store/toast"
-import { isCompletedTodoStatus, type Todo } from "@/types/todo"
+import { isCompletedTodoStatus, sameUserId, type Todo } from "@/types/todo"
+
+// Reuse the same narrow update on overlapping reads. Never replace a newer mask,
+// restore an absent card, or carry a count over to a different owner.
+export function openSubtaskCountPatch({ id, userId }: Todo, openSubtaskCount: number) {
+  return (row: Todo) => row.id === id && !row.hidden && sameUserId(row.userId, userId) &&
+    row.openSubtaskCount !== openSubtaskCount ? { ...row, openSubtaskCount } : row
+}
 
 /** Reserve a card before its animation, or every selected row before the first write. */
 export function useTaskActionLock() {

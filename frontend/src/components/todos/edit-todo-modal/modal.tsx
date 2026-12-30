@@ -71,6 +71,7 @@ export interface TodoEditorProps {
   /** Duplicate the task into a fresh copy (owner-only; surfaced for completed tasks). */
   onDuplicate?: () => Promise<void>
   onDescriptionChange?: (newDescription: string) => void
+  onOpenSubtaskCountChange?: (count: number) => void
   commentsRefreshKey?: number
   /**
    * Open with the title already in edit mode, caret placed.
@@ -217,6 +218,7 @@ export function TodoEditor({
   onCompleteTask,
   onDuplicate,
   onDescriptionChange,
+  onOpenSubtaskCountChange,
   commentsRefreshKey,
   openInTitleEdit = false,
 }: TodoEditorProps) {
@@ -590,6 +592,7 @@ export function TodoEditor({
       isCompleted={isCompleted}
       ownerCompleted={todo.ownerCompleted ?? false}
       openSubtaskCount={todo.openSubtaskCount}
+      onOpenSubtaskCountChange={onOpenSubtaskCountChange}
       onStartWork={onStartWork ? () => changeWork(true, onStartWork) : undefined}
       onStopWork={onLeave ? () => changeWork(false, onLeave) : undefined}
       // The modal closes after complete/duplicate; the page stays (duplicate navigates itself).
