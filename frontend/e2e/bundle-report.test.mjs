@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { collectBundleReport, checkBudget } from '../scripts/bundle-report.mjs'
 
@@ -99,7 +100,7 @@ test('budgets check exact gzip bytes, every route, and the unique static total',
 
 test('CLI uses NEXT_DIST_DIR, emits parseable JSON, and fails an exceeded budget', async (t) => {
   const { root, put } = await fixture(t)
-  const script = path.resolve('scripts/bundle-report.mjs')
+  const script = fileURLToPath(new URL('../scripts/bundle-report.mjs', import.meta.url))
   const options = { cwd: root, env: { ...process.env, NEXT_DIST_DIR: root }, encoding: 'utf8' }
   const good = spawnSync(process.execPath, [script, '--json'], options)
   assert.equal(good.status, 0, good.stderr)

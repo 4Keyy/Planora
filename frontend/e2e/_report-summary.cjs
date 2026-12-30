@@ -12,7 +12,7 @@ function aggregate(report, onTest) {
   if (![expected, skipped, unexpected, flaky].every(isCount)) invalidReport();
   const total = expected + skipped + unexpected + flaky;
   if (!isCount(total)) invalidReport();
-  let tests = 0;
+  const observed = { expected: 0, skipped: 0, unexpected: 0, flaky: 0 };
   let retried = 0;
   let retryAttempts = 0;
   function visit(suites) {
@@ -22,10 +22,14 @@ function aggregate(report, onTest) {
       for (const spec of suite.specs) {
         if (!Array.isArray(spec?.tests)) invalidReport();
         for (const test of spec.tests) {
-          if (!Array.isArray(test?.results) || !test.results.every(result => isCount(result?.retry))) invalidReport();
+          if (typeof test?.status !== 'string' || !Object.hasOwn(observed, test.status) || !Array.isArray(test.results) ||
+              !test.results.every((attempt, index) => attempt?.retry === index)) invalidReport();
+          // Skips can have no attempt. A flaky outcome requires a retry.
+          if ((test.status !== 'skipped' && test.results.length === 0) ||
+              (test.status === 'flaky' && test.results.length < 2)) invalidReport();
+          observed[test.status] += 1;
           onTest?.(test);
-          tests += 1;
-          const retries = test.results.filter(result => result.retry > 0).length;
+          const retries = Math.max(0, test.results.length - 1);
           if (retries > 0) retried += 1;
           retryAttempts += retries;
         }
@@ -34,7 +38,7 @@ function aggregate(report, onTest) {
     }
   }
   visit(report.suites);
-  if (tests !== total) invalidReport();
+  if (Object.keys(observed).some(status => observed[status] !== report.stats[status])) invalidReport();
   return { total, expected, skipped, unexpected, flaky, retried, retryAttempts, errors: report.errors.length };
 }
 

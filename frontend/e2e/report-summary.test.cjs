@@ -61,6 +61,21 @@ test('rejects missing, malformed or inconsistent counters rather than inventing 
   }
 });
 
+test('rejects outcomes without attempts and inconsistent per-status totals', () => {
+  for (const change of [
+    report => { report.suites[0].specs[0].tests[0].results = []; },
+    report => { report.suites[0].specs[0].tests[0].status = 'skipped'; },
+    report => { report.suites[0].specs[0].tests[0].status = 'unknown'; },
+    report => { report.suites[0].suites[0].specs[0].tests[1].results = [{ retry: 0 }]; },
+    report => { report.suites[0].specs[0].tests[0].results = [{ retry: 1 }]; },
+    report => { report.stats.expected++; report.stats.unexpected--; },
+  ]) {
+    const report = fixture();
+    change(report);
+    assert.throws(() => aggregate(report), /Invalid Playwright JSON report/);
+  }
+});
+
 test('does not publish titles, errors, URLs, attachments or other report text', () => {
   const report = fixture();
   report.suites[0].specs[0].tests[0].results[0].error = { message: 'opaque-secret-result' };

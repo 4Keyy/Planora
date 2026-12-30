@@ -310,7 +310,10 @@ unexecuted and cannot establish a complete pass.
 The wrapper checks the private JSON report before returning success. A shard
 must contain at least one test. Each reported test must finish with its expected
 outcome, either immediately or after a retry. The summary still identifies flaky
-tests. Missing reports, global errors, skips and incomplete attempts fail the job.
+tests. It checks each outcome count against the individual test records and
+requires consecutive attempt numbers starting at zero. Only skipped tests can
+have an empty attempt list. An inconsistent report shows **Results unavailable**.
+Missing reports, global errors, skips and incomplete attempts fail the job.
 Use the Playwright CLI directly for discovery and for local investigations where
 a required service is unavailable. Record any skipped cases separately.
 
