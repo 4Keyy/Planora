@@ -129,7 +129,10 @@ const optionTexts = () => options().map((o) => o.textContent ?? "")
 async function openPalette() {
   const user = userEvent.setup()
   render(<CommandPalette />)
-  await user.keyboard("{Control>}k{/Control}")
+  // Flush the shortcut and its resolved task reads in the same React scope.
+  await act(async () => {
+    fireEvent.keyDown(document.body, { key: "k", code: "KeyK", ctrlKey: true })
+  })
   await screen.findByRole("dialog", { name: "Command palette" })
   // Wait for the read, so the lists below are the loaded ones.
   await waitFor(() => expect(screen.queryByText("Loading tasks")).toBeNull())
@@ -1293,8 +1296,11 @@ describe("CommandPalette — searching", () => {
     else act(() => useAuthStore.getState().setAuth({ userId: "other", accessToken: "other" }))
     await waitFor(() => expect(dialog()).toBeNull())
     serve({ done: [] })
-    act(() => requestPalette())
+    await act(async () => { requestPalette() })
     await screen.findByText("Up next")
+    const taskReads = get.mock.calls.filter(([url]) => url === "/todos/api/v1/todos")
+    expect(taskReads.filter(([, config]) => config.params.isCompleted)).toHaveLength(3)
+    expect(taskReads.filter(([, config]) => !config.params.isCompleted)).toHaveLength(2)
     await user.keyboard("milk")
     await act(async () => finish(doneTasks()))
     expect(screen.getByRole("status")).toHaveTextContent(/^No results$/)
