@@ -380,10 +380,10 @@ Main CI also runs on eligible docs-only pushes. Workflow triggers and outputs:
 | Workflow | Runs on | What it does |
 |---|---|---|
 | [`ci.yml`](.github/workflows/ci.yml) | configured push branches and PRs to main/develop | markdown lint + offline link check, PowerShell and Python checks, the backend build (`-warnaserror`) and tests including broker restart, the frontend lint / type-check / test / build pipeline, coverage artefacts |
-| [`security.yml`](.github/workflows/security.yml) | push, pull request, and weekly | **gitleaks**, **CodeQL**, **Trivy** IaC scanning, `dotnet list package --vulnerable`, `npm audit`, and CycloneDX SBOM artifacts; the frontend SBOM is attested on push |
+| [`security.yml`](.github/workflows/security.yml) | push, pull request, and weekly | **gitleaks**, **CodeQL**, **Trivy** IaC scanning, [NuGet checks including transitive dependencies](docs/testing.md#security-checks), `npm audit`, and CycloneDX SBOM artifacts. The frontend SBOM is attested on push. |
 | [`nuget-vuln-pr.yml`](.github/workflows/nuget-vuln-pr.yml) | nightly at 03:00 UTC or manual dispatch | Tracks NuGet advisories in one issue and closes it after a successful clean scan. |
 | [`e2e.yml`](.github/workflows/e2e.yml) | Path-filtered main pushes and PRs to main/develop, or manual dispatch | Six Playwright shards run API and UI flows against Docker and a disposable SMTP sink |
-| [`openapi.yml`](.github/workflows/openapi.yml) | Path-filtered PRs to main/develop or manual dispatch | Swagger/Spectral artifacts for all six HTTP services |
+| [`openapi.yml`](.github/workflows/openapi.yml) | Path-filtered PRs to main/develop or manual dispatch | Checks each of the six OpenAPI documents with Spectral and uploads the JSON artifacts |
 | [`migrations.yml`](.github/workflows/migrations.yml) | PRs to main/develop matching migration, persistence, entity, migrator, package or workflow paths, or manual dispatch | Generates SQL for six services. Applying it and verifying the resulting schema are separate steps. |
 | [`perf-smoke.yml`](.github/workflows/perf-smoke.yml) | manual dispatch only | k6 absolute-threshold scenarios against Docker |
 | [`cd.yml`](.github/workflows/cd.yml) | `v*` tags or manual ref | Fly blue/green deployment path with unresolved rollout blockers |

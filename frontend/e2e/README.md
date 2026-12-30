@@ -58,7 +58,7 @@ Terminal 1 — backend:
 ```powershell
 $project = 'planora-e2e-' + [guid]::NewGuid().ToString('N')
 if ((Get-Location).ProviderPath -ne $fixtureRoot) { throw 'Return to the disposable checkout' }
-$fixtureHash = (Get-FileHash -LiteralPath $fixtureEnv).Hash
+$fixtureHash = (Get-FileHash -LiteralPath $fixtureEnv -ErrorAction Stop).Hash
 $compose = @('compose', '-p', $project, '--env-file', $fixtureEnv,
     '-f', 'docker-compose.yml', '-f', 'frontend/e2e/docker-compose.http.yml')
 docker @compose up -d --build --wait
@@ -121,7 +121,7 @@ stack using the same backend terminal and configuration:
     }
     if ((Get-Location).ProviderPath -ne $fixtureRoot -or $compose[4] -ne $fixtureEnv -or
         $fixtureEnv -ne (Join-Path $fixtureRoot '.env.e2e') -or
-        (Get-FileHash -LiteralPath $fixtureEnv).Hash -ne $fixtureHash) {
+        (Get-FileHash -LiteralPath $fixtureEnv -ErrorAction Stop).Hash -ne $fixtureHash) {
         throw 'Check the original disposable checkout and configuration'
     }
     docker @compose down
@@ -140,9 +140,9 @@ For a separate local project use the third file
 [`docker-compose.isolated.yml`](docker-compose.isolated.yml) with the two
 files above. Use Compose with support for `!reset` and `!override`. From the
 repository root run `node --test frontend/e2e/compose-isolation.test.cjs`
-first. It renders two projects and four invalid configurations without a
-daemon. It uses generated settings in temporary directories. The test only
-checks the configuration.
+first. It renders two isolated projects, a broker health check fixture and
+four invalid configurations using generated settings in temporary directories.
+It checks Compose configuration without starting a daemon or a broker.
 
 Use a disposable checkout, a clean terminal and fresh fixture credentials as
 above. Keep all three files in the order shown for every Compose command.
@@ -155,7 +155,9 @@ $project = "planora-e2e-$env:E2E_RUN_ID"
 $env:E2E_FRONTEND_PORT = '42130'
 $env:E2E_GATEWAY_PORT = '42132'
 $env:E2E_MAILPIT_PORT = '42134'
-$compose = @('compose', '-p', $project, '--env-file', '.env.e2e',
+if ((Get-Location).ProviderPath -ne $fixtureRoot) { throw 'Return to the disposable checkout' }
+$fixtureHash = (Get-FileHash -LiteralPath $fixtureEnv -ErrorAction Stop).Hash
+$compose = @('compose', '-p', $project, '--env-file', $fixtureEnv,
     '-f', 'docker-compose.yml', '-f', 'frontend/e2e/docker-compose.http.yml',
     '-f', 'frontend/e2e/docker-compose.isolated.yml')
 docker @compose config --quiet

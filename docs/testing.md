@@ -151,7 +151,8 @@ bound to loopback on a free port. Verify its data directory before setting
 clear the variable and stop that specific cluster. Never reuse an application
 database for this suite.
 
-CI's backend job runs them on every push against a `postgres:16-alpine` service container.
+The [backend CI job](#ci-checks) runs them against a `postgres:16-alpine`
+service container on configured pushes and pull requests.
 
 The same disposable PostgreSQL fixture now also supports reviewed schema/adoption guards,
 staged outbox write sets, Auth session/reset/recovery-code concurrency, avatar/profile
@@ -338,19 +339,10 @@ The HTTP/SMTP overlay pins Mailpit by image digest, exposes its API only on
 loopback, leaves SMTP unpublished and requires a fresh random `E2E_SMTP_PASSWORD`.
 Production cookie defaults, CSRF checks and rate limits remain unchanged.
 
-Run locally only after the isolated backend, frontend and SMTP sink are healthy:
-
-```powershell
-Push-Location frontend
-npm ci
-$env:E2E_API_URL = "http://127.0.0.1:5132"
-$env:E2E_FRONTEND_URL = "http://127.0.0.1:3000"
-$env:E2E_MAILPIT_URL = "http://127.0.0.1:8025"
-npm run e2e
-Pop-Location
-```
-
-Useful Playwright scripts:
+Install dependencies before building the frontend. Once the backend, frontend
+and SMTP sink are healthy, use the test terminal from the setup guide. Keep
+the URLs for the selected ports and choose a script from the disposable
+checkout root.
 
 ```powershell
 npm --prefix frontend run e2e
@@ -364,8 +356,9 @@ friendship requests require verified active users. An unavailable frontend or a
 response outside the 2xx range fails the reachability hook. Required services cannot silently skip
 the browser suite. Inspect test totals and the process exit code before claiming success.
 
-CI invokes `node e2e/run-ci.cjs --shard=N/6` from `frontend/`; arguments after the
-script go to Playwright. It streams child stdout/stderr line by line and redacts query
+CI invokes `node e2e/run-ci.cjs --shard=N/6 --max-failures=1` from `frontend/`.
+After retries, the first definitive failure stops that shard. Other shards continue.
+The wrapper streams child stdout/stderr line by line and redacts query
 tokens, JWTs and secret JSON fields in each line before printing it, so a run stopped
 by the job's time limit still shows which tests ran and how the failed ones failed.
 It used to hold the output until Playwright exited, and a cancelled job printed
@@ -680,7 +673,8 @@ After extraction every artifact is linted by **Spectral** (`@stoplight/spectral-
 
 Schema ids are sanitised at extraction time by `PlanoraSwaggerExtensions.SanitizeSchemaId` — closed-generic CLR FullNames like `PagedResult\`1[[FriendDto, Planora.Auth.Application, Version=1.0.0.0, …]]` are collapsed via a regex replacement of every non-alphanumeric-or-dot character into a single `_` so the resulting `$ref` is a valid URI-reference fragment and Spectral's `oas3-schema` accepts it. Determinism and round-trip are pinned by `tests/Planora.UnitTests/Services/Infrastructure/PlanoraSwaggerSchemaIdTests.cs`.
 
-The artifacts are the contract that any future generated TypeScript client will be derived from. Reviewers can already diff the documents across PRs to spot breaking-change additions, removed properties, or renamed schemas before they reach the frontend; Spectral pre-validates the diff so a malformed contract never reaches the diff window.
+Spectral lints each generated document. Compare the JSON artifacts across runs
+to check for removed properties, renamed schemas and other breaking changes.
 
 ## What The Tests Cover
 
@@ -790,14 +784,18 @@ dotnet test Planora.sln --no-build --configuration Release `
   --results-directory ./coverage/backend -- RunConfiguration.TreatNoTestsAsError=true
 ```
 
-Frontend:
+The frontend CI job runs an isolation test before linting. It requires Docker
+Compose with `!reset` and `!override` support and starts no containers.
 
 ```powershell
+Push-Location frontend
 npm ci
+node --test e2e/compose-isolation.test.cjs
 npm run lint
 npm run type-check
 npm run test:coverage
 npm run build
+Pop-Location
 ```
 
 Branches configured in the workflow:
@@ -819,8 +817,8 @@ environment secrets, waits for gateway health, installs Chromium, builds and
 starts Next.js and runs `node e2e/run-ci.cjs`. Artifacts can include redacted
 startup diagnostics, failure PNGs and numeric card geometry frames. CI cleans
 up the frontend, containers and `.env.e2e`. The suite runs in
-six shards — one job each, with its own Docker stack and a 75-minute limit, and whole
-spec files per shard. With one worker it runs for well over two hours: every run on
+six shards, each with its own Docker stack and a 75-minute limit.
+The full suite takes over two hours with one worker. Every run on
 `main` until 2026-10-26 hit the former single job's 30-minute limit about half-way
 through the browser specs and was cancelled, and four 45-minute shards still cut two
 off before their summaries — Playwright balances shards by test count, and the live
@@ -883,9 +881,21 @@ documentation audit; record a dated report before claiming an achieved score.
 
 CodeQL and Trivy publish SARIF results to the repository Security tab.
 
-The Security scan and the nightly issue tracker verify that the report covers
-`Planora.sln` exactly once per project and uses the transitive vulnerability
-scan. An incomplete report fails before any tracking issue update.
+Both NuGet jobs require JSON v1 with `--vulnerable --include-transitive`
+and exactly one entry per project in `Planora.sln`. The parser resolves
+project paths relative to the solution directory, even when the tracker
+writes the raw report to `RUNNER_TEMP`. Incomplete reports and warnings
+or errors in the JSON log fail validation before any issue update.
+
+The Security job uses `--check` and fails on any advisory. The nightly tracker
+updates only an issue with the exact title, GitHub Actions bot author and
+tracking marker. If the title matches only unrelated issues, the job fails
+without creating a duplicate. Only a complete clean scan can close the issue.
+
+The tracker uploads the validated report. Its JSON, the step summary and
+the issue body use solution-relative paths and omit package feed URLs,
+scanner logs and advisory URL queries and fragments. The tracker suppresses
+raw GitHub CLI errors. The scanner's stderr goes directly to the runner log.
 
 Dependabot is configured for:
 
@@ -969,6 +979,6 @@ These are documentation observations, not claims of missing tests after running 
 | Browser-rendered breadth | Existing UI specs cover sign-in/register/recovery/verification, profile rename and basic task-page entry. They do not cover every branch reply, autosave, ownership, viewport or failure state. |
 | Full multi-service integration breadth | The e2e suite covers auth/todos/sharing/hidden, but messaging/realtime and admin flows are not covered end-to-end. |
 | Production smoke tests | The repository has a production baseline, but no deployment environment smoke workflow. |
-| Relational persistence | Many backend repository/factory tests use EF InMemory. Retention, reviewed schema guards and the newer scoped Auth/Todo/Collaboration/outbox suites run on disposable PostgreSQL; neither set proves every runtime transaction or crash/replay boundary. Broker facts have a separate opt-in fixture and are skipped by the default CI backend job. |
+| Relational persistence | Many backend repository/factory tests use EF InMemory. Retention, reviewed schema guards and the newer scoped Auth/Todo/Collaboration/outbox suites run on disposable PostgreSQL; neither set proves every runtime transaction or crash/replay boundary. Local broker tests require an opt-in fixture. CI provides a disposable broker and runs the two restart tests separately. |
 | Excluded frontend source | Route pages and the task editor have explicit directory-specific ratchets in addition to the global gates; inspect their behavioural coverage independently. |
 | Session transitions | Friend/affinity/author-name regressions cover account changes, logout and late reads. Keep auth timer tests aligned with session transitions and verify long-lived reconnect recovery against real services. |
