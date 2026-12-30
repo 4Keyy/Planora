@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
-import { finishFrames, installMotionFrames, markAction, saveEvidence, startFrames, type FrameEvidence } from './_motion-frames';
+import { finishDialogFrames, installMotionFrames, markAction, saveEvidence, startDialogFrames, type FrameEvidence } from './_motion-frames';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 const category = { id: '22222222-2222-4222-8222-222222222222', name: 'Work', icon: 'Briefcase' };
@@ -132,10 +132,10 @@ test('motion probe: exit needs visible fade evidence in both motion modes', () =
 });
 
 async function record(page: Page, info: TestInfo, name: string, action: () => Promise<unknown>, opening: boolean, reduce: boolean) {
-  await startFrames(page);
+  await startDialogFrames(page);
   await markAction(page);
   await action();
-  const evidence = await finishFrames(page);
+  const evidence = await finishDialogFrames(page);
   await saveEvidence(info, name, evidence);
   await page.screenshot({ path: info.outputPath(`${name}.png`) });
   assertFade(evidence, opening, reduce);

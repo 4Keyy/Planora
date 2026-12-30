@@ -28,7 +28,10 @@ export type MotionFrame = {
   geometry?: MotionGeometry;
 };
 export type FrameEvidence = { actionTime: number | null; frames: MotionFrame[]; rafFrames?: MotionGeometry[]; resizeFrames?: MotionGeometry[]; bodyStyles: string[]; missedFrames: Array<{ sequence: number; latestSequence: number; rafTime: number; lag: number }>; scrollCalls: Array<{ time: number; top: number; behavior: string }> };
-type Recording = FrameEvidence & { rafFrames: MotionGeometry[]; resizeFrames: MotionGeometry[]; geometryObserver: ResizeObserver | null; start: number; selector: string | null; raf: number; counterRaf: number; originalScrollTo: Window['scrollTo']; proxyScrollTo: Window['scrollTo']; observer: MutationObserver; latestSequence: number; latestRafTime: number; queuedSequence: number; advanceSequence: (time: number) => void; queueSample: () => void; onInput: ((event: Event) => void) | null };
+// Keep the raw dialog samples and every input used by the settling check.
+type DialogFrame = Pick<MotionFrame, 'time' | 'epoch' | 'rafTime' | 'sequence' | 'sampleLag' | 'scrollY' | 'pagerTop' | 'card' | 'dialog'>;
+type RecordedFrames = Omit<FrameEvidence, 'frames'> & { frames: DialogFrame[] };
+type Recording = RecordedFrames & { rafFrames: MotionGeometry[]; resizeFrames: MotionGeometry[]; geometryObserver: ResizeObserver | null; start: number; selector: string | null; raf: number; counterRaf: number; originalScrollTo: Window['scrollTo']; proxyScrollTo: Window['scrollTo']; observer: MutationObserver; latestSequence: number; latestRafTime: number; queuedSequence: number; advanceSequence: (time: number) => void; queueSample: () => void; onInput: ((event: Event) => void) | null };
 type RecordingWindow = Window & { motionRecording?: Recording; motionOriginalRAF?: Window['requestAnimationFrame'] };
 
 /** Install before modules cache RAF (including Framer's scheduler). Preserve app callback order and handles. */
@@ -53,8 +56,16 @@ export async function installMotionFrames(context: BrowserContext) {
 }
 
 /** Observe painted-frame geometry, keeping a pre-action baseline and no auth/DTOs. */
-export async function startFrames(page: Page, { cardSelector }: { cardSelector?: string } = {}) {
-  await page.evaluate(selector => {
+export function startFrames(page: Page, { cardSelector }: { cardSelector?: string } = {}) {
+  return beginFrames(page, cardSelector, false);
+}
+
+export function startDialogFrames(page: Page) {
+  return beginFrames(page, undefined, true);
+}
+
+async function beginFrames(page: Page, cardSelector: string | undefined, dialogOnly: boolean) {
+  await page.evaluate(({ selector, dialogOnly }) => {
     const win = window as RecordingWindow;
     if (win.motionRecording) throw new Error('A frame recording is already active');
     const originalRAF = win.motionOriginalRAF;
@@ -137,17 +148,32 @@ export async function startFrames(page: Page, { cardSelector }: { cardSelector?:
       const toggle = card?.querySelector<HTMLButtonElement>('button[aria-label="Collapse task card"],button[aria-label="Expand task card"]');
       const toggleBox = toggle?.getBoundingClientRect();
       const pager = document.querySelector('nav[aria-label="Pagination"]');
-      const heading = document.getElementById('active-tasks-heading')?.getBoundingClientRect();
+      const heading = dialogOnly ? undefined : document.getElementById('active-tasks-heading')?.getBoundingClientRect();
       const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
       const dialogStyle = dialog ? getComputedStyle(dialog) : null;
       const transform = dialogStyle ? new DOMMatrixReadOnly(dialogStyle.transform) : null;
       const dbox = dialog?.getBoundingClientRect();
       const hasTransform = (animation: Animation) => animation.effect instanceof KeyframeEffect
         && animation.effect.target === dialog && animation.effect.getKeyframes().some(key => typeof key.transform === 'string');
-      const frame: MotionFrame = {
+      const sample = {
+        card: null,
         time: performance.now() - start, epoch: Date.now(), rafTime, sequence, sampleLag: performance.now() - rafTime,
-        scrollY: window.scrollY, scrollHeight: document.documentElement.scrollHeight, innerHeight: window.innerHeight,
+        scrollY: window.scrollY,
         pagerTop: pager ? pager.getBoundingClientRect().top + window.scrollY : null,
+        dialog: dialog && dialogStyle && transform && dbox ? {
+          visible: dialogStyle.visibility !== 'hidden' && dialogStyle.display !== 'none'
+            && Number(dialogStyle.opacity) > 0 && dbox.height > 0,
+          opacity: Number(dialogStyle.opacity), scale: transform.a,
+          transformAnimations: dialog.getAnimations().filter(hasTransform).length,
+        } : null,
+      };
+      if (dialogOnly) {
+        // No card selector or observed resize targets. Keep the actual RAF sample.
+        state.frames.push(sample);
+        return;
+      }
+      const frame: MotionFrame = {
+        ...sample, scrollHeight: document.documentElement.scrollHeight, innerHeight: window.innerHeight,
         headingTop: heading?.top ?? null, headingBottom: heading?.bottom ?? null,
         pagerPage: pager?.querySelector('[aria-current="page"]')?.getAttribute('aria-label') ?? null,
         skeletons: document.querySelectorAll('.skeleton-defer,.skeleton-leave').length,
@@ -170,12 +196,6 @@ export async function startFrames(page: Page, { cardSelector }: { cardSelector?:
           heightAnimations: heightAnimations.length,
           heightFlight: heightAnimation ? animationIds.get(heightAnimation)! : null,
           heightClock: heightAnimation ? Number(heightAnimation.currentTime ?? 0) : null,
-        } : null,
-        dialog: dialog && dialogStyle && transform && dbox ? {
-          visible: dialogStyle.visibility !== 'hidden' && dialogStyle.display !== 'none'
-            && Number(dialogStyle.opacity) > 0 && dbox.height > 0,
-          opacity: Number(dialogStyle.opacity), scale: transform.a,
-          transformAnimations: dialog.getAnimations().filter(hasTransform).length,
         } : null,
         geometry: geometry(card, next, rafTime, sequence),
       };
@@ -227,7 +247,7 @@ export async function startFrames(page: Page, { cardSelector }: { cardSelector?:
     };
     state.counterRaf = raf(countFrame);
     state.queueSample();
-  }, cardSelector);
+  }, { selector: cardSelector, dialogOnly });
 }
 
 export async function markAction(page: Page) {
@@ -251,7 +271,20 @@ export async function markAction(page: Page) {
   });
 }
 
-export async function finishFrames(page: Page, { minMs = 1800, maxMs = 8000 }: { minMs?: number; maxMs?: number } = {}): Promise<FrameEvidence> {
+type FrameWindow = { minMs?: number; maxMs?: number };
+
+export async function finishFrames(page: Page, options: FrameWindow = {}): Promise<FrameEvidence> {
+  const result = await collectFrames(page, options);
+  const frames = result.frames;
+  if (!frames.every((frame): frame is MotionFrame => 'cardTitles' in frame)) throw new Error('Full motion frames required');
+  return { ...result, frames };
+}
+
+export function finishDialogFrames(page: Page) {
+  return collectFrames(page);
+}
+
+async function collectFrames(page: Page, { minMs = 1800, maxMs = 8000 }: FrameWindow = {}): Promise<RecordedFrames> {
   const evidence = await page.evaluate(async ({ minMs, maxMs }) => {
     const win = window as RecordingWindow;
     const state = win.motionRecording;
