@@ -367,6 +367,17 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
                 await _viewerPreferenceRepository.StageClearCompletedByViewerForTodoAsync(todoItem.Id, cancellationToken);
             }
 
+            // The owner replaces the card from this response. Read its warning count before
+            // saving so a failed read cannot turn a committed edit into an apparent failure.
+            var effectiveHidden = todoItem.Hidden;
+            if (!todoItem.IsSubtask && !effectiveHidden && TodoViewerStateResolver.HasSharedAudience(todoItem))
+            {
+                var ownerPreference = await _viewerPreferenceRepository.GetAsync(userId, todoItem.Id, cancellationToken);
+                effectiveHidden = TodoViewerStateResolver.GetEffectiveHidden(todoItem, userId, ownerPreference);
+            }
+
+            var includeCount = !todoItem.IsSubtask && !effectiveHidden;
+            var openSubtaskCount = 0;
             // Keep subtasks in sync: when the parent's category, public flag or shared audience
             // changes, re-anchor every child so "a subtask is always as visible as its parent"
             // stays true. Done in the same unit of work as the parent update.
@@ -375,11 +386,18 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
                  previousSnapshotAt != todoItem.AllFriendsSnapshotAt))
             {
                 var children = await _repository.GetSubtasksTrackedAsync(todoItem.Id, cancellationToken);
+                if (includeCount)
+                    openSubtaskCount = children.Count(child => !child.IsCompleted);
                 foreach (var child in children)
                 {
                     child.SyncInheritedFromParent(todoItem, userId);
                     _repository.Update(child);
                 }
+            }
+            else if (includeCount)
+            {
+                var counts = await _repository.GetOpenSubtaskCountsAsync([todoItem.Id], cancellationToken);
+                openSubtaskCount = counts?.GetValueOrDefault(todoItem.Id) ?? 0;
             }
 
             var ownerName = _currentUserContext.Name ?? _currentUserContext.Email ?? userId.ToString();
@@ -491,6 +509,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
                 WorkerUserIds = todoItem.Workers.Select(w => w.UserId).ToList(),
                 RequiredWorkers = todoItem.RequiredWorkers,
                 IsWorking = todoItem.UserId != userId && todoItem.Workers.Any(w => w.UserId == userId),
+                OpenSubtaskCount = openSubtaskCount,
             };
 
             if (!isOwner)
@@ -531,6 +550,11 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
                         todoItem.CategoryId.Value);
                 }
             }
+
+            // A delayed owner edit can finish after the shared card was hidden in another tab.
+            if (!todoItem.IsSubtask && HiddenTodoDtoFactory.ShouldMask(todoItem, userId, effectiveHidden))
+                return Result<TodoItemDto>.Success(
+                    HiddenTodoDtoFactory.CreateMasked(todoItem, userId, todoItem.CategoryId, categoryInfo));
 
             return Result<TodoItemDto>.Success(dto);
         }

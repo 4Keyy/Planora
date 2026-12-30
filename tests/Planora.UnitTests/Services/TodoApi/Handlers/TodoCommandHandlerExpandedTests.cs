@@ -492,6 +492,80 @@ public class TodoCommandHandlerExpandedTests
         Assert.Equal(TodoStatus.Todo, todo.Status);
     }
 
+    [Theory]
+    [Trait("TestType", "Functional")]
+    [Trait("TestType", "Regression")]
+    [InlineData("title")]
+    [InlineData("description")]
+    [InlineData("category")]
+    [InlineData("date")]
+    [InlineData("priority")]
+    [InlineData("audience")]
+    public async Task UpdateTodo_PartialOwnerEdit_PreservesCompletionAndOnlySignalsUpdate(string field)
+    {
+        // Another action completed the task before this deferred editor write reached the server.
+        var owner = Guid.NewGuid();
+        var friend = Guid.NewGuid();
+        var category = Guid.NewGuid();
+        var snapshot = DateTime.UtcNow.Date.AddDays(-2);
+        var due = snapshot.AddDays(7);
+        var todo = TodoItem.Create(owner, "Original", "Note", category, dueDate: due,
+            dueDateStart: due.AddDays(-1), isPublic: true, sharedWithUserIds: [friend], allFriendsSnapshotAt: snapshot);
+        todo.AddWorker(friend);
+        var actual = snapshot.AddDays(1);
+        todo.UpdateActualDate(actual, owner);
+        var completedAt = todo.CompletedAt;
+        var fixture = new TodoCommandFixture(owner);
+        fixture.TodoRepository.Setup(x => x.GetByIdWithIncludesTrackedAsync(todo.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(todo);
+        fixture.FriendshipService.Setup(x => x.GetFriendIdsAsync(owner, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([friend, Guid.NewGuid()]);
+        var messages = fixture.CaptureOutbox();
+
+        var edit = field switch
+        {
+            "title" => new UpdateTodoCommand(todo.Id, Title: "Edited"),
+            "description" => new UpdateTodoCommand(todo.Id, Description: ""),
+            "category" => new UpdateTodoCommand(todo.Id, CategoryId: Guid.Empty),
+            "date" => new UpdateTodoCommand(todo.Id, ClearDueDate: true),
+            "priority" => new UpdateTodoCommand(todo.Id, Priority: TodoPriority.High),
+            // Narrow to a named share, keeping the existing worker.
+            "audience" => new UpdateTodoCommand(todo.Id, IsPublic: false, SharedWithUserIds: [friend], RequiredWorkers: 2),
+            _ => throw new ArgumentOutOfRangeException(nameof(field))
+        };
+        var result = await fixture.CreateUpdateHandler().Handle(edit, CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        var dto = result.Value!;
+        Assert.Equal(field == "title" ? "Edited" : "Original", todo.Title);
+        Assert.Equal(field == "description" ? "" : "Note", todo.Description);
+        Assert.Equal(field == "category" ? (Guid?)null : category, todo.CategoryId);
+        Assert.Equal(field == "date" ? (DateTime?)null : due, todo.DueDate);
+        Assert.Equal(field == "date" ? (DateTime?)null : due.AddDays(-1), todo.DueDateStart);
+        Assert.Equal(field == "priority" ? TodoPriority.High : TodoPriority.Medium, todo.Priority);
+        Assert.Equal(field != "audience", todo.IsPublic);
+        Assert.Equal(field == "audience" ? (DateTime?)null : snapshot, todo.AllFriendsSnapshotAt);
+        Assert.Equal(field == "audience" ? 2 : (int?)null, dto.RequiredWorkers);
+        Assert.Equal(friend, Assert.Single(todo.SharedWith).SharedWithUserId);
+        Assert.Equal(friend, Assert.Single(dto.SharedWithUserIds));
+        Assert.Equal(friend, Assert.Single(dto.WorkerUserIds));
+        Assert.Equal(TodoStatus.Done, todo.Status);
+        Assert.True(dto.IsCompleted && dto.OwnerCompleted);
+        Assert.Equal("Done", dto.Status);
+        Assert.NotNull(completedAt);
+        Assert.Equal(completedAt, dto.CompletedAt);
+        Assert.Equal(actual, dto.ActualDate);
+        fixture.ViewerPreferences.Verify(x => x.StageClearCompletedByViewerForTodoAsync(
+            It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        fixture.UnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+        var message = Assert.Single(messages);
+        Assert.Contains(nameof(RealtimeSyncIntegrationEvent), message.Type);
+        var signal = System.Text.Json.JsonSerializer.Deserialize<RealtimeSyncIntegrationEvent>(message.Content)!;
+        Assert.Equal(RealtimeSyncAction.TaskUpdated, signal.Action);
+        Assert.Equal(todo.Id, signal.EntityId);
+        Assert.Equal(new[] { owner, friend }.Order(), signal.AudienceUserIds.Order());
+    }
+
     [Fact]
     [Trait("TestType", "Security")]
     public async Task UpdateTodo_ShouldAllowSharedViewerStatusOnly_AndHideOwnerCategory()
@@ -1312,6 +1386,133 @@ public class TodoCommandHandlerExpandedTests
             new UpdateTodoCommand(subtask.Id, Priority: TodoPriority.Urgent), CancellationToken.None);
         Assert.True(ok.IsSuccess);
         Assert.Equal(TodoPriority.Urgent, subtask.Priority);
+    }
+
+    [Theory]
+    [Trait("TestType", "Functional")]
+    [Trait("TestType", "Regression")]
+    [InlineData("private", 2)]
+    [InlineData("shared", 2)]
+    [InlineData("category", 2)]
+    [InlineData("empty", 0)]
+    [InlineData("hidden", 0)]
+    [InlineData("hiddenByViewer", 0)]
+    [InlineData("legacyHiddenShared", 0)]
+    [InlineData("shareAgain", 0)]
+    [InlineData("unshare", 2)]
+    [InlineData("subtask", 0)]
+    public async Task UpdateTodo_OpenSubtaskCount_ReflectsVisibleParentWithoutDuplicateReads(
+        string scenario, int expected)
+    {
+        var owner = Guid.NewGuid();
+        var parent = TodoItem.Create(owner, "Parent", categoryId: Guid.NewGuid(),
+            sharedWithUserIds: scenario is "shared" or "hiddenByViewer" or "legacyHiddenShared" or "unshare"
+                ? [Guid.NewGuid()] : null);
+        if (scenario is "hidden" or "legacyHiddenShared") parent.SetHidden(true, owner);
+        var todo = scenario == "subtask" ? TodoItem.CreateSubtask(parent, owner, "Step", null) : parent;
+        var fixture = new TodoCommandFixture(owner);
+        var mapper = new MapperConfiguration(cfg => cfg.AddProfile<TodoItemMappingProfile>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance).CreateMapper();
+        fixture.Mapper.Setup(x => x.Map<TodoItemDto>(todo)).Returns(() => mapper.Map<TodoItemDto>(todo));
+        fixture.TodoRepository.Setup(x => x.GetByIdWithIncludesTrackedAsync(todo.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(todo);
+        if (scenario is "hiddenByViewer" or "shareAgain" or "unshare")
+            fixture.ViewerPreferences.Setup(x => x.GetAsync(owner, parent.Id, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new UserTodoViewPreference { ViewerId = owner, TodoItemId = parent.Id, HiddenByViewer = true });
+
+        var counts = new Dictionary<Guid, int>();
+        if (scenario != "empty") counts[parent.Id] = 2;
+        fixture.TodoRepository.Setup(x => x.GetOpenSubtaskCountsAsync(
+            It.Is<IReadOnlyCollection<Guid>>(ids => ids.Count == 1 && ids.Contains(parent.Id)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(counts);
+        if (scenario is "category" or "shareAgain" or "unshare")
+        {
+            var done = TodoItem.CreateSubtask(parent, owner, "Done", null);
+            done.MarkAsDone(owner);
+            fixture.TodoRepository.Setup(x => x.GetSubtasksTrackedAsync(parent.Id, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([TodoItem.CreateSubtask(parent, owner, "A", null),
+                    TodoItem.CreateSubtask(parent, owner, "B", null), done]);
+        }
+
+        var edit = scenario switch
+        {
+            "category" => new UpdateTodoCommand(todo.Id, CategoryId: Guid.Empty),
+            "shareAgain" => new UpdateTodoCommand(todo.Id, IsPublic: true, SharedWithUserIds: []),
+            "unshare" => new UpdateTodoCommand(todo.Id, IsPublic: false, SharedWithUserIds: []),
+            _ => new UpdateTodoCommand(todo.Id, Title: "Edited")
+        };
+        var result = await fixture.CreateUpdateHandler().Handle(edit, CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(expected, result.Value!.OpenSubtaskCount);
+        var masked = scenario is "hiddenByViewer" or "legacyHiddenShared" or "shareAgain";
+        Assert.Equal(masked || scenario == "hidden", result.Value.Hidden);
+        if (masked)
+        {
+            Assert.Equal("Hidden task", result.Value.Title);
+            Assert.Empty(result.Value.Status);
+            Assert.Empty(result.Value.SharedWithUserIds);
+            Assert.Equal(parent.CategoryId, result.Value.CategoryId);
+        }
+        else
+            Assert.Equal(todo.Title, result.Value.Title);
+        fixture.ViewerPreferences.Verify(x => x.GetAsync(owner, parent.Id, It.IsAny<CancellationToken>()),
+            scenario is "shared" or "hiddenByViewer" or "shareAgain" ? Times.Once() : Times.Never());
+        fixture.TodoRepository.Verify(x => x.GetOpenSubtaskCountsAsync(
+            It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()),
+            scenario is "private" or "shared" or "empty" ? Times.Once() : Times.Never());
+    }
+
+    [Theory]
+    [Trait("TestType", "Resilience")]
+    [Trait("TestType", "Regression")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task UpdateTodo_OwnerCardReadFailure_PropagatesWithoutSavingOrStaging(
+        bool failPreference, bool cancel)
+    {
+        var owner = Guid.NewGuid();
+        var todo = TodoItem.Create(owner, "Original", sharedWithUserIds: [Guid.NewGuid()]);
+        var fixture = new TodoCommandFixture(owner);
+        var messages = fixture.CaptureOutbox();
+        using var source = new CancellationTokenSource();
+        var token = source.Token;
+        var failure = new InvalidOperationException("Card read failed");
+
+        Task<T> FailRead<T>()
+        {
+            if (!cancel) return Task.FromException<T>(failure);
+            source.Cancel();
+            return Task.FromCanceled<T>(token);
+        }
+
+        fixture.TodoRepository.Setup(x => x.GetByIdWithIncludesTrackedAsync(todo.Id, token)).ReturnsAsync(todo);
+        fixture.ViewerPreferences.Setup(x => x.GetAsync(owner, todo.Id, token))
+            .Returns(() => failPreference
+                ? FailRead<UserTodoViewPreference?>()
+                : Task.FromResult<UserTodoViewPreference?>(null));
+        fixture.TodoRepository.Setup(x => x.GetOpenSubtaskCountsAsync(
+            It.Is<IReadOnlyCollection<Guid>>(ids => ids.Count == 1 && ids.Contains(todo.Id)), token))
+            .Returns(() => FailRead<IReadOnlyDictionary<Guid, int>>());
+
+        Task Save() => fixture.CreateUpdateHandler().Handle(new UpdateTodoCommand(todo.Id, Title: "Edited"), token);
+        if (cancel)
+        {
+            var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(Save);
+            Assert.True(source.IsCancellationRequested);
+            Assert.Equal(token, error.CancellationToken);
+        }
+        else
+            Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(Save));
+
+        fixture.ViewerPreferences.Verify(x => x.GetAsync(owner, todo.Id, token), Times.Once);
+        fixture.TodoRepository.Verify(x => x.GetOpenSubtaskCountsAsync(
+            It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()), failPreference ? Times.Never() : Times.Once());
+        fixture.UnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+        fixture.TodoRepository.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Empty(messages);
     }
 
     [Fact]
