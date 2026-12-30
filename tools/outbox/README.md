@@ -17,7 +17,11 @@ Diagnostics do not echo supplied identifiers, values or file paths.
 
 ## Input contract
 
-The JSON file must be at most 64 KiB and contain exactly these fields:
+Supply a complete, regular JSON file of at most 64 KiB. The validator checks and
+reads the same open file, rejecting a shorter or longer read. Finish writing
+the inventory first, since an in-place edit may preserve its size.
+
+The inventory must contain exactly these fields:
 
 ```json
 {

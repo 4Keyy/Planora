@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { validateTopology } from './validate-topology.mjs';
+import { validateTopology, validateTopologyFile } from './validate-topology.mjs';
 
 const now = Date.parse('2026-11-02T09:00:00.000Z');
 const cliPath = fileURLToPath(new URL('./validate-topology.mjs', import.meta.url));
@@ -167,6 +167,34 @@ test('CLI emits a limited successful result for a fresh sanitized snapshot', () 
   assert.equal(report.runtimeExclusivityVerified, false);
   assert.equal(report.releaseGate, 'T14_PENDING');
   assert.doesNotMatch(result.stdout, /auth-instance|auth-database/);
+});
+
+test('CLI enforces the inclusive 64 KiB limit even when extra bytes are valid JSON whitespace', () => {
+  const body = JSON.stringify(inventory(new Date().toISOString())).padEnd(64 * 1024);
+  assert.equal(Buffer.byteLength(body), 64 * 1024);
+  assert.equal(runCli(body).status, 0);
+  const tooLarge = runCli(body + ' ');
+  assert.equal(tooLarge.status, 1);
+  assert.equal(JSON.parse(tooLarge.stdout).status, 'BLOCKED');
+});
+
+test('a size change after opening the snapshot invalidates even a complete JSON document', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'planora-outbox-topology-'));
+  const file = path.join(directory, 'snapshot.json');
+  t.after(() => {
+    fs.unlinkSync(file);
+    fs.rmdirSync(directory);
+  });
+  fs.writeFileSync(file, JSON.stringify(inventory(new Date().toISOString())));
+  const original = fs.fstatSync;
+  t.mock.method(fs, 'fstatSync', fd => {
+    const observed = original(fd);
+    fs.appendFileSync(file, ' ');
+    return observed;
+  }, { times: 1 });
+  const report = validateTopologyFile(file);
+  assert.equal(report.status, 'BLOCKED');
+  assert.doesNotMatch(JSON.stringify(report), /snapshot\.json|auth-instance/);
 });
 
 test('CLI rejects invalid topology with a nonzero exit', () => {

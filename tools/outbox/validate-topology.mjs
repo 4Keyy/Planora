@@ -92,16 +92,29 @@ export function validateTopology(input, now = Date.now()) {
   return result([...new Set(errors)]);
 }
 
-function run(args) {
-  if (args.length !== 1) return result(['Usage: node tools/outbox/validate-topology.mjs <sanitized-inventory.json>']);
+export function validateTopologyFile(file) {
   try {
-    const stat = fs.statSync(args[0]);
-    if (!stat.isFile() || stat.size > maxInputBytes) {
-      return result(['Inventory must be a regular JSON file no larger than 64 KiB.']);
+    // Inspect and read the same open file. Nonblocking open also lets us reject
+    // a FIFO without waiting for a writer on platforms with named pipes.
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile() || stat.size > maxInputBytes) {
+        return result(['Inventory must be a regular JSON file no larger than 64 KiB.']);
+      }
+      // One extra byte detects growth without ever reading an unbounded file.
+      const bytes = Buffer.alloc(stat.size + 1);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const count = fs.readSync(fd, bytes, offset, bytes.length - offset, null);
+        if (count === 0) break;
+        offset += count;
+      }
+      if (offset !== stat.size) return result(['Inventory size changed while reading.']);
+      return validateTopology(JSON.parse(bytes.toString('utf8', 0, offset)));
+    } finally {
+      fs.closeSync(fd);
     }
-    const bytes = fs.readFileSync(args[0]);
-    if (bytes.length > maxInputBytes) return result(['Inventory exceeds the 64 KiB size limit.']);
-    return validateTopology(JSON.parse(bytes.toString('utf8')));
   } catch {
     // Do not print parser/IO exceptions: they may include input values or private paths.
     return result(['Inventory could not be read or parsed as JSON.']);
@@ -109,7 +122,9 @@ function run(args) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const report = run(process.argv.slice(2));
+  const report = process.argv.length === 3
+    ? validateTopologyFile(process.argv[2])
+    : result(['Usage: node tools/outbox/validate-topology.mjs <sanitized-inventory.json>']);
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   process.exitCode = report.ok ? 0 : 1;
 }
