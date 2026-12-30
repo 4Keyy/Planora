@@ -62,6 +62,42 @@ public sealed class ClientErrorsControllerTests
 
     [Fact]
     [Trait("TestType", "Security")]
+    public async Task Report_FlattensUnicodeSeparatorsInMessagesAndStackFrames()
+    {
+        var logger = new RecordingLogger();
+        var controller = new ClientErrorsController(new ClientErrorReportValidator(), logger);
+        var report = Valid() with
+        {
+            Name = "UI\u2028Error",
+            Route = "/tasks\u2029today",
+            Message = "first\u0085second\u2028third\u2029last",
+            Stack = "first\r\nsecond\u0085third\u2028fourth\u2029last\tframe",
+        };
+
+        var result = await controller.Report(report, CancellationToken.None);
+
+        Assert.IsType<AcceptedResult>(result);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal("Client unhandledrejection UI Error on /tasks today: first second third last", entry.Message);
+        Assert.Equal("first | second | third | fourth | last frame", entry.Scope["ClientStack"]);
+        Assert.Equal(report.OccurredAt?.UtcDateTime, entry.Scope["ClientOccurredAt"]);
+    }
+
+    [Fact]
+    [Trait("TestType", "Security")]
+    public async Task Report_RejectsATrailingLineBreakInTheDigestBeforeCreatingALogEntry()
+    {
+        var logger = new RecordingLogger();
+        var controller = new ClientErrorsController(new ClientErrorReportValidator(), logger);
+
+        var result = await controller.Report(Valid() with { Digest = "valid_123-\n" }, CancellationToken.None);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Empty(logger.Entries);
+    }
+
+    [Fact]
+    [Trait("TestType", "Security")]
     public async Task Report_RejectsAnInvalidReport_WithoutLogging()
     {
         var logger = new RecordingLogger();

@@ -346,8 +346,9 @@ mounted once in the root layout, reports uncaught errors and unhandled rejection
 (every route and segment error screen, with the digest it shows) and the root `ErrorBoundary`
 report the crashes they catch. A report is `describeError`'s name, message and stack, a failed
 request's method, path and status, the digest, and the page's path without its query, sent to
-`POST /auth/api/v1/client-errors` (`docs/API.md`) without credentials, with CSRF and a fresh
-`traceparent`, as a `keepalive` request. The same failure goes once and at most ten a page load;
+`POST /auth/api/v1/client-errors` (`docs/API.md`). The `keepalive` request omits the bearer token,
+allows cookies for CSRF and carries a fresh `traceparent`. The client sends each failure once
+and limits reports to ten per page load.
 "Script error." from another origin and the ResizeObserver loop notice are ignored; the demo
 sandbox sends nothing, and a report that cannot be sent is dropped silently.
 

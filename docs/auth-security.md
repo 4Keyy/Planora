@@ -655,7 +655,9 @@ Code: [UploadAvatarCommandHandler](../Services/AuthApi/Planora.Auth.Application/
 
 Structured logging uses Serilog and shared logging helpers. API Gateway explicitly avoids logging Authorization token details in JWT events. HTTP logging middleware is used across services and is described in shared infrastructure.
 
-Client error reports (`POST /auth/api/v1/client-errors`) are the one place anyone can write to a service log, so they are bounded at every step. The client builds them from `describeError` (tokens redacted), drops the page's query, sends them without credentials, reports one failure once and at most ten a page load. The endpoint is anonymous but passes CSRF like every write, is limited to 20 reports a minute per caller (`client-errors`), validates kind, lengths, digest and route (`ClientErrorReportValidator`), and logs each report as one warning line with control characters replaced, so a report cannot forge another entry.
+The web client sends [error reports](API.md#post-authapiv1client-errors) without a bearer token. The browser can still send applicable cookies. The client redacts tokens in `describeError`, drops the page's query, deduplicates failures and sends at most ten reports per page load.
+
+The anonymous endpoint requires CSRF and allows 50 reports per minute per partition (`client-errors`). `ClientErrorReportValidator` checks the kind, field lengths, digest and route. The controller normalizes line breaks and control characters in both warning text and structured fields before logging.
 
 Code:
 

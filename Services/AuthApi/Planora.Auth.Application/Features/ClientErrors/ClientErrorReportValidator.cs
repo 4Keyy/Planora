@@ -27,7 +27,7 @@ public sealed class ClientErrorReportValidator : AbstractValidator<ClientErrorRe
 
         RuleFor(x => x.Digest)
             .MaximumLength(120)
-            .Matches("^[A-Za-z0-9_-]+$")
+            .Matches(@"\A[A-Za-z0-9_-]+\z")
             .When(x => !string.IsNullOrEmpty(x.Digest));
 
         RuleFor(x => x.Route)

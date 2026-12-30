@@ -3,7 +3,7 @@ namespace Planora.Auth.Application.Features.ClientErrors;
 /// <summary>
 /// A failure the web client saw — an uncaught error, an unhandled rejection, or a crash an error
 /// boundary caught — reported so it reaches the service logs. The client strips tokens before
-/// sending (<c>describeError</c>) and sends no credentials; everything here is untrusted text.
+/// sending (<c>describeError</c>) and omits the Authorization header. All fields are untrusted.
 /// </summary>
 public sealed record ClientErrorReport
 {

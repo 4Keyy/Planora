@@ -9,7 +9,7 @@ namespace Planora.Auth.Api.Controllers;
 /// Where the web client reports a failure it saw (FE-16): an uncaught error, an unhandled
 /// rejection, a crash an error boundary caught. Before this, nobody but the person in front of
 /// the screen learned of them. Anyone may report — errors happen before sign-in too — so the
-/// request carries no credentials, passes CSRF like every other write, is rate-limited per caller
+/// web client omits the bearer token. The request passes CSRF and is rate-limited per caller
 /// (<c>client-errors</c>), and its bounded, single-line text goes to the log as a warning.
 /// </summary>
 [ApiController]
@@ -42,14 +42,14 @@ public sealed partial class ClientErrorsController : ControllerBase
 
         using (_logger.BeginScope(new Dictionary<string, object?>
         {
-            ["ClientErrorDigest"] = report.Digest,
+            ["ClientErrorDigest"] = OneLine(report.Digest),
             ["ClientOccurredAt"] = report.OccurredAt?.UtcDateTime,
-            ["ClientStack"] = report.Stack is null ? null : ControlCharacters().Replace(LineBreaks().Replace(report.Stack, " | "), " "),
+            ["ClientStack"] = OneLine(report.Stack?.ReplaceLineEndings(" | ")),
         }))
         {
             _logger.LogWarning(
                 "Client {ClientErrorKind} {ClientErrorName} on {ClientRoute}: {ClientErrorMessage}",
-                report.Kind,
+                OneLine(report.Kind),
                 OneLine(report.Name),
                 OneLine(report.Route),
                 OneLine(report.Message));
@@ -58,13 +58,14 @@ public sealed partial class ClientErrorsController : ControllerBase
         return Accepted();
     }
 
-    /// <summary>One log line per report: a line break in reported text cannot forge another entry.</summary>
-    private static string? OneLine(string? text) =>
-        text is null ? null : ControlCharacters().Replace(text, " ");
+    // Keep the same boundary for message arguments and structured scope fields.
+    private static string? OneLine(string? text)
+    {
+        if (text is null) return null;
+        var singleLine = text.Replace("\r", " ").Replace("\n", " ");
+        return ControlCharacters().Replace(singleLine, " ");
+    }
 
-    [GeneratedRegex(@"\r\n|\r|\n")]
-    private static partial Regex LineBreaks();
-
-    [GeneratedRegex(@"\p{Cc}")]
+    [GeneratedRegex(@"[\p{Cc}\u2028\u2029]")]
     private static partial Regex ControlCharacters();
 }

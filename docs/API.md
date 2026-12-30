@@ -683,8 +683,8 @@ Errors:
 Anonymous + CSRF. Rate-limited per caller (`client-errors`, 50 a minute). The web client reports a
 failure the person saw — an uncaught error, an unhandled rejection, or a crash an error boundary
 caught (`frontend/src/lib/client-errors.ts`) — and the Auth service writes it to its log as one
-warning line (`ClientErrorsController`). No credentials are sent: errors happen before sign-in too,
-and a report must never carry a token.
+warning line (`ClientErrorsController`). The client omits the `Authorization` header and uses
+`credentials: "include"` so the browser can send the applicable cookies for CSRF validation.
 
 Body:
 
@@ -707,8 +707,9 @@ Rules (`ClientErrorReportValidator`):
 - `digest`, when present, is letters, digits, `_` and `-`, at most 120 characters;
 - `route` is a path starting with `/`, without a query or fragment, at most 300 characters.
 
-Control characters in the reported text are replaced before logging and the stack's line breaks
-become ` | `, so a report cannot forge another log entry.
+The logger replaces control characters and Unicode line and paragraph separators with spaces.
+Stack line breaks become ` | ` to preserve frame boundaries on one line. The digest validator
+rejects a trailing newline as well as any other character outside the allowed set.
 
 Success: `202 Accepted`.
 
