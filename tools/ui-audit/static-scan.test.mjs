@@ -72,3 +72,13 @@ test('an unnamed icon is still a blocking finding', t => {
   const run = fixture(t, '<button><Trash /></button>')
   assert.match(run('a11y-static', 1), /1 (?:issue|blocking)/)
 })
+
+test('icon attributes and JSX comments cannot supply a button name', t => {
+  const run = fixture(t, `
+    <button><Trash title="Remove > item" /></button>
+    <button><Trash onLoad={() => ready()} /></button>
+    <button>{/* label to follow */}<Trash /></button>
+    <button><Trash /><span>Delete</span></button>
+    <button><Trash title=">" />{label}</button>`)
+  assert.match(run('a11y-static', 1), /icon-only controls with no accessible name: 3\b/)
+})

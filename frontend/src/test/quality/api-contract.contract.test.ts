@@ -64,6 +64,21 @@ function csharpProperties(file: string, typeName: string, pageItem?: string): Re
   return fields
 }
 
+function commandParameters(record: string): string[] {
+  const body = /\brecord\s+\w+\s*\(([\s\S]*?)\)\s*:\s*ICommand\b/.exec(record)?.[1]
+  if (!body) throw new Error("Missing command record parameters")
+
+  // Both commands declare one parameter per line. Only its final identifier
+  // matters, regardless of commas inside generic types or default values.
+  return body.split(/\r?\n/).flatMap(line => {
+    const declaration = line.split(/=|\/\//, 1)[0].trim()
+    if (!declaration) return []
+    const name = /\s(\w+),?$/.exec(declaration)?.[1]
+    if (!name) throw new Error("Unrecognized command parameter: " + declaration)
+    return [name[0].toLowerCase() + name.slice(1)]
+  })
+}
+
 function zodField(schema: z.core.$ZodType): Field {
   const def = schema._zod.def
   switch (def.type) {
@@ -140,6 +155,17 @@ describe("response contracts match the server's DTOs", () => {
     expect(pushed.sort()).toEqual(read.sort())
   })
 
+  it("extracts command names independently of type syntax and default values", () => {
+    const record = [
+      "public sealed record Example(",
+      "    System.Guid[] Owners,",
+      "    // Optional metadata",
+      "    IReadOnlyDictionary<string, bool>? Flags = null,",
+      '    string Label = "Today, tomorrow") : ICommand<Result>;',
+    ].join("\r\n")
+    expect(commandParameters(record)).toEqual(["owners", "flags", "label"])
+  })
+
   // FE-11 (API-11): a field the client writes that the command does not have is dropped by model
   // binding without a word — the create payload carried `tags`, which nothing ever stored.
   it.each([
@@ -150,9 +176,7 @@ describe("response contracts match the server's DTOs", () => {
     const block = types.slice(types.indexOf(`export type ${type} = {`))
     const written = [...block.slice(0, block.indexOf("\n}")).matchAll(/^ {2}(\w+)\??:/gm)].map((m) => m[1])
 
-    const record = source(command)
-    const parameters = [...record.slice(record.indexOf("record "), record.indexOf(") : ICommand")).matchAll(/^\s*[\w<>?,\s]+?\s(\w+)(?:\s*=[^,\n]*)?,?\s*$/gm)]
-      .map((m) => m[1][0].toLowerCase() + m[1].slice(1))
+    const parameters = commandParameters(source(command))
 
     expect(written.length).toBeGreaterThan(5)
     expect(written.filter((field) => !parameters.includes(field))).toEqual([])

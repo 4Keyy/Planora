@@ -95,15 +95,25 @@ function readTagAttrs(src, start) {
 }
 
 /**
- * True when the element's children can produce visible text. The children are JSX, so a
- * literal string, a `{variable}` or a conditional with a string branch all count — only
- * a body made purely of nested components is genuinely nameless.
+ * Look for text nodes or expressions between JSX tags. A ">" in a prop or an
+ * arrow function is part of the tag, not the start of a visible label.
  */
 function hasTextualChildren(body) {
-  const withoutTags = body.replace(/<[^>]*>/g, '')
-  if (/["'`][^"'`]*[A-Za-z][^"'`]*["'`]/.test(withoutTags)) return true            // a string literal
-  if (/\{[^{}]*\b[a-z][A-Za-z0-9_]*\b[^{}]*\}/.test(withoutTags)) return true      // {variable}
-  return withoutTags.replace(/\s+/g, ' ').trim().length > 0
+  for (let i = 0; i < body.length;) {
+    if (/\s/.test(body[i])) { i++; continue }
+    if (body[i] === '<') {
+      const tag = readTagAttrs(body, i + 1)
+      if (tag === null) return false
+      i += tag.length + 2
+      continue
+    }
+    if (body[i] === '{') {
+      const comment = /^\{\s*\/\*[\s\S]*?\*\/\s*\}/.exec(body.slice(i))
+      if (comment) { i += comment[0].length; continue }
+    }
+    return true
+  }
+  return false
 }
 
 /** `onClick={(e) => e.stopPropagation()}` performs no action — nothing to activate. */

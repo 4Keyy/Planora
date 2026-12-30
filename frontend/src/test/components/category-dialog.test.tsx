@@ -172,6 +172,8 @@ describe("the existing-category sheet", () => {
     // The palette's scope order: dated before undated.
     const rows = within(list).getAllByRole("button")
     expect(rows.map((row) => row.textContent)).toEqual([expect.stringContaining("Task a"), expect.stringContaining("Task b")])
+    expect(rows[0]).toHaveAccessibleName(/Task a/)
+    expect(rows[1]).toHaveAccessibleName(/Task b/)
     expect(within(list).getByText("Open")).toBeInTheDocument()
     expect(screen.getByText("2 open · 3 done")).toBeInTheDocument()
     expect(onOpenCount).toHaveBeenCalledWith("home", 2)
@@ -292,10 +294,14 @@ describe("the existing-category sheet", () => {
     const row = within(list).getByRole("button")
     expect(row.querySelector("[data-veil]")).toHaveAttribute("data-veil", "veiled")
     expect(within(row).getByText("Hidden task. Use the arrow keys to reveal.")).toBeInTheDocument()
+    expect(row).toHaveAccessibleName(/Hidden task/)
+    expect(row).not.toHaveAccessibleName(/Surprise party/)
     fireEvent.pointerMove(row)
     expect(row.querySelector("[data-veil]")).toHaveAttribute("data-veil", "revealed")
+    expect(row).toHaveAccessibleName(/Surprise party/)
     fireEvent.pointerLeave(list)
     expect(row.querySelector("[data-veil]")).toHaveAttribute("data-veil", "veiled")
+    expect(row).not.toHaveAccessibleName(/Surprise party/)
   })
 
   it("moves between rows with the arrow keys", async () => {
