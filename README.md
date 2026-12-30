@@ -231,7 +231,13 @@ context, Compose project, container names, ports and volumes first. Existing
 volumes may be reused and startup can migrate data. The base file does not
 persist Auth uploads outside its container. Before restarting an existing stack,
 review [local storage and restore selection](docs/deployment.md#local-startup).
-For a verified restore use a Windows launcher. Plain Compose bypasses that selection.
+Use a Windows launcher when a verified restore is ready for service. Plain Compose bypasses that selection.
+
+> **Inspecting recovered data?** Keep the recovered stack offline. Even a launch
+> for health checks can apply migrations and start message consumers. A
+> [retention hold](docs/deployment.md#pause-retention-on-a-restored-copy) only
+> pauses retention. Use a [separate disposable stack](docs/backup-recovery.md)
+> for API and UI checks.
 
 ```bash
 docker compose -f docker-compose.yml up --build
@@ -262,6 +268,8 @@ containers, builds the solution, then launches every backend service + the gatew
 frontend as host processes. It polls the APIs and gateway at `/health`, checks the frontend
 when enabled and stops this run's host jobs on Ctrl+C. Both Windows launchers
 use the [local storage checks](docs/deployment.md#local-startup). Data volumes survive `-Clean`.
+Startup can still change their contents. Review the
+[recovery precautions](docs/getting-started.md#2-choose-a-launch-mode) before starting a restored stack.
 
 ```powershell
 .\Start-Planora-Local.ps1                 # restart with a rebuild

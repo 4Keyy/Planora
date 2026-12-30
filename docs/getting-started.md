@@ -60,6 +60,12 @@ Both launchers can reuse existing Compose volumes. For a verified PostgreSQL
 restore, both require the selected volume and Docker mode also requires
 [verified avatars](deployment.md#restored-avatars). Keep the originals offline.
 
+> **Inspecting a restore?** Keep the recovered stack offline and run API and UI
+> checks on a [separate disposable stack](backup-recovery.md). Selecting a volume
+> alone leaves retention enabled. Even with a
+> [retention hold](deployment.md#pause-retention-on-a-restored-copy), launching
+> for a health check can run migrations and start message consumers.
+
 ### Option A: Docker Backend + Local Frontend
 
 ```powershell

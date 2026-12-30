@@ -843,8 +843,9 @@ progressively mounts 24 more cards as its sentinel enters view. Mounted cards
 are not evicted, so this is incremental rendering, not a fixed-size virtualization
 window. Category filtering and smart sorting run over the fetched data; the
 completed preview uses 20 items and the separate archive paginates at 20.
-The palette loads the first 100 active tasks when opened and filters that set
-locally; it is not a search over every page of the repository's task data.
+The palette searches up to 100 active and 30 completed tasks locally. Hovering
+over or focusing Search prepares a single-use snapshot valid for up to three
+seconds. Otherwise the palette requests both pages in parallel when it opens.
 
 `MasonryColumns` uses a plain CSS grid on the server and during hydration.
 Grids mounted after hydration start at the current breakpoint so newly fetched
