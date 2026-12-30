@@ -36,7 +36,7 @@
   },
   "baseline_sha": "dc6b1781a24d43d967c418de30acda10fcafb8f9",
   "session_start_sha": "915a430547e7138027704adb976bb9394ab78ffe",
-  "current_sha": "82cecd58cad9b64e86d364a8c4cc9b90f51d9d2d",
+  "current_sha": "58c24791d590e6a70fc71a83b5bfdbfe6f21cb22",
   "status": "in_progress",
   "current_task": "T13",
   "completed_tasks": [
@@ -384,7 +384,98 @@
     "tests/Planora.UnitTests/Services/CategoryApi/Grpc/CategoryGrpcServiceTests.cs",
     "tests/Planora.UnitTests/Services/CategoryApi/Handlers/GetUserCategoriesQueryHandlerTests.cs",
     "tests/Planora.UnitTests/Services/TodoApi/Handlers/GetUserTodosRevealHiddenTests.cs",
-    "tests/Planora.UnitTests/Services/TodoApi/Infrastructure/TodoGrpcClientTests.cs"
+    "tests/Planora.UnitTests/Services/TodoApi/Infrastructure/TodoGrpcClientTests.cs",
+    ".github/scripts/check_migration_script.py",
+    ".github/scripts/check_openapi.py",
+    ".github/scripts/check_restart_result.py",
+    ".github/scripts/nuget-vulnerability-report.mjs",
+    ".github/scripts/nuget-vulnerability-report.test.mjs",
+    ".github/scripts/test_migration_script.py",
+    ".github/scripts/test_openapi.py",
+    ".github/scripts/test_rabbitmq_workflows.py",
+    ".github/scripts/test_restart_result.py",
+    ".github/workflows/ci.yml",
+    ".github/workflows/e2e.yml",
+    ".github/workflows/migrations.yml",
+    ".github/workflows/nuget-vuln-pr.yml",
+    ".github/workflows/openapi.yml",
+    ".github/workflows/security.yml",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "README.md",
+    "Services/RealtimeApi/Planora.Realtime.Infrastructure/Persistence/RealtimeDatabaseStartup.cs",
+    "Services/TodoApi/Planora.Todo.Api/Grpc/TodoGrpcService.cs",
+    "Services/TodoApi/Planora.Todo.Application/Common/RealtimeAudience.cs",
+    "Services/TodoApi/Planora.Todo.Application/Common/TodoAccessPolicy.cs",
+    "Start-Planora-Docker.ps1",
+    "Start-Planora-Local.ps1",
+    "TESTING.md",
+    "deploy/compose/avatar_manifest.py",
+    "deploy/compose/avatars.yml",
+    "deploy/compose/test_avatar_manifest.py",
+    "docker-compose.local-postgres.yml",
+    "docs/API.md",
+    "docs/INVARIANTS.md",
+    "docs/OPERATIONS.md",
+    "docs/audits/planora-deep-audit/results/T06.md",
+    "docs/audits/planora-deep-audit/results/T10.md",
+    "docs/audits/planora-deep-audit/results/T11.md",
+    "docs/audits/planora-deep-audit/results/T12.md",
+    "docs/audits/planora-deep-audit/results/T13.md",
+    "docs/design-system.md",
+    "docs/development.md",
+    "docs/faq.md",
+    "docs/features.md",
+    "docs/getting-started.md",
+    "docs/testing.md",
+    "docs/troubleshooting.md",
+    "frontend/e2e/_report-redaction.cjs",
+    "frontend/e2e/compose-isolation.test.cjs",
+    "frontend/e2e/docker-compose.http.yml",
+    "frontend/e2e/report-redaction.test.cjs",
+    "frontend/e2e/run-ci.cjs",
+    "frontend/e2e/run-ci.test.cjs",
+    "frontend/e2e/ui/_motion-frames.ts",
+    "frontend/e2e/ui/dialog-motion.ui.spec.ts",
+    "frontend/src/app/(app)/dashboard/page.tsx",
+    "frontend/src/app/(app)/tasks/completed/page.tsx",
+    "frontend/src/app/(app)/tasks/page.tsx",
+    "frontend/src/app/(app)/tasks/use-list-completion.tsx",
+    "frontend/src/components/categories/category-card.tsx",
+    "frontend/src/components/todos/edit-todo-modal/branch-feed.tsx",
+    "frontend/src/components/todos/edit-todo-modal/inline-token-strip.tsx",
+    "frontend/src/components/todos/edit-todo-modal/modal.tsx",
+    "frontend/src/components/todos/edit-todo-modal/page-meta-panel.tsx",
+    "frontend/src/components/ui/masonry-columns.tsx",
+    "frontend/src/components/ui/overlay.tsx",
+    "frontend/src/hooks/use-categories.ts",
+    "frontend/src/hooks/use-comment-pages.ts",
+    "frontend/src/hooks/use-focus-trap.ts",
+    "frontend/src/hooks/use-task-actions.ts",
+    "frontend/src/test/app/branch-page.test.tsx",
+    "frontend/src/test/app/completed-page-actions.test.tsx",
+    "frontend/src/test/app/dashboard-page.test.tsx",
+    "frontend/src/test/app/tasks-page-actions.test.tsx",
+    "frontend/src/test/components/branch-feed.test.tsx",
+    "frontend/src/test/components/edit-todo-modal-clear.test.tsx",
+    "frontend/src/test/components/masonry-updates.test.tsx",
+    "frontend/src/test/components/overlay-origin.test.tsx",
+    "frontend/src/test/components/todo-editor-state.test.tsx",
+    "frontend/src/test/components/worker-and-comments.test.tsx",
+    "frontend/src/test/hooks/use-categories.test.tsx",
+    "frontend/src/test/hooks/use-task-actions.test.tsx",
+    "scripts/LocalAvatarVolume.psm1",
+    "scripts/LocalPostgresVolume.psm1",
+    "tests/LocalAvatarVolume.Tests.ps1",
+    "tests/LocalPostgresVolume.Tests.ps1",
+    "tests/Planora.UnitTests/Services/CollaborationApi/Domain/CommentTests.cs",
+    "tests/Planora.UnitTests/Services/CollaborationApi/Queries/CommentActivityIdentityQueryTests.cs",
+    "tests/Planora.UnitTests/Services/RealtimeApi/Handlers/NotificationEventHandlerTests.cs",
+    "tests/Planora.UnitTests/Services/RealtimeApi/Infrastructure/NotificationAccessTests.cs",
+    "tests/Planora.UnitTests/Services/TodoApi/Common/AllFriendsSnapshotPolicyTests.cs",
+    "tests/Planora.UnitTests/Services/TodoApi/Grpc/SubtaskBriefTests.cs",
+    "tests/Planora.UnitTests/Services/TodoApi/Handlers/TodoQueryHandlerTests.cs",
+    "tests/PublishConfiguration.Tests.ps1"
   ],
   "decisions": [
     "Local implementation and scoped commits authorized by user; no push, branch operations, production operations or credential rotation.",
@@ -449,9 +540,11 @@
     "2026-12-27: The earlier note about the pending T04 PostgreSQL rollback check is superseded. The same HTTP regression failed on d9aeb4f2 and passed after the merge. See results/T04.md.",
     "2026-12-27: Finished the seven remaining inventory entries after inspecting the original assets and verifying the generated declaration without modifying it. Historical command IDs and decisions describe their own runs. Consult remaining_gates for the current boundaries.",
     "2026-12-28: Keep account protection limits separate from ordinary activity. Preserve other tabs during a cold restore outage. Let the landing section own the initial shared-card entrance and preserve later remounts. The deferred Docker startup and proposed EF migration exceptions remain undecided.",
-    "2026-12-28: Docker Desktop and the two local EF migration source pairs were approved. Use only synthetic data. Keep historical activity and legacy notifications without inferred links. Never delete or migrate operational data from test instructions."
+    "2026-12-28: Docker Desktop and the two local EF migration source pairs were approved. Use only synthetic data. Keep historical activity and legacy notifications without inferred links. Never delete or migrate operational data from test instructions.",
+    "2026-12-29: Keep both PostgreSQL originals and the archives intact. The launchers point to the verified migrated copy and hold retention for that copy. Do not mix or replay legacy RabbitMQ queues.",
+    "2026-12-30: The owner resumed the three parallel reviews. Integrate tested CI validation changes without modifying workflow permissions, production services or release triggers. Preserve protected main and do not force push."
   ],
-  "next_step": "Verify actual deployment exposure for T12 without using historical passwords. Resolve approval for the isolated CI subset, repository linear-history requirements and remaining operational gates. Recheck exact-SHA evidence before the requested single main delivery. No automatic production changes.",
+  "next_step": "Verify the final Release and production browser builds, isolated acceptance and outgoing history. Keep deployment and historical credential review separate from repository delivery.",
   "commands": [
     {
       "id": "http-logging-be036-be037-20261120",
@@ -3769,6 +3862,167 @@
       "passed": 48,
       "exit_code": 0,
       "evidence": "results/T11.md"
+    },
+    {
+      "id": "dec29-backend",
+      "command": "Release tests with disposable PostgreSQL and RabbitMQ and coverage, excluding two separate restart cases",
+      "passed": 2121,
+      "exit_code": 0,
+      "evidence": "results/T06.md"
+    },
+    {
+      "id": "dec29-restart",
+      "command": "Run seed, restart only the disposable broker, verify and validate both TRX reports",
+      "passed": 2,
+      "exit_code": 0,
+      "evidence": "results/T14.md"
+    },
+    {
+      "id": "dec29-errors",
+      "command": "Run Planora.ErrorHandlingTests against the isolated fixtures",
+      "passed": 95,
+      "exit_code": 0,
+      "evidence": "results/T06.md"
+    },
+    {
+      "id": "dec29-operations",
+      "command": "Check all six generated API documents from the Release binaries",
+      "passed": 77,
+      "exit_code": 0,
+      "evidence": "results/T14.md"
+    },
+    {
+      "id": "dec29-editor-first",
+      "command": "Run the held-response editor regressions before the correction, 12 failed",
+      "passed": 132,
+      "exit_code": 1,
+      "evidence": "results/T11.md"
+    },
+    {
+      "id": "dec29-editor-after",
+      "command": "Repeat the same set with ordered writes",
+      "passed": 144,
+      "exit_code": 0,
+      "evidence": "results/T11.md"
+    },
+    {
+      "id": "dec29-session-after",
+      "command": "Exercise branch retirement, pagination and session changes",
+      "passed": 134,
+      "exit_code": 0,
+      "evidence": "results/T11.md"
+    },
+    {
+      "id": "dec29-status-after",
+      "command": "Exercise changes with no implicit status write",
+      "passed": 226,
+      "exit_code": 0,
+      "evidence": "results/T11.md"
+    },
+    {
+      "id": "dec29-shard6",
+      "command": "Run shard 6 with the production client from 63294762 and no retries",
+      "passed": 17,
+      "exit_code": 0,
+      "evidence": "results/T11.md"
+    },
+    {
+      "id": "dec30-user-scenarios",
+      "command": "Run separate Chromium checks for the landing page, cold editor, notification, search and late writes",
+      "passed": 6,
+      "exit_code": 0,
+      "evidence": "results/T11.md"
+    },
+    {
+      "id": "dec30-nuget",
+      "command": "node --test .github/scripts/nuget-vulnerability-report.test.mjs",
+      "passed": 26,
+      "exit_code": 0,
+      "evidence": "results/T14.md"
+    },
+    {
+      "id": "dec30-shard2-initial",
+      "command": "Run shard 2 without retries, only two exit frames sampled at ConfirmDialog close",
+      "passed": 22,
+      "exit_code": 1,
+      "evidence": "results/T13.md"
+    },
+    {
+      "id": "dec30-vitest-initial",
+      "command": "Run 188 suites in an isolated mirror, narrowing timed out during initial task read",
+      "passed": 3232,
+      "exit_code": 1,
+      "evidence": "results/T11.md"
+    },
+    {
+      "id": "dec30-palette",
+      "command": "Run all command palette tests with the confirmed initial read and retry request counts",
+      "passed": 122,
+      "exit_code": 0,
+      "evidence": "results/T11.md"
+    },
+    {
+      "id": "dec30-count-before",
+      "command": "Run the initial 13 update cases before the API correction, four count checks failed",
+      "passed": 9,
+      "exit_code": 1,
+      "evidence": "results/T10.md"
+    },
+    {
+      "id": "dec30-count-after",
+      "command": "Run UpdateTodo_ cases including read failure, cancellation, hidden responses and partial updates",
+      "passed": 43,
+      "exit_code": 0,
+      "evidence": "results/T10.md"
+    },
+    {
+      "id": "dec30-edit-before",
+      "command": "Space after rename in Chromium with the original API, accepted unintended completion",
+      "passed": 0,
+      "exit_code": 1,
+      "evidence": "results/T10.md"
+    },
+    {
+      "id": "dec30-edit-after",
+      "command": "Same browser and same production client with the updated API",
+      "passed": 1,
+      "exit_code": 0,
+      "evidence": "results/T10.md"
+    },
+    {
+      "id": "dec30-acceptance-unit",
+      "command": "Offline Release build and isolated PostgreSQL and RabbitMQ with coverage on the ee9dc531 API",
+      "passed": 2141,
+      "exit_code": 0,
+      "evidence": "results/T13.md"
+    },
+    {
+      "id": "dec30-acceptance-restart",
+      "command": "Broker message seed and verification with a real isolated restart, both TRX reports validated",
+      "passed": 2,
+      "exit_code": 0,
+      "evidence": "results/T13.md"
+    },
+    {
+      "id": "dec30-acceptance-errors",
+      "command": "Release error handling tests on the same fixtures",
+      "passed": 95,
+      "exit_code": 0,
+      "evidence": "results/T13.md"
+    },
+    {
+      "id": "dec30-acceptance-client",
+      "command": "Vitest src/ in isolated mirror with coverage on the 8551aad0 client. All 188 files passed.",
+      "passed": 3244,
+      "exit_code": 0,
+      "evidence": "results/T13.md"
+    },
+    {
+      "id": "dec30-integrated-browser",
+      "command": "Run eight additional Chromium checks with the combined client and server, including live subtask creation and Space after a rename",
+      "passed": 8,
+      "exit_code": 0,
+      "evidence": "results/T11.md"
     }
   ],
   "audit_coverage": {
@@ -4487,6 +4741,136 @@
       "task": "fix(todos): bound category lookups and active list sorting work",
       "sha": "82cecd58cad9b64e86d364a8c4cc9b90f51d9d2d",
       "pushed": false
+    },
+    {
+      "task": "docs(audit): record populated list and cold browser checks",
+      "sha": "a533e310ec1690d9438a90c0f9beea4e9153afd6",
+      "pushed": false
+    },
+    {
+      "task": "fix(todos): bound optional category reads for list pages",
+      "sha": "e51c4fa94e016be7444da4a813fafd27cd32a817",
+      "pushed": false
+    },
+    {
+      "task": "fix(frontend): keep viewer categories visible during catalog load",
+      "sha": "16d402bf12c11ae0ec35961de866e67e2439b920",
+      "pushed": false
+    },
+    {
+      "task": "fix(realtime): reject gaps in migration history before startup",
+      "sha": "d27dbe76780aeaa2aecaf59337028f93205a4259",
+      "pushed": false
+    },
+    {
+      "task": "fix(local): keep restored PostgreSQL volumes pinned across launches",
+      "sha": "6bd66817ed7798f36ae1f675e756fb0550ed38cb",
+      "pushed": false
+    },
+    {
+      "task": "fix(local): share verified avatars with restored Docker launches",
+      "sha": "c4c361ee02edc90b31ff605b081789ec67a6b062",
+      "pushed": false
+    },
+    {
+      "task": "test(e2e): stabilize AMQP readiness on fresh broker storage",
+      "sha": "507109022104e07524a11a6faa259233f45ad89d",
+      "pushed": false
+    },
+    {
+      "task": "fix(frontend): keep search focus inside and skip idle dialog reads",
+      "sha": "c0c5ee9416b135175965e03ba27d6b4ed73e39d1",
+      "pushed": false
+    },
+    {
+      "task": "fix(categories): keep stale lists eligible for recovery after edits",
+      "sha": "8608fe10ac6ab4d5408e6fb854a59aa42417e48d",
+      "pushed": false
+    },
+    {
+      "task": "ci(quality): verify complete reports and real service readiness",
+      "sha": "833f90babd26f143027c7880a27d37744c1ec281",
+      "pushed": false
+    },
+    {
+      "task": "ci(checks): reject misleading API and test reports",
+      "sha": "51941cad3ce9c902fa8834a34488a39f067df34e",
+      "pushed": false
+    },
+    {
+      "task": "fix(launch): support a retention hold for verified local restores",
+      "sha": "33dabd5d11d310637e9ee955bdcf1cb9a01dff0a",
+      "pushed": false
+    },
+    {
+      "task": "fix(realtime): verify task access on each notification delivery",
+      "sha": "d3ff9cb2a794d36544948b1a7172b037ae9b0197",
+      "pushed": false
+    },
+    {
+      "task": "fix(editor): isolate task drafts and serialize author note saves",
+      "sha": "164bbed640c1051160ff24e4a88f2b9c74816d9b",
+      "pushed": false
+    },
+    {
+      "task": "perf(cards): avoid remount work on unchanged motion frames",
+      "sha": "5ef080bb184d5aa6f9cefc14401fd13fbf4f0d0d",
+      "pushed": false
+    },
+    {
+      "task": "perf(branch): reuse fresh subtask reads for comment events",
+      "sha": "948e367af9996a565cb89acfc6f4c6eaa2ae3e5d",
+      "pushed": false
+    },
+    {
+      "task": "docs(verification): align local setup and test guidance with CI",
+      "sha": "0edfd0b19e2567ca3c37163d66940bd853f5cead",
+      "pushed": false
+    },
+    {
+      "task": "fix(ci): mask session headers and check every browser attempt",
+      "sha": "144b34d2537d594289d981fc8ffa275fb9918725",
+      "pushed": false
+    },
+    {
+      "task": "fix(editor): preserve newer task changes across a quick reopen",
+      "sha": "63294762ed77010b30b0a9c24739fd2cc7cd17dd",
+      "pushed": false
+    },
+    {
+      "task": "fix(ci): sanitize NuGet reports and verify issue ownership",
+      "sha": "a4eb1156ee7a42dc119e8d6b8fc3fd3f038aeb2a",
+      "pushed": false
+    },
+    {
+      "task": "docs(testing): correct fixture cleanup and CI instructions",
+      "sha": "20f4c2cec900ce670c9f9912d8583710936c4b2a",
+      "pushed": false
+    },
+    {
+      "task": "fix(todos): preserve subtask warnings after owner edits",
+      "sha": "ee9dc5313783ac63efcebc0e503cc9f46c34d439",
+      "pushed": false
+    },
+    {
+      "task": "test(search): await task reads when opening the palette",
+      "sha": "6c71e12c70e37687a23e570657880766bb4d875c",
+      "pushed": false
+    },
+    {
+      "task": "fix(tasks): keep completion warnings current after subtask edits",
+      "sha": "8551aad04d6365ebcdacbe563edc43a244700218",
+      "pushed": false
+    },
+    {
+      "task": "test(dialog): detect interrupted fades and hidden frames",
+      "sha": "067e66e876054df2c33287c0e527cd0b69cfd84e",
+      "pushed": false
+    },
+    {
+      "task": "test(motion): limit dialog sampling to the required geometry",
+      "sha": "58c24791d590e6a70fc71a83b5bfdbfe6f21cb22",
+      "pushed": false
     }
   ],
   "disposable_resources": [
@@ -4508,10 +4892,10 @@
     }
   ],
   "remaining_gates": {
-    "T14": "Two isolated proposals tested and preserved. Wait for authorization on the CI subset. Do not deploy until the prior gates, environment protection, actual backup and restore, retention dry run, route and listener inventory, delivery and archive checks pass.",
+    "T14": "Local CI subset integrated and tested. Hosted jobs, environment protection, actual backup and restore, retention dry run, route and listener inventory, delivery and archive checks remain. No automatic release.",
     "T01": "DIST-009 authoritative deployment exclusivity closure in T14",
     "T05": "Working topology migration/historical replay pending T14+owner approval; complete erasure T02/T03/T04",
-    "T12": "No findings in the outgoing range at 82cecd58. All 24 paths associated with the 29 historical PostgreSQL entries were checked for inline password clauses. Current files cannot establish historical operational usage. Keep the operator review of actual credentials, images and cutover open. Recheck the outgoing range before delivery.",
+    "T12": "Current files cannot establish historical use of the 29 PostgreSQL entries. Verify operational credentials, images and cutover with the operator. Rescan the full outgoing range before delivery.",
     "T08": "T14: inventory deployed schemas, verify full operational restore and controlled apply with owner approval",
     "T09": "Synthetic 2FA enrollment restored and verified across PostgreSQL and Redis recovery. Deployment of dedicated key storage, operational backup, capacity and OOM checks remain T02/T14.",
     "T02": "Local actor erasure now covers linked system activity. Historical rows without identity, operational key storage, and the real data retention plan require review.",
@@ -4520,7 +4904,7 @@
     "T07": "T14: verify actual proxy chain, mounted routes and gRPC listeners in the target environment.",
     "T10": "Category reads and active sorting now have a bounded SQL and gRPC path. Deploy Category before Todo. Verify mixed versions, user identity and operational quota behavior before rollout.",
     "T11": "Local interaction and search geometry passed. Preserve intermittent desktop gaps and the isolated 312 ms INP. Real mobile devices, field latency and the deployed application remain outside this check.",
-    "T13": "Fresh Release and all 121 local E2E cases passed for 82cecd58. Keep original short cold latency failures in evidence. Actual workflow jobs and preceding package gates remain open.",
+    "T13": "Keep the first cold latency and motion misses. Require independent hosted checks and final local acceptance.",
     "T15": "Reconcile maintained guides with the final code and recorded package deltas after T14.",
     "T16": "Repeat acceptance after T15. Five local populated workloads passed the absolute limits for the longer samples. Short cold latency and the comparative performance baseline require separate review."
   },
@@ -4567,7 +4951,31 @@
     "BE-038",
     "BE-039",
     "BE-040",
-    "BE-041"
+    "BE-041",
+    "BE-042",
+    "FE-006",
+    "BE-043",
+    "FE-007",
+    "FE-008",
+    "OPS-019",
+    "BE-044",
+    "BE-045",
+    "BE-046",
+    "FE-009",
+    "FE-010",
+    "FE-011",
+    "FE-012",
+    "FE-013",
+    "OPS-020",
+    "FE-014",
+    "FE-015",
+    "FE-016",
+    "OPS-021",
+    "OPS-022",
+    "BE-047",
+    "BE-048",
+    "FE-017",
+    "FE-018"
   ],
   "local_recheck_20261227": {
     "source": "5d881899 includes the HTTP rollback test. Backend assemblies were built from 31865e86 plus that test.",
@@ -4687,5 +5095,15 @@
       },
       "interaction": "First probe setup failed before sampling. The corrected probe observed 40/40 first category selections, one read per document, 361 API responses with no HTTP errors. Focus after opening search took 8 to 18 ms. A desktop Chrome INP of 312 ms was not reproduced in 8 additional documents. Four mobile Chrome LCP measurements were unavailable. Frame intervals up to 95 ms remain in the evidence."
     }
+  },
+  "integrated_20261230": {
+    "source": "Local revision IDs before repository delivery. The dated records remain tied to the exact code under test.",
+    "recovery": "The selected PostgreSQL copy retained all 36 prior table digests across four migrations. Five avatar files matched. Neither original database was started for application writes. Do not combine old broker messages.",
+    "browser": "Review first-open categories, natural toast exit, scoped search, per-viewer public categories and deferred editor writes in T11. Keep separate cases distinct from the 121-case repository suite. The integrated build passed the six original checks plus two count regressions.",
+    "ci": "Local validators and selected real artifacts checked. No hosted Actions run, issue mutation, production release or branch-protection change.",
+    "delivery": "Remote branch tips matched all 19 locally recorded references at the 30 December check. Four merges in unpublished local history require verification against the protected linear main.",
+    "server": "All 2,141 ordinary tests, the two restart phases and 95 error handling cases passed. Coverage on the first group reached 12,282 of 13,155 lines and 3,924 of 4,542 branches.",
+    "client": "Production build and TypeScript passed. All 3,244 Vitest tests passed with 94.09% line and 87.41% branch coverage. No coverage threshold was lowered.",
+    "history": "At 067e66e8 the verified private candidate had 350 single-parent commits and the identical final tree. Full outgoing scan clean. Recheck after the last changes."
   }
 }

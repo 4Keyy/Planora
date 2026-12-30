@@ -1204,3 +1204,34 @@ the existing deployment gates require separate verification.
 | ID | Priority | Reproduction and outcome |
 | --- | --- | --- |
 | BE-043 | P1 | A partial restore with a missing migration in the middle could recreate an empty notification deletion ledger. Realtime now rejects the gap before running migrations. [PostgreSQL regression](results/T06.md) verifies that data and history survive the refusal. |
+
+## 29 December 2026 · Shared tasks, recovery and browser tests
+
+| ID | Priority | Reproduction and outcome |
+| --- | --- | --- |
+| FE-007 | P2 | Shift+Tab could leave a narrowed search via an excluded button. Wrapping now skips native controls with negative tabindex. [Focus and bounds tests](results/T11.md). |
+| FE-008 | P2 | A confirmed edit during a failed refresh extended the entire category list lifetime. Reopening the draft now revalidates the stale list and duplicate confirmations preserve the recovery read. [New task tests](results/T11.md). |
+| OPS-019 | P2 | The disposable AMQP probe could run as root during initialization and could time out after the listener opened. [Cold starts](results/T13.md) now check the listener as the broker user. |
+| BE-044 | P1 | A queued task notification could deliver after access was revoked. [Delivery checks](results/T06.md) recheck the audience before reservation, including retries. |
+| BE-045 | P1 | Subtask replies could credit the owner instead of the creator, omit the child ID on a direct notification and retain the wrong identity during cleanup. [Author and erasure checks](results/T06.md) cover the creator and legacy fallback. |
+| BE-046 | P2 | An activity event with a name and no actor ID could persist a prefix that could never be linked for erasure. [Activity checks](results/T06.md) use the anonymous prefix for new unlinked events. |
+| FE-009 | P1 | Changing tasks before the debounce expired could discard an edit. A delayed note response for A could then enter the payload for B. [Task transitions](results/T11.md) separate autosave lifetimes and guard late responses. |
+| FE-010 | P2 | Changing one card could rerender 60 motion wrappers. [Grid update checks](results/T11.md) distinguish component work from actual frame timing. |
+| FE-011 | P1 | Closing during a pending note write could restore older text or flush a viewer category after sign-out. [Draft and session checks](results/T11.md) cover the competing writes. |
+| FE-012 | P2 | Sibling category cards rendered again on entrance completion. [Card checks](results/T11.md) verify stable content through dialog changes. |
+| FE-013 | P2 | Each incoming comment repeated a full subtask read. [Branch checks](results/T07.md) retain recovery after missed and failed updates. |
+| OPS-020 | P1 | A restored local database could undergo retention at first startup. Both launchers now support a [restore-specific hold](results/T08.md). |
+
+## 30 December 2026 · Reopening, delayed writes and reports
+
+| ID | Priority | Reproduction and outcome |
+| --- | --- | --- |
+| FE-014 | P1 | Closing and reopening the same task while a save was pending could undo the newer title or note. [Editor tests](results/T11.md) hold the original response across the second edit. |
+| FE-015 | P1 | A delayed edit included an old status and could reopen a task completed elsewhere. [Partial updates](results/T11.md) leave status changes to explicit actions. |
+| FE-016 | P1 | A comment reload or page could arrive after its session ended. [Late read tests](results/T11.md) check both response orders. |
+| OPS-021 | P2 | An incomplete browser attempt could be masked by a later pass. Diagnostic text also retained session headers. [Reporter tests](results/T13.md) cover attempts and redaction. |
+| OPS-022 | P1 | The NuGet tracker could publish private scanner diagnostics and modify another person's issue with the same title. [Publication checks](results/T14.md) reject both cases. |
+| BE-047 | P1 | Editing a parent returned a zero child count and Space could complete the task without the existing warning. [Update checks](results/T10.md) cover normal and inherited changes. |
+| BE-048 | P1 | A shared task hidden by its owner could reappear with its real title following a delayed edit. [Response checks](results/T10.md) use the existing masked view. |
+| FE-017 | P1 | Closing the editor after a subtask change left the card's warning stale until a refresh. [Confirmed child changes](results/T11.md) update the active card. |
+| FE-018 | P1 | An earlier parent save could overwrite the child's confirmed count after reopening the card. [Response ordering](results/T11.md) covers both directions and both orders. |
