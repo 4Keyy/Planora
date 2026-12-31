@@ -51,7 +51,9 @@ Next.js frontend as host processes (health-gated; Ctrl+C for graceful shutdown):
 .\Start-Planora-Local.ps1 -Help          # all flags (Get-Help … -Full for annotated docs)
 ```
 
-All six services initialize their configured stores at startup. Todo validates its migration history and legacy schema before proceeding; Realtime prepares its optional durable log. See [Database](database.md) before starting a clean database. Both scripts preserve data volumes by default.
+The host launcher uses [Planora.Local.slnf](../scripts/Planora.Local.slnf) to build the service graph with up to three MSBuild workers. It prints elapsed time and project names, then reports any diagnostic codes. For full diagnostics run the printed dotnet command locally. Test projects and the standalone migrator still build with the full solution in CI. The optimized frontend build continues in its own log until port 3000 is ready. During long health checks, the launcher periodically lists services still waiting for a response.
+
+All six services initialize their configured stores at startup. Todo validates its migration history and legacy schema before proceeding. Realtime prepares its optional durable log. See [Database](database.md) before starting a clean database. Both scripts preserve data volumes by default.
 
 ## Health Checks
 

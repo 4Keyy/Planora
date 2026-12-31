@@ -130,6 +130,7 @@ function Invoke-HealthPoll {
     # One monotonic origin for setup, concurrent requests, retries and sleeps.
     # Async HTTP works in both editions without a PowerShell job per service.
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    $nextNotice = 10000L
     $overallMs = [long]$OverallTimeoutSeconds * 1000
     $states = @(foreach ($service in $Services) {
         New-ProbeState $service $overallMs $Snapshot
@@ -195,6 +196,16 @@ function Invoke-HealthPoll {
             }
 
             if ($active -eq 0) { break }
+            # A production Next build can outlast all seven API checks. Keep
+            # the terminal live without changing the poll or printing URLs.
+            if ($Batch -and $clock.ElapsedMilliseconds -ge $nextNotice) {
+                $waiting = foreach ($probe in $states) {
+                    if (-not $probe.Done) { $probe.Result.ServiceName }
+                }
+                Write-Host ("    [{0}s] Waiting for: {1}" -f [int]$clock.Elapsed.TotalSeconds, ($waiting -join ', '))
+                $nextNotice = $clock.ElapsedMilliseconds + 10000L
+            }
+            if ($Batch) { $wakeAt = [Math]::Min($wakeAt, $nextNotice) }
             $waitMs = [int][Math]::Min(5000L, $wakeAt - $clock.ElapsedMilliseconds)
             if ($waitMs -gt 0) {
                 if ($pending.Count -gt 0) {

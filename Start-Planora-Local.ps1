@@ -19,7 +19,7 @@
       3.  Clean           - only with -Clean (see that parameter).
       4.  Infrastructure  - `docker compose up -d postgres redis rabbitmq`, then waits for
                             each container's health check.
-      5.  Build           - builds Planora.sln once (skipped with -SkipBuild).
+      5.  Build           - builds the six APIs, gateway and dependencies (skipped with -SkipBuild).
       6.  Backend         - launches each service in dependency order as a hidden background
                             process (--no-build --no-launch-profile); ports come from each
                             service's appsettings Kestrel config (the gateway binds 0.0.0.0).
@@ -924,16 +924,43 @@ function Remove-BuildArtifacts {
 }
 
 # ---------------------------------------------------------------------------
-#  dotnet restore for all projects
+#  Show project progress without putting raw build output in the startup transcript.
+#  Only the Boolean result belongs on the success stream used by the caller.
 # ---------------------------------------------------------------------------
+function Invoke-LocalDotnet {
+    param([string[]]$Arguments)
+
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $projects = 0
+    Write-Info "Checking packages and project references..."
+    # Leave headroom for the seven hosts and the production frontend build.
+    & dotnet @Arguments --verbosity minimal --tl:off -m:3 -nr:false 2>&1 | ForEach-Object {
+        $line = [string]$_
+        if ($line -match '^\s*(Planora[\w.-]*)\s+->\s+') {
+            $projects++
+            Write-Info ("[{0}s] {1} ({2} built)" -f [int]$timer.Elapsed.TotalSeconds, $Matches[1], $projects)
+        } elseif ($line -match '\b((?:CS|MSB|NU|NETSDK|CA)\d{3,5})\s*:') {
+            $code = $Matches[1]
+            $where = if ($line -match '([\w.-]+\.(?:cs|csproj|props|targets|sln)(?:\(\d+,\d+\))?)\s*:') {
+                " at $($Matches[1])"
+            } else { '' }
+            Write-Info "dotnet $code$where"
+        }
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Info "For full diagnostics run locally: dotnet $($Arguments -join ' ')"
+        return $false
+    }
+    return $true
+}
+
 function Invoke-DotnetRestore {
     Write-Step "Running dotnet restore..."
     $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
 
     $sln = Join-Path $RepoRoot "Planora.sln"
     if (Test-Path $sln) {
-        & dotnet restore $sln --verbosity minimal 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) {
+        if (-not (Invoke-LocalDotnet -Arguments @('restore', $sln))) {
             Write-Warn "dotnet restore had warnings - check build output"
         } else {
             $elapsed = [Math]::Round($stepTimer.Elapsed.TotalSeconds, 1)
@@ -951,15 +978,13 @@ function Invoke-DotnetBackendBuild {
     Write-Step "Building .NET backend services ($BuildConfiguration)..."
     $stepTimer = [System.Diagnostics.Stopwatch]::StartNew()
 
-    # PERF: build the whole solution in a single dotnet invocation. MSBuild resolves
-    # the project dependency graph and compiles shared projects (BuildingBlocks) once,
-    # in parallel where possible - far faster than 6 sequential per-project builds that
-    # each re-evaluate the same shared references.
+    # Keep one shared MSBuild graph but omit test projects and the standalone migrator.
     $sln = Join-Path $RepoRoot "Planora.sln"
     if (Test-Path $sln) {
-        & dotnet build $sln --configuration $BuildConfiguration --verbosity minimal 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            Write-Fail "Solution build failed - inspect the errors above"
+        $filter = Join-Path $RepoRoot "scripts/Planora.Local.slnf"
+        $target = if (Test-Path -LiteralPath $filter) { $filter } else { $sln }
+        if (-not (Invoke-LocalDotnet -Arguments @('build', $target, '--configuration', $BuildConfiguration))) {
+            Write-Fail "Backend solution build failed"
             return $false
         }
         $elapsed = [Math]::Round($stepTimer.Elapsed.TotalSeconds, 1)
@@ -978,8 +1003,7 @@ function Invoke-DotnetBackendBuild {
         }
 
         Write-Info "Building $name..."
-        & dotnet build $projectPath --configuration $BuildConfiguration --verbosity minimal 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) {
+        if (-not (Invoke-LocalDotnet -Arguments @('build', $projectPath, '--configuration', $BuildConfiguration))) {
             Write-Fail "$($name): dotnet build failed"
             return $false
         }
@@ -1463,7 +1487,7 @@ if ($SkipBuild) {
 } else {
     $backendBuildOk = Invoke-DotnetBackendBuild
     if (-not $backendBuildOk) {
-        Write-Fail "Backend build failed. Fix the compilation errors above and retry."
+        Write-Fail "Backend build failed. Use the diagnostic command above and retry."
         $Failures.Add("Backend build failed")
         try { Stop-Transcript | Out-Null } catch {}
         exit 1

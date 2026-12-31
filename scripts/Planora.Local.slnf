@@ -1,0 +1,14 @@
+{
+  "solution": {
+    "path": "..\\Planora.sln",
+    "projects": [
+      "Services\\AuthApi\\Planora.Auth.Api\\Planora.Auth.Api.csproj",
+      "Services\\CategoryApi\\Planora.Category.Api\\Planora.Category.Api.csproj",
+      "Services\\TodoApi\\Planora.Todo.Api\\Planora.Todo.Api.csproj",
+      "Services\\CollaborationApi\\Planora.Collaboration.Api\\Planora.Collaboration.Api.csproj",
+      "Services\\MessagingApi\\Planora.Messaging.Api\\Planora.Messaging.Api.csproj",
+      "Services\\RealtimeApi\\Planora.Realtime.Api\\Planora.Realtime.Api.csproj",
+      "Planora.ApiGateway\\Planora.ApiGateway.csproj"
+    ]
+  }
+}

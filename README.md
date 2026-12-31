@@ -237,7 +237,7 @@ npm run dev
 
 On Windows, **`Start-Planora-Local.ps1`** orchestrates the whole stack for fast iteration: it runs a
 preflight (auto-resolving a .NET 10 SDK and starting Docker if needed), brings up the infrastructure
-containers, builds the solution, then launches every backend service + the gateway and the Next.js
+containers, builds the six APIs, gateway and their dependencies, then launches the services and the Next.js
 frontend as host processes. It polls the APIs and gateway at `/health`, checks the frontend
 when enabled and stops this run's host jobs on Ctrl+C. Both Windows launchers
 use the [local storage checks](docs/deployment.md#local-startup). Data volumes survive `-Clean`.
