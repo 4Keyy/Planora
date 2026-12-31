@@ -400,6 +400,11 @@ move that neighbour to a different column after the documented settle period.
 The separate live height spec also samples the restack before paint. It checks
 the follower while the measured card and neighbour keep their placement, since
 the list may reorder a card when it is hidden.
+The `keyboard-near-bottom` scenario uses a 390 × 540 viewport. It reaches the
+expander with Tab and positions the button's lower edge 70px above the bottom
+before measuring Enter. The test still requires a fully visible toggle in the
+last 100px and checks animation, scroll direction, displacement and focus.
+
 For a targeted reproduction on disposable services, set `E2E_MOTION_SCENARIO`
 to a scenario name from the spec and run that spec through `e2e/run-ci.cjs`.
 

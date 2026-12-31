@@ -247,12 +247,16 @@ async function keyboardReveal(page: Page, info: TestInfo) {
     if (focused) break;
   }
   expect(focused, 'Tab reaches the actual hidden-card expander').toBe(true);
-  await card.evaluate(element => {
-    const top = element.getBoundingClientRect().top + window.scrollY;
-    window.scrollTo({ top: Math.max(0, top - window.innerHeight + 70), behavior: 'instant' });
+  // Let Tab's own scroll finish. Position the same edge that the visibility
+  // assertions measure, even when the expander is on the very first card.
+  await page.waitForTimeout(300);
+  const expander = card.getByRole('button', { name: 'Expand task card', exact: true });
+  await expander.evaluate(button => {
+    const bottom = button.getBoundingClientRect().bottom + window.scrollY;
+    window.scrollTo({ top: Math.max(0, bottom - window.innerHeight + 70), behavior: 'instant' });
   });
   await page.waitForTimeout(300);
-  const before = await card.getByRole('button', { name: 'Expand task card', exact: true }).boundingBox();
+  const before = await expander.boundingBox();
   const viewportBottom = page.viewportSize()!.height;
   expect(before!.y + before!.height, 'Hidden toggle starts near the viewport bottom').toBeGreaterThan(viewportBottom - 100);
   expect(before!.y + before!.height, 'Hidden toggle is visible before the key press').toBeLessThanOrEqual(viewportBottom);
@@ -368,6 +372,6 @@ test('real services satisfy the motion regression matrix', async ({ browser }, i
     await setHiddenFixture(fixtures, 'private');
     // On the taller mobile viewport this fixture starts too high to be scrolled
     // down to the bottom edge. Use a short viewport for the focus-scroll case.
-    await onPage(browser, fixtures.owner, info, 'keyboard', { surface: '/tasks', viewport: { ...mobile, height: 600 } }, page => keyboardReveal(page, info));
+    await onPage(browser, fixtures.owner, info, 'keyboard', { surface: '/tasks', viewport: { ...mobile, height: 540 } }, page => keyboardReveal(page, info));
   });
 });
