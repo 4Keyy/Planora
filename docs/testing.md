@@ -649,6 +649,17 @@ exercise a delayed send after deletion, a new edit while saving, a background
 friend-list refresh and a revoked friendship. For Focus, verify that a plan
 draft survives a failed page load and requires confirmation for a new week.
 
+For the [two-user gateway scenario](../frontend/e2e/friendship-chat.api.spec.ts),
+use the [disposable E2E stack](../frontend/e2e/README.md). Both participants
+can open the shared task. Check that the summary and drill-down count it only
+for its owner at both window sizes. After reconnecting, the old context must
+fail even when a new message has the same sequence number.
+
+On the client, test a switch between threads with two different drafts, a
+navigation during a send, a failed history read and a changed friendship.
+Switch week pairs with the keyboard and verify that only opening a list
+requires another request. Include an empty comparison and a zero baseline.
+
 ## Performance / Load (k6)
 
 Three scripts in [`perf/k6/`](../perf/k6/) share the CSRF, registration and

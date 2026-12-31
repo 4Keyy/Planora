@@ -5,7 +5,7 @@ folder. The config does not start servers; prepare the stack before running test
 
 | Project | File pattern | Driver | Required service |
 |---|---|---|---|
-| `api` | `*.api.spec.ts` | `APIRequestContext` and Chromium for avatar decoding | Gateway at `E2E_API_URL`, default `http://127.0.0.1:5132`, plus backend dependencies and Mailpit |
+| `api` | `*.api.spec.ts` | `APIRequestContext` and Chromium for avatar and QR decoding | Gateway at `E2E_API_URL`, default `http://127.0.0.1:5132`, plus backend dependencies and Mailpit |
 | `ui` | `*.ui.spec.ts` | Desktop Chrome / Chromium | Next.js at `E2E_FRONTEND_URL`, default `http://127.0.0.1:3000`, plus gateway/backend stack |
 
 The defaults are one worker, `fullyParallel: false`, a 180-second test timeout,
@@ -258,6 +258,15 @@ It selects the saved category on the first opening, checks that the title and
 selection survive Escape, and expects one successful category read in that document.
 The fixture keeps login data in memory and uses the existing Retry-After helper.
 
+`friendship-chat.api.spec.ts` registers two verified users and decodes the issued
+PNG in memory using a blank Chromium page and the test-only `jsqr` package.
+The expected origin comes from `E2E_FRONTEND_URL`. The test checks the fragment
+without opening the link. It covers explicit consent, replay, Markdown replies,
+read position, task cards, personal counts and matching lists for both users.
+It then revokes access, reconnects the pair and checks an old tab against the
+new conversation. Blocking, unblocking and revoking a second code finish the flow.
+Keep screenshots, traces and videos off for this scenario.
+
 `frozen-audience.api.spec.ts` creates four real verified users and covers frozen All friends snapshots, explicit refresh, child inheritance, direct/gRPC comment access, immediate revocation, cleanup and re-friending, plus retained SignalR sockets and durable notification boundaries. `avatar-native-upload.api.spec.ts` uploads a real PNG through the gateway and verifies all three stored WebP variants with browser decoding and a spoofed MIME rejection. These flows require the real disposable services and never mock API access decisions.
 
 `ui/dialog-motion.ui.spec.ts` checks the filter and confirmation dialogs with
@@ -329,8 +338,9 @@ both projects on path-filtered pushes to `main`, matching pull requests to
 `main` or `develop`, and manual dispatch. The six jobs each use
 `--shard=N/6` and a 75-minute job limit. From `frontend/`,
 `node e2e/run-ci.cjs` streams child
-stdout/stderr line by line, redacting action-link query tokens, JWTs and secret JSON
-fields in each line, so a job stopped by its time limit still shows the tests it ran.
+stdout/stderr line by line. It masks action-link tokens, friend-code fragments,
+JWTs, chat context, statistics headers and sensitive JSON fields. A job stopped
+by its time limit still shows the tests it ran.
 Each shard stops with a failed status after its first definitive failed test
 (`--max-failures=1`, retries retained); the other shards continue. A successful
 run still executes every assigned test. A failed early run leaves later tests

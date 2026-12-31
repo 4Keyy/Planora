@@ -32,8 +32,20 @@ test('redacts opaque action tokens and rotated passwords in JSON errors', () => 
   }
 });
 
-test('does not print session cookies or CSRF headers from a request log', () => {
-  for (const header of ['Cookie', 'set-cookie', 'X-CSRF-Token', 'x-xsrf-token']) {
+test('redacts private friend codes, QR images, proofs and chat versions', () => {
+  const fragment = 'x'.repeat(43);
+  const url = 'http://127.0.0.1/connect#' + fragment;
+  assert.equal(redact(url + ' timeout'), 'http://127.0.0.1/connect#[REDACTED] timeout');
+  for (const key of ['proof', 'context', 'snapshot', 'nextCursor', 'image', 'code']) {
+    const secret = key === 'code' ? fragment : 'private-fixture-value';
+    const json = JSON.stringify({ [key]: secret, status: 409 });
+    assert.equal(redact(json), JSON.stringify({ [key]: '[REDACTED]', status: 409 }));
+  }
+  assert.equal(redact('{"code":"Forbidden"}'), '{"code":"Forbidden"}');
+});
+
+test('does not print session, chat or CSRF headers from a request log', () => {
+  for (const header of ['Cookie', 'set-cookie', 'X-CSRF-Token', 'x-xsrf-token', 'X-Chat-Context', 'X-Statistics-Snapshot', 'X-Statistics-Cursor']) {
     const value = 'refresh_token=demo; XSRF-TOKEN=test';
     const line = '  - ' + header + ': ' + value;
     assert.equal(redact(line), '  - ' + header + ': [REDACTED]');
