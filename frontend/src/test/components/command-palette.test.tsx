@@ -235,6 +235,27 @@ describe("PaletteHost", () => {
     expect(dialog()).toBeInTheDocument()
   })
 
+  it.each(["Escape", "backdrop"])("restores focus when %s dismisses the loading dialog", async cancel => {
+    render(<><button onClick={e => requestPalette(e.currentTarget)}>Search</button><PaletteHost /></>)
+    const trigger = screen.getByRole("button", { name: "Search" })
+    trigger.focus()
+    fireEvent.click(trigger)
+    const loading = screen.getByRole("dialog", { name: "Loading search" })
+    const draft = within(loading).getByRole("searchbox", { name: "Search" })
+    const backdrop = loading.querySelector<HTMLElement>(".backdrop-surface")!
+    expect(backdrop).toHaveAttribute("aria-hidden", "true")
+    expect(backdrop).not.toHaveAttribute("role")
+    expect(backdrop.tabIndex).toBe(-1)
+    expect(fireEvent.keyDown(draft, { key: "Tab" })).toBe(false)
+    expect(draft).toHaveFocus()
+    if (cancel === "Escape") fireEvent.keyDown(draft, { key: "Escape" })
+    else fireEvent.click(backdrop)
+    expect(trigger).toHaveFocus()
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(get).not.toHaveBeenCalled()
+  })
+
   it.each(["Escape", "toggle", "sign out"])("cancels a pending shortcut on %s", async cancel => {
     render(<PaletteHost />)
     const toggle = () => fireEvent.keyDown(window, { key: "k", ctrlKey: true })

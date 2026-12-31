@@ -172,6 +172,11 @@ describe("the existing-category sheet", () => {
     // The palette's scope order: dated before undated.
     const rows = within(list).getAllByRole("button")
     expect(rows.map((row) => row.textContent)).toEqual([expect.stringContaining("Task a"), expect.stringContaining("Task b")])
+    for (const row of rows) {
+      const label = row.getAttribute("aria-labelledby")
+      expect(label).toBeTruthy()
+      expect(row).toContainElement(document.getElementById(label!))
+    }
     expect(rows[0]).toHaveAccessibleName(/Task a/)
     expect(rows[1]).toHaveAccessibleName(/Task b/)
     expect(within(list).getByText("Open")).toBeInTheDocument()
@@ -294,7 +299,7 @@ describe("the existing-category sheet", () => {
     const row = within(list).getByRole("button")
     expect(row.querySelector("[data-veil]")).toHaveAttribute("data-veil", "veiled")
     expect(within(row).getByText("Hidden task. Use the arrow keys to reveal.")).toBeInTheDocument()
-    expect(row).toHaveAccessibleName(/Hidden task/)
+    expect(row).toHaveAccessibleName("Hidden task. Use the arrow keys to reveal.")
     expect(row).not.toHaveAccessibleName(/Surprise party/)
     fireEvent.pointerMove(row)
     expect(row.querySelector("[data-veil]")).toHaveAttribute("data-veil", "revealed")
@@ -302,6 +307,10 @@ describe("the existing-category sheet", () => {
     fireEvent.pointerLeave(list)
     expect(row.querySelector("[data-veil]")).toHaveAttribute("data-veil", "veiled")
     expect(row).not.toHaveAccessibleName(/Surprise party/)
+    expect(row).toHaveAccessibleName("Hidden task. Use the arrow keys to reveal.")
+    fireEvent.keyDown(list, { key: "ArrowDown" })
+    expect(row).toHaveFocus()
+    expect(row).toHaveAccessibleName(/Surprise party/)
   })
 
   it("moves between rows with the arrow keys", async () => {

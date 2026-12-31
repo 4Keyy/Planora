@@ -814,6 +814,7 @@ const TaskOption = memo(function TaskOption({
   onPoint: (key: string) => void
   onOpen: (taskId: string) => void
 }) {
+  const labelId = useId()
   const item: PaletteItem = useMemo(
     () => ({ key: itemKey, kind: "task", label: task.title, task, action: { type: "open-task", taskId: task.id } }),
     [itemKey, task],
@@ -826,6 +827,7 @@ const TaskOption = memo(function TaskOption({
     <div role="listitem">
       <button
         type="button"
+        aria-labelledby={labelId}
         data-row=""
         onPointerMove={() => {
           if (!active || (veiled && !revealed)) onPoint(itemKey)
@@ -834,25 +836,28 @@ const TaskOption = memo(function TaskOption({
         onClick={() => onOpen(task.id)}
         className="relative flex min-h-12 w-full cursor-pointer select-none items-center gap-3 rounded-md px-3 py-2 text-left focus-visible:-outline-offset-2"
       >
-        <RowContent
-          item={item}
-          active={active}
-          revealed={revealed}
-          now={now}
-          names={names}
-          hideCategory
-          highlight={
-            active ? (
-              <motion.span
-                layoutId={layoutId}
-                aria-hidden="true"
-                style={glow}
-                transition={reduce ? { duration: 0 } : SPRING_STANDARD}
-                className="absolute inset-0 rounded-md bg-ink/5 shadow-[0_8px_20px_-10px_var(--row-glow,transparent)]"
-              />
-            ) : null
-          }
-        />
+        {/* RowContent owns the hidden-task hint and the accessible metadata. */}
+        <span id={labelId} className="contents">
+          <RowContent
+            item={item}
+            active={active}
+            revealed={revealed}
+            now={now}
+            names={names}
+            hideCategory
+            highlight={
+              active ? (
+                <motion.span
+                  layoutId={layoutId}
+                  aria-hidden="true"
+                  style={glow}
+                  transition={reduce ? { duration: 0 } : SPRING_STANDARD}
+                  className="absolute inset-0 rounded-md bg-ink/5 shadow-[0_8px_20px_-10px_var(--row-glow,transparent)]"
+                />
+              ) : null
+            }
+          />
+        </span>
       </button>
     </div>
   )

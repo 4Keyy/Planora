@@ -764,6 +764,12 @@ covers. A wrapper that only stops a click from reaching the card behind it is
 `<label>`. Tests are linted too, with a lighter profile: hook rules and unused code count; `any` in
 a test double and the markup rules do not.
 
+Each task button in the category dialog uses `aria-labelledby` to reference its
+own row content. A veiled task announces only the reveal hint. Reaching it by
+keyboard or pointer exposes the title and metadata together. The loading search
+dialog keeps focus in its field. Its backdrop stays outside the tab order, and
+both Escape and a backdrop click restore focus to the previous control.
+
 ---
 
 ## 9. Testing

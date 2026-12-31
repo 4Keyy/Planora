@@ -88,7 +88,7 @@ function SessionHost() {
   return (
     <div role="dialog" aria-modal="true" aria-label="Loading search"
       className="fixed inset-0 z-modal flex justify-center px-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-4 sm:pt-[12vh]">
-      <div aria-hidden="true" className="absolute inset-0 bg-ink/40 backdrop-blur-[3.6px]" onClick={cancel} />
+      <div aria-hidden="true" className="backdrop-surface absolute inset-0 bg-ink/40 backdrop-blur-[3.6px]" onClick={cancel} />
       <div className="relative flex h-14 w-full max-w-3xl items-center gap-3 rounded-xl border border-line bg-paper px-4 shadow-xl">
         <Search className="h-5 w-5 shrink-0 text-ink-subtle" aria-hidden="true" />
         <input
