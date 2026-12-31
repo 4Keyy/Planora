@@ -402,6 +402,27 @@ try {
         return $text
     }
     $script:LaunchId = $run
+    Check 'only the frontend gets a bounded PATH when npm would overflow cmd.exe' {
+        $original = $env:Path
+        try {
+            $node = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            $env:Path = ('C:\unused;' * 840) + $original
+            $long = $env:Path
+            $frontend = & $module { New-WrapperStartInfo 'exit 0' $PWD.Path 'frontend' }
+            $backend = & $module { New-WrapperStartInfo 'exit 0' $PWD.Path 'category-api' }
+            $short = $frontend.EnvironmentVariables['PATH']
+            Expect ($short.Length -le 6144) $true
+            Expect ($short.Split(';') -contains [Environment]::SystemDirectory) $true
+            if ($node) { Expect ($short.Split(';') -contains (Split-Path -LiteralPath $node.Source)) $true }
+            Expect ($backend.EnvironmentVariables['PATH'] -ceq $long) $true
+            Expect ($env:Path -ceq $long) $true
+            $env:Path = [Environment]::SystemDirectory + ';C:\tool path'
+            $normal = & $module { New-WrapperStartInfo 'exit 0' $PWD.Path 'frontend' }
+            Expect ($normal.EnvironmentVariables['PATH'] -ceq $env:Path) $true
+        } finally {
+            $env:Path = $original
+        }
+    }
     $FrontendPort = 3000
     $RepoRoot = Join-Path $dir ("Planora O'Brien [test] " + '$demo')
     $LogDir = Join-Path $RepoRoot 'logs'

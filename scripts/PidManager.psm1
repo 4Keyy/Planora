@@ -188,7 +188,7 @@ function Write-ServicePid($Record) {
     } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
 }
 
-function New-WrapperStartInfo($Command, $WorkingDirectory) {
+function New-WrapperStartInfo($Command, $WorkingDirectory, $ServiceName) {
     $psi = [Diagnostics.ProcessStartInfo]::new()
     # A 32-bit launcher on 64-bit Windows has its System32 access redirected.
     # Select the actual system directory so the handle and launch path agree.
@@ -200,6 +200,25 @@ function New-WrapperStartInfo($Command, $WorkingDirectory) {
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardInput = $true
+    # cmd.exe drops inherited variables over 8191 characters. Leave room for
+    # npm to prepend node_modules\.bin directories inside the frontend job.
+    $pathLimit = 6144
+    if ($ServiceName -eq 'frontend' -and ([string]$env:Path).Length -gt $pathLimit) {
+        $required = @([Environment]::SystemDirectory, $env:SystemRoot, [IO.Path]::GetDirectoryName($psi.FileName))
+        foreach ($tool in 'node.exe', 'npm.cmd', 'git.exe') {
+            $app = Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($app) { $required += [IO.Path]::GetDirectoryName($app.Source) }
+        }
+        $paths = [Collections.Generic.List[string]]::new()
+        $length = 0
+        foreach ($part in ($required + ($env:Path -split ';'))) {
+            if ([string]::IsNullOrWhiteSpace($part) -or $paths -contains $part -or
+                $length + $part.Length + 1 -gt $pathLimit) { continue }
+            $paths.Add($part)
+            $length += $part.Length + 1
+        }
+        $psi.EnvironmentVariables['PATH'] = $paths -join ';'
+    }
     # One byte avoids console code pages/BOMs. EOF, read errors and a failed
     # assignment cannot fall through to the workload. Preserve nested quotes.
     # Encoded Windows PowerShell writes module-loading progress as CLIXML to the
@@ -240,7 +259,7 @@ function Start-TrackedService {
             throw "Already tracked: $ServiceName"
         }
         Initialize-JobApi
-        $startInfo = New-WrapperStartInfo $Command $WorkingDirectory
+        $startInfo = New-WrapperStartInfo $Command $WorkingDirectory $ServiceName
         $wrapper = New-ServiceWrapper $startInfo
         $image = Get-WrapperImage $wrapper
         if (-not [string]::Equals($image, $startInfo.FileName, [StringComparison]::OrdinalIgnoreCase)) {
