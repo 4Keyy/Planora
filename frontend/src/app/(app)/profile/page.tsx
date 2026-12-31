@@ -446,7 +446,11 @@ function TwoFactorControls({ enabled, loading, refresh }: {
   const [missing, setMissing] = useState(false)
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
-  const heading = useRef<HTMLHeadingElement>(null)
+  // Focus on attachment, before the first paint. A status refresh must not
+  // take focus back from the acknowledgement button.
+  const focusCodes = useCallback((node: HTMLHeadingElement | null) => {
+    node?.focus()
+  }, [])
   const mounted = useRef(false)
 
   // A refresh can observe a change made elsewhere. Never revive the old form on a later refresh.
@@ -460,10 +464,6 @@ function TwoFactorControls({ enabled, loading, refresh }: {
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
-
-  useEffect(() => {
-    if (codes) heading.current?.focus()
-  }, [codes])
 
   const submit = async (action: "enable" | "confirm" | "disable") => {
     if (lock.current || (action === "confirm" && code.length !== 6) ||
@@ -542,7 +542,7 @@ function TwoFactorControls({ enabled, loading, refresh }: {
     <div className="min-w-0 space-y-4">
       {codes && (
         <div className="mx-auto max-w-lg space-y-3">
-          <h4 ref={heading} tabIndex={-1} className="scroll-mt-[var(--bar-clearance)] text-body font-bold text-ink">
+          <h4 ref={focusCodes} tabIndex={-1} className="scroll-mt-[var(--bar-clearance)] text-body font-bold text-ink">
             Save your recovery codes
           </h4>
           <p className="text-body-sm text-ink-subtle">

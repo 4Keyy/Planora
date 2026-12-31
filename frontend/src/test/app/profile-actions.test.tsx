@@ -487,6 +487,20 @@ describe("Two-factor recovery", () => {
     expect(button("Disable")).toBeDisabled()
   })
 
+  it("keeps keyboard focus on the acknowledgement during a background security refresh", async () => {
+    await begin()
+    const pending = Promise.withResolvers<{ data: { twoFactorEnabled: boolean } }>()
+    vi.mocked(api.get).mockReturnValueOnce(pending.promise)
+    vi.mocked(api.post).mockResolvedValueOnce(confirmed)
+    click(enable)
+    await screen.findByText(codes[0])
+    const acknowledge = button(ack)
+    acknowledge.focus()
+    await act(async () => pending.resolve({ data: { twoFactorEnabled: true } }))
+    expect(acknowledge).toHaveFocus()
+    expect(screen.getByText(codes[9])).toBeVisible()
+  })
+
   it("does not restore an obsolete setup or password after external status changes", async () => {
     await begin()
     twoFactorEnabled = true
