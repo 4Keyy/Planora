@@ -91,11 +91,11 @@ export function ChangeEmailForm({
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex flex-1 flex-col">
-      <div className="space-y-5">
+    <form onSubmit={submit} noValidate className="flex min-w-0 flex-1 flex-col">
+      <div className="space-y-4 sm:space-y-5">
         <div
           className={cn(
-            "flex flex-wrap items-center gap-3 rounded-lg border p-3",
+            "flex flex-wrap items-center gap-3 rounded-lg border p-3 transition-colors duration-fast motion-reduce:transition-none",
             verified !== false ? "border-line bg-paper-sunken" : "border-warn/30 bg-warn-surface",
           )}
         >
@@ -108,12 +108,12 @@ export function ChangeEmailForm({
           )}
           <span className="min-w-0 flex-[1_1_10rem]">
             <span className="block text-body-sm font-semibold text-ink [overflow-wrap:anywhere]">{currentEmail || "—"}</span>
-            <span className={cn("block text-caption font-semibold", verified !== false ? "text-ink-muted" : "text-warn")}>
+            <span className={cn("mt-0.5 block text-caption font-semibold", verified !== false ? "text-ink-muted" : "text-warn")}>
               {verified === null ? "Verification status unavailable" : verified ? "Verified" : "Not verified yet"}
             </span>
           </span>
           {verified === false && (
-            <Button type="button" variant="outline" size="sm" onClick={onResend} loading={resending} className="min-h-11 flex-auto">
+            <Button type="button" variant="outline" size="sm" onClick={onResend} loading={resending} className="min-h-11 flex-auto max-sm:w-full">
               Send link again
             </Button>
           )}
@@ -158,7 +158,7 @@ export function ChangeEmailForm({
         </Field>
         <AuthBanner message={banner} />
       </div>
-      <div className="mt-auto pt-6">
+      <div className="mt-auto pt-5 sm:pt-6">
         <Button type="submit" loading={saving} className="w-full">
           Change email
         </Button>

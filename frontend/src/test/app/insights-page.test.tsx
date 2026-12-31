@@ -78,6 +78,20 @@ describe("Insights", () => {
     }
   })
 
+  it("returns to report navigation without discarding the chosen archive shortcut", async () => {
+    vi.mocked(getTaskStatistics).mockResolvedValueOnce({ ...report(7), closedToday: 1 })
+    render(<Insights />)
+    const today = await screen.findByRole("button", { name: "Today · 1 closed" })
+    fireEvent.click(today)
+    const back = screen.getByRole("button", { name: "Back to top" })
+    back.focus()
+    fireEvent.click(back)
+    expect(screen.getByRole("navigation", { name: "Report navigation" })).toHaveFocus()
+    expect(today).toHaveAttribute("aria-pressed", "true")
+    expect(location.search).toBe("?days=7&bucket=closedDay&date=2026-03-11")
+    expect(getTaskStatistics).toHaveBeenCalledOnce()
+  })
+
   it("uses one Tab stop per chart and moves by week in the daily map without intercepting shortcuts", async () => {
     history.replaceState(null, "", "/insights?days=28&bucket=closedDay&date=2026-03-03")
     render(<Insights />)

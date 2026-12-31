@@ -66,15 +66,15 @@ export function AuthFrame({ children }: { children: ReactNode }) {
             <Link
               href="/"
               aria-label="Planora home"
-              className="-ml-2 inline-flex min-h-control items-center rounded-md px-2"
+              className="-ml-2 inline-flex min-h-control items-center rounded-md px-2 transition-[background-color,transform] duration-fast hover:bg-paper-sunken active:bg-line motion-safe:active:scale-[0.98]"
             >
               <Wordmark />
             </Link>
           </div>
         </header>
 
-        <main id="main" className="flex flex-1 justify-center px-4 pb-16 pt-4 sm:pt-12 lg:pt-16">
-          <div className="w-full max-w-md">
+        <main id="main" className="flex flex-1 justify-center px-4 pb-10 pt-4 sm:pb-16 sm:pt-12 lg:pt-16">
+          <div className="w-full min-w-0 max-w-md">
             {step !== null ? <RecoverySteps step={step} className="mb-6" /> : null}
             {children}
           </div>
@@ -121,7 +121,7 @@ export function RecoverySteps({ step, className }: { step: RecoveryStep; classNa
             <li
               key={item.step}
               aria-current={current ? "step" : undefined}
-              className="relative flex flex-col items-center gap-2"
+              className="relative flex min-w-0 flex-col items-center gap-2 text-center"
             >
               <span className="relative flex h-6 w-6 items-center justify-center">
                 {current ? (
@@ -145,7 +145,7 @@ export function RecoverySteps({ step, className }: { step: RecoveryStep; classNa
               </span>
               <span
                 className={cn(
-                  "text-caption font-semibold transition-colors duration-fast",
+                  "max-w-full text-balance text-caption font-semibold transition-colors duration-fast",
                   reached ? "text-ink" : "text-ink-muted",
                 )}
               >

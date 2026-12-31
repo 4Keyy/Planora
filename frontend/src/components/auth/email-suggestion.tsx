@@ -13,24 +13,23 @@ import { suggestEmailDomain } from "@/lib/auth-flow"
  * Callers pass the value as it was when the field lost focus, not on every keystroke —
  * "alex@gmai" is a typo only once the person has stopped typing.
  *
- * The button is inline text in a sentence, so it stays text-height and `.touch-target`
- * paints its 44px hit area; nothing else on the line is pressable.
+ * The suggestion can be longer than the field. Wrap the address as a unit first
+ * and give the button real height so it can't steal a tap from the input above.
  */
 export function EmailSuggestion({ email, onAccept }: { email: string; onAccept: (suggestion: string) => void }) {
   const suggestion = suggestEmailDomain(email)
   if (!suggestion) return null
 
   return (
-    <p className="mt-2 animate-slide-up text-body-sm text-ink-muted">
+    <p className="mt-1 flex animate-slide-up flex-wrap items-baseline gap-x-1 text-body-sm text-ink-muted">
       Did you mean{" "}
       <button
         type="button"
         onClick={() => onAccept(suggestion)}
-        className="touch-target break-all rounded-sm font-semibold text-ink underline decoration-line-strong underline-offset-4 transition-colors duration-fast hover:decoration-ink"
+        className="min-h-control min-w-0 rounded-sm text-left font-semibold text-ink underline decoration-line-strong underline-offset-4 transition-colors duration-fast [overflow-wrap:anywhere] hover:decoration-ink active:text-ink-muted"
       >
-        {suggestion}
+        {suggestion}<span aria-hidden="true">?</span>
       </button>
-      ?
     </p>
   )
 }

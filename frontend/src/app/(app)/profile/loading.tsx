@@ -18,13 +18,13 @@ export default function ProfileLoading() {
           {Array.from({ length: 4 }, (_, index) => (
             <div key={index} className="space-y-3 bg-paper p-3 sm:p-4">
               <div className="skeleton h-3 w-3/4 max-w-28 rounded" />
-              <div className="skeleton h-5 w-2/3 max-w-32 rounded xl:h-7" />
+              <div className="skeleton h-5 w-2/3 max-w-32 rounded sm:h-6" />
             </div>
           ))}
         </div>
       </div>
       <div className="grid gap-6 lg:grid-cols-[252px_minmax(0,1fr)] lg:gap-7">
-        <div className="skeleton h-36 rounded-xl min-[440px]:h-20 lg:h-80" />
+        <div className="skeleton h-36 rounded-xl min-[560px]:h-20 lg:h-80" />
         <div className="space-y-4">
           <div className="skeleton h-5 w-28 rounded" />
           <div className="skeleton h-4 w-3/4 max-w-xs rounded" />

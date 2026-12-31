@@ -264,7 +264,9 @@ const reduceBranchMotion = () => window.matchMedia?.("(prefers-reduced-motion: r
 // Real 44px columns keep neighbouring hit areas disjoint. Only the inner tiles
 // are painted, preserving the compact appearance without covering the input.
 const COMPOSE_BUTTON = "group/compose grid h-11 w-11 shrink-0 cursor-pointer place-items-center p-0 disabled:cursor-default"
-const COMPOSE_TILE = "pointer-events-none grid h-8 w-8 place-items-center rounded-[10px] transition-colors duration-fast"
+const COMPOSE_TILE = "pointer-events-none grid h-8 w-8 place-items-center rounded-[10px] transition-[color,background-color,transform] duration-fast ease-emphasized motion-safe:group-[:enabled:active]/compose:scale-95"
+const SAVE_EDIT = "min-h-11 rounded-sm bg-ink px-3 text-caption font-bold text-paper transition-colors duration-fast enabled:hover:bg-ink-muted enabled:active:bg-ink disabled:cursor-wait disabled:opacity-60"
+const CANCEL_EDIT = "min-h-11 rounded-sm px-2 text-caption font-bold text-ink-muted transition-colors duration-fast hover:bg-gray-100 hover:text-ink active:bg-line"
 
 // Resolves, for every reply, the root its thread hangs from — by walking the reply chain up until
 // it reaches a top-level message or a subtask. Returns:
@@ -1507,23 +1509,17 @@ function BranchTimeline({
               />
               <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                 <button
+                  type="button"
                   onClick={() => setEditingGenesis(false)}
-                  style={{
-                    background: "transparent", border: "none", cursor: "pointer",
-                    fontSize: 12, fontWeight: 700, color: "var(--pl-ink-muted)",
-                  }}
+                  className={CANCEL_EDIT}
                 >
                   Cancel
                 </button>
                 <button
+                  type="button"
                   onClick={handleGenesisSave}
                   disabled={submitting}
-                  style={{
-                    background: "var(--pl-ink)", border: "none", borderRadius: 9,
-                    padding: "6px 12px", cursor: "pointer",
-                    fontSize: 12, fontWeight: 700, letterSpacing: "0.05em",
-                    textTransform: "uppercase", color: "var(--pl-paper)",
-                  }}
+                  className={SAVE_EDIT}
                 >
                   {submitting ? "…" : genesisEditContent.trim() ? "Save" : "Delete"}
                 </button>
@@ -1753,7 +1749,7 @@ function BranchTimeline({
             >
               <div style={{
                 display: "flex", alignItems: "center", gap: 8,
-                marginBottom: 6, padding: "7px 8px 7px 10px",
+                marginBottom: 6, padding: "3px 4px 3px 10px",
                 background: "var(--pl-paper-sunken)",
                 border: "1px solid var(--pl-line)",
                 borderLeft: `2.5px solid ${replyDraft.type === "subtask" ? QUOTE_ACCENT_SUBTASK : QUOTE_ACCENT_COMMENT}`,
@@ -1770,7 +1766,7 @@ function BranchTimeline({
                   size={20}
                 />
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                     <span style={{
                       fontSize: 12, fontWeight: 700, letterSpacing: "0.05em",
                       textTransform: "uppercase", color: "var(--pl-ink-muted)", lineHeight: 1.2,
@@ -1806,26 +1802,13 @@ function BranchTimeline({
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={cancelReply}
                   aria-label="Cancel reply"
                   title="Cancel reply (Esc)"
-                  style={{
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    width: 22, height: 22, borderRadius: 7, border: "none",
-                    background: "transparent", cursor: "pointer", padding: 0,
-                    color: "var(--pl-ink-subtle)", flexShrink: 0,
-                    transition: "background 120ms, color 120ms",
-                  }}
-                  onMouseEnter={(e) => {
-                    (e.currentTarget as HTMLButtonElement).style.background = "var(--pl-gray-150)"
-                    ;(e.currentTarget as HTMLButtonElement).style.color = "var(--pl-ink-muted)"
-                  }}
-                  onMouseLeave={(e) => {
-                    (e.currentTarget as HTMLButtonElement).style.background = "transparent"
-                    ;(e.currentTarget as HTMLButtonElement).style.color = "var(--pl-ink-subtle)"
-                  }}
+                  className="grid h-11 w-11 shrink-0 place-items-center rounded-md text-ink-muted transition-colors duration-fast hover:bg-line hover:text-ink focus-visible:bg-line active:bg-line-strong"
                 >
-                  <X size={11} strokeWidth={2.5} />
+                  <X size={15} strokeWidth={2.5} aria-hidden />
                 </button>
               </div>
             </motion.div>
@@ -1842,7 +1825,7 @@ function BranchTimeline({
             <div style={{
               display: "inline-flex", alignItems: "center", gap: 5,
               background: "var(--pl-accent-surface)", border: "1px solid var(--pl-accent-surface)",
-              borderRadius: 8, padding: "4px 8px 4px 7px",
+              borderRadius: 8, paddingLeft: 8,
             }}>
               {composeMode === "description"
                 ? <FileText size={11} color="var(--pl-accent)" strokeWidth={2.2} />
@@ -1854,20 +1837,13 @@ function BranchTimeline({
                 {composeMode === "description" ? "Description" : "Subtask"}
               </span>
               <button
+                type="button"
                 onClick={exitComposeMode}
                 aria-label={composeMode === "description" ? "Cancel writing a description" : "Cancel adding a subtask"}
-                className="touch-target"
-                style={{
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  width: 16, height: 16, borderRadius: 4, border: "none",
-                  background: "transparent", cursor: "pointer", padding: 0,
-                  color: "var(--pl-accent)", marginLeft: 1,
-                }}
-                onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--pl-accent-surface)" }}
-                onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "transparent" }}
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-sm text-accent transition-colors duration-fast hover:bg-line active:bg-line-strong"
                 title="Cancel"
               >
-                <X size={10} strokeWidth={2.5} />
+                <X size={15} strokeWidth={2.5} aria-hidden />
               </button>
             </div>
             <span style={{ fontSize: 12, fontWeight: 600, color: "var(--pl-ink-muted)" }}>
@@ -1965,6 +1941,9 @@ function BranchTimeline({
                 boxShadow: "var(--pl-shadow-lg)",
                 padding: 6,
                 minWidth: 200,
+                maxHeight: "min(18rem, 45dvh)",
+                overflowY: "auto",
+                overscrollBehavior: "contain",
                 zIndex: tokens.layer.popover,
                 transformOrigin: "bottom left",
               }}
@@ -2197,7 +2176,7 @@ function BranchTimeline({
                 setPlusMenuOpen(false)
                 setFormatting(open => !open)
               }}>
-              <span className={cn(COMPOSE_TILE, "text-sm font-bold", formatting ? "bg-accent-surface text-accent" : "text-ink-muted group-hover/compose:bg-gray-100")}>Aa</span>
+              <span className={cn(COMPOSE_TILE, "text-body-sm font-bold", formatting ? "bg-accent-surface text-accent" : "text-ink-muted group-hover/compose:bg-gray-100")}>Aa</span>
             </button>
           )}
           <button
@@ -3087,7 +3066,7 @@ function ReplyQuote({
     <button
       type="button"
       onClick={() => { if (clickable) onJump!(c.replyToType!, c.replyToId!) }}
-      className="bg-gray-100 enabled:hover:bg-gray-200 enabled:focus-visible:bg-gray-200"
+      className="min-h-11 bg-gray-100 enabled:hover:bg-gray-200 enabled:focus-visible:bg-gray-200 enabled:active:bg-line"
       tabIndex={clickable ? 0 : -1}
       disabled={!clickable}
       aria-label={clickable
@@ -3332,7 +3311,7 @@ function MessageItem({
   const present = useIsPresent()
   if (!present) return retiredRow()
   const showActions = compactActions || hovered || actionsFocused
-  const actionClass = "flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent hover:bg-line"
+  const actionClass = "flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent transition-colors duration-fast hover:bg-line focus-visible:bg-line active:bg-line-strong"
   const isEditing = editingId === c.id
   const canAct    = c.isOwn || isOwner
   // Default: show the quote whenever this comment is a reply (main rail / orphan). Threads override.
@@ -3340,7 +3319,7 @@ function MessageItem({
   const actions = !isEditing && (
     <div
       className={cn(
-        "flex flex-wrap",
+        "flex flex-wrap transition-opacity duration-fast focus-within:transition-none",
         compactActions ? "-mx-2 mt-1 justify-end" : "-mr-2 -mt-2 ml-auto",
         showActions ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
       )}
@@ -3478,14 +3457,8 @@ function MessageItem({
             }}
           />
           <div style={{ display: "flex", gap: 6 }}>
-            <button type="button" className="min-h-11" onClick={() => onEditSave(c.id)} disabled={submitting} style={{
-              background: "var(--pl-ink)", border: "none", borderRadius: 8, padding: "4px 10px",
-              fontSize: 12, fontWeight: 700, color: "var(--pl-paper)", cursor: "pointer",
-            }}>Save</button>
-            <button type="button" className="min-h-11" onClick={onEditCancel} style={{
-              background: "none", border: "none", padding: "4px 8px",
-              fontSize: 12, fontWeight: 600, color: "var(--pl-ink-muted)", cursor: "pointer",
-            }}>Cancel</button>
+            <button type="button" className={SAVE_EDIT} onClick={() => onEditSave(c.id)} disabled={submitting}>Save</button>
+            <button type="button" className={CANCEL_EDIT} onClick={onEditCancel}>Cancel</button>
           </div>
         </div>
       ) : c.format === "markdown-v1" ? (

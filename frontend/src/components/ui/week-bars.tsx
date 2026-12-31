@@ -3,8 +3,12 @@
 import Link from "next/link"
 import { useState } from "react"
 import { Enter, useEnterEach } from "@/components/animated/entrance"
+import { UI_LOCALE } from "@/lib/datetime"
 import type { WeekChart } from "@/utils/dashboard-week"
 import { cn } from "@/lib/utils"
+
+const weekday = new Intl.DateTimeFormat(UI_LOCALE, { weekday: "short", timeZone: "UTC" })
+const compact = new Intl.NumberFormat(UI_LOCALE, { notation: "compact", maximumFractionDigits: 0 })
 
 export interface WeekBarsProps {
   /** Exactly the week checked by the reader, even if midnight passes before paint. */
@@ -28,7 +32,7 @@ export function WeekBars({ chart, className, entranceAt = 0, ready = true, inter
       {/* The whole week is readable without moving through each link. */}
       <span className="sr-only">{chart.description}</span>
 
-      <div aria-hidden="true" className="flex items-end gap-1" style={{ height: 34 }}>
+      <div aria-hidden="true" className="flex items-end sm:gap-1" style={{ height: 34 }}>
         {days.map((d, i) => {
           const isLast = i === days.length - 1
           // An empty day still draws a 2px seat, so the week reads as seven days
@@ -52,21 +56,21 @@ export function WeekBars({ chart, className, entranceAt = 0, ready = true, inter
         })}
       </div>
 
-      <div aria-hidden="true" className={cn("flex gap-1", labels.className)} style={labels.style}>
+      <div aria-hidden="true" className={cn("flex sm:gap-1", labels.className)} style={labels.style}>
         {days.map((d, i) => (
           <span
             key={d.date}
             className={cn(
-              "flex-1 text-center text-caption font-semibold",
+              "min-w-0 flex-1 text-center text-caption font-semibold",
               i === days.length - 1 ? "text-ink" : "text-ink-muted",
             )}
           >
-            {d.label}
+            {weekday.format(new Date(d.date))}
           </span>
         ))}
       </div>
       {interactive && (
-        <div className="absolute inset-0 grid grid-cols-7 gap-1" role="group" aria-label="Closed tasks by date">
+        <div className="absolute inset-0 grid grid-cols-7 sm:gap-1" role="group" aria-label="Closed tasks by date">
           {days.map((d, index) => (
             <Link key={d.date} href={"/insights?bucket=closedDay&date=" + d.date} prefetch={false}
               title={d.title} aria-label={d.title + " closed"} tabIndex={index === tabStop ? 0 : -1}
@@ -79,9 +83,10 @@ export function WeekBars({ chart, className, entranceAt = 0, ready = true, inter
                 event.preventDefault()
                 event.currentTarget.parentElement?.querySelectorAll("a")[next]?.focus()
               }}
-              className="group relative rounded-md transition-colors duration-fast hover:bg-accent/10 focus-visible:bg-accent/10 active:bg-accent/20">
-              <span aria-hidden data-value={d.closed}
-                className="pointer-events-none absolute bottom-full left-1/2 z-10 -translate-x-1/2 rounded-md bg-ink px-2 py-1 text-caption font-semibold tabular-nums text-paper opacity-0 transition-[transform,opacity] duration-fast before:content-[attr(data-value)] group-hover:opacity-100 group-focus-visible:opacity-100 motion-safe:group-hover:-translate-y-1 motion-safe:group-focus-visible:-translate-y-1 motion-reduce:transition-none" />
+              className="group relative rounded-md transition-colors duration-fast hover:bg-accent/10 focus-visible:bg-accent/10 active:bg-accent/20 motion-reduce:transition-none">
+              {/* Reveal the count inside its column, clear of the total above and the date below. */}
+              <span aria-hidden data-value={d.closed > 999 ? compact.format(d.closed) : d.closed}
+                className="pointer-events-none absolute inset-x-0 top-0 mx-auto grid h-[34px] w-fit min-w-7 place-items-center rounded-md bg-ink px-0.5 text-caption font-semibold tabular-nums text-paper opacity-0 transition-[transform,opacity] duration-fast before:content-[attr(data-value)] group-hover:opacity-100 group-focus-visible:opacity-100 group-active:opacity-100 motion-safe:scale-95 motion-safe:group-hover:scale-100 motion-safe:group-focus-visible:scale-100 motion-reduce:transition-none" />
             </Link>
           ))}
         </div>

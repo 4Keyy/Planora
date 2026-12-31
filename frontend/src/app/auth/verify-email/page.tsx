@@ -10,7 +10,7 @@ import { sessionSignal } from "@/lib/session-epoch"
 import { getAuthRequestMessage, getLinkRequestMessage, getResponseStatus, getVerifyErrorKind } from "@/lib/errors"
 import { useAuthStore } from "@/store/auth"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { AuthBanner, AuthCard, AuthMark } from "@/components/auth/auth-chrome"
+import { AuthBanner, AuthCard, AuthLinkPending, AuthMark } from "@/components/auth/auth-chrome"
 import { cn } from "@/lib/utils"
 
 /**
@@ -227,7 +227,7 @@ function Verification({ token }: { token: string }) {
 
 export default function VerifyEmailPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen" aria-busy="true" />}>
+    <Suspense fallback={<AuthLinkPending />}>
       <VerifyEmailContent />
     </Suspense>
   )

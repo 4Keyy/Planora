@@ -8,6 +8,9 @@ import { InkCheck } from "@/components/ui/ink-check"
 import { DURATION_UI, EASE_OUT_EXPO } from "@/lib/animations"
 import { cn } from "@/lib/utils"
 
+const CARD = "rounded-xl border border-line bg-paper px-5 py-6 shadow-lg sm:p-10"
+const MARK = "flex h-12 w-12 animate-scale-in items-center justify-center rounded-full border border-line bg-paper-sunken text-ink sm:h-14 sm:w-14"
+
 /**
  * The furniture every auth screen is built from: one card, one mark, one banner.
  *
@@ -42,9 +45,7 @@ export function AuthCard({
   className?: string
 }) {
   return (
-    <section
-      className={cn("rounded-xl border border-line bg-paper px-6 py-8 shadow-lg sm:px-10 sm:py-10", className)}
-    >
+    <section className={cn(CARD, className)}>
       <div className="flex flex-col items-center text-center">
         {mark}
         {/* Balanced wrapping: a centred two-line heading that ends on one word ("email",
@@ -53,18 +54,32 @@ export function AuthCard({
         <h1
           className={cn(
             "text-balance text-title font-bold tracking-tight text-ink sm:text-display-sm",
-            mark ? "mt-5" : null,
+            mark ? "mt-4 sm:mt-5" : null,
           )}
         >
           {title}
         </h1>
-        {lead ? <p className="mt-2 max-w-sm text-balance text-body text-ink-muted">{lead}</p> : null}
+        {lead ? <p className="mt-2 w-full max-w-sm text-balance text-body text-ink-muted [overflow-wrap:anywhere]">{lead}</p> : null}
       </div>
-      {children ? <div className="mt-8">{children}</div> : null}
+      {children ? <div className="mt-6 sm:mt-8">{children}</div> : null}
       {footer ? (
-        <div className="mt-8 border-t border-line pt-6 text-center text-body-sm text-ink-muted">{footer}</div>
+        <div className="mt-6 border-t border-line pt-3 text-center text-body-sm text-ink-muted sm:mt-8 sm:pt-4">{footer}</div>
       ) : null}
     </section>
+  )
+}
+
+/** Keep the same top edge while the email link's search parameters become available. */
+export function AuthLinkPending() {
+  return (
+    <div role="status" aria-busy="true" className={cn(CARD, "skeleton-defer")}>
+      <span className="sr-only">Loading link</span>
+      <div className="skeleton mx-auto h-12 w-12 rounded-full sm:h-14 sm:w-14" />
+      <div className="skeleton mx-auto mt-4 h-7 w-3/4 rounded-md sm:mt-5 sm:h-9" />
+      <div className="skeleton mx-auto mt-3 h-4 w-5/6 rounded-sm" />
+      <div className="skeleton mx-auto mt-2 h-4 w-2/3 rounded-sm" />
+      <div className="skeleton mt-6 h-control-lg rounded-md sm:mt-8" />
+    </div>
   )
 }
 
@@ -79,20 +94,14 @@ export function AuthCard({
 export function AuthMark({ icon }: { icon: LucideIcon | "check" }) {
   if (icon === "check") {
     return (
-      <span
-        aria-hidden="true"
-        className="flex h-14 w-14 animate-scale-in items-center justify-center rounded-full border border-line bg-paper-sunken"
-      >
+      <span aria-hidden="true" className={MARK}>
         <InkCheck size={24} />
       </span>
     )
   }
   const Icon = icon
   return (
-    <span
-      aria-hidden="true"
-      className="flex h-14 w-14 animate-scale-in items-center justify-center rounded-full border border-line bg-paper-sunken text-ink"
-    >
+    <span aria-hidden="true" className={MARK}>
       <Icon className="h-6 w-6" strokeWidth={1.75} />
     </span>
   )
@@ -122,7 +131,7 @@ export function AuthBanner({ message, tone = "alert" }: { message: string | null
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: DURATION_UI, ease: EASE_OUT_EXPO }}
       className={cn(
-        "rounded-md border px-4 py-3 text-body-sm",
+        "rounded-md border px-4 py-3 text-body-sm [overflow-wrap:anywhere]",
         tone === "alert" ? "border-alert/25 bg-alert-surface text-alert" : "border-line bg-paper-sunken text-ink-muted",
       )}
     >
@@ -131,10 +140,6 @@ export function AuthBanner({ message, tone = "alert" }: { message: string | null
   )
 }
 
-/**
- * An inline link inside a card's footer sentence. `.touch-target` paints a 44px hit area
- * around the 18px line of text without moving anything: the footer holds one link on its
- * own line, so the enlarged area cannot overlap a neighbour's.
- */
+/** Keep the link together if a narrow footer wraps onto a second line. */
 export const AUTH_LINK_CLASS =
-  "touch-target rounded-sm font-semibold text-ink underline decoration-line-strong underline-offset-4 transition-colors duration-fast hover:decoration-ink"
+  "inline-flex min-h-control min-w-touch items-center justify-center rounded-sm font-semibold text-ink underline decoration-line-strong underline-offset-4 transition-colors duration-fast hover:decoration-ink active:text-ink-muted"

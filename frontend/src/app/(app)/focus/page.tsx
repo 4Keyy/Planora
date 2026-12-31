@@ -22,7 +22,7 @@ import { TaskPicker } from "./task-picker"
 import { useFocusJournal } from "./use-focus-journal"
 
 const panel = "min-w-0 rounded-xl border border-line bg-paper p-4 shadow-sm sm:p-6 lg:p-8"
-const link = "inline-flex min-h-11 items-center gap-1 rounded-sm text-body-sm font-semibold text-accent hover:underline"
+const link = "group inline-flex min-h-11 items-center gap-2 rounded-md text-body-sm font-semibold text-accent underline-offset-4 hover:underline active:opacity-70 disabled:pointer-events-none disabled:opacity-50"
 const shortDate = (d: string) => formatDay(d, { month: "short", day: "numeric" })
 const secondsLabel = new Intl.NumberFormat(UI_LOCALE, { maximumFractionDigits: 7 })
 const clock = "font-bold tracking-tight tabular-nums [overflow-wrap:anywhere]"
@@ -47,12 +47,13 @@ function Timer({ active, at }: { active: FocusSession | null; at: number }) {
 
   const time = focusClock(elapsed)
   return (
-    <div className="my-5 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-ink px-4 py-5 text-paper motion-reduce:justify-center sm:p-6">
+    <div className="my-5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-ink px-3 py-5 text-paper motion-reduce:justify-center min-[360px]:gap-3 min-[360px]:px-4 sm:p-6">
       <p role="timer" aria-label="Session time" aria-live="off"
-        className={cn(clock, "min-w-0", time.length > 9 ? "text-title sm:text-display-sm" : "text-display-sm sm:text-display xl:text-hero")}>
+        className={cn(clock, "min-w-0", time.length > 9 ? "text-title sm:text-display-sm" : "text-display-sm sm:text-display xl:text-hero",
+          time.length === 9 && "max-[359px]:text-title")}>
         {time}
       </p>
-      <svg aria-hidden="true" viewBox="0 0 64 64" className="size-12 shrink-0 motion-reduce:hidden sm:size-16" fill="none" stroke="currentColor">
+      <svg aria-hidden="true" viewBox="0 0 64 64" className="size-10 shrink-0 motion-reduce:hidden min-[360px]:size-12 sm:size-16" fill="none" stroke="currentColor">
         <circle cx="32" cy="32" r="30" className="text-paper-subtle" />
         <circle cx="32" cy="32" r="25" pathLength="12" strokeDasharray="0.14 0.86" strokeWidth="4" className="text-paper-muted" />
         <g className="origin-center motion-safe:transition-transform motion-safe:duration-base motion-safe:ease-emphasized"
@@ -76,15 +77,15 @@ function TimeLog({ report, journal, remove, deleting }: {
   const sessions = task ? report.sessions.filter(s => s.taskId.toLowerCase() === task) : report.sessions
   const disabled = journal.phase !== "ready"
   return (
-    <section className={panel} aria-labelledby="time-log">
+    <section className={cn(panel, "max-[359px]:-mx-4 max-[359px]:rounded-none max-[359px]:border-x-0")} aria-labelledby="time-log">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="time-log" className="text-title-sm font-bold">Recorded time</h2>
-        <div className="grid w-full grid-cols-3 rounded-xl bg-paper-sunken p-1 sm:w-auto" role="group" aria-label="Report period">
+        <div className="grid w-full grid-cols-3 gap-1 rounded-xl bg-paper-sunken p-1 sm:w-auto" role="group" aria-label="Report period">
           {([1, 7, 28] as const).map(days => (
             <button key={days} aria-pressed={days === journal.period} onClick={() => journal.choosePeriod(days)}
               disabled={journal.phase === "saving"}
-              className={cn("min-h-11 rounded-lg px-1 text-body-sm font-semibold motion-safe:transition-colors duration-fast sm:px-4",
-                days === journal.period ? "bg-paper shadow-sm forced-colors:underline" : "text-ink-muted hover:text-ink")}>
+              className={cn("min-h-11 rounded-lg px-1 text-body-sm font-semibold focus-visible:z-10 motion-safe:transition-[color,background-color,box-shadow] duration-fast enabled:active:bg-accent-surface disabled:opacity-50 sm:px-4",
+                days === journal.period ? "bg-paper shadow-sm forced-colors:underline" : "text-ink-muted enabled:hover:bg-paper enabled:hover:text-ink")}>
               {days === 1 ? "Today" : days + " days"}
             </button>
           ))}
@@ -97,13 +98,13 @@ function TimeLog({ report, journal, remove, deleting }: {
         <span className="block">Includes active time up to {formatDateTime(report.asOfUtc)}.</span>
       </p>
       <Activity key={report.from} days={report.days} />
-      <details className="mt-2">
-        <summary className="min-h-11 cursor-pointer py-3 text-body-sm font-semibold text-accent">Daily breakdown</summary>
+      <details className="mt-3">
+        <summary className="-mx-2 min-h-11 cursor-pointer scroll-mt-[var(--bar-clearance)] rounded-md px-2 py-3 text-body-sm font-semibold text-accent hover:bg-paper-sunken active:bg-accent-surface">Daily breakdown</summary>
         <p className="text-caption text-ink-muted">Exact total · {secondsLabel.format(report.totalSeconds)} seconds</p>
-        <dl className="mt-2 grid gap-2 text-body-sm">
+        <dl className="mt-3 grid gap-x-6 text-body-sm sm:grid-cols-2 lg:grid-cols-4">
           {report.days.map(day => (
-            <div key={day.date} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <dt className="w-24">{shortDate(day.date)}</dt>
+            <div key={day.date} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line py-2">
+              <dt className="text-ink-muted">{shortDate(day.date)}</dt>
               <dd className="break-all tabular-nums">{secondsLabel.format(day.seconds)} s</dd>
             </div>
           ))}
@@ -188,10 +189,10 @@ function Workspace({ journal, afterSave, draft, setDraft, draftWeek, setDraftWee
 
   return (
     <>
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:gap-6">
+      <div className={cn("grid items-start gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:gap-6", !active && !plan && "lg:items-stretch")}>
         <Enter tier="panel" at={120} className="min-w-0">
-          <section aria-labelledby="timer-heading" className={panel}>
-            <p className={cn(FIELD_LABEL_CLASS, "inline-flex items-center gap-2 rounded-full px-3 py-1.5",
+          <section aria-labelledby="timer-heading" className={cn(panel, "flex h-full flex-col")}>
+            <p className={cn(FIELD_LABEL_CLASS, "inline-flex items-center gap-2 self-start rounded-full px-3 py-1.5",
               active?.status === "running" ? "bg-accent text-accent-ink" : "bg-accent-surface text-accent")}>
               {active?.status === "paused" ? <Pause size={12} aria-hidden /> : <span aria-hidden className="size-2 rounded-full bg-current" />}
               {active?.status ?? "Timer"}
@@ -206,10 +207,10 @@ function Workspace({ journal, afterSave, draft, setDraft, draftWeek, setDraftWee
                   : active ? "This task is closed. Reopen it to resume, or stop or switch tasks."
                     : "Choose one open task to start a private session."}
             </p>
-            <div className="flex flex-wrap items-center gap-2">
+            <div role="group" aria-label="Session controls" className="mt-auto flex flex-wrap items-center gap-3">
               {active ? (
                 <>
-                  <div className="flex flex-1 flex-wrap gap-2">
+                  <div className="flex flex-1 flex-wrap gap-3">
                     {(active.status === "running" || active.canResume) && (
                       <Button id="timer-control" className="min-w-28 flex-1 px-3" disabled={saving}
                         loading={pending?.action === "pause" || pending?.action === "resume"}
@@ -222,7 +223,7 @@ function Workspace({ journal, afterSave, draft, setDraft, draftWeek, setDraftWee
                       <Square size={16} aria-hidden /> Stop
                     </Button>
                   </div>
-                  <div className="flex w-full items-center justify-between gap-2 sm:w-auto">
+                  <div className="flex w-full items-center justify-between gap-3 sm:w-auto">
                     <Button variant="ghost" className="px-3" disabled={saving} loading={pending?.action === "switch"} onClick={() => choose("timer")}>
                       <ArrowRightLeft size={16} aria-hidden /> Switch task
                     </Button>
@@ -238,7 +239,7 @@ function Workspace({ journal, afterSave, draft, setDraft, draftWeek, setDraftWee
           </section>
         </Enter>
         <Enter tier="panel" at={170} className="min-w-0">
-          <section aria-labelledby="plan-heading" className={panel}>
+          <section aria-labelledby="plan-heading" className={cn(panel, "flex h-full flex-col")}>
             <h2 tabIndex={-1} className="flex scroll-mt-[var(--bar-clearance)] items-center gap-2 text-title-sm font-bold" id="plan-heading">
               <CalendarDays size={20} aria-hidden /> Weekly plan
             </h2>
@@ -262,13 +263,13 @@ function Workspace({ journal, afterSave, draft, setDraft, draftWeek, setDraftWee
                   <div className="h-full origin-left rounded-full bg-accent motion-safe:transition-transform motion-safe:duration-base forced-colors:bg-[CanvasText]"
                     style={{ transform: "scaleX(" + plan.completed / plan.total + ")" }} />
                 </div>
-                <ul className="mt-4 max-h-96 divide-y divide-line overflow-y-auto p-1">
+                <ul className="-mx-1 mt-4 max-h-96 scroll-py-1 divide-y divide-line overflow-y-auto p-1">
                   {plan.items.map(item => {
                     const current = item.taskId.toLowerCase() === active?.taskId.toLowerCase()
                     return (
-                      <li key={item.taskId} className="flex items-center gap-2 py-1">
+                      <li key={item.taskId} className="flex items-center gap-3 py-1.5">
                         <Link href={"/branch/" + item.taskId} prefetch={false}
-                          className={cn("flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-body-sm underline-offset-4 hover:underline motion-safe:transition-colors duration-fast",
+                          className={cn("flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-body-sm underline-offset-4 hover:underline active:bg-accent-surface motion-safe:transition-colors duration-fast",
                             current ? "bg-accent-surface" : "hover:bg-paper-sunken")}>
                           {item.completed ? <Check size={16} aria-hidden className="shrink-0" />
                             : <Circle size={16} aria-hidden className="shrink-0 text-ink-muted" />}
@@ -276,7 +277,7 @@ function Workspace({ journal, afterSave, draft, setDraft, draftWeek, setDraftWee
                           <span className={cn("min-w-0 [overflow-wrap:anywhere]", item.completed ? "text-ink-muted line-through" : "font-semibold")}>
                             {item.displayTitle}
                           </span>
-                          {current && <span className="ml-auto shrink-0 text-caption font-semibold capitalize">{active?.status}</span>}
+                          {current && <span className="ml-auto shrink-0 rounded-full bg-paper px-2 py-1 text-caption font-semibold capitalize">{active?.status}</span>}
                         </Link>
                         {!active && !item.completed && (
                           <Button variant="ghost" size="icon" className="shrink-0 rounded-full bg-paper-sunken text-accent hover:bg-accent-surface" disabled={saving}
@@ -290,18 +291,18 @@ function Workspace({ journal, afterSave, draft, setDraft, draftWeek, setDraftWee
                     )
                   })}
                 </ul>
-                <Button variant="ghost" className="mt-2" disabled={saving} loading={pending?.action === "deletePlan"} onClick={() => setRemoval({ action: "deletePlan" })}>
+                <Button variant="ghost" className="mt-3 self-start" disabled={saving} loading={pending?.action === "deletePlan"} onClick={() => setRemoval({ action: "deletePlan" })}>
                   <Trash2 size={16} aria-hidden /> Delete plan
                 </Button>
               </>
             ) : (
               <>
-                <div className="mt-5 grid grid-cols-7 gap-1 rounded-lg bg-paper-sunken p-2">
+                <div className="mt-5 grid grid-cols-7 gap-1 rounded-lg bg-paper-sunken p-2 sm:p-3">
                   {Array.from({ length: 7 }, (_, index) => {
                     const date = addDays(monday, index)
                     return (
                       <time key={date} dateTime={date} aria-current={date === today ? "date" : undefined}
-                        className="flex flex-col items-center gap-1 rounded-md py-2 text-caption text-ink-muted aria-[current=date]:bg-ink aria-[current=date]:text-paper forced-colors:aria-[current=date]:underline">
+                        className="flex flex-col items-center gap-1 rounded-md py-2 text-caption text-ink-muted aria-[current=date]:bg-ink aria-[current=date]:text-paper forced-colors:aria-[current=date]:underline sm:gap-2 sm:py-3">
                         {formatDay(date, { weekday: "short" }).slice(0, 2)}
                         <span className="text-body-sm font-bold tabular-nums">{Number(date.slice(-2))}</span>
                       </time>
@@ -311,7 +312,7 @@ function Workspace({ journal, afterSave, draft, setDraft, draftWeek, setDraftWee
                 <p className="my-5 text-body-sm text-ink-muted">
                   Pick open tasks for the week. Your list stays fixed, even if a deadline moves.
                 </p>
-                <Button variant="outline" className="w-full sm:w-auto" disabled={saving} loading={pending?.action === "plan"}
+                <Button variant="outline" className="mt-auto w-full self-start sm:w-auto" disabled={saving} loading={pending?.action === "plan"}
                   onClick={() => choose("plan")}>Plan this week</Button>
               </>
             )}
@@ -357,7 +358,7 @@ function PersonalJournal() {
             {phase === "saving" ? "Saving…" : notice === "Saved." ? notice : ""}
           </span>
           <button className={cn(link, "order-first sm:order-last")} disabled={phase !== "ready"} onClick={refresh}>
-            <RefreshCw size={16} aria-hidden /> Refresh
+            <RefreshCw size={16} aria-hidden className="motion-safe:transition-transform duration-base motion-safe:group-hover:rotate-45" /> Refresh
           </button>
         </div>
       } />
@@ -389,8 +390,8 @@ export default function Focus() {
   const viewer = useAuthStore(s => s.isAuthenticated ? s.user?.userId : undefined)
   const epoch = useAuthStore(() => sessionEpoch())
   return (
-    <div className="mx-auto max-w-6xl space-y-5 pb-8 text-ink">
-      <Link href="/dashboard" className={link}><ArrowLeft size={16} aria-hidden /> Dashboard</Link>
+    <div className="mx-auto max-w-6xl space-y-5 pb-8 text-ink lg:space-y-6">
+      <Link href="/dashboard" className={link}><ArrowLeft size={16} aria-hidden className="motion-safe:transition-transform duration-fast motion-safe:group-hover:-translate-x-1" /> Dashboard</Link>
       {viewer && !isDemoSession() ? <PersonalJournal key={viewer + ":" + epoch} />
         : <PageHeader title="Focus" description="Sign in to record time and plan your week." />}
     </div>

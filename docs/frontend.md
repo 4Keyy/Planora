@@ -888,6 +888,9 @@ seconds. Otherwise the palette requests both pages in parallel when it opens.
 `MasonryColumns` uses a plain CSS grid on the server and during hydration.
 Grids mounted after hydration start at the current breakpoint so newly fetched
 cards measure their height at the final column width on the first layout pass.
+A zero-height child tracks grid width. The same observer reads each card’s
+fractional height. Writing the total back to the grid therefore leaves the
+observed width and card sizes alone, avoiding a resize loop in WebKit.
 The grid re-deals every card on each change of the list or of the
 column count: in list order, each card to the shortest column, the leftmost of
 those within a row of it (`ROW_PX`, 24px), by measured height (`dealColumns`).
@@ -1131,7 +1134,18 @@ either the directory or a conversation.
 
 ### Keeping a place while data changes
 
-The profile keeps section anchors usable from the keyboard. The friends section
+The dashboard loads its fixed keyboard guide only for a pointer that supports
+hover. A media query change handles a mouse connected later. The branch loads
+the chat sharing controls only for eligible owners and reserves their row
+while the module arrives. Sending still rechecks the audience.
+
+On the public page, preserve the server's element types and initial styles
+through hydration. Apply reduced motion in CSS where possible. If a widget
+needs different markup, read the preference after hydration. The toast stack
+uses the same initial transitions in both renders and CSS zeroes their duration.
+
+In the profile, **Sections** returns focus to the active navigation item and
+preserves the section hash. The friends section
 can search across result pages and filter contacts by state. The chat search
 works within loaded messages. The reply preview leads back to its source.
 Uncertain sends keep their original command ID and friendship context across

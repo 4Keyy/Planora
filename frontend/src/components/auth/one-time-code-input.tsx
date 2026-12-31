@@ -51,7 +51,7 @@ export const OneTimeCodeInput = forwardRef<HTMLInputElement, OneTimeCodeInputPro
 
   return (
     <div className="relative">
-      <div aria-hidden="true" className="grid grid-cols-6 gap-2">
+      <div aria-hidden="true" className="grid grid-cols-6 gap-1.5 sm:gap-2">
         {Array.from({ length: CODE_LENGTH }, (_, i) => {
           const digit = value[i]
           const active = focused && i === caret
@@ -59,7 +59,7 @@ export const OneTimeCodeInput = forwardRef<HTMLInputElement, OneTimeCodeInputPro
             <span
               key={i}
               className={cn(
-                "flex h-14 items-center justify-center rounded-md bg-paper text-title font-bold tabular-nums text-ink",
+                "flex h-12 items-center justify-center rounded-md bg-paper text-title font-bold tabular-nums text-ink sm:h-14",
                 "transition-[border-color,box-shadow] duration-base ease-emphasized",
                 invalid
                   ? cn("border-2 border-alert", active && "ring-[3px] ring-alert/[0.12]")
@@ -72,7 +72,7 @@ export const OneTimeCodeInput = forwardRef<HTMLInputElement, OneTimeCodeInputPro
                 {digit ? (
                   <motion.span
                     key={`${i}-${digit}`}
-                    initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
+                    initial={reduce ? false : { opacity: 0, scale: 0.95 }}
                     animate={{ opacity: 1, scale: 1 }}
                     transition={{ duration: DURATION_FAST, ease: EASE_OUT_EXPO }}
                   >

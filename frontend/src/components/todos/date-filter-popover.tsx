@@ -68,11 +68,11 @@ export function DateFilterPopover({ start, end, onChange, onClear }: DateFilterP
   return (
     <div ref={wrapRef} className="relative">
       {/* Trigger — styled to match the plate's "F to filter" pill so the calendar reads as native to
-          the filter bar. Fixed h-10 keeps the plate exactly the same height as before. */}
+          the filter bar. Inset the border so both targets retain the full control height. */}
       <div
         className={cn(
-          "flex h-10 items-center gap-0.5 rounded-lg border bg-gray-100/80 pl-1 pr-1 transition-colors",
-          open ? "border-line-strong bg-paper" : "border-line/60",
+          "flex h-11 items-center gap-1 rounded-md bg-paper-sunken ring-1 ring-inset transition-colors duration-fast",
+          open ? "ring-line-strong bg-paper" : "ring-line",
         )}
       >
         <button
@@ -81,7 +81,7 @@ export function DateFilterPopover({ start, end, onChange, onClear }: DateFilterP
           aria-expanded={open}
           aria-haspopup="dialog"
           aria-controls={panelId}
-          className="touch-target flex h-8 max-w-[220px] items-center gap-2 rounded-md px-2.5 text-caption font-bold text-ink-muted transition-colors hover:bg-paper hover:text-ink cursor-pointer"
+          className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-3 text-body-sm font-semibold text-ink-muted transition-colors duration-fast hover:text-ink active:bg-line sm:max-w-44 md:max-w-[220px]"
         >
           <CalendarSearch className="h-4 w-4 flex-shrink-0 text-ink-subtle" strokeWidth={1.8} aria-hidden="true" />
           <span className={cn("truncate", hasFilter ? "text-ink" : "text-ink-muted")}>
@@ -102,7 +102,7 @@ export function DateFilterPopover({ start, end, onChange, onClear }: DateFilterP
               animate={{ opacity: 1, scale: 1 }}
               exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
               transition={TWEEN_FAST}
-              className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-ink-subtle transition-colors hover:bg-paper hover:text-ink cursor-pointer"
+              className="flex size-11 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors duration-fast hover:bg-paper hover:text-ink active:bg-line"
             >
               <X className="h-3.5 w-3.5" strokeWidth={2.5} aria-hidden="true" />
             </motion.button>
@@ -129,7 +129,7 @@ export function DateFilterPopover({ start, end, onChange, onClear }: DateFilterP
                   <button
                     type="button"
                     onClick={onClear}
-                    className="text-caption font-semibold uppercase tracking-wider text-ink-muted transition-colors hover:text-ink rounded cursor-pointer"
+                    className="touch-target rounded text-caption font-semibold uppercase tracking-wider text-ink-muted transition-colors duration-fast hover:text-ink"
                   >
                     Clear
                   </button>

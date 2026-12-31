@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import Link from "next/link"
-import { ArrowLeft, RefreshCw, Timer } from "lucide-react"
+import { ArrowLeft, ArrowUp, RefreshCw, Timer } from "lucide-react"
 import { Enter } from "@/components/animated/entrance"
 import { PageHeader } from "@/components/layout/page-header"
 import { StatusPanel } from "@/components/ui/status-panel"
@@ -183,14 +183,15 @@ function PersonalInsights() {
   const totalOpen = view ? OPEN_BUCKETS.reduce((n, k) => n + view.report.open[k], 0) : 0
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5 pb-8 text-ink">
-      <div className="flex items-center justify-between gap-2">
+    <div className="mx-auto max-w-6xl space-y-4 pb-8 text-ink sm:space-y-5">
+      <nav id="insights-start" aria-label="Report navigation" tabIndex={-1}
+        className="flex scroll-mt-[var(--bar-clearance)] items-center justify-between gap-2 rounded-md">
         <Link href="/dashboard" className={linkStyle}><ArrowLeft size={16} aria-hidden /> Dashboard</Link>
         <Link href="/focus" className={linkStyle}><Timer size={16} aria-hidden /> Focus</Link>
-      </div>
+      </nav>
       <PageHeader title="Insights" description="Your visible top-level tasks · Subtasks and hidden tasks excluded"
         actions={
-          <div className="relative grid grid-cols-2 rounded-full bg-paper-sunken p-1" role="group" aria-label="Period">
+          <div className="relative grid w-full grid-cols-2 rounded-full bg-paper-sunken p-1 sm:w-auto" role="group" aria-label="Period">
             <SegmentMarker index={period === 7 ? 0 : 1} count={2} />
             {([7, 28] as const).map(days => (
               <button key={days} aria-pressed={days === period} onClick={() => selectPeriod(days)}
@@ -252,23 +253,41 @@ function PersonalInsights() {
             </div>
           </section>
           {view.report.deadlines && <DeadlinePanels report={view.report} filter={view.filter} inspect={inspect} />}
-          <div className="flex flex-wrap items-start justify-between gap-x-6 text-body-sm text-ink-muted">
+          <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 text-body-sm text-ink-muted">
             <div className="min-w-0 max-w-2xl">
               <p className="break-words font-semibold">As of {formatDay(view.report.untilExclusive,
                 { day: "numeric", month: "long", year: "numeric" })} · {view.report.timeZone}</p>
               <p className="mt-1">Each task counts once on its latest completion date. Reopening, hiding or removing a task
                 can change past totals. Today and tasks without a completion date are counted separately.</p>
             </div>
-            <button className={cn(linkStyle, "min-w-28 justify-center")} disabled={refreshing} onClick={refresh}>
-              <RefreshCw size={16} aria-hidden className={refreshing ? "motion-safe:animate-spin" : undefined} />
-              {refreshing ? "Refreshing…" : "Refresh"}
-            </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 max-lg:w-full">
+              <button className={cn(linkStyle, "min-w-32 justify-center rounded-full border border-line bg-paper px-3 hover:bg-paper-sunken")}
+                disabled={refreshing} onClick={refresh}>
+                <RefreshCw size={16} aria-hidden className={refreshing ? "motion-safe:animate-spin" : undefined} />
+                {refreshing ? "Refreshing…" : "Refresh"}
+              </button>
+              <button className={cn(linkStyle, "group px-2")} onClick={() => jump("insights-start")}>
+                Back to top
+                <ArrowUp size={16} aria-hidden className="motion-safe:transition-transform motion-safe:duration-fast motion-safe:group-hover:-translate-y-0.5" />
+              </button>
+            </div>
           </div>
         </>
       ) : (
-        <div role="status" className="grid gap-4 lg:grid-cols-[1.55fr_1fr]">
-          <div className={cn(panel, "min-h-96")}><span className="text-body-sm text-ink-muted">Loading archive…</span></div>
-          <div className={cn(panel, "min-h-80")} aria-hidden />
+        <div role="status" className="grid gap-4 sm:gap-y-5 lg:grid-cols-[1.55fr_1fr]">
+          <div aria-hidden className="border-y border-line py-1 lg:hidden">
+            <div className="skeleton h-11 rounded-md" />
+          </div>
+          <div className={cn(panel, "min-h-96")}>
+            <span className="text-body-sm text-ink-muted">Loading archive…</span>
+            <div aria-hidden className="skeleton mt-4 h-10 w-32 rounded-md" />
+            <div aria-hidden className="skeleton mt-8 h-44 rounded-lg" />
+          </div>
+          <div className={cn(panel, "min-h-80")} aria-hidden>
+            <div className="skeleton h-5 w-1/2 rounded-sm" />
+            <div className="skeleton mt-4 h-8 w-2/3 rounded-md" />
+            <div className="skeleton mt-8 h-40 rounded-lg" />
+          </div>
         </div>
       )}
     </div>

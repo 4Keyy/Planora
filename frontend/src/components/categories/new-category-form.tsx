@@ -6,10 +6,9 @@ import { ArrowLeft, Folder, Plus } from "lucide-react"
 import { motion } from "@/components/ui/motion"
 import { Button } from "@/components/ui/button"
 import { ColourField, DEFAULT_CATEGORY_COLOR, IconField, SwapIcon } from "@/components/categories/category-look"
-import { DURATION_FAST, DURATION_UI, EASE_OUT_EXPO, TAP_PRESS } from "@/lib/animations"
+import { DURATION_FAST, DURATION_UI, EASE_OUT_EXPO } from "@/lib/animations"
 import { ICON_MAP } from "@/lib/icon-map"
 import { isTextEntry } from "@/lib/text-entry"
-import { cn } from "@/lib/utils"
 
 /**
  * The compact way to make a category, inside the category popover — wherever a task picks its
@@ -108,15 +107,14 @@ export function NewCategoryForm({
         </div>
 
         <div className="flex items-center gap-2">
-          <motion.button
+          <button
             type="button"
-            whileTap={TAP_PRESS}
             onClick={onBack}
             aria-label="Back to categories"
-            className="-ml-1.5 grid h-9 w-9 flex-shrink-0 place-items-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-ink/5 hover:text-ink"
+            className="group/back -ml-1.5 grid h-11 w-11 flex-shrink-0 place-items-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-ink/5 hover:text-ink active:bg-ink/10"
           >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          </motion.button>
+            <ArrowLeft className="h-4 w-4 transition-transform duration-fast ease-emphasized motion-safe:group-hover/back:-translate-x-0.5 motion-safe:group-active/back:scale-90" aria-hidden="true" />
+          </button>
           <p
             id={titleId}
             className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-ink/25 bg-paper/70 px-2.5 py-0.5 text-caption font-semibold text-ink"
@@ -126,7 +124,7 @@ export function NewCategoryForm({
           </p>
         </div>
 
-        <div className="mt-3 flex items-center gap-3">
+        <div className="mt-2 flex items-center gap-3">
           <span
             aria-hidden="true"
             className="grid h-11 w-11 flex-shrink-0 place-items-center rounded-lg border-2 border-dashed transition-[background-color,border-color] duration-slow ease-emphasized"
@@ -134,7 +132,7 @@ export function NewCategoryForm({
           >
             <SwapIcon icon={Icon} id={icon ?? "Folder"} reduce={reduce} className="h-5 w-5" style={{ color }} />
           </span>
-          <div className="field-rule min-w-0 flex-1 py-1 pl-3">
+          <div className="field-rule min-w-0 flex-1 pl-3">
             <input
               ref={nameRef}
               value={name}
@@ -152,7 +150,7 @@ export function NewCategoryForm({
                 event.preventDefault()
                 void create()
               }}
-              className="field-naked w-full border-none bg-transparent p-0 text-title-sm font-bold tracking-tight text-ink placeholder:text-ink-subtle"
+              className="field-naked block min-h-11 w-full border-none bg-transparent p-0 text-title-sm font-bold tracking-tight text-ink placeholder:text-ink-subtle max-[359px]:placeholder:text-body"
             />
           </div>
         </div>
@@ -164,7 +162,7 @@ export function NewCategoryForm({
               role="alert"
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0, transition: { duration: DURATION_FAST } }}
+              exit={{ opacity: 0, height: 0, transition: { duration: reduce ? 0 : DURATION_FAST } }}
               transition={reduce ? { duration: 0 } : { duration: DURATION_UI, ease: EASE_OUT_EXPO }}
               className="overflow-hidden pl-14 text-caption font-semibold text-alert"
             >
@@ -182,15 +180,14 @@ export function NewCategoryForm({
 
       {/* ── The foot ── pinned to the bottom of the popover while the pickers scroll under it:
           on a short screen the popover is capped to the room it has, and Create stays in reach. */}
-      <div className="sticky bottom-0 z-10 flex items-center gap-3 border-t border-line bg-paper/95 px-3.5 py-2.5 backdrop-blur-sm">
-        <p className="flex items-center gap-1.5 text-caption text-ink-muted">
+      <div className="sticky bottom-0 z-10 flex items-center justify-between gap-2 border-t border-line bg-paper/95 px-3.5 py-2 backdrop-blur-sm">
+        <p className="flex flex-wrap items-center gap-1.5 text-caption text-ink-muted">
           <kbd className="inline-flex h-6 min-w-6 items-center justify-center rounded-sm border border-line bg-paper-sunken px-1.5 font-sans text-caption font-semibold text-ink-muted">
             Enter
           </kbd>
           creates it
         </p>
-        <div className="flex-1" />
-        <Button size="sm" onClick={() => void create()} loading={saving} disabled={!trimmed} className={cn("rounded-full px-4")}>
+        <Button size="sm" onClick={() => void create()} loading={saving} disabled={!trimmed} className="h-11 shrink-0 rounded-full px-4">
           <Plus className="h-4 w-4" aria-hidden="true" />
           Create
         </Button>

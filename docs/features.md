@@ -1188,8 +1188,9 @@ that shared list.
   lock and the controlled centred spring/fade from there. Initial values are set before paint,
   keeping the dark "Show All Tasks" row steady through opening and closing). Both are always on screen, the
   create panel above the filter; the panel's header is the "new task" affordance and expands in place.
-  On phones the filter's actions sit on their own row under its title, always, because whether the
-  archive's date control is present is known only after the data arrives. While either plate's code or
+  On phones the archive stacks the date and category buttons below the heading. It reserves a row
+  for the date control during the first read. Category names wrap inside the picker, with a separate
+  space for the check mark. The category buttons expose their pressed state. While either plate's code or
   data loads, a placeholder built from the same class strings (`plate-placeholder.tsx`) holds its exact
   place, so the grid below never drops when it arrives — the dashboard used to render nothing there and
   move its cards down 105px.

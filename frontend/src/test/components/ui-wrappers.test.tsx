@@ -277,7 +277,9 @@ describe("MasonryColumns", () => {
   })
   const box = (container: HTMLElement) => container.firstElementChild as HTMLElement
   const placed = (container: HTMLElement) =>
-    [...box(container).children].map((el) => `${el.querySelector("[data-card]")?.getAttribute("data-card")}@${(el as HTMLElement).dataset.column}`)
+    // Only direct card children participate in the deal. The width probe is outside the grid flow.
+    Array.from(box(container).querySelectorAll<HTMLElement>(":scope > [data-masonry-card]"),
+      el => `${el.querySelector("[data-card]")?.getAttribute("data-card")}@${el.dataset.column}`)
 
   it("does not replay a finished entrance when a folded card moves to the end", () => {
     const list = (order: string) => (

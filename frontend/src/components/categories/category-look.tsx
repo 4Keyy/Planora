@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useId, useState, type CSSProperties } from "react"
+import { useEffect, useId, useState, type CSSProperties, type KeyboardEvent } from "react"
 import { AnimatePresence } from "framer-motion"
 import { Check, Folder, Pipette } from "lucide-react"
 import { motion } from "@/components/ui/motion"
@@ -8,7 +8,7 @@ import { FIELD_LABEL_CLASS } from "@/components/ui/field-label"
 import { ICON_PICKER_ITEMS } from "@/components/ui/icon-picker"
 import type { ColorPicker } from "@/components/todos/edit-todo-modal/color-picker"
 import { CATEGORY_COLOR_SWATCHES, INITIAL_CATEGORY_COLOR } from "@/components/todos/edit-todo-modal/utils"
-import { DURATION_SLOW, DURATION_UI, SPRING_RESPONSIVE, SPRING_STANDARD, TAP_PRESS } from "@/lib/animations"
+import { DURATION_SLOW, DURATION_UI, SPRING_RESPONSIVE, SPRING_STANDARD } from "@/lib/animations"
 import { cn } from "@/lib/utils"
 
 /**
@@ -23,6 +23,28 @@ export const DEFAULT_CATEGORY_COLOR = INITIAL_CATEGORY_COLOR
 const swatches = [DEFAULT_CATEGORY_COLOR, ...CATEGORY_COLOR_SWATCHES]
 
 export const isHexColor = (value: string | null | undefined): value is string => !!value && /^#[0-9a-f]{6}$/i.test(value)
+
+// Keep one tab stop per radio group. Scope navigation to the radios themselves:
+// the custom picker and the name field own their own arrows.
+function moveChoice(event: KeyboardEvent<HTMLButtonElement>) {
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const { currentTarget, key } = event
+  const step = key === "ArrowRight" || key === "ArrowDown" ? 1 : key === "ArrowLeft" || key === "ArrowUp" ? -1 : 0
+  if (!step && key !== "Home" && key !== "End") return
+  const group = currentTarget.closest('[role="radiogroup"]')
+  if (!group) return
+  const choices = Array.from(group.querySelectorAll<HTMLButtonElement>('button[role="radio"]'))
+  const index = choices.indexOf(currentTarget)
+  const next = key === "Home" ? 0 : key === "End" ? choices.length - 1 : (index + step + choices.length) % choices.length
+  event.preventDefault()
+  event.stopPropagation()
+  if (next === index) return
+  choices[next].focus()
+  choices[next].click()
+}
+
+const SWATCH_BUTTON = "group/swatch relative grid h-11 w-11 place-items-center rounded-full focus-visible:z-[1]"
+const SWATCH_FACE = "h-[78%] w-[78%] rounded-full shadow-sm transition-transform duration-fast ease-emphasized motion-safe:group-hover/swatch:scale-105 motion-safe:group-active/swatch:scale-95"
 
 /** An icon that swaps with a small spring when the choice changes, instead of blinking. */
 export function SwapIcon({
@@ -57,7 +79,7 @@ export function SwapIcon({
 }
 
 /**
- * Twelve swatches and a custom colour. The full wheel stays folded until the custom swatch is
+ * Graphite, twelve swatches and a custom colour. The full wheel stays folded until the custom swatch is
  * pressed — also for a category whose colour is already custom: its swatch is the one ringed,
  * and the wheel opens only when asked for. Each mount starts folded, so a sheet or form that is
  * opened again does not remember an open wheel from last time.
@@ -101,49 +123,51 @@ export function ColourField({
   )
 
   return (
-    <fieldset>
+    <fieldset className="min-w-0">
       <legend className={FIELD_LABEL_CLASS}>Colour</legend>
       <div role="radiogroup" aria-label="Colour" className={cn("grid grid-cols-[repeat(auto-fit,minmax(44px,1fr))] justify-items-center gap-y-1", compact ? "mt-2" : "mt-3")}>
-        {swatches.map((swatch) => {
+        {swatches.map((swatch, index) => {
           const selected = swatch === preset
           return (
-            <motion.button
+            <button
               key={swatch}
               type="button"
               role="radio"
               aria-checked={selected}
               aria-label={`Colour ${swatch}`}
-              whileTap={TAP_PRESS}
+              tabIndex={!wheelOpen && (selected || (!value && index === 0)) ? 0 : -1}
+              onKeyDown={moveChoice}
               onClick={() => {
                 onChange(swatch)
                 setWheelOpen(false)
               }}
-              className="relative grid h-11 w-11 place-items-center rounded-full"
+              className={cn(SWATCH_BUTTON, compact && "scroll-mb-20")}
             >
               {selected && ring}
-              <span aria-hidden="true" className="h-[78%] w-[78%] rounded-full shadow-sm" style={{ backgroundColor: swatch }} />
-              {selected && <Check className={cn("absolute text-paper", compact ? "h-3 w-3" : "h-3.5 w-3.5")} strokeWidth={3} aria-hidden="true" />}
-            </motion.button>
+              <span aria-hidden="true" className={SWATCH_FACE} style={{ backgroundColor: swatch }} />
+              {selected && <Check className="absolute h-4 w-4 rounded-full bg-paper p-0.5 text-ink" strokeWidth={3} aria-hidden="true" />}
+            </button>
           )
         })}
         {/* eslint-disable-next-line jsx-a11y/role-supports-aria-props -- this swatch is one of the colour radios and also opens the wheel, and ARIA has no role that is both; giving it another role is a design decision, not a lint fix */}
-        <motion.button
+        <button
           type="button"
           role="radio"
           aria-checked={custom}
           aria-expanded={wheelOpen}
           aria-label="Custom colour"
-          whileTap={TAP_PRESS}
+          tabIndex={wheelOpen || custom ? 0 : -1}
+          onKeyDown={moveChoice}
           onClick={() => {
             if (!wheelOpen) setNative(!Picker)
             setWheelOpen((open) => !open)
           }}
-          className="relative grid h-11 w-11 place-items-center rounded-full"
+          className={cn(SWATCH_BUTTON, compact && "scroll-mb-20")}
         >
           {custom && ring}
           <span
             aria-hidden="true"
-            className="grid h-[78%] w-[78%] place-items-center rounded-full shadow-sm"
+            className={cn(SWATCH_FACE, "grid place-items-center")}
             // The wheel of the swatches themselves, closed on the first one — or the custom colour
             // itself once there is one, so the ringed swatch shows what was chosen.
             style={{
@@ -154,7 +178,7 @@ export function ColourField({
               <Pipette className={cn("text-ink-muted", compact ? "h-2.5 w-2.5" : "h-3 w-3")} />
             </span>
           </span>
-        </motion.button>
+        </button>
       </div>
 
       {/* The full wheel folds out under the swatches, the New task plate's way: a grid row
@@ -167,8 +191,9 @@ export function ColourField({
         }}
       >
         <div className="min-h-0 overflow-hidden" inert={!wheelOpen} aria-hidden={!wheelOpen}>
-          <div
-            className={compact ? "pt-3" : "pt-4"}
+          <fieldset
+            disabled={!wheelOpen}
+            className={cn("m-0 min-w-0 border-0 px-0 pb-0", compact ? "pt-3" : "pt-4")}
             style={{ opacity: wheelOpen ? 1 : 0, transition: reduce ? "none" : `opacity ${DURATION_UI}s var(--pl-ease-emphasized)` }}
           >
             <div className={cn("rounded-lg border border-line bg-paper-sunken", compact ? "p-3" : "p-4")}>
@@ -184,7 +209,7 @@ export function ColourField({
                 />
               )}
             </div>
-          </div>
+          </fieldset>
         </div>
       </div>
     </fieldset>
@@ -192,9 +217,8 @@ export function ColourField({
 }
 
 /**
- * The 34 icons. Six across at 44px on a phone and nine across at 36px from `sm` in the sheet;
- * nine across at 32px in the compact form. Every cell is still a 44px target (`touch-target`).
- * The choice is one surface in the category's colour that springs to the new icon.
+ * The grid wraps at real 44px cells. Keep the chosen colour as a tint so the
+ * selected glyph stays legible even when the custom colour is nearly white.
  */
 export function IconField({
   value,
@@ -210,9 +234,9 @@ export function IconField({
   compact?: boolean
 }) {
   const groupId = useId()
-  const current = value ?? "Folder"
+  const current = ICON_PICKER_ITEMS.some(item => item.name === value) ? value : "Folder"
   return (
-    <fieldset>
+    <fieldset className="min-w-0">
       <legend className={FIELD_LABEL_CLASS}>Icon</legend>
       <div
         role="radiogroup"
@@ -223,30 +247,32 @@ export function IconField({
           const Glyph = item.icon
           const selected = current === item.name
           return (
-            <motion.button
+            <button
               key={item.name}
               type="button"
               role="radio"
               aria-checked={selected}
               aria-label={`${item.name} icon`}
-              whileTap={TAP_PRESS}
+              tabIndex={selected ? 0 : -1}
+              onKeyDown={moveChoice}
               onClick={() => onChange(item.name)}
               className={cn(
-                "relative grid h-11 w-11 place-items-center rounded-md transition-colors duration-fast",
-                selected ? "text-paper" : "text-ink-muted hover:bg-paper-sunken hover:text-ink",
+                "group/icon relative grid h-11 w-11 place-items-center rounded-md transition-colors duration-fast focus-visible:z-[1]",
+                compact && "scroll-mb-20",
+                selected ? "text-ink" : "text-ink-muted hover:bg-paper-sunken hover:text-ink active:bg-accent-surface",
               )}
             >
               {selected && (
                 <motion.span
                   layoutId={`${groupId}-fill`}
                   aria-hidden="true"
-                  className="absolute inset-0 rounded-md shadow-sm"
-                  style={{ backgroundColor: accent }}
+                  className="absolute inset-0 rounded-md border-2 border-ink shadow-sm"
+                  style={{ backgroundColor: `color-mix(in srgb, ${accent} 18%, var(--pl-paper))` }}
                   transition={reduce ? { duration: 0 } : SPRING_STANDARD}
                 />
               )}
-              <Glyph className={cn("relative", compact ? "h-4 w-4" : "h-[1.125rem] w-[1.125rem]")} aria-hidden="true" />
-            </motion.button>
+              <Glyph className={cn("relative transition-transform duration-fast ease-emphasized motion-safe:group-hover/icon:scale-110 motion-safe:group-active/icon:scale-95", compact ? "h-4 w-4" : "h-[1.125rem] w-[1.125rem]")} aria-hidden="true" />
+            </button>
           )
         })}
       </div>

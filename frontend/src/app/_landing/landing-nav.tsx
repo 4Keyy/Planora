@@ -98,7 +98,7 @@ export function LandingNav() {
         >
           <Link
             href="/auth/login"
-            className="inline-flex h-11 items-center whitespace-nowrap rounded-full px-4 text-body-sm font-semibold text-ink-muted transition-colors duration-fast hover:bg-ink/5 hover:text-ink"
+            className="inline-flex h-11 items-center whitespace-nowrap rounded-full px-3 text-body-sm font-semibold text-ink-muted transition-colors duration-fast hover:bg-ink/5 hover:text-ink focus-visible:text-ink active:bg-ink/10 active:text-ink sm:px-4"
           >
             Sign in
           </Link>
@@ -108,7 +108,7 @@ export function LandingNav() {
             className="group/cta h-11 whitespace-nowrap rounded-full px-4 shadow-none hover:translate-y-0 hover:bg-ink/90 hover:shadow-none motion-reduce:active:scale-100 sm:px-5"
           >
             {signedIn ? "Open Planora" : "Start for free"}
-            <ArrowRight className="ml-1 hidden h-4 w-4 transition-transform duration-fast ease-emphasized motion-safe:group-hover/cta:translate-x-0.5 motion-reduce:transition-none sm:block" aria-hidden="true" />
+            <ArrowRight className="ml-1 hidden h-4 w-4 transition-transform duration-fast ease-emphasized motion-safe:group-hover/cta:translate-x-0.5 motion-safe:group-focus-visible/cta:translate-x-0.5 motion-reduce:transition-none sm:block" aria-hidden="true" />
           </Button>
         </motion.span>
       </DropletFrame>

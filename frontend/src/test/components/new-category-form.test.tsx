@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { NewCategoryForm } from "@/components/categories/new-category-form"
 import { Popover } from "@/components/todos/edit-todo-modal/popover"
@@ -32,6 +33,42 @@ describe("the compact new-category form", () => {
     fireEvent.change(name, { target: { value: "  Garden " } })
     fireEvent.keyDown(name, { key: "Enter" })
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ name: "Garden", color: "#10b981", icon: "Home" }))
+  })
+
+  it("tabs once per picker and moves the choice and focus together with arrow keys", async () => {
+    const user = userEvent.setup()
+    const { name, onCreate } = renderForm()
+    await user.type(name, "Книги")
+    await user.tab()
+    expect(screen.getByRole("radio", { name: "Colour #262626" })).toHaveFocus()
+    await user.keyboard("{ArrowRight}")
+    const blue = screen.getByRole("radio", { name: "Colour #0ea5e9" })
+    expect(blue).toHaveFocus()
+    expect(blue).toBeChecked()
+    await user.tab()
+    expect(screen.getByRole("radio", { name: "Folder icon" })).toHaveFocus()
+    await user.keyboard("{ArrowDown}")
+    const tag = screen.getByRole("radio", { name: "Tag icon" })
+    expect(tag).toHaveFocus()
+    expect(tag).toBeChecked()
+    await user.tab()
+    expect(screen.getByRole("button", { name: "Create" })).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(tag).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(blue).toHaveFocus()
+    await user.keyboard("{End}")
+    const custom = screen.getByRole("radio", { name: "Custom colour" })
+    expect(custom).toHaveFocus()
+    expect(custom).toHaveAttribute("aria-expanded", "true")
+    await user.keyboard("{Home}")
+    expect(screen.getByRole("radio", { name: "Colour #262626" })).toHaveFocus()
+    expect(custom).toHaveAttribute("aria-expanded", "false")
+    await user.click(name)
+    await user.keyboard("{ArrowLeft}")
+    expect(name).toHaveFocus()
+    expect(name).toHaveValue("Книги")
+    expect(onCreate).not.toHaveBeenCalled()
   })
 
   it("asks for a name instead of sending an empty one", () => {

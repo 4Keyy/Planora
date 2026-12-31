@@ -16,7 +16,7 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { PasswordInput } from "@/components/auth/password-input"
 import { PasswordChecklist } from "@/components/auth/password-checklist"
 import { PasswordsMatch } from "@/components/auth/passwords-match"
-import { AUTH_LINK_CLASS, AuthBanner, AuthCard, AuthMark } from "@/components/auth/auth-chrome"
+import { AUTH_LINK_CLASS, AuthBanner, AuthCard, AuthLinkPending, AuthMark } from "@/components/auth/auth-chrome"
 import { useRecoveryDone } from "@/components/auth/auth-frame"
 import { cn } from "@/lib/utils"
 
@@ -211,7 +211,7 @@ function ResetPasswordContent() {
 
 export default function ResetPasswordPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen" aria-busy="true" />}>
+    <Suspense fallback={<AuthLinkPending />}>
       <ResetPasswordContent />
     </Suspense>
   )

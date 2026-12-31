@@ -19,7 +19,7 @@ import { useFriends } from "@/hooks/use-friends"
 import { readTaskPage } from "@/lib/task-pages"
 import { createAudienceRefresh, mayChangeAudience, mergeTaskPages, pendingHides } from "@/lib/task-list-visibility"
 import { realtime } from "@/lib/realtime/client"
-import { DURATION_FAST, DURATION_UI, EASE_OUT_EXPO, SPRING_STANDARD, TAP_PRESS } from "@/lib/animations"
+import { DURATION_FAST, DURATION_UI, EASE_OUT_EXPO, SPRING_STANDARD } from "@/lib/animations"
 import { ICON_MAP } from "@/lib/icon-map"
 import { isTextEntry } from "@/lib/text-entry"
 import { useAuthStore } from "@/store/auth"
@@ -220,12 +220,12 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
       onClose={close}
       hideHeader
       labelledBy={headingId}
-      className="max-w-[54rem]"
+      className="max-h-[90dvh] max-w-[54rem] scroll-pb-28 sm:scroll-pb-24"
       animateFromOrigin
     >
       {/* ── The category header ─────────────────────────────── */}
       <div
-        className="relative isolate overflow-hidden border-b border-line bg-paper-sunken px-4 pb-7 pt-5 sm:px-8"
+        className="relative isolate overflow-hidden border-b border-line bg-paper-sunken px-4 py-4 sm:px-8 sm:pb-6 sm:pt-5"
       >
         <div aria-hidden="true" className="pointer-events-none absolute -bottom-10 -right-8 -z-10 opacity-[0.07]">
           <SwapIcon icon={Icon} id={icon ?? "Folder"} reduce={reduce} className="h-48 w-48" strokeWidth={1} style={{ color: accent }} />
@@ -243,18 +243,17 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
               Category
             </p>
           )}
-          <motion.button
+          <button
             type="button"
-            whileTap={TAP_PRESS}
             onClick={close}
             aria-label="Close"
-            className="-mr-2 grid h-11 w-11 flex-shrink-0 place-items-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-ink/5 hover:text-ink"
+            className="group/close -mr-2 grid h-11 w-11 flex-shrink-0 place-items-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-ink/5 hover:text-ink active:bg-ink/10"
           >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </motion.button>
+            <X className="h-5 w-5 transition-transform duration-fast ease-emphasized motion-safe:group-active/close:scale-90" aria-hidden="true" />
+          </button>
         </div>
 
-        <div className="mt-4 flex items-start gap-3 sm:gap-5">
+        <div className="mt-3 flex items-start gap-3 sm:mt-4 sm:gap-5">
           <span
             aria-hidden="true"
             className={cn(
@@ -296,7 +295,7 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
               }}
               aria-invalid={error || hint ? true : undefined}
               aria-describedby={error || hint ? `${headingId}-message` : undefined}
-              className="field-naked w-full border-none bg-transparent p-0 text-title font-bold tracking-tight text-ink placeholder:text-ink-subtle sm:text-display-sm sm:leading-tight"
+              className="field-naked block min-h-11 w-full border-none bg-transparent p-0 text-title font-bold tracking-tight text-ink placeholder:text-ink-subtle max-[359px]:text-title-sm sm:text-display-sm sm:leading-tight"
             />
             <label htmlFor={`${headingId}-description`} className="sr-only">
               Description
@@ -310,12 +309,12 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
               placeholder="Description"
               aria-describedby={`${headingId}-optional`}
               onChange={(event) => setDescription(event.target.value)}
-              className="field-naked mt-1.5 w-full border-none bg-transparent p-0 text-body text-ink-muted placeholder:text-ink-subtle"
+              className="field-naked block min-h-11 w-full border-none bg-transparent p-0 text-body text-ink-muted placeholder:text-ink-subtle"
             />
           </div>
         </div>
 
-        <div className="mt-4 min-h-6 pl-14 sm:pl-[5.25rem]">
+        <div className="mt-2 min-h-6 pl-14 sm:pl-[5.25rem]">
           <AnimatePresence key={opening} initial={false} mode="wait">
             {error || hint ? (
               <motion.p
@@ -324,8 +323,8 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
                 role="alert"
                 initial={{ opacity: 0, y: reduce ? 0 : 4 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, transition: { duration: DURATION_FAST } }}
-                transition={{ duration: DURATION_UI, ease: EASE_OUT_EXPO }}
+                exit={{ opacity: 0, transition: { duration: reduce ? 0 : DURATION_FAST } }}
+                transition={{ duration: reduce ? 0 : DURATION_UI, ease: EASE_OUT_EXPO }}
                 className="text-body-sm font-semibold text-alert"
               >
                 {error || hint}
@@ -342,8 +341,8 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
       </div>
 
       {/* ── Look, and what the category holds ──────────────────────────────── */}
-      <div className="grid grid-cols-1 gap-8 px-6 py-7 sm:px-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-10">
-        <div className="min-w-0 space-y-7">
+      <div className="grid grid-cols-1 gap-6 px-4 py-5 sm:gap-8 sm:px-8 sm:py-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-10">
+        <div className="min-w-0 space-y-6 sm:space-y-7">
           <ColourField key={opening} value={color} onChange={setColor} reduce={reduce} />
           <IconField value={icon} onChange={setIcon} accent={accent} reduce={reduce} />
         </div>
@@ -368,13 +367,13 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
 
       {/* ── The foot ───────────────────────────────────────────────────────── */}
       {/* Pinned to the bottom of the sheet while it scrolls: the actions never go below the fold. */}
-      <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-3 border-t border-line bg-paper/95 px-6 py-4 backdrop-blur-sm sm:px-8">
+      <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line bg-paper/95 px-4 py-3 backdrop-blur-sm sm:px-8 sm:py-4">
         {creating ? (
           <>
             <p className="hidden items-center gap-2 text-caption text-ink-muted sm:flex">
               <Kbd>Enter</Kbd> in the name creates it
             </p>
-            <div className="flex-1" />
+            <div className="hidden flex-1 sm:block" />
             <Button size="lg" className="w-full sm:w-auto" onClick={() => void create()} loading={creatingNow} disabled={!formData.name}>
               <Plus className="h-4 w-4" aria-hidden="true" />
               Create category
@@ -383,13 +382,13 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
         ) : (
           <>
             {onDelete && (
-              <Button variant="ghost" size="sm" onClick={onDelete} className="-ml-3 text-ink-muted hover:bg-alert-surface hover:text-alert">
+              <Button variant="ghost" size="sm" onClick={onDelete} className="-ml-2 h-11 text-ink-muted hover:bg-alert-surface hover:text-alert">
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
                 Delete
               </Button>
             )}
             <div className="flex-1" />
-            <AutosaveIndicator status={saveStatus} idleLabel={hint ? "Not saved" : undefined} />
+            <AutosaveIndicator className="order-first w-full justify-center sm:order-none sm:w-auto" status={saveStatus} idleLabel={hint ? "Not saved" : undefined} />
             <Button variant="outline" onClick={close}>
               Done
             </Button>
@@ -432,7 +431,7 @@ function CardPreview({
         <div className="pointer-events-none absolute -bottom-6 -right-6 opacity-10">
           <Icon className="h-28 w-28 text-ink" strokeWidth={1} />
         </div>
-        <div className="relative flex items-start gap-4 p-5">
+        <div className="relative flex items-start gap-3 px-4 py-5 sm:gap-4 sm:px-5">
           <span
             className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-md transition-[background-color] duration-slow"
             style={{ backgroundColor: `color-mix(in srgb, ${accent} 12%, transparent)` }}
@@ -673,7 +672,7 @@ function CategoryTasks({
 
   return (
     <section aria-labelledby={`${listId}-title`} className="flex h-full flex-col">
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h3 ref={headingRef} tabIndex={-1} id={`${listId}-title`} className={FIELD_LABEL_CLASS}>
           Tasks
         </h3>
@@ -687,19 +686,19 @@ function CategoryTasks({
       </div>
 
       {state.phase === "ready" && state.failed && (
-        <div className="mt-3 flex items-center justify-between gap-2">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md bg-paper-sunken p-3">
           <p role="status" className="text-body-sm text-ink-muted">
             Couldn’t load {state.failed === "done" ? "completed" : "open"} tasks.
           </p>
-          <Button variant="outline" size="sm" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
+          <Button variant="outline" size="sm" className="h-11" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
         </div>
       )}
-      <div className="mt-3 flex min-h-[15rem] flex-1 flex-col overflow-hidden rounded-xl border border-line bg-paper shadow-sm">
+      <div aria-busy={state.phase === "loading"} className="mt-3 flex min-h-[15rem] flex-1 flex-col overflow-hidden rounded-xl border border-line bg-paper shadow-sm">
         {state.phase === "loading" ? (
           <SkeletonRows />
         ) : state.phase === "error" ? (
           <ListNote icon={RotateCw} title="Couldn’t load the tasks." hint="The category is fine; only its list did not arrive.">
-            <Button variant="outline" size="sm" className="mt-3" onClick={() => setAttempt((n) => n + 1)}>
+            <Button variant="outline" size="sm" className="mt-3 h-11" onClick={() => setAttempt((n) => n + 1)}>
               <RotateCw className="h-4 w-4" aria-hidden="true" />
               Try again
             </Button>
@@ -720,7 +719,7 @@ function CategoryTasks({
             aria-label={`Tasks in ${category.name}`}
             onKeyDown={onListKeyDown}
             onPointerLeave={() => setActive(null)}
-            className="max-h-[19rem] flex-1 overflow-y-auto overscroll-contain px-1.5 pb-1.5"
+            className="max-h-[19rem] flex-1 scroll-pt-10 overflow-y-auto overscroll-contain px-1.5 pb-1.5"
           >
             {sections.map((section) => (
               <div key={section.id} role="presentation">
@@ -760,10 +759,10 @@ function CategoryTasks({
         )}
       </div>
 
-      <div className="mt-3 flex justify-end">
-        <Button variant="ghost" size="sm" onClick={showInTasks} className="-mr-3">
+      <div className="mt-2 flex justify-end">
+        <Button variant="ghost" size="sm" onClick={showInTasks} className="-mr-2 h-11">
           Show in Tasks
-          <ArrowRight className="h-4 w-4 transition-transform duration-fast group-hover:translate-x-0.5" aria-hidden="true" />
+          <ArrowRight className="h-4 w-4 transition-transform duration-fast motion-safe:group-hover:translate-x-0.5" aria-hidden="true" />
         </Button>
       </div>
     </section>
@@ -773,7 +772,7 @@ function CategoryTasks({
 /** The list's empty and error states, in the palette's own empty-state shape. */
 function ListNote({ icon: Icon, title, hint, children }: { icon: typeof Inbox; title: string; hint: string; children?: ReactNode }) {
   return (
-    <div className="flex flex-1 animate-fade-in flex-col items-center justify-center px-6 py-8 text-center">
+    <div className="flex flex-1 flex-col items-center justify-center px-4 py-6 text-center motion-safe:animate-fade-in sm:px-6 sm:py-8">
       <span aria-hidden="true" className="flex h-12 w-12 items-center justify-center rounded-full bg-paper-sunken text-ink-subtle">
         <Icon className="h-5 w-5" />
       </span>
@@ -830,7 +829,7 @@ const TaskOption = memo(function TaskOption({
         }}
         onFocus={() => onPoint(itemKey)}
         onClick={() => onOpen(task.id)}
-        className="relative flex min-h-12 w-full cursor-pointer select-none items-center gap-3 rounded-md px-3 py-2 text-left focus-visible:-outline-offset-2"
+        className="relative flex min-h-12 w-full cursor-pointer select-none items-center gap-2 rounded-md px-2 py-2.5 text-left transition-colors duration-fast active:bg-ink/5 focus-visible:-outline-offset-2 sm:gap-3 sm:px-3"
       >
         {/* RowContent owns the hidden-task hint and the accessible metadata. */}
         <span id={labelId} className="contents">

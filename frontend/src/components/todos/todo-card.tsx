@@ -50,6 +50,8 @@ import { usePriorityTarget } from "@/hooks/use-priority-target"
 const CHIP_CLASS =
   "inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-sm border border-line bg-paper-sunken px-2 text-caption font-semibold text-ink-muted"
 const COLLAPSED_CHIP_CLASS = cn(CHIP_CLASS, "block min-w-0 truncate py-px leading-5 transition-opacity duration-base [grid-area:1/1]")
+// The button's pseudo-element is the 44px target. Scale only its ink during a press.
+const EYE_ICON = "size-4 duration-fast ease-emphasized motion-safe:transition-transform motion-safe:group-active/eye:scale-90"
 
 const PRIORITY_CONFIG: Record<string, { num: number }> = {
   "1": { num: 1 },
@@ -530,8 +532,8 @@ function TodoCardComponent({
         onPointerLeave={clearRevealIntent}
         onPointerDown={awaitsRevealIntent ? announceRevealIntent : undefined}
         // Keep the gesture mounted so pointerleave clears the lift even during a pending toggle.
-        whileHover={isControlHover || isVisibilityPending || isCompletionPending || isCompleted ? { y: 0 } : HOVER_LIFT}
-        whileTap={isCompletionPending ? undefined : TAP_CARD}
+        whileHover={shouldReduceMotion || isControlHover || isVisibilityPending || isCompletionPending || isCompleted ? { y: 0 } : HOVER_LIFT}
+        whileTap={shouldReduceMotion || isVisibilityPending || isCompletionPending ? undefined : TAP_CARD}
         transition={{
           layout: layoutTransition,
           default: shouldReduceMotion ? { duration: 0 } : SPRING_RESPONSIVE,
@@ -597,12 +599,12 @@ function TodoCardComponent({
         ref={cardRef}
         data-task-card=""
         className={cn(
-          "group relative overflow-hidden bg-paper transition-[box-shadow,border-color,opacity] duration-base ease-emphasized",
+          "group relative overflow-hidden bg-paper transition-[background-color,box-shadow,border-color,opacity] duration-base ease-emphasized",
           // A finished task steps back by surface, not by opacity: dimming the whole card to
           // 60% took its struck title down to about 2.3:1, below the floor for text.
           isCompleted
-            ? "border-line bg-paper-sunken"
-            : cn(borderColor, "shadow-sm group-hover/card:shadow-lg"),
+            ? "border-line bg-paper-sunken group-hover/card:bg-paper group-focus-visible/card:bg-paper group-hover/card:shadow-md group-focus-visible/card:shadow-md"
+            : cn(borderColor, "shadow-sm group-hover/card:shadow-lg group-focus-visible/card:shadow-lg"),
           isInfoDense && "task-card--dense"
         )}
       >
@@ -702,7 +704,7 @@ function TodoCardComponent({
             >
               <div className="flex items-center gap-4 min-w-0">
                 <div className="flex w-8 shrink-0 items-center justify-center">
-                  <motion.button
+                  <button
                     ref={expandButtonRef}
                     type="button"
                     // aria-disabled, not disabled: a disabled button cannot take focus, and this
@@ -710,20 +712,24 @@ function TodoCardComponent({
                     // refuses re-entry while a toggle is in flight.
                     aria-disabled={isVisibilityPending || isCompletionPending}
                     aria-busy={isVisibilityPending || isCompletionPending}
-                    whileTap={isVisibilityPending || isCompletionPending ? undefined : TAP_PRESS}
+                    onPointerDownCapture={event => {
+                      event.stopPropagation()
+                      if (awaitsRevealIntent) announceRevealIntent()
+                    }}
                     onClick={(e) => {
                       e.stopPropagation()
                       void handleVisibilityToggle(false, e.currentTarget)
                     }}
                     className={cn(
-                      "touch-target flex h-7 w-7 items-center justify-center rounded-full border border-line-strong text-ink-muted transition-colors duration-fast hover:border-ink hover:text-ink",
-                      (isVisibilityPending || isCompletionPending) && "opacity-60 cursor-wait"
+                      "touch-target flex h-7 w-7 items-center justify-center rounded-full border border-line-strong text-ink-muted transition-colors duration-fast",
+                      isVisibilityPending || isCompletionPending ? "opacity-60 cursor-wait"
+                        : "group/eye hover:border-ink hover:bg-accent-surface hover:text-ink focus-visible:bg-accent-surface focus-visible:text-ink active:bg-accent-surface"
                     )}
                     aria-label="Expand task card"
                     aria-expanded={!isCollapsed}
                   >
-                    <Eye className="h-4 w-4" aria-hidden="true" />
-                  </motion.button>
+                    <Eye className={EYE_ICON} aria-hidden="true" />
+                  </button>
                 </div>
                 {/* Redacted: the task is hidden, so even its category is blurred until the
                     pointer (or focus) is on it. Two copies crossfade — the blurred one fades out
@@ -792,8 +798,8 @@ function TodoCardComponent({
                     onMouseEnter={() => { setIsControlHover(true); setIsButtonHovered(true) }}
                     onMouseLeave={() => { setIsControlHover(false); setIsButtonHovered(false) }}
                     animate="rest"
-                    whileHover={!isCompletionPending ? "hover" : undefined}
-                    whileTap={!isCompletionPending ? "pressed" : undefined}
+                    whileHover={!shouldReduceMotion && !isCompletionPending ? "hover" : undefined}
+                    whileTap={!shouldReduceMotion && !isCompletionPending ? "pressed" : undefined}
                     disabled={isCompletionPending}
                     aria-busy={isCompletionPending}
                     className={cn(
@@ -917,9 +923,10 @@ function TodoCardComponent({
                   </motion.button>
 
                   {allowCollapse && (
-                    <motion.button
+                    <button
                       ref={collapseButtonRef}
                       type="button"
+                      onPointerDownCapture={event => event.stopPropagation()}
                       onMouseDown={(e) => e.stopPropagation()}
                       onMouseEnter={() => setIsControlHover(true)}
                       onMouseLeave={() => setIsControlHover(false)}
@@ -929,17 +936,17 @@ function TodoCardComponent({
                       }}
                       aria-disabled={isVisibilityPending || isCompletionPending}
                       aria-busy={isVisibilityPending || isCompletionPending}
-                      whileTap={isVisibilityPending || isCompletionPending ? undefined : TAP_PRESS}
                       className={cn(
-                        "touch-target !absolute bottom-px flex h-7 w-7 items-center justify-center rounded-full text-ink-subtle transition-colors duration-fast hover:bg-paper-sunken hover:text-ink",
+                        "touch-target !absolute bottom-px flex h-7 w-7 items-center justify-center rounded-full text-ink-muted transition-colors duration-fast",
                         "after:[transform:translate(-50%,calc(-50%_+_6px))]",
-                        (isVisibilityPending || isCompletionPending) && "opacity-60 cursor-wait"
+                        isVisibilityPending || isCompletionPending ? "opacity-60 cursor-wait"
+                          : "group/eye hover:bg-accent-surface hover:text-ink focus-visible:bg-accent-surface focus-visible:text-ink active:bg-accent-surface"
                       )}
                       aria-label="Collapse task card"
                       aria-expanded={!isCollapsed}
                     >
-                      <Eye className="h-4 w-4" aria-hidden="true" />
-                    </motion.button>
+                      <Eye className={EYE_ICON} aria-hidden="true" />
+                    </button>
                   )}
                 </div>
 
@@ -956,7 +963,7 @@ function TodoCardComponent({
                             : isCompleted
                               ? isReopening
                                 ? "text-ink-muted"
-                                : "text-ink-muted group-hover/card:text-ink"
+                                : "text-ink-muted group-hover/card:text-ink group-focus-visible/card:text-ink"
                               : "text-ink"
                         )}
                       >
@@ -973,7 +980,7 @@ function TodoCardComponent({
                               "[background-position:0_53%] [background-size:100%_2px]",
                               "[-webkit-box-decoration-break:clone] [box-decoration-break:clone]",
                               "transition-[background-size] duration-deliberate ease-emphasized",
-                              "group-hover/card:[background-size:0%_2px] motion-reduce:transition-none",
+                              "group-hover/card:[background-size:0%_2px] group-focus-visible/card:[background-size:0%_2px] motion-reduce:transition-none",
                             )}
                           >
                             {todo.title}
@@ -990,7 +997,7 @@ function TodoCardComponent({
                       <div className="flex flex-wrap items-center gap-2">
                         {todo.categoryName && (
                           <span className={cn(CHIP_CLASS, "min-w-0 max-w-full")}>
-                            <span className="truncate">{todo.categoryName}</span>
+                            <span className="truncate" title={todo.categoryName}>{todo.categoryName}</span>
                           </span>
                         )}
                         <PriorityMeter value={priorityConfig.num} size="sm" animate pulse={priorityPulse} />
@@ -1055,7 +1062,7 @@ function TodoCardComponent({
                   )}
                   {(isDueOverdue || (todo.dueDate && !isCompleted)) && (
                     <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption font-medium">
-                      <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-ink-muted">
+                      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-ink-muted">
                         <Calendar className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
                         {hasDueRange ? (
                           // hasDueRange guarantees both bounds are set, so the assertions are safe.

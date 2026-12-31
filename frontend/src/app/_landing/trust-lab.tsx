@@ -391,7 +391,7 @@ function ProofStage({
   const { active, step, next, onNext } = useContext(StageContext)
   const reduce = useReducedMotion() ?? false
   const beat = (delay: number) => ({
-    hidden: { opacity: 0, y: reduce ? 0 : 10, transition: { duration: 0 } },
+    hidden: { opacity: 0, y: 10, transition: { duration: 0 } },
     visible: {
       opacity: 1,
       y: 0,

@@ -72,7 +72,7 @@ export function AudienceRing({
             // Butt caps: the cut is a cut, and round caps would close a narrow one.
             strokeLinecap="butt"
             className="stroke-ink"
-            initial={drawIn && !reduce ? { pathLength: 0, pathOffset: gap / 2 } : false}
+            initial={drawIn ? { pathLength: 0, pathOffset: gap / 2 } : false}
             animate={{ pathLength: dash, pathOffset: gap / 2 }}
             onAnimationComplete={firstDraw ? () => setDrawn(true) : undefined}
             transition={{

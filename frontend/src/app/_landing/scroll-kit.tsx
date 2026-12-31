@@ -48,11 +48,11 @@ export function StaggerItem({
 
   return (
     <motion.div
-      className={className}
-      initial={reduce ? { opacity: 0 } : { opacity: 0, y: 12 }}
+      className={`motion-reduce:!opacity-100 motion-reduce:!transform-none ${className ?? ""}`}
+      initial={{ opacity: 0, y: 12 }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, amount: 0.3 }}
-      transition={{ duration: DURATION_UI, ease: EASE_OUT_EXPO, delay }}
+      transition={{ duration: reduce ? 0 : DURATION_UI, ease: EASE_OUT_EXPO, delay }}
     >
       {children}
     </motion.div>

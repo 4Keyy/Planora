@@ -38,10 +38,10 @@ export function CategoryFilterModal({ isOpen, onClose, categories, selected, onC
       onClose={onClose}
       labelledBy={headingId}
       hideHeader
-      className="max-w-sm overflow-hidden border border-line shadow-black/30"
+      className="flex max-h-[90dvh] max-w-sm flex-col overflow-hidden border border-line shadow-xl"
     >
       {/* Header */}
-      <div className="flex items-center justify-between px-6 pt-6 pb-4 border-b border-gray-50">
+      <div className="flex shrink-0 items-center justify-between border-b border-line py-3 pl-5 pr-3">
         <div className="flex items-center gap-3">
           <div className="h-8 w-8 rounded-lg bg-gray-900 text-paper flex items-center justify-center shadow-lg">
             <SlidersHorizontal className="h-4 w-4" />
@@ -53,14 +53,14 @@ export function CategoryFilterModal({ isOpen, onClose, categories, selected, onC
         <button
           onClick={onClose}
           aria-label="Close"
-          className="h-8 w-8 rounded-full flex items-center justify-center text-ink-subtle hover:text-ink hover:bg-gray-100 transition-[color,background-color,border-color,opacity,transform,box-shadow]"
+          className="flex size-11 items-center justify-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-line"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
       {/* List */}
-      <div className="px-3 py-3 max-h-[60vh] overflow-y-auto custom-scrollbar">
+      <div className="custom-scrollbar min-h-0 max-h-[60dvh] overflow-y-auto overscroll-contain p-3">
         {categories.length === 0 ? (
           <div className="text-center py-10 space-y-2">
             <div className="h-10 w-10 bg-paper-sunken rounded-xl flex items-center justify-center mx-auto">
@@ -69,10 +69,11 @@ export function CategoryFilterModal({ isOpen, onClose, categories, selected, onC
             <p className="text-caption font-semibold text-ink-muted uppercase tracking-wider">No categories found</p>
           </div>
         ) : (
-          <div className="grid gap-1">
+          <div className="grid grid-cols-1 gap-1">
             <button
+              aria-pressed={selected.length === 0}
               onClick={() => onChange([])}
-              className={`flex items-center gap-4 px-4 py-3 rounded-xl text-left transition-[color,background-color,border-color,opacity,transform,box-shadow] ${
+              className={`flex min-h-11 min-w-0 items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors duration-fast ${
                 selected.length === 0
                   ? "bg-gray-900 text-paper shadow-lg shadow-black/10"
                   : "hover:bg-paper-sunken text-ink-muted"
@@ -91,13 +92,14 @@ export function CategoryFilterModal({ isOpen, onClose, categories, selected, onC
               return (
                 <button
                   key={cat.id}
+                  aria-pressed={active}
                   onClick={() => toggle(cat.id)}
-                  className={`flex items-center gap-4 px-4 py-3 rounded-xl text-left transition-[color,background-color,border-color,opacity,transform,box-shadow] ${
+                  className={`flex min-h-11 min-w-0 items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors duration-fast ${
                     active ? "bg-paper-sunken ring-1 ring-gray-200" : "hover:bg-paper-sunken text-ink-muted"
                   }`}
                 >
                   <div
-                    className="h-10 w-10 rounded-lg flex items-center justify-center shadow-sm"
+                    className="h-10 w-10 shrink-0 rounded-lg flex items-center justify-center shadow-sm"
                     style={{ backgroundColor: `${cat.color ?? "var(--pl-ink-subtle)"}15` }}
                   >
                     {IconComponent ? (
@@ -109,14 +111,12 @@ export function CategoryFilterModal({ isOpen, onClose, categories, selected, onC
                       <Tag className="h-5 w-5" style={{ color: cat.color ?? "var(--pl-ink-subtle)" }} />
                     )}
                   </div>
-                  <span className={`text-body-sm flex-1 truncate ${active ? "font-bold text-ink" : "font-bold"}`}>
+                  <span className={`min-w-0 flex-1 text-body-sm font-bold [overflow-wrap:anywhere] ${active ? "text-ink" : ""}`}>
                     {cat.name}
                   </span>
-                  {active && (
-                    <div className="h-6 w-6 rounded-full bg-gray-900 text-paper flex items-center justify-center">
-                      <Check className="h-3.5 w-3.5 stroke-[3]" />
-                    </div>
-                  )}
+                  <span aria-hidden="true" className={`flex size-6 shrink-0 items-center justify-center rounded-full bg-ink text-paper transition-opacity duration-fast ${active ? "opacity-100" : "opacity-0"}`}>
+                    <Check className="h-3.5 w-3.5 stroke-[3]" />
+                  </span>
                 </button>
               )
             })}
@@ -126,13 +126,13 @@ export function CategoryFilterModal({ isOpen, onClose, categories, selected, onC
 
       {/* Footer */}
       {selected.length > 0 && (
-        <div className="px-6 py-4 bg-paper-sunken border-t border-line flex items-center justify-between">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-t border-line bg-paper-sunken px-5 py-2">
           <span className="text-caption font-semibold text-ink-muted uppercase tracking-wider">
             {selected.length} Selected
           </span>
           <button
             onClick={() => onChange([])}
-            className="text-caption font-semibold text-alert hover:text-alert uppercase tracking-wider transition-colors"
+            className="min-h-11 rounded-md px-2 text-caption font-semibold uppercase tracking-wider text-alert transition-colors duration-fast hover:bg-paper active:bg-line"
           >
             Reset All
           </button>

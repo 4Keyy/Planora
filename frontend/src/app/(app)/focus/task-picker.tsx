@@ -172,7 +172,7 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
     <Overlay open={open} onClose={onCancel} className="max-w-xl overscroll-contain" title={multiple ? "Plan this week" : active ? "Switch task" : "Choose task"}
       description={multiple ? "Pick up to 50 open top-level tasks. Saving replaces any hidden or expired plan and leaves your tasks unchanged."
         : "Your open top-level tasks. Subtasks and hidden tasks are excluded."}>
-      <div inert={!open} className="space-y-3 p-4 sm:space-y-4 sm:p-6">
+      <div inert={!open} className="space-y-4 p-4 sm:p-6">
         {newWeek && (
           <p role="status" className="rounded-lg border border-line bg-paper-sunken p-3 text-body-sm">
             The week changed. Review the selection before saving for the week of {formatDay(newWeek, {
@@ -183,7 +183,7 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
         {list && !restoring && (
           <>
             {multiple && (
-              <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <p role="status" className="text-body-sm font-semibold tabular-nums">{selected.length} of 50 selected</p>
                 <Button variant="ghost" className="px-2 text-accent" disabled={phase !== "ready" || (!reviewRows && !selected.length)}
                   onClick={() => setReviewRows(reviewRows ? undefined : selected)}>
@@ -199,8 +199,8 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
               <div className="grid grid-cols-2 gap-1 rounded-lg bg-paper-sunken p-1 sm:grid-cols-4" role="group" aria-label="Deadline">
                 {filters.map(([id, label]) => (
                   <button key={id} type="button" aria-pressed={id === list.bucket} disabled={!list.report.open[id]}
-                    className={cn("min-h-11 rounded-md px-1 text-caption font-semibold tabular-nums motion-safe:transition-colors duration-fast disabled:opacity-50",
-                      id === list.bucket ? "bg-paper text-ink shadow-sm forced-colors:underline" : "text-ink-muted hover:text-ink")}
+                    className={cn("min-h-11 rounded-md px-1 text-caption font-semibold tabular-nums focus-visible:z-10 motion-safe:transition-[color,background-color,box-shadow] duration-fast enabled:active:bg-accent-surface disabled:opacity-50",
+                      id === list.bucket ? "bg-paper text-ink shadow-sm forced-colors:underline" : "text-ink-muted enabled:hover:bg-paper enabled:hover:text-ink")}
                     onClick={() => { if (id !== list.bucket) void load({ report: list.report, bucket: id, rows: [] }) }}>
                     {label} · {list.report.open[id]}
                   </button>
@@ -208,7 +208,7 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
               </div>
             )}
             {reviewRows || list.rows.length > 0 ? (
-              <div key={reviewRows ? "review" : list.bucket} className="max-h-[36vh] space-y-2 overflow-y-auto p-1">
+              <div key={reviewRows ? "review" : list.bucket} className="-mx-1 max-h-[36vh] scroll-py-2 space-y-2 overflow-y-auto p-1">
                 {(reviewRows ?? list.rows).map((item, index) => {
                   const picked = selected.some(s => sameTask(s.id, item.id))
                   const current = !multiple && sameTask(item.id, active?.taskId)
@@ -219,9 +219,10 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
                   }
                   return (
                     <label key={item.id} className={cn(
-                      "flex min-h-12 items-center gap-3 rounded-md border px-3 py-2.5 text-body-sm motion-safe:transition-colors duration-fast",
-                      disabled ? "cursor-default text-ink-muted" : "cursor-pointer hover:border-line-strong",
+                      "flex min-h-12 items-center gap-3 rounded-lg border px-3 py-3 text-body-sm focus-within:border-ink motion-safe:transition-colors duration-fast",
+                      disabled ? "cursor-default text-ink-muted" : "cursor-pointer hover:border-line-strong active:bg-accent-surface",
                       picked ? "border-accent bg-accent-surface" : "border-line",
+                      !disabled && !picked && "hover:bg-paper-sunken",
                     )}>
                       {multiple ? (
                         <input type="checkbox" {...control} onChange={() => {
@@ -233,8 +234,8 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
                       ) : <input type="radio" {...control} onChange={() => setSelected([item])} />}
                       <span className="min-w-0 [overflow-wrap:anywhere]">
                         {item.displayTitle}
-                        {current ? <span className="block text-caption">Current task</span>
-                          : item.dueDay && <span className="block text-caption text-ink-muted">
+                        {current ? <span className="mt-1 block text-caption">Current task</span>
+                          : item.dueDay && <span className="mt-1 block text-caption text-ink-muted">
                             {formatDay(item.dueDay, { day: "numeric", month: "short", year: "numeric" })}
                           </span>}
                       </span>
@@ -265,7 +266,7 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
           </div>
         )}
         {!multiple && selected.length > 0 && <p role="status" className="text-body-sm [overflow-wrap:anywhere]">Selected · {selected[0].displayTitle}</p>}
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-4">
+        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line pt-4">
           <Button variant="ghost" className="px-3" onClick={onCancel}>Cancel</Button>
           <Button disabled={blocked} className="px-4" onClick={save}>{multiple ? newWeek ? "Save for new week" : "Save plan" : active ? "Switch timer" : "Start timer"}</Button>
         </div>

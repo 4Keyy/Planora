@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { AnimatePresence, useMotionValue, useReducedMotion, useTransform, type MotionValue } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { LiveCaption } from "./live-caption"
@@ -72,8 +72,12 @@ const SEAT_POS: Record<SeatId, { x: number; y: number }> = {
 const RING = { x: 50, y: 38, size: 112 }
 const STAGE_HEIGHT = 256
 
+const subscribeToHydration = () => () => {}
+
 export function AudienceConsole() {
-  const reduce = useReducedMotion() ?? false
+  // Match the server's initial ring and seat positions before applying the device preference.
+  const hydrating = useSyncExternalStore(subscribeToHydration, () => false, () => true)
+  const reduce = useReducedMotion() === true && !hydrating
   const [selected, setSelected] = useState<SeatId[]>([])
   const [touched, setTouched] = useState(false)
   const [hint, setHint] = useState(false)

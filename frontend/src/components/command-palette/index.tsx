@@ -1084,7 +1084,7 @@ function SessionPalette({ pending }: HostProps) {
             <motion.div style={contentStyle} className="relative flex min-h-0 flex-1 flex-col">
             <LayoutGroup id="palette">
               {/* The question */}
-              <div className="flex h-14 flex-shrink-0 items-center gap-3 border-b border-line px-4">
+              <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-4 sm:gap-3">
                 <Search className="h-5 w-5 flex-shrink-0 text-ink-subtle" aria-hidden="true" />
                 {scope ? <ScopeChip scope={scope} onRemove={() => narrowTo(null)} /> : null}
                 <div className="relative flex min-w-0 flex-1 items-center">
@@ -1130,7 +1130,7 @@ function SessionPalette({ pending }: HostProps) {
                       inputRef.current?.focus()
                     }}
                     aria-label="Clear search"
-                    className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-ink-subtle transition-colors duration-fast hover:bg-ink/5 hover:text-ink"
+                    className="-mr-2 flex size-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-ink/5 hover:text-ink active:bg-line"
                   >
                     <X className="h-4 w-4" aria-hidden="true" />
                   </button>

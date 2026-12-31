@@ -61,6 +61,32 @@ describe("masonry row updates", () => {
     expect(probe.rows.mock.calls).toHaveLength(0)
   })
 
+  it("measures width separately from the height that restacking writes", () => {
+    probe.reduced = true
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(100)
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(900)
+    const observed = new Set<Element>()
+    let notify: ResizeObserverCallback
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) { notify = callback }
+      observe(target: Element) { observed.add(target) }
+      unobserve(target: Element) { observed.delete(target) }
+      disconnect() { observed.clear() }
+    })
+    const { getByText } = render(
+      <MasonryColumns items={["a", "b"]} columns={2} getKey={id => id} renderItem={id => <button>{id}</button>} />,
+    )
+    const row = getByText("b").closest<HTMLElement>("[data-masonry-card]")!
+    const box = row.parentElement!
+    expect(observed.has(box)).toBe(false)
+    const target = [...observed].find(node => node.parentElement === box && !node.hasAttribute("data-masonry-card"))
+    expect(target).toBeDefined()
+    width.mockReturnValue(600)
+    act(() => notify([{ target } as ResizeObserverEntry], {} as ResizeObserver))
+    // The second column starts after one card and the 16px gutter.
+    expect(row.style.transform).toContain("translateX(308px)")
+  })
+
   it.each([false, true])("revives a filtered last row and tracks its fold and reveal (reduced = %s)", async (reduced) => {
     probe.reduced = reduced
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(148)

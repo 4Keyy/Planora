@@ -27,7 +27,8 @@ import { DURATION_UI, EASE_OUT_EXPO } from "@/lib/animations"
  * headings and prose.
  *
  * `MotionConfig reducedMotion="user"` does not reach a MotionValue we compute ourselves,
- * so the reduced-motion branch is explicit: the transform is simply not subscribed.
+ * so the media query reveals headings from first paint. Keep the same wrapper
+ * during hydration and detach the live transform when motion is reduced.
  *
  * ## It also fades in, and that is not decoration
  *
@@ -67,18 +68,11 @@ export function Parallax({
   const raw = useTransform(scrollYProgress, [0, 1], [distance, -distance])
   const y = useSpring(raw, { stiffness: 120, damping: 30, mass: 0.4 })
 
-  if (reduce) {
-    return (
-      <div ref={ref} className={className}>
-        {children}
-      </div>
-    )
-  }
-
   return (
     <div ref={ref} className={className}>
       <motion.div
-        style={{ y }}
+        className="motion-reduce:!transform-none motion-reduce:!opacity-100"
+        style={{ y: reduce ? distance : y }}
         initial={{ opacity: 0 }}
         whileInView={{ opacity: 1 }}
         viewport={{ once: true, amount: 0.2 }}

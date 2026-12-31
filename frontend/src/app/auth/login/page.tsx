@@ -237,7 +237,7 @@ export default function LoginPage() {
                 labelAside={
                   <Link
                     href="/auth/forgot-password"
-                    className="touch-target rounded-sm text-caption font-semibold text-ink-muted transition-colors duration-fast hover:text-ink"
+                    className="-mb-1 -mt-3 inline-flex min-h-control items-center rounded-sm text-caption font-semibold text-ink-muted underline decoration-transparent underline-offset-4 transition-colors duration-fast hover:text-ink hover:decoration-ink active:decoration-ink"
                   >
                     Forgot password?
                   </Link>
@@ -253,7 +253,7 @@ export default function LoginPage() {
                   layout — the documented use for a control that must stay visually
                   small. Nothing above it sets `overflow: hidden`, and the label around it
                   makes the whole line a target anyway. */}
-              <label className="flex min-h-control cursor-pointer items-center gap-3 text-body-sm text-ink-muted">
+              <label className="flex min-h-control cursor-pointer items-center gap-3 text-body-sm text-ink-muted transition-colors duration-fast hover:text-ink has-[:checked]:text-ink">
                 <input
                   type="checkbox"
                   checked={rememberMe}
@@ -305,18 +305,18 @@ export default function LoginPage() {
                 </Field>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-x-4">
+              <div className="flex items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={back}
-                  className="inline-flex min-h-control items-center rounded-md text-body-sm font-semibold text-ink-muted transition-colors duration-fast hover:text-ink"
+                  className="-ml-2 inline-flex min-h-control min-w-touch items-center justify-center rounded-md px-2 text-body-sm font-semibold text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-line"
                 >
                   Back
                 </button>
                 <button
                   type="button"
                   onClick={switchCodeMode}
-                  className="inline-flex min-h-control items-center rounded-md text-body-sm font-semibold text-ink-muted transition-colors duration-fast hover:text-ink"
+                  className="-mr-2 inline-flex min-h-control items-center rounded-md px-2 text-right text-body-sm font-semibold text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-line"
                 >
                   {codeMode === "app" ? "Use a recovery code instead" : "Use the 6-digit code"}
                 </button>

@@ -7,7 +7,7 @@ import { Folder, ListTodo, Trash2 } from "lucide-react"
 import { useEnter } from "@/components/animated/entrance"
 import { Card } from "@/components/ui/card-frame"
 import {
-  HOVER_LIFT, SPRING_LAYOUT, SPRING_RESPONSIVE, TAP_CARD, TAP_PRESS,
+  HOVER_LIFT, SPRING_LAYOUT, SPRING_RESPONSIVE, TAP_CARD,
   TWEEN_EXIT, TWEEN_UI, VARIANTS_CARD,
 } from "@/lib/animations"
 import { ICON_MAP } from "@/lib/icon-map"
@@ -49,7 +49,7 @@ export const CategoryCard = forwardRef<HTMLDivElement, {
       tabIndex={-1}
       // Size layout would scale the rounded surface as neighbours leave the grid.
       layout="position"
-      initial={arrives ? false : VARIANTS_CARD.hidden}
+      initial={arrives || reduce ? false : VARIANTS_CARD.hidden}
       animate="entered"
       variants={{
         entered: () => ({
@@ -57,9 +57,9 @@ export const CategoryCard = forwardRef<HTMLDivElement, {
           transition: reduce ? { duration: 0 } : { ...SPRING_RESPONSIVE, delay: entrancePending.current ? springDelay : 0 },
         }),
       }}
-      exit={VARIANTS_CARD.exit}
-      whileHover={isDeleteZoneHovered ? undefined : HOVER_LIFT}
-      whileTap={TAP_CARD}
+      exit={reduce ? { opacity: 0, transition: { duration: 0 } } : VARIANTS_CARD.exit}
+      whileHover={isDeleteZoneHovered || reduce ? undefined : HOVER_LIFT}
+      whileTap={reduce ? undefined : TAP_CARD}
       transition={{
         layout: reduce ? { duration: 0 } : SPRING_LAYOUT,
         default: reduce ? { duration: 0 } : SPRING_RESPONSIVE,
@@ -73,25 +73,26 @@ export const CategoryCard = forwardRef<HTMLDivElement, {
       // The moving layer carries the arrival too: `translate` and `scale` compose with the
       // hover lift and the layout glide instead of replacing them.
       style={arrives ? timeline.style : undefined}
-      className={cn("group/card relative flex cursor-pointer", arrives && timeline.className)}
+      className={cn("group/card relative flex min-w-0 cursor-pointer", arrives && timeline.className)}
     >
       {/* Keep the moving layer free of clipping and shadows, as on task cards:
           repainting a rounded shadow on that layer can leave hover artefacts.
           The static surface clips its contents; CSS owns the neutral hover shadow. */}
       <Card
         data-category-card=""
-        className="relative flex w-full overflow-hidden border-line bg-paper shadow-sm transition-[box-shadow,border-color,opacity] duration-base ease-emphasized group-hover/card:shadow-lg"
+        className="relative flex w-full overflow-hidden border-line bg-paper shadow-sm transition-[box-shadow,border-color,opacity] duration-base ease-emphasized focus-within:border-line-strong group-hover/card:border-line-strong group-hover/card:shadow-lg"
       >
         {/* The control stays focusable while its panel is parked outside the surface.
             A real button provides Enter/Space activation without a second handler. */}
         <button
           type="button"
           aria-label={`Delete category ${category.name}`}
-          className="absolute inset-y-0 right-0 z-30 hidden w-16 overflow-hidden focus-visible:-outline-offset-2 md:flex"
+          className="absolute inset-y-0 right-0 z-30 hidden w-16 overflow-hidden focus-visible:-outline-offset-2 md:flex [@media(hover:none)]:!hidden [@media(pointer:coarse)]:!hidden"
           onMouseEnter={() => setIsDeleteZoneHovered(true)}
           onMouseLeave={() => setIsDeleteZoneHovered(false)}
           onFocus={() => setIsDeleteZoneFocused(true)}
           onBlur={() => setIsDeleteZoneFocused(false)}
+          onPointerDownCapture={event => event.stopPropagation()}
           onClick={(e) => { e.stopPropagation(); onDelete() }}
         >
           <AnimatePresence>
@@ -103,9 +104,9 @@ export const CategoryCard = forwardRef<HTMLDivElement, {
                   hidden: { x: "100%", transition: TWEEN_EXIT },
                   visible: { x: 0, transition: TWEEN_UI },
                 }}
-                initial="hidden"
+                initial={reduce ? false : "hidden"}
                 animate="visible"
-                exit="hidden"
+                exit={reduce ? { opacity: 0, transition: { duration: 0 } } : "hidden"}
                 className="flex h-full w-full items-center justify-center bg-gradient-to-r from-alert/0 via-alert/85 via-35% to-alert text-paper"
                 whileHover={{ opacity: 0.92 }}
               >
@@ -123,15 +124,15 @@ export const CategoryCard = forwardRef<HTMLDivElement, {
         </button>
 
         {/* Neutral until pressed: the confirmation carries the destructive colour. */}
-        <motion.button
+        <button
           type="button"
-          whileTap={TAP_PRESS}
+          onPointerDownCapture={event => event.stopPropagation()}
           onClick={(e) => { e.stopPropagation(); onDelete() }}
-          className="absolute right-2 top-2 z-30 flex h-11 w-11 items-center justify-center rounded-full text-ink-muted transition-colors duration-fast active:bg-alert-surface active:text-alert md:hidden"
+          className="group/delete absolute right-2 top-2 z-30 flex h-11 w-11 items-center justify-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-alert-surface active:text-alert md:hidden [@media(hover:none)]:!flex [@media(pointer:coarse)]:!flex"
           aria-label={`Delete category ${category.name}`}
         >
-          <Trash2 className="h-4 w-4" aria-hidden="true" />
-        </motion.button>
+          <Trash2 className="h-4 w-4 transition-transform duration-fast ease-emphasized motion-safe:group-active/delete:scale-90" aria-hidden="true" />
+        </button>
 
         <div aria-hidden="true" className="pointer-events-none absolute -bottom-6 -right-6 opacity-5 transition-opacity duration-slow group-hover/card:opacity-10">
           <CategoryIcon className="h-28 w-28 text-ink" strokeWidth={1} />
@@ -141,8 +142,8 @@ export const CategoryCard = forwardRef<HTMLDivElement, {
           type="button"
           aria-label={`Edit category ${category.name}`}
           aria-describedby={taskCount !== undefined ? taskCountId : undefined}
-          // Keep the focus outline inside the surface's clipped edge.
-          className="relative z-10 flex w-full items-start gap-4 rounded-lg p-5 pr-16 text-left focus-visible:-outline-offset-2 md:pr-20"
+          // Reserve the delete control's column outside the edit hit area.
+          className="relative z-10 mr-14 flex min-w-0 flex-1 items-start gap-3 rounded-lg py-5 pl-4 pr-2 text-left focus-visible:-outline-offset-2 sm:gap-4 sm:pl-5 md:mr-16 md:pr-4"
         >
           <span
             aria-hidden="true"
@@ -161,10 +162,10 @@ export const CategoryCard = forwardRef<HTMLDivElement, {
                 <span
                   role="img"
                   aria-label={`${taskCount} open ${taskCount === 1 ? "task" : "tasks"}`}
-                  className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-sm border border-line bg-paper-sunken px-2 text-caption font-semibold text-ink-muted"
+                  className="inline-flex h-6 max-w-full items-center gap-1 whitespace-nowrap rounded-sm border border-line bg-paper-sunken px-2 text-caption font-semibold text-ink-muted transition-colors duration-fast group-hover/card:text-ink"
                 >
                   <ListTodo className="h-3 w-3 flex-shrink-0" aria-hidden="true" />
-                  <span className="tabular-nums">{taskCount === 0 ? "No tasks" : `${taskCount} ${taskCount === 1 ? "task" : "tasks"}`}</span>
+                  <span className="truncate tabular-nums">{taskCount === 0 ? "No tasks" : `${taskCount} ${taskCount === 1 ? "task" : "tasks"}`}</span>
                 </span>
                 <span id={taskCountId} className="sr-only">{taskCount} open {taskCount === 1 ? "task" : "tasks"}</span>
               </span>

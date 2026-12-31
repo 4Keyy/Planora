@@ -3,7 +3,8 @@
 import Link from "next/link"
 import { useEffect, useState, useCallback, useMemo, useRef } from "react"
 import { useRouter } from "next/navigation"
-import { ArrowLeft, CheckCircle2, History, CalendarSearch, AlertTriangle } from "lucide-react"
+import { ArrowLeft, CheckCircle2, History, CalendarSearch, AlertTriangle, Loader2 } from "lucide-react"
+import { cn } from "@/lib/utils"
 import { readTaskPage } from "@/lib/task-pages"
 import { describeError } from "@/lib/errors"
 import { useAuthStore } from "@/store/auth"
@@ -385,30 +386,37 @@ export default function CompletedTasksPage() {
   })
 
   return (
-    <div className="space-y-8" aria-busy={!categoryError && (!query || loading)}>
+    <div className="space-y-4 sm:space-y-6" aria-busy={!categoryError && (!query || loading)}>
       <div>
-        <Enter tier="chip" at={COMPLETED_AT.back} className="-ml-3 mb-4 w-fit">
-          <Button asChild variant="ghost" size="sm">
+        <Enter tier="chip" at={COMPLETED_AT.back} className="-ml-2 mb-3 w-fit sm:mb-4">
+          <Button asChild variant="ghost" size="sm" className="min-h-11 px-2 motion-reduce:active:scale-100">
             <Link href="/tasks">
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <ArrowLeft className="size-4 duration-fast motion-safe:transition-transform motion-safe:group-hover:-translate-x-0.5 motion-safe:group-focus-visible:-translate-x-0.5" aria-hidden="true" />
               Back to tasks
             </Link>
           </Button>
         </Enter>
         <PageHeader
           entranceAt={COMPLETED_AT.header}
-          // The count waits for the first page rather than arrive reading 0.
+          // Keep the same footprint during the initial read and a filter change.
+          // Neither a guessed zero nor the old count describes the incoming page.
           actionsReady={hasLoadedTodos && !error}
           eyebrow="Archive"
           title="Completed tasks"
           description="Everything you have finished, newest first. Restore a task or copy it to start again."
-          actions={hasLoadedTodos && !error && (
-            <div className="flex h-9 items-center gap-2 rounded-full border border-line bg-paper px-3.5">
-              <History className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+          actions={error || categoryError ? null : !hasLoadedTodos ? (
+            <div aria-hidden="true" className="h-9 w-44 rounded-full bg-paper-sunken" />
+          ) : (
+            <div className="flex min-h-9 min-w-44 items-center justify-center gap-2 rounded-full border border-line bg-paper px-3.5 py-1 text-body-sm">
               {changingResults ? (
-                <span role="status" className="text-body-sm text-ink-muted">Updating completed tasks…</span>
+                <span role="status" className="inline-flex items-center gap-2 font-semibold text-ink-muted">
+                  <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden="true" />
+                  <span aria-hidden="true">Updating…</span>
+                  <span className="sr-only">Updating completed tasks…</span>
+                </span>
               ) : (
                 <>
+                  <History className="size-4 text-ink-muted" aria-hidden="true" />
                   <span className="text-body-sm font-bold tabular-nums text-ink">{totalCount}</span>
                   <span className="text-body-sm font-semibold text-ink-muted">completed</span>
                 </>
@@ -441,6 +449,9 @@ export default function CompletedTasksPage() {
                   onChange={handleDateRangeChange}
                   onClear={clearDateFilter}
                 />
+              ) : !hasLoadedTodos && !categoryError && !error ? (
+                // The date control occupies a separate row on phones. Reserve it on the first read.
+                <span aria-hidden="true" className="h-11 sm:hidden" />
               ) : undefined
             }
           />
@@ -514,7 +525,8 @@ export default function CompletedTasksPage() {
                 <div>
                   <div
                     inert={changingResults || awaitingRefresh.has(todo.id) || completion.pending.has(todo.id)}
-                    className={changingResults || awaitingRefresh.has(todo.id) ? "opacity-60" : undefined}
+                    className={cn("motion-safe:transition-opacity motion-safe:duration-fast",
+                      (changingResults || awaitingRefresh.has(todo.id)) && "opacity-60")}
                   >
                     <TodoCard
                       todo={todo}
@@ -530,18 +542,18 @@ export default function CompletedTasksPage() {
                       <TaskDeletionBadge
                         completedAt={todo.completedAt}
                         personal={todo.isCompletedByViewer === true && !todo.ownerCompleted}
-                        className="mt-2 ml-1"
+                        className="ml-1 mt-2 min-h-6 max-w-full py-1"
                       />
                     )}
                   </div>
                   {awaitingRefresh.has(todo.id) && !changingResults && (
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-body-sm text-ink-muted">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md bg-paper-sunken px-3 py-1 text-body-sm text-ink-muted">
                       <span role="status">
                         <span className="sr-only">{todo.title}. </span>
                         Waiting for archive refresh
                       </span>
                       {!loading && (
-                        <Button variant="ghost" size="sm" onClick={() => void fetchCompletedTodos()}>
+                        <Button variant="ghost" size="sm" className="min-h-11 motion-reduce:active:scale-100" onClick={() => void fetchCompletedTodos()}>
                           Retry refresh
                         </Button>
                       )}
@@ -560,7 +572,7 @@ export default function CompletedTasksPage() {
       {hasLoadedTodos && !error ? (
         <Pagination
           entranceAt={COMPLETED_AT.pager}
-          className="pt-4"
+          className="py-1"
           page={currentPage}
           totalPages={totalPages}
           onChange={(page) => {

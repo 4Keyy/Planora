@@ -8,7 +8,6 @@ import { useExitPresence } from "@/hooks/use-exit-presence"
 import { useFriendList } from "@/hooks/use-friends"
 import { fetchTaskById } from "@/lib/api"
 import { chatTaskAudience, getChatContext, sendMessage, type Outgoing } from "@/lib/chats"
-import { isDemoSession } from "@/lib/demo/flag"
 import { sessionSignal } from "@/lib/session-epoch"
 import { sameUserId, type Todo } from "@/types/todo"
 
@@ -18,7 +17,6 @@ export function ShareTask({ task, viewer }: Props) {
   const [open, setOpen] = useState(false)
   const [run, setRun] = useState(0)
   const { mounted } = useExitPresence(open)
-  if (isDemoSession() || !chatTaskAudience(task, viewer).length) return null
   return (
     <div className="flex shrink-0 justify-end px-4">
       <button type="button" className="flex min-h-11 items-center gap-2 rounded-sm text-body-sm font-semibold text-accent hover:underline"

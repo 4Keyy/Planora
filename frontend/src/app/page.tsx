@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import Link from "next/link"
+import { ArrowRight } from "lucide-react"
 import { Wordmark } from "@/components/ui/wordmark"
 import dynamic from "next/dynamic"
 import { LandingNav } from "./_landing/landing-nav"
@@ -48,7 +49,7 @@ import { cn } from "@/lib/utils"
  */
 
 /** The hero's entrance: y 8 → 0 with a fade, 220ms, held at the first frame through its delay. */
-const HERO_IN = "animate-slide-up [animation-fill-mode:both]"
+const HERO_IN = "motion-safe:animate-slide-up [animation-fill-mode:both]"
 
 export const metadata: Metadata = {
   // The root layout's `%s · Planora` template applies to child segments, not to the
@@ -137,28 +138,40 @@ function SectionHead({
   tone?: "light" | "dark"
 }) {
   return (
-    <div className="flex items-start gap-6 sm:gap-10">
+    <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3 sm:items-start sm:gap-x-10">
       <span
         aria-hidden="true"
         className={cn(
-          "select-none text-display-sm font-bold leading-none tabular-nums sm:text-display",
+          "select-none text-title-sm font-bold leading-none tabular-nums sm:row-span-2 sm:text-display",
           tone === "dark" ? "text-paper-subtle" : "text-ink-subtle"
         )}
       >
         {n}
       </span>
-      <div className="max-w-2xl">
-        <p className={cn(FIELD_LABEL_CLASS, tone === "dark" && "text-paper-subtle")}>{eyebrow}</p>
-        <h2
-          className={cn(
-            "mt-3 text-balance font-bold tracking-tight",
-            size === "display" ? "text-display-sm sm:text-display" : "text-display-sm",
-            tone === "dark" ? "text-paper" : "text-ink"
-          )}
-        >
-          {title}
-        </h2>
-      </div>
+      <p className={cn(FIELD_LABEL_CLASS, tone === "dark" && "text-paper-subtle")}>{eyebrow}</p>
+      <h2
+        className={cn(
+          "col-span-2 max-w-2xl text-balance font-bold tracking-tight sm:col-span-1",
+          size === "display" ? "text-display-sm sm:text-display" : "text-display-sm",
+          tone === "dark" ? "text-paper" : "text-ink"
+        )}
+      >
+        {title}
+      </h2>
+    </div>
+  )
+}
+
+function StartActions({ className }: { className: string }) {
+  return (
+    <div className={cn("flex flex-col gap-3 sm:flex-row sm:items-center", className)}>
+      <Link href="/auth/register" className={cn(buttonVariants({ size: "lg" }), "w-full sm:w-auto")}>
+        Start for free
+        <ArrowRight size={18} aria-hidden className="transition-transform duration-fast ease-emphasized motion-safe:group-hover:translate-x-1 motion-safe:group-focus-visible:translate-x-1" />
+      </Link>
+      <Link href="/auth/login" className={cn(buttonVariants({ variant: "outline", size: "lg" }), "w-full sm:w-auto")}>
+        Sign in
+      </Link>
     </div>
   )
 }
@@ -170,8 +183,8 @@ export default function HomePage() {
 
       <main id="main" className="flex-1">
         {/* ── 01 · The thesis, and the control that carries it ─────────────── */}
-        <section className="container-app pb-20 pt-16 sm:pb-28 sm:pt-24">
-          <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-[1.1fr_1fr] lg:gap-16">
+        <section className="container-app pb-14 pt-12 sm:pb-24 sm:pt-20 lg:pb-28 lg:pt-24">
+          <div className="grid grid-cols-1 items-center gap-8 sm:gap-12 lg:grid-cols-[1.1fr_1fr] lg:gap-16">
             <div>
               {/* The words are simply there; only the things you press arrive. The entrance
                   is CSS rather than framer-motion so it runs before hydration, and it never
@@ -179,7 +192,7 @@ export default function HomePage() {
                   until it has finished appearing, and at 430px the paragraph below is the
                   largest thing on screen — animating it measured LCP at 1976 ms against
                   ~280 ms everywhere else. `both` holds the first keyframe through each
-                  delay; under reduced motion globals.css collapses the animation. */}
+                  delay. Reduced motion skips the animation and both delays. */}
               <p className={FIELD_LABEL_CLASS}>Private shared tasks</p>
               {/* The one `hero` on the page. It steps down at narrow widths because 64px
                   at 390 is about six characters a line — a heading that has become a
@@ -187,35 +200,13 @@ export default function HomePage() {
               <h1 className="mt-5 text-balance text-display-sm font-bold tracking-tight text-ink sm:text-display lg:text-hero">
                 Every task carries the list of people who can see it.
               </h1>
-              <p className="mt-7 max-w-xl text-pretty text-body text-ink-muted">
+              <p className="mt-5 max-w-xl text-pretty text-body text-ink-muted sm:mt-7">
                 Share a task with the people it&rsquo;s for, and only them. Every person you add
                 opens the ring a little wider, so one glance tells you how far a task has gone.
                 There is no public link to leak.
               </p>
 
-              <div
-                className={cn(
-                  "mt-9 flex flex-col gap-3 sm:flex-row sm:items-center",
-                  HERO_IN,
-                  "[animation-delay:80ms]"
-                )}
-              >
-                <Link
-                  href="/auth/register"
-                  className={cn(buttonVariants({ size: "lg" }), "w-full sm:w-auto")}
-                >
-                  Start for free
-                </Link>
-                <Link
-                  href="/auth/login"
-                  className={cn(
-                    buttonVariants({ variant: "outline", size: "lg" }),
-                    "w-full sm:w-auto"
-                  )}
-                >
-                  Sign in
-                </Link>
-              </div>
+              <StartActions className={cn("mt-7 sm:mt-9", HERO_IN, "[animation-delay:80ms]")} />
             </div>
 
             <div className={cn(HERO_IN, "[animation-delay:160ms]")}>
@@ -226,7 +217,7 @@ export default function HomePage() {
 
         {/* ── 02 · The ceiling ─────────────────────────────────────────────── */}
         <section className="border-t border-line bg-paper-sunken">
-          <div className="container-app py-20 sm:py-28">
+          <div className="container-app py-14 sm:py-24 lg:py-28">
             <Parallax>
               <SectionHead
                 n="02"
@@ -235,13 +226,13 @@ export default function HomePage() {
                 size="display"
               />
             </Parallax>
-            <StaggerItem className="mt-7 max-w-2xl">
+            <StaggerItem className="mt-4 max-w-2xl sm:mt-7">
               <p className="text-pretty text-body text-ink-muted">
                 The ring sits on every task you share. Slide along the seats and it opens person
                 by person, until it stops widening. It never closes. Here is how to read it.
               </p>
             </StaggerItem>
-            <StaggerItem index={1} className="mt-12">
+            <StaggerItem index={1} className="mt-8 sm:mt-12">
               <SharingCeiling />
             </StaggerItem>
           </div>
@@ -249,7 +240,7 @@ export default function HomePage() {
 
         {/* ── 03 · The viewer's side ───────────────────────────────────────── */}
         <section className="border-t border-line">
-          <div className="container-app py-20 sm:py-28">
+          <div className="container-app py-14 sm:py-24 lg:py-28">
             <Parallax>
               <SectionHead
                 n="03"
@@ -257,13 +248,13 @@ export default function HomePage() {
                 title="A shared task is in your list, not in charge of it."
               />
             </Parallax>
-            <StaggerItem className="mt-7 max-w-2xl">
+            <StaggerItem className="mt-4 max-w-2xl sm:mt-7">
               <p className="text-pretty text-body text-ink-muted">
                 Victoria shared a task with you. Tick it off, hide it, then let Victoria finish it,
                 and watch both lists.
               </p>
             </StaggerItem>
-            <StaggerItem index={1} className="mt-12">
+            <StaggerItem index={1} className="mt-8 sm:mt-12">
               <ViewerSide />
             </StaggerItem>
           </div>
@@ -271,7 +262,7 @@ export default function HomePage() {
 
         {/* ── 04 · The console — the page's centre of gravity ──────────────── */}
         <section className="border-t border-line bg-paper-sunken">
-          <div className="container-app py-20 sm:py-28">
+          <div className="container-app py-14 sm:py-24 lg:py-28">
             <Parallax>
               <SectionHead
                 n="04"
@@ -280,7 +271,7 @@ export default function HomePage() {
                 size="display"
               />
             </Parallax>
-            <StaggerItem className="mt-7 max-w-2xl">
+            <StaggerItem className="mt-4 max-w-2xl sm:mt-7">
               <p className="text-pretty text-body text-ink-muted">
                 Then press <Kbd>Ctrl K</Kbd> or <Kbd>⌘K</Kbd> and search. Move with <Kbd>J</Kbd>{" "}
                 and <Kbd>K</Kbd>, open a task with <Kbd>⏎</Kbd>, or point at a card and press{" "}
@@ -288,7 +279,7 @@ export default function HomePage() {
                 and task editor, running in your browser on made-up tasks.
               </p>
             </StaggerItem>
-            <StaggerItem index={1} className="mt-12">
+            <StaggerItem index={1} className="mt-8 sm:mt-12">
               {/* The sandbox waits for the real session restore, then seeds a session and
                   swaps the transport before the console mounts — the palette and the list
                   both guard on isAuthenticated. The skeleton holds the console's footprint
@@ -302,7 +293,7 @@ export default function HomePage() {
 
         {/* ── 05 · What a card tells you ──────────────────────────────────── */}
         <section className="border-t border-line">
-          <div className="container-app py-20 sm:py-28">
+          <div className="container-app py-14 sm:py-24 lg:py-28">
             <Parallax>
               <SectionHead
                 n="05"
@@ -311,13 +302,13 @@ export default function HomePage() {
                 size="display"
               />
             </Parallax>
-            <StaggerItem className="mt-7 max-w-2xl">
+            <StaggerItem className="mt-4 max-w-2xl sm:mt-7">
               <p className="text-pretty text-body text-ink-muted">
                 This is the app&rsquo;s own card. Make five moves on it and watch the colour, the
                 frame, the ring and the check change the way they do on your real tasks.
               </p>
             </StaggerItem>
-            <StaggerItem index={1} className="mt-12">
+            <StaggerItem index={1} className="mt-8 sm:mt-12">
               <CardMoves />
             </StaggerItem>
           </div>
@@ -328,7 +319,7 @@ export default function HomePage() {
             `paper-subtle` on `ink`) exists precisely so text on a dark ground keeps its
             contrast without a `dark:` utility — of which the product ships zero. */}
         <section className="border-t border-line bg-ink">
-          <div className="container-app py-20 sm:py-28">
+          <div className="container-app py-14 sm:py-24 lg:py-28">
             <Parallax>
               <SectionHead
                 n="06"
@@ -337,13 +328,13 @@ export default function HomePage() {
                 tone="dark"
               />
             </Parallax>
-            <StaggerItem className="mt-7 max-w-2xl">
+            <StaggerItem className="mt-4 max-w-2xl sm:mt-7">
               <p className="text-pretty text-body text-paper-muted">
                 Open a task and it becomes a branch: the talk on one rail, the steps forking off
                 it, the replies hanging under what they answer. Here is one, built step by step.
               </p>
             </StaggerItem>
-            <StaggerItem index={1} className="mt-12">
+            <StaggerItem index={1} className="mt-8 sm:mt-12">
               <BranchStory />
             </StaggerItem>
             <StaggerItem index={2} className="mt-10 max-w-2xl">
@@ -357,7 +348,7 @@ export default function HomePage() {
 
         {/* ── 07 · Reliability and privacy ─────────────────────────────────── */}
         <section className="border-t border-line">
-          <div className="container-app py-20 sm:py-28">
+          <div className="container-app py-14 sm:py-24 lg:py-28">
             <Parallax>
               <SectionHead
                 n="07"
@@ -366,13 +357,13 @@ export default function HomePage() {
                 size="display"
               />
             </Parallax>
-            <StaggerItem className="mt-7 max-w-2xl">
+            <StaggerItem className="mt-4 max-w-2xl sm:mt-7">
               <p className="text-pretty text-body text-ink-muted">
                 Six things you can check rather than take on trust. Five of them run right here, in
                 your browser.
               </p>
             </StaggerItem>
-            <StaggerItem index={1} className="mt-12">
+            <StaggerItem index={1} className="mt-8 sm:mt-12">
               <TrustLab />
             </StaggerItem>
           </div>
@@ -383,7 +374,7 @@ export default function HomePage() {
             unusual claim. Under reduced motion the row stacks into a grid, so nothing is
             ever behind the animation. */}
         <section className="border-t border-line bg-paper-sunken">
-          <div className="py-20 sm:py-28">
+          <div className="py-14 sm:py-24 lg:py-28">
             <div className="container-app">
               <Parallax>
                 <SectionHead
@@ -393,7 +384,7 @@ export default function HomePage() {
                   size="display"
                 />
               </Parallax>
-              <StaggerItem className="mt-7 max-w-2xl">
+              <StaggerItem className="mt-4 max-w-2xl sm:mt-7">
                 <p className="text-pretty text-body text-ink-muted">
                   Better you read it here than discover it in week two. The first one is the whole
                   point of the product.
@@ -401,7 +392,7 @@ export default function HomePage() {
               </StaggerItem>
             </div>
 
-            <HorizontalBand className="mt-14 px-4 sm:px-6 lg:px-8">
+            <HorizontalBand className="mt-8 px-4 sm:mt-14 sm:px-6 lg:px-8">
               {NOT_DOING.map(({ what, how }) => (
                 <div key={what} className="min-w-0 shrink-0 border-t-2 border-ink pt-5 motion-safe:w-72 motion-safe:max-w-[100cqw] sm:motion-safe:w-80">
                   <p className="text-title-sm font-bold tracking-tight text-ink">{what}</p>
@@ -416,32 +407,16 @@ export default function HomePage() {
             The page opened on a private ring and closes on a circle of three, drawn as the
             reader arrives: the heading's promise, as a picture. */}
         <section className="border-t border-line">
-          <div className="container-app py-24 sm:py-32">
+          <div className="container-app py-16 sm:py-24 lg:py-32">
             <StaggerItem>
-              <div className="grid grid-cols-1 items-center gap-10 rounded-xl border border-line bg-paper-raised p-8 shadow-xl sm:p-12 lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-16">
+              <div className="grid grid-cols-1 items-center gap-7 rounded-xl border border-line bg-paper-raised p-5 shadow-xl sm:gap-10 sm:p-12 lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-16">
                 <ClosingRing />
                 <div>
                   <h2 className="max-w-3xl text-balance text-display-sm font-bold tracking-tight text-ink sm:text-display">
                     Decide who sees what, and see the circle you decided on.
                   </h2>
-                  <div className="mt-10 flex flex-col gap-3 sm:flex-row sm:items-center">
-                    <Link
-                      href="/auth/register"
-                      className={cn(buttonVariants({ size: "lg" }), "w-full sm:w-auto")}
-                    >
-                      Start for free
-                    </Link>
-                    <Link
-                      href="/auth/login"
-                      className={cn(
-                        buttonVariants({ variant: "outline", size: "lg" }),
-                        "w-full sm:w-auto"
-                      )}
-                    >
-                      Sign in
-                    </Link>
-                  </div>
-                  <p className="mt-7 text-body-sm text-ink-subtle">
+                  <StartActions className="mt-7 sm:mt-10" />
+                  <p className="mt-5 text-pretty text-body-sm text-ink-muted sm:mt-7">
                     Free, and no card needed. Planora is young, and we&rsquo;d rather say so up
                     front.
                   </p>
@@ -465,16 +440,16 @@ export default function HomePage() {
               Private coordination for people you trust.
             </p>
           </div>
-          <nav aria-label="Footer" className="flex items-center gap-2">
+          <nav aria-label="Footer" className="-ml-3 flex flex-wrap items-center gap-1 sm:ml-0 sm:gap-2">
             <Link
               href="/auth/login"
-              className="inline-flex min-h-control items-center rounded-md px-3 text-body-sm font-semibold text-ink-muted transition-colors duration-fast hover:text-ink"
+              className="inline-flex min-h-control items-center rounded-md px-3 text-body-sm font-semibold text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-line"
             >
               Sign in
             </Link>
             <Link
               href="/auth/register"
-              className="inline-flex min-h-control items-center rounded-md px-3 text-body-sm font-semibold text-ink-muted transition-colors duration-fast hover:text-ink"
+              className="inline-flex min-h-control items-center rounded-md px-3 text-body-sm font-semibold text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-line"
             >
               Create an account
             </Link>

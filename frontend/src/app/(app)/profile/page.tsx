@@ -12,6 +12,7 @@ import {
   Activity,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   BadgeCheck,
   CalendarDays,
   Camera,
@@ -142,6 +143,9 @@ const personName = (person: {
 const CARD =
   "rounded-xl border border-line bg-paper shadow-sm"
 
+const ACTION_ROW =
+  "rounded-lg border border-line p-3 transition-[border-color,background-color,box-shadow] duration-fast ease-emphasized hover:border-line-strong focus-within:border-line-strong focus-within:shadow-sm motion-reduce:transition-none"
+
 // The region spans several screens. Mark the destination heading at the
 // scroll anchor instead of drawing a clipped outline around the whole region.
 const SECTION =
@@ -234,9 +238,9 @@ function SectionCard({
       tier="panel"
       at={at}
       index={index}
-      className={cn(CARD, "flex min-w-0 flex-col overflow-hidden transition-[border-color] duration-base focus-within:border-line-strong motion-reduce:transition-none", className)}
+      className={cn(CARD, "flex min-w-0 flex-col transition-[border-color] duration-fast focus-within:border-line-strong motion-reduce:transition-none", className)}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-line p-4 sm:gap-3 sm:px-5">
+      <div className="flex items-center justify-between gap-3 border-b border-line p-4 sm:px-5 xl:px-6">
         <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
           {Icon && (
             <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-md border border-line bg-paper-sunken text-ink-muted">
@@ -244,11 +248,11 @@ function SectionCard({
             </span>
           )}
           <div className="min-w-0">
-            <h3 className="text-body-sm font-bold tracking-tight text-ink sm:text-body">
+            <h3 className="text-body-sm font-bold tracking-tight text-ink [overflow-wrap:anywhere] sm:text-body">
               {title}
             </h3>
             {description && (
-              <p className="mt-1 text-caption font-medium leading-relaxed text-ink-muted">
+              <p className="mt-1 text-pretty text-caption font-medium leading-relaxed text-ink-muted">
                 {description}
               </p>
             )}
@@ -256,7 +260,7 @@ function SectionCard({
         </div>
         {action && <div className="flex flex-shrink-0 items-center gap-2">{action}</div>}
       </div>
-      <div className={cn("flex flex-1 flex-col p-4 sm:p-5", bodyClassName)}>{children}</div>
+      <div className={cn("flex min-w-0 flex-1 flex-col p-4 sm:p-5 xl:p-6", bodyClassName)}>{children}</div>
     </EnterInView>
   )
 }
@@ -294,9 +298,9 @@ function MetricTile({
   const detailIn = useEnter("text", { at: at + 80, index, ready })
   return (
     <div className="flex min-w-0 flex-col bg-paper p-3 sm:p-4">
-      <dt className={cn(LABEL, labelIn.className)} style={labelIn.style}>{label}</dt>
+      <dt className={cn(LABEL, "text-balance [overflow-wrap:anywhere]", labelIn.className)} style={labelIn.style}>{label}</dt>
       <dd className={cn("mt-auto flex items-baseline gap-2 pt-2", valueIn.className)} style={valueIn.style}>
-        <span className="min-w-0 [overflow-wrap:anywhere] text-body-sm font-bold tabular-nums tracking-tight text-ink sm:text-body xl:text-title-sm">
+        <span className="min-w-0 [overflow-wrap:anywhere] text-body-sm font-bold tabular-nums tracking-tight text-ink sm:text-body">
           {value}
         </span>
         {active !== undefined && (
@@ -310,7 +314,7 @@ function MetricTile({
         )}
       </dd>
       {detail && (
-        <p className={cn("mt-1 truncate text-caption font-semibold text-ink-muted", detailIn.className)} style={detailIn.style}>
+        <p className={cn("mt-1 text-caption font-semibold text-ink-muted [overflow-wrap:anywhere]", detailIn.className)} style={detailIn.style}>
           {detail}
         </p>
       )}
@@ -389,15 +393,15 @@ function Pager({
       className={cn("mt-4 flex flex-col gap-2 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between", entrance.className)}
       style={entrance.style}
     >
-      <span className="text-caption font-semibold text-ink-muted">{label ?? "Page controls"}</span>
-      <div className="flex gap-2">
-        <Button size="sm" className="min-h-11" variant="secondary" disabled={previousDisabled} onClick={onPrevious}>
-          <ArrowLeft className="h-4 w-4" aria-hidden />
+      <span className="text-caption font-semibold tabular-nums text-ink-muted">{label ?? "Page controls"}</span>
+      <div className="grid grid-cols-2 gap-2 sm:flex">
+        <Button size="sm" className="min-h-11 px-2.5 sm:px-4" variant="secondary" disabled={previousDisabled} onClick={onPrevious}>
+          <ArrowLeft className="h-4 w-4 motion-safe:transition-transform motion-safe:duration-fast motion-safe:group-hover:-translate-x-0.5" aria-hidden />
           Previous
         </Button>
-        <Button size="sm" className="min-h-11" variant="secondary" disabled={nextDisabled} onClick={onNext}>
+        <Button size="sm" className="min-h-11 px-2.5 sm:px-4" variant="secondary" disabled={nextDisabled} onClick={onNext}>
           Next
-          <ArrowRight className="h-4 w-4" aria-hidden />
+          <ArrowRight className="h-4 w-4 motion-safe:transition-transform motion-safe:duration-fast motion-safe:group-hover:translate-x-0.5" aria-hidden />
         </Button>
       </div>
     </div>
@@ -410,7 +414,7 @@ function LoadingRows({ count = 3 }: { count?: number }) {
       {Array.from({ length: count }).map((_, index) => (
         <div
           key={index}
-          className="h-20 animate-pulse rounded-lg border border-line bg-paper-sunken/40"
+          className="skeleton h-20 rounded-lg border border-line"
         />
       ))}
     </div>
@@ -421,23 +425,30 @@ function LoadingRows({ count = 3 }: { count?: number }) {
  * A section's heading, read top to bottom as it arrives: the eyebrow, the title a beat
  * later, the sentence after it. The `id` is the one the section's `aria-labelledby` names.
  */
-function SectionHeading({ id, index, title, description }: { id: string; index: string; title: string; description: string }) {
+function SectionHeading({ id, index, title, description, onReturn }: {
+  id: string; index: string; title: string; description: string; onReturn: () => void
+}) {
   const eyebrowIn = useEnter("text", { at: 0 })
   const titleIn = useEnter("text", { at: 60 })
   const descriptionIn = useEnter("text", { at: 120 })
   return (
-    <div className="mb-4">
+    <div className="mb-4 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 sm:mb-5">
       <span className={cn(LABEL, eyebrowIn.className)} style={eyebrowIn.style}>
         Account · {index}
       </span>
       <h2
         id={id}
-        className={cn("mt-1.5 text-title-sm font-bold tracking-tight text-ink md:text-title", titleIn.className)}
+        className={cn("col-start-1 mt-1.5 text-title-sm font-bold tracking-tight text-ink md:text-title", titleIn.className)}
         style={titleIn.style}
       >
         {title}
       </h2>
-      <p className={cn("mt-1 text-body-sm font-medium text-ink-muted", descriptionIn.className)} style={descriptionIn.style}>
+      <button type="button" onClick={onReturn} aria-label="Back to profile sections"
+        className="group col-start-2 row-span-2 row-start-1 inline-flex min-h-11 items-center gap-1.5 self-center rounded-full border border-line bg-paper px-3 text-caption font-semibold text-ink-muted transition-[background-color,color,border-color,transform] duration-fast hover:border-line-strong hover:bg-paper-sunken hover:text-ink motion-safe:active:scale-[.98] motion-reduce:transition-none lg:hidden">
+        Sections
+        <ArrowUp size={15} aria-hidden className="motion-safe:transition-transform motion-safe:duration-fast motion-safe:group-hover:-translate-y-0.5" />
+      </button>
+      <p className={cn("col-span-2 mt-1.5 text-pretty text-body-sm font-medium leading-relaxed text-ink-muted", descriptionIn.className)} style={descriptionIn.style}>
         {description}
       </p>
     </div>
@@ -564,13 +575,13 @@ function TwoFactorControls({ enabled, loading, refresh }: {
           <h4 ref={focusCodes} tabIndex={-1} className="scroll-mt-[var(--bar-clearance)] text-body font-bold text-ink">
             Save your recovery codes
           </h4>
-          <p className="text-body-sm text-ink-subtle">
+          <p className="text-body-sm leading-relaxed text-ink-muted">
             Each code works once if you lose access to your authenticator. Save all 10 somewhere private
             before leaving this page. You won’t see them again.
           </p>
-          <ul aria-label="Recovery codes" className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2">
+          <ul aria-label="Recovery codes" className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
             {codes.map((item, index) => (
-              <li key={index} className="rounded-md border border-line bg-paper-sunken p-2 text-center">
+              <li key={index} className="grid min-h-11 place-items-center rounded-md border border-line bg-paper-sunken px-2 py-2 text-center">
                 <code className="select-all break-all font-mono text-body-sm font-bold text-ink">{item}</code>
               </li>
             ))}
@@ -605,7 +616,7 @@ function TwoFactorControls({ enabled, loading, refresh }: {
               </span>
               <div>
                 <p className="text-body-sm font-bold text-ink">Two-factor is enabled</p>
-                <p className={LABEL}>A code is required at every new sign-in.</p>
+                <p className="mt-1 text-caption font-medium leading-relaxed text-ink-muted">A code is required at every new sign-in.</p>
               </div>
             </div>
             <div className="flex w-full min-w-0 flex-col gap-2 sm:max-w-md sm:flex-row">
@@ -625,21 +636,21 @@ function TwoFactorControls({ enabled, loading, refresh }: {
           </Enter>
         </>
       ) : setup ? (
-        <Enter key="setup" tier="row" at={CARD_BODY_AT} className="mx-auto grid min-w-0 max-w-3xl gap-5 md:grid-cols-2">
-          <div className="flex min-w-0 flex-col items-center gap-3 sm:flex-row">
-            <div className="h-32 w-32 shrink-0 overflow-hidden rounded-md border border-line bg-paper p-2">
+        <Enter key="setup" tier="row" at={CARD_BODY_AT} className="mx-auto grid min-w-0 max-w-3xl items-center gap-5 md:grid-cols-2 md:gap-6">
+          <div className="flex min-w-0 flex-col items-center gap-4 sm:flex-row md:flex-col xl:flex-row">
+            <div className="grid h-36 w-36 shrink-0 place-items-center rounded-lg border border-line bg-paper p-3">
               {qr && <Image src={qr.startsWith("data:") ? qr : `data:image/png;base64,${qr}`}
                 alt="Two-factor QR code" width={116} height={116} unoptimized />}
             </div>
-            <div className="min-w-0 max-w-full">
+            <div className="min-w-0 max-w-full text-center sm:text-left md:text-center xl:text-left">
               <span className={LABEL}>Manual key</span>
-              <code className="mt-2 block break-all rounded-md border border-line bg-gray-100 px-2.5 py-2 font-mono text-caption font-bold text-ink">
+              <code className="mt-2 block select-all break-all rounded-md border border-line bg-paper-sunken px-3 py-2.5 font-mono text-caption font-bold leading-relaxed text-ink">
                 {setup.secret}
               </code>
             </div>
           </div>
           <div className="min-w-0 space-y-3">
-            <p className={LABEL}>Scan the code with an authenticator app, then enter the 6-digit code it shows.</p>
+            <p className="text-body-sm font-medium leading-relaxed text-ink-muted">Scan the code with an authenticator app, then enter the 6-digit code it shows.</p>
             <Input
               inputMode="numeric"
               autoComplete="one-time-code"
@@ -661,7 +672,7 @@ function TwoFactorControls({ enabled, loading, refresh }: {
           <p className="min-w-0 flex-1 basis-64 text-body-sm font-semibold text-ink-subtle">
             Add a second step at sign-in with any authenticator app for stronger protection.
           </p>
-          <Button loading={busy} onClick={() => submit("enable")}>
+          <Button className="max-sm:w-full" loading={busy} onClick={() => submit("enable")}>
             <ShieldCheck className="h-4 w-4" aria-hidden />
             Enable two-factor
           </Button>
@@ -838,6 +849,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
   /* ---------------- Scroll-spy + smooth navigation ---------------- */
 
   const sectionRefs = useRef<Partial<Record<SectionId, HTMLElement | null>>>({})
+  const railRef = useRef<HTMLUListElement>(null)
   const setSectionRef = (id: SectionId) => (el: HTMLElement | null): void => {
     sectionRefs.current[id] = el
   }
@@ -904,6 +916,14 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
     // Keep a bookmarkable, non-sensitive destination when returning from another screen.
     window.history.replaceState(window.history.state, "", "#" + id)
     focusSection(el, prefersReducedMotion ? "instant" : "smooth")
+  }
+
+  const returnToSections = (id: SectionId): void => {
+    const rail = railRef.current
+    if (!rail) return
+    releaseAnchor.current()
+    rail.querySelector<HTMLButtonElement>(`[aria-controls="${id}"]`)?.focus({ preventScroll: true })
+    rail.scrollIntoView({ block: "start", behavior: prefersReducedMotion ? "instant" : "smooth" })
   }
 
   // The dialog or navbar can link here before the session restore has mounted the sections.
@@ -1609,12 +1629,13 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
 
             <div className="min-w-0 sm:self-end">
               <h1
-                className={cn("truncate text-title-sm font-bold leading-tight tracking-tight text-ink sm:text-title md:text-display-sm", nameIn.className)}
+                className={cn("line-clamp-2 text-title-sm font-bold leading-tight tracking-tight text-ink [overflow-wrap:anywhere] sm:text-title md:text-display-sm", nameIn.className)}
+                title={displayName}
                 style={nameIn.style}
               >
                 {displayName}
               </h1>
-              <p className={cn("mt-1 truncate text-caption font-medium text-ink-muted sm:text-body-sm", emailIn.className)} style={emailIn.style}>
+              <p title={currentEmail || undefined} className={cn("mt-1 line-clamp-2 text-caption font-medium text-ink-muted [overflow-wrap:anywhere] sm:text-body-sm", emailIn.className)} style={emailIn.style}>
                 {currentEmail || "—"}
               </p>
             </div>
@@ -1660,7 +1681,8 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
             className={cn(CARD, "p-1.5")}
           >
             <ul
-              className={cn("flex flex-wrap gap-1 p-0.5 lg:flex-col lg:flex-nowrap", railItemsIn.className)}
+              ref={railRef}
+              className={cn("flex scroll-mt-[calc(var(--bar-clearance)+0.75rem)] flex-wrap gap-1 p-0.5 lg:flex-col lg:flex-nowrap", railItemsIn.className)}
               style={railItemsIn.style}
             >
               {availableSections.map((section) => {
@@ -1668,7 +1690,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                 const badge = sectionBadges[section.id]
                 const isActive = activeSection === section.id
                 return (
-                  <li key={section.id} className="min-w-0 flex-[1_1_30%] min-[440px]:flex-1 lg:flex-none">
+                  <li key={section.id} className="min-w-0 flex-[1_1_30%] min-[560px]:flex-1 lg:flex-none">
                     <motion.button
                       type="button"
                       aria-controls={section.id}
@@ -1684,7 +1706,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                       {isActive && (
                         <motion.span
                           layoutId="rail-active-pill"
-                          className="absolute inset-0 rounded-lg bg-paper-sunken"
+                          className="pointer-events-none absolute inset-0 rounded-lg border border-line bg-paper-sunken"
                           transition={
                             prefersReducedMotion
                               ? { duration: 0 }
@@ -1788,10 +1810,10 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
         {/* Each section arrives as it scrolls into view: its heading line by line, then
             each card as the reader reaches it (`SectionCard`). The ones on the first
             screen arrive on the page's timeline, after the identity card. */}
-        <div className="flex min-w-0 flex-col gap-11">
+        <div className="flex min-w-0 flex-col gap-9 sm:gap-11">
           {/* ---------- PROFILE ---------- */}
           <EnterInView as="section" at={260} id="profile" ref={setSectionRef("profile")} tabIndex={-1} aria-labelledby="section-profile" className={SECTION}>
-            <SectionHeading id="section-profile" index="01" title="Profile" description="Your name, avatar and account details." />
+            <SectionHeading id="section-profile" index="01" title="Profile" description="Your name, avatar and account details." onReturn={() => returnToSections("profile")} />
             <div className="flex flex-col gap-4">
               <SectionCard
                 icon={IdCard}
@@ -1834,8 +1856,8 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                         />
                         )}
                       </FieldGroup>
-                      <div className="flex flex-wrap justify-end gap-2 sm:col-span-2">
-                        <Button type="button" variant="ghost" className="px-3 max-sm:flex-1"
+                      <div className="grid gap-2 min-[360px]:grid-cols-2 sm:col-span-2 sm:flex sm:justify-end">
+                        <Button type="button" variant="ghost" className="px-3"
                           disabled={profileBusy || (!profileErrors.firstName && !profileErrors.lastName && draft.firstName === undefined && draft.lastName === undefined)}
                           onClick={() => {
                             setDraft({})
@@ -1844,7 +1866,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                           }}>
                           Reset names
                         </Button>
-                        <Button type="submit" disabled={!user || profileBusy} loading={profileWrite === "save"} className="px-3 max-sm:flex-1">
+                        <Button type="submit" disabled={!user || profileBusy} loading={profileWrite === "save"} className="px-3">
                           Save changes
                         </Button>
                       </div>
@@ -1882,7 +1904,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                         )}
                         {avatarUploading && (
                           <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-paper/80">
-                            <Loader2 className="h-5 w-5 animate-spin text-ink-muted" aria-hidden />
+                            <Loader2 className="h-5 w-5 text-ink-muted motion-safe:animate-spin" aria-hidden />
                           </div>
                         )}
                       </div>
@@ -1892,7 +1914,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                           "group flex min-w-0 flex-1 basis-36 cursor-pointer select-none items-center gap-3 rounded-lg border border-dashed p-3 transition-[color,background-color,border-color,transform] duration-base focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-2 motion-safe:active:scale-[.99] motion-reduce:transition-none",
                           avatarDragOver
                             ? "border-ink bg-ink/[0.04]"
-                            : "border-line hover:border-gray-400 hover:bg-paper-sunken",
+                            : "border-line hover:border-line-strong hover:bg-paper-sunken",
                           profileBusy && "pointer-events-none opacity-60"
                         )}
                       >
@@ -1957,7 +1979,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                       {user?.id || "—"}
                     </span>
                   </div>
-                  <Button variant="secondary" size="sm" onClick={handleCopyUserId} disabled={!user?.id} className="flex-shrink-0">
+                  <Button variant="secondary" size="sm" onClick={handleCopyUserId} disabled={!user?.id} className="min-h-11 shrink-0 max-sm:w-full">
                     <Copy className="h-4 w-4" aria-hidden />
                     Copy
                   </Button>
@@ -1968,7 +1990,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
 
           {/* ---------- SECURITY ---------- */}
           <EnterInView as="section" at={400} id="security" ref={setSectionRef("security")} tabIndex={-1} aria-labelledby="section-security" className={SECTION}>
-            <SectionHeading id="section-security" index="02" title="Security" description="Password, two-factor, sessions and account removal." />
+            <SectionHeading id="section-security" index="02" title="Security" description="Password, two-factor, sessions and account removal." onReturn={() => returnToSections("security")} />
             <div className="flex flex-col gap-4">
               <SectionCard
                 icon={ShieldCheck}
@@ -2000,7 +2022,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                 </SkeletonSwap>
               </SectionCard>
 
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr))]">
                 <SectionCard icon={KeyRound} title="Password" description="Changing your password signs you out on all devices." at={220} index={0}>
                   <Enter tier="row" at={CARD_BODY_AT} className="flex flex-1 flex-col">
                     <ChangePasswordForm onChanged={handlePasswordChanged} />
@@ -2031,7 +2053,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                 )}
               </SectionCard>
 
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr))]">
                 <SectionCard icon={LogOut} title="Session control" description="Sign out everywhere." at={360} index={0}>
                   <Enter tier="row" at={CARD_BODY_AT} className="flex flex-1 flex-col">
                     <p className="text-caption font-semibold leading-relaxed text-ink-muted">
@@ -2080,7 +2102,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
 
           {/* ---------- SESSIONS ---------- */}
           <EnterInView as="section" at={540} id="sessions" ref={setSectionRef("sessions")} tabIndex={-1} aria-labelledby="section-sessions" className={SECTION}>
-            <SectionHeading id="section-sessions" index="03" title="Sessions" description="Devices currently signed in to your account." />
+            <SectionHeading id="section-sessions" index="03" title="Sessions" description="Devices currently signed in to your account." onReturn={() => returnToSections("sessions")} />
             <SectionCard
               icon={Monitor}
               title="Active sessions"
@@ -2101,10 +2123,10 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                         <li
                           key={session.id}
                           className={cn(
-                            "flex flex-wrap items-center gap-3 rounded-lg border p-3 sm:p-4",
+                            "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-lg border p-3 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:p-4",
                             session.isCurrent
                               ? "border-line border-l-[3px] border-l-ink bg-paper-sunken"
-                              : "border-line"
+                              : "border-line transition-[border-color,background-color] duration-fast hover:border-line-strong focus-within:border-line-strong focus-within:bg-paper-sunken/50 motion-reduce:transition-none"
                           )}
                         >
                           <span
@@ -2112,12 +2134,12 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                               "flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-md",
                               session.isCurrent
                                 ? "bg-ink text-paper"
-                                : "bg-gray-100 text-ink-subtle"
+                                : "bg-paper-sunken text-ink-muted"
                             )}
                           >
                             <DeviceIcon className="h-4 w-4" aria-hidden />
                           </span>
-                          <div className="min-w-0 flex-[1_1_10rem] [overflow-wrap:anywhere]">
+                          <div className="min-w-0 [overflow-wrap:anywhere]">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="text-body-sm font-bold text-ink">
                                 {[session.deviceName, session.browser].filter(Boolean).join(" · ") || "Device"}
@@ -2135,7 +2157,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                           {session.isCurrent ? (
                             <span className="ml-auto flex-shrink-0 rounded-full bg-paper px-2.5 py-1 text-caption font-bold text-ink-muted max-sm:hidden">Active</span>
                           ) : (
-                            <Button size="sm" variant="secondary" className="min-h-11 max-sm:w-full" loading={revokingSessionId === session.id} disabled={revokingAll || deletingAccount || !!revokingSessionId} onClick={() => handleRevokeSession(session.id)}>
+                            <Button size="sm" variant="secondary" className="min-h-11 max-sm:col-span-2" loading={revokingSessionId === session.id} disabled={revokingAll || deletingAccount || !!revokingSessionId} onClick={() => handleRevokeSession(session.id)}>
                               Revoke
                             </Button>
                           )}
@@ -2152,7 +2174,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
 
           {/* ---------- HISTORY ---------- */}
           <EnterInView as="section" at={680} id="history" ref={setSectionRef("history")} tabIndex={-1} aria-labelledby="section-history" className={SECTION}>
-            <SectionHeading id="section-history" index="04" title="History" description="Recent authentication activity." />
+            <SectionHeading id="section-history" index="04" title="History" description="Recent authentication activity." onReturn={() => returnToSections("history")} />
             <SectionCard
               icon={HistoryIcon}
               title="Sign-in events"
@@ -2166,17 +2188,17 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                   <EmptyState icon={HistoryIcon} title="Couldn't load history" description="Refresh to check your sign-in events." />
                 ) : history.items.length ? (
                   <>
-                    <EnterEach as="ul" tier="row" at={CARD_BODY_AT} className="space-y-2">
+                    <EnterEach as="ul" tier="row" at={CARD_BODY_AT} className="divide-y divide-line">
                       {history.items.map((entry) => (
                         <li
                           key={entry.id}
-                          className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-1.5 rounded-lg border border-line p-3.5 [overflow-wrap:anywhere]"
+                          className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1.5 py-4 first:pt-0 last:pb-0 [overflow-wrap:anywhere]"
                         >
-                          <div className="text-caption font-bold tabular-nums text-ink">
+                          <div className="text-body-sm font-bold tabular-nums text-ink">
                             {formatDate(entry.loginAt)}
                           </div>
-                          <span className={cn("flex items-center gap-1.5 text-caption font-bold",
-                            entry.isSuccessful ? "text-ink-muted" : "text-alert")}>
+                          <span className={cn("flex items-center gap-1.5 rounded-full px-2.5 py-1 text-caption font-semibold",
+                            entry.isSuccessful ? "bg-paper-sunken text-ink-muted" : "bg-alert-surface text-alert")}>
                             <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current" />
                             {entry.isSuccessful ? "Success" : "Failed"}
                           </span>
@@ -2215,14 +2237,14 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
 
           {/* ---------- FRIENDS ---------- */}
           <EnterInView as="section" at={820} id="friends" ref={setSectionRef("friends")} tabIndex={-1} aria-labelledby="section-friends" className={SECTION}>
-            <SectionHeading id="section-friends" index="05" title="Friends" description="Share tasks, start a chat or review requests." />
+            <SectionHeading id="section-friends" index="05" title="Friends" description="Share tasks, start a chat or review requests." onReturn={() => returnToSections("friends")} />
             <div className="flex flex-col gap-4">
               <SectionCard icon={UserPlus} title="Add a friend" description="Use a one-time QR code, email or User ID.">
                 <Link href="/connect" prefetch={false}
                   className="group mb-5 flex min-h-12 items-center gap-3 rounded-lg border border-line bg-paper-sunken px-4 text-body-sm font-semibold text-ink transition-[background-color,border-color,transform] duration-fast hover:border-line-strong hover:bg-accent-surface motion-safe:active:scale-[.99] motion-reduce:transition-none">
                   <QrCode size={20} aria-hidden /> My friend code <ArrowRight className="ml-auto transition-transform duration-base motion-safe:group-hover:translate-x-1 motion-reduce:transition-none" size={16} aria-hidden />
                 </Link>
-                <Enter tier="row" at={CARD_BODY_AT} className="grid gap-4 md:grid-cols-2">
+                <Enter tier="row" at={CARD_BODY_AT} className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr))]">
                   <FieldGroup label="By email">
                     {(field) => (
                     <div className="flex flex-col gap-2 min-[380px]:flex-row">
@@ -2271,7 +2293,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
               {friendsFailed && (
                 <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-4">
                   <p className="text-caption font-semibold text-ink-muted">Couldn’t refresh all friends and requests.</p>
-                  <Button size="sm" variant="secondary" loading={loadingFriends} onClick={() => void loadFriends()}>
+                  <Button size="sm" className="min-h-11 max-sm:w-full" variant="secondary" loading={loadingFriends} onClick={() => void loadFriends()}>
                     Retry friends
                   </Button>
                 </div>
@@ -2279,7 +2301,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
               <ContactDirectory friends={friends} incoming={incomingRequests} outgoing={outgoingRequests} changePage={loadFriends}>
               {({ friends, incoming: incomingRequests, outgoing: outgoingRequests, changePage, showIncoming, showOutgoing, showFriends }) => (
                 <>
-              {(showIncoming || showOutgoing) && <div className={cn("grid items-start gap-4", showIncoming && showOutgoing && "md:grid-cols-2")}>
+              {(showIncoming || showOutgoing) && <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))]">
                 {showIncoming && <SectionCard
                   icon={ArrowLeft}
                   title="Incoming"
@@ -2292,7 +2314,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                       tier="chip"
                       at={CARD_BODY_AT}
                       ready={friendsReady}
-                      className="rounded-full bg-gray-100 px-2.5 py-1 text-caption font-bold text-ink-muted"
+                      className="rounded-full bg-paper-sunken px-2.5 py-1 text-caption font-bold tabular-nums text-ink-muted"
                     >
                       {incomingRequests?.length ?? "—"}
                     </Enter>
@@ -2306,7 +2328,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                         {incomingRequests.map((request) => (
                           <li
                             key={request.friendshipId}
-                            className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2.5"
+                            className={cn(ACTION_ROW, "flex flex-wrap items-center gap-3")}
                           >
                             <Avatar
                               src={request.profilePictureUrl}
@@ -2316,16 +2338,16 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                               size={38}
                               className="flex-shrink-0 rounded-full"
                             />
-                            <div className="min-w-0 flex-[1_1_9rem]">
-                              <p className="truncate text-caption font-bold text-ink">
+                            <div className="min-w-0 flex-[1_1_10rem] [overflow-wrap:anywhere]">
+                              <p className="text-body-sm font-bold text-ink">
                                 {personName(request)}
                               </p>
-                              <p className="truncate text-caption font-semibold text-ink-muted">{request.email}</p>
+                              <p className="mt-0.5 text-caption font-medium text-ink-muted">{request.email}</p>
                             </div>
-                            <div className="ml-auto flex items-center gap-1">
+                            <div className="ml-auto flex items-center gap-2">
                             <Button
-                              size="sm"
-                              className="min-h-11"
+                              size="icon"
+                              className="rounded-full"
                               title="Accept request"
                               disabled={requestStates.has(request.friendshipId)}
                               loading={requestStates.get(request.friendshipId) === "accept"}
@@ -2335,8 +2357,8 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                               <Check className="h-4 w-4" aria-hidden />
                             </Button>
                             <Button
-                              size="sm"
-                              className="min-h-11"
+                              size="icon"
+                              className="rounded-full"
                               variant="secondary"
                               title="Reject request"
                               disabled={requestStates.has(request.friendshipId)}
@@ -2369,7 +2391,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                       tier="chip"
                       at={CARD_BODY_AT}
                       ready={friendsReady}
-                      className="rounded-full bg-gray-100 px-2.5 py-1 text-caption font-bold text-ink-muted"
+                      className="rounded-full bg-paper-sunken px-2.5 py-1 text-caption font-bold tabular-nums text-ink-muted"
                     >
                       {outgoingRequests?.length ?? "—"}
                     </Enter>
@@ -2383,7 +2405,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                         {outgoingRequests.map((request) => (
                           <li
                             key={request.friendshipId}
-                            className="flex items-center gap-3 rounded-lg border border-line p-2.5"
+                            className="flex flex-wrap items-center gap-3 rounded-lg border border-line p-3"
                           >
                             <Avatar
                               src={request.profilePictureUrl}
@@ -2393,13 +2415,13 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                               size={38}
                               className="flex-shrink-0 rounded-full opacity-70"
                             />
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-caption font-bold text-ink">
+                            <div className="min-w-0 flex-[1_1_10rem] [overflow-wrap:anywhere]">
+                              <p className="text-body-sm font-bold text-ink">
                                 {personName(request)}
                               </p>
-                              <p className="truncate text-caption font-semibold text-ink-muted">{request.email}</p>
+                              <p className="mt-0.5 text-caption font-medium text-ink-muted">{request.email}</p>
                             </div>
-                            <span className="text-caption font-bold uppercase tracking-wider text-ink-muted">
+                            <span className="ml-auto rounded-full bg-paper-sunken px-2.5 py-1 text-caption font-semibold text-ink-muted">
                               Pending
                             </span>
                           </li>
@@ -2423,7 +2445,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                     tier="chip"
                     at={CARD_BODY_AT}
                     ready={friendsReady}
-                    className="rounded-full bg-gray-100 px-2.5 py-1 text-caption font-bold text-ink-muted"
+                    className="rounded-full bg-paper-sunken px-2.5 py-1 text-caption font-bold tabular-nums text-ink-muted"
                   >
                     {friends?.totalCount ?? "—"}
                   </Enter>
@@ -2438,11 +2460,11 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                         {friends.items.map((friend) => (
                           <li
                             key={friend.id}
-                            className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-3 transition-[border-color,box-shadow] duration-fast focus-within:border-line-strong hover:border-line-strong hover:shadow-sm motion-reduce:transition-none"
+                            className={cn(ACTION_ROW, "flex flex-wrap items-center gap-2 hover:shadow-sm")}
                           >
                             <Link prefetch={false} href={"/chats?friendId=" + encodeURIComponent(friend.id)}
                               aria-label={`Message ${personName(friend)}`}
-                              className="group flex min-h-11 min-w-0 flex-[1_1_14rem] items-center gap-2.5 rounded-lg">
+                              className="group flex min-h-11 min-w-0 flex-[1_1_14rem] items-center gap-2.5 rounded-lg transition-colors duration-fast active:bg-paper-sunken motion-reduce:transition-none">
                             <Avatar
                               src={friend.profilePictureUrl}
                               firstName={friend.firstName}
@@ -2452,7 +2474,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                               className="flex-shrink-0 rounded-full"
                             />
                             <div className="min-w-0 flex-1">
-                              <p className="truncate text-body-sm font-bold text-ink">
+                              <p className="text-body-sm font-bold text-ink [overflow-wrap:anywhere]">
                                 {personName(friend)}
                               </p>
                               <p className="mt-0.5 text-caption font-medium text-ink-muted">
@@ -2463,11 +2485,11 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                                 <MessageCircle size={18} aria-hidden className="motion-safe:transition-transform motion-safe:duration-base motion-safe:group-hover:-translate-y-0.5" />
                               </span>
                             </Link>
-                            <div className="ml-auto flex items-center">
+                            <div className="ml-auto flex items-center gap-1">
                             <Button
-                              size="sm"
+                              size="icon"
                               variant="ghost"
-                              className="h-11 w-11 rounded-full px-0 text-ink-muted hover:text-alert"
+                              className="rounded-full text-ink-muted hover:text-alert"
                               title="Remove friend"
                               loading={removingIds.has(friend.id)}
                               aria-label={`Remove ${personName(friend)}`}
@@ -2510,7 +2532,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
           {/* ---------- ADMIN (role-gated) ---------- */}
           {isAdmin && (
             <EnterInView as="section" at={960} id="admin" ref={setSectionRef("admin")} tabIndex={-1} aria-labelledby="section-admin" className={SECTION}>
-              <SectionHeading id="section-admin" index="06" title="Admin" description="Platform statistics and user operations." />
+              <SectionHeading id="section-admin" index="06" title="Admin" description="Platform statistics and user operations." onReturn={() => returnToSections("admin")} />
               <div className="flex flex-col gap-4">
                 <SectionCard
                   icon={Activity}
@@ -2522,7 +2544,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                 >
                   <SkeletonSwap loading={!adminStats && (!adminFailed || loadingAdmin)} skeleton={<LoadingRows count={2} />}>
                     {adminStats ? (
-                      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-gray-200 sm:grid-cols-4">
+                      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-4">
                         <MetricTile index={0} label="Total users" value={adminStats.totalUsers} />
                         <MetricTile index={1} label="Active users" value={adminStats.activeUsers} />
                         <MetricTile index={2} label="Locked users" value={adminStats.lockedUsers} active={!adminStats.lockedUsers} />
@@ -2536,9 +2558,9 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                   </SkeletonSwap>
                 </SectionCard>
 
-                <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(300px,1fr)]">
+                <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,1fr)]">
                   <SectionCard icon={Search} title="User management" description="Search and filter accounts." at={220} index={0}>
-                    <Enter tier="row" at={CARD_BODY_AT} className="grid gap-3 sm:grid-cols-2">
+                    <Enter tier="row" at={CARD_BODY_AT} className="grid gap-3 sm:grid-cols-2 [&_input]:min-w-0">
                       <Input
                         placeholder="Search name or email"
                         aria-label="Search users by name or email"
@@ -2565,6 +2587,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                     <Enter tier="row" at={CARD_BODY_AT + 60} className="mt-3">
                       <Button
                         variant="secondary"
+                        className="max-sm:w-full"
                         onClick={() => loadAdmin(1, adminFilters)}
                       >
                         <Search className="h-4 w-4" aria-hidden />
@@ -2579,7 +2602,8 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                             {adminUsers.items.map((adminUser) => (
                               <li
                                 key={adminUser.id}
-                                className="flex items-center gap-3 rounded-lg border border-line p-3"
+                                className={cn(ACTION_ROW, "flex flex-wrap items-center gap-3",
+                                  selectedUser?.id === adminUser.id && "border-line-strong bg-paper-sunken")}
                               >
                                 <Avatar
                                   firstName={adminUser.firstName}
@@ -2588,15 +2612,17 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                                   size={38}
                                   className="flex-shrink-0 rounded-full"
                                 />
-                                <div className="min-w-0 flex-1">
-                                  <p className="truncate text-caption font-bold text-ink">
+                                <div className="min-w-0 flex-[1_1_9rem] [overflow-wrap:anywhere]">
+                                  <p className="text-body-sm font-bold text-ink">
                                     {personName(adminUser)}
                                   </p>
-                                  <p className="truncate text-caption font-semibold text-ink-muted">
+                                  <p className="mt-0.5 text-caption font-medium text-ink-muted">
                                     {adminUser.email} · {adminUser.status}
                                   </p>
                                 </div>
-                                <Button size="sm" variant="secondary" onClick={() => handleLoadUserDetail(adminUser.id)}>
+                                <Button size="sm" variant="secondary" className="ml-auto min-h-11"
+                                  aria-current={selectedUser?.id === adminUser.id ? "true" : undefined}
+                                  onClick={() => handleLoadUserDetail(adminUser.id)}>
                                   View
                                 </Button>
                               </li>
@@ -2619,7 +2645,8 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                     </SkeletonSwap>
                   </SectionCard>
 
-                  <SectionCard icon={User} title="User detail" description="Selected account." at={220} index={1}>
+                  <SectionCard icon={User} title="User detail" description="Selected account." at={220} index={1}
+                    className="xl:sticky xl:top-[var(--bar-clearance)]">
                     {/* Keyed by the account: choosing another one brings its details in. */}
                     {selectedUser ? (
                       <Enter key={selectedUser.id} tier="row" at={CARD_BODY_AT} className="space-y-4">
@@ -2633,10 +2660,10 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                             className="flex-shrink-0 rounded-full"
                           />
                           <div className="min-w-0">
-                            <p className="truncate text-body font-bold text-ink">
+                            <p className="text-body font-bold text-ink [overflow-wrap:anywhere]">
                               {selectedUser.fullName || personName(selectedUser)}
                             </p>
-                            <p className="truncate text-body-sm font-semibold text-ink-subtle">
+                            <p className="mt-0.5 text-body-sm font-medium text-ink-muted [overflow-wrap:anywhere]">
                               {selectedUser.email}
                             </p>
                           </div>

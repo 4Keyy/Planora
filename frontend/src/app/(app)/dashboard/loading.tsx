@@ -15,7 +15,7 @@ export default function DashboardLoading() {
     // Two elements: the outer one is shown only once the wait is long enough to notice
     // (`.skeleton-defer`), the inner one pulses — one `animation` each, or one would win.
     <div aria-busy="true" aria-hidden="true" className="skeleton-defer">
-      <div className="animate-pulse space-y-10">
+      <div className="animate-pulse space-y-7 sm:space-y-10">
         <div className="rounded-xl border border-line bg-paper p-5 shadow-sm sm:p-8">
           <div className="flex flex-col gap-6 sm:gap-8 lg:flex-row lg:items-center lg:justify-between">
             <div className="min-w-0 lg:flex-1">
@@ -42,7 +42,7 @@ export default function DashboardLoading() {
           </div>
         </div>
 
-        <div className="space-y-6">
+        <div className="space-y-4 sm:space-y-6">
           <div>
             <div className="flex h-control-sm items-center justify-between">
               <span className={`${bar} h-5 w-40`} />

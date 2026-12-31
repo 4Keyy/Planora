@@ -54,12 +54,30 @@ import { useTaskVisibility } from "@/hooks/use-task-visibility"
 import { useWarmEditor } from "@/hooks/use-warm-editor"
 import { rememberOrigin } from "@/lib/shared-origin"
 import { barClearance, holdScroll, isScrollHeld } from "@/lib/scroll-hold"
-import { KeyHintsDock } from "@/components/todos/keyboard-hints"
+
+// The dock is fixed and only visible to hover-capable pointers. Keep it
+// off the phone's initial request path, including when a mouse is attached later.
+const KeyHintsDock = lazy(() => import("@/components/todos/keyboard-hints").then(m => ({ default: m.KeyHintsDock })))
+
+function DashboardKeyHints({ hidden }: { hidden: boolean }) {
+  const [canHover, setCanHover] = useState(false)
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return
+    const query = window.matchMedia("(hover: hover)")
+    const sync = () => setCanHover(query.matches)
+    sync()
+    query.addEventListener?.("change", sync)
+    return () => query.removeEventListener?.("change", sync)
+  }, [])
+
+  return canHover ? <Suspense fallback={null}><KeyHintsDock hidden={hidden} /></Suspense> : null
+}
 
 const PageStats = lazy(() => import("./page-stats"))
 const metricLink = "grid min-h-11 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 rounded-md px-2 py-1 text-caption font-medium transition-[color,background-color,border-color,transform] duration-fast motion-safe:active:scale-[0.98] sm:px-3"
 const closureLink = metricLink + " bg-paper-sunken hover:bg-accent/10 hover:text-ink active:bg-accent/15"
-const sectionLink = "touch-target flex items-center gap-1 rounded-sm text-accent underline-offset-4 decoration-transparent transition-colors duration-fast hover:decoration-current active:text-ink"
+const sectionLink = "touch-target group flex items-center gap-1 rounded-sm text-accent underline decoration-transparent underline-offset-4 transition-colors duration-fast hover:decoration-current focus-visible:decoration-current active:text-ink motion-reduce:transition-none"
+const sectionArrow = "size-3.5 shrink-0 transition-transform duration-fast motion-safe:group-hover:translate-x-0.5 motion-safe:group-focus-visible:translate-x-0.5 motion-reduce:transition-none"
 const FIRST_RUN_STORAGE_KEY = "planora-first-run"
 const DUE_FILTERS = [
   { id: "overdue", label: "Overdue" },
@@ -634,7 +652,7 @@ export default function DashboardPage() {
 
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-7 sm:space-y-10">
       {completion.dialog}
       <Enter
         as="section"
@@ -711,15 +729,15 @@ export default function DashboardPage() {
           <div className="min-w-0 border-t border-line pt-5 sm:pt-6 lg:w-96 lg:flex-shrink-0 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
             <div className="min-h-44 min-w-0" aria-busy={week === undefined} data-dashboard-week="">
               <Enter as="p" tier="text" at={DASH.weekLabel}
-                className={cn(FIELD_LABEL_CLASS, "flex flex-wrap items-center justify-between gap-x-2 gap-y-7")}>
+                className={cn(FIELD_LABEL_CLASS, "flex flex-wrap items-center justify-between gap-x-2 gap-y-7 max-[375px]:tracking-normal")}>
                 {archive ? (
                   <>
                     <Link href="/insights" tabIndex={0} prefetch={false} className={sectionLink}>
                       Insights · 7 full days
-                      <ArrowRight className="hidden h-4 w-4 sm:block" aria-hidden="true" />
+                      <ArrowRight className={sectionArrow} aria-hidden="true" />
                     </Link>
                     <Link href="/focus" tabIndex={0} prefetch={false} className={sectionLink}>
-                      Focus <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                      Focus <ArrowRight className={sectionArrow} aria-hidden="true" />
                     </Link>
                   </>
                 ) : "Last 7 days"}
@@ -768,7 +786,7 @@ export default function DashboardPage() {
         </div>
       </Enter>
 
-      <section ref={listStartRef} aria-labelledby="active-tasks-heading" aria-busy={!todosLoaded} className="space-y-6">
+      <section ref={listStartRef} aria-labelledby="active-tasks-heading" aria-busy={!todosLoaded} className="space-y-4 sm:space-y-6">
         <div>
           <div className="flex items-center justify-between gap-4">
             <Enter
@@ -961,7 +979,7 @@ export default function DashboardPage() {
 
       {/* The card keys, in the corner until asked for — hidden while a dialog
           owns the screen. */}
-      <KeyHintsDock hidden={!!editingTodo || isCreateOpen} />
+      <DashboardKeyHints hidden={!!editingTodo || isCreateOpen} />
 
       <UndoBar pending={undoable.pending} onUndo={undoable.undo} onHold={undoable.hold} onRelease={undoable.release} onDismiss={undoable.settle} />
 

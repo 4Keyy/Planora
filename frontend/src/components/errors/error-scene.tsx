@@ -84,24 +84,24 @@ export function ErrorScene({
       id={variant === "page" ? "main" : undefined}
       aria-labelledby="error-title"
       className={cn(
-        "relative mx-auto flex w-full max-w-5xl items-center px-4 sm:px-6",
-        variant === "page" ? "min-h-[100svh] py-16" : "py-10 sm:py-14",
+        "relative mx-auto flex w-full max-w-5xl items-center sm:px-6",
+        variant === "page" ? "min-h-[100svh] px-4 py-8 sm:py-16" : "py-6 sm:py-14",
       )}
     >
-      <div className="grid w-full items-center gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:gap-16">
+      <div className="grid w-full min-w-0 grid-cols-1 items-center gap-6 sm:gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:gap-16">
         <motion.div
           initial={reduce ? false : { opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: DURATION_DELIBERATE, ease: EASE_OUT_EXPO }}
           className="min-w-0"
         >
-          <div className="mb-8">{art}</div>
+          <div className="mb-5 sm:mb-8">{art}</div>
           <p className={FIELD_LABEL_CLASS}>{eyebrow}</p>
-          <h1 id="error-title" className="mt-2 text-title font-bold tracking-tight text-ink sm:text-display-sm">
+          <h1 id="error-title" className="mt-2 text-balance text-title font-bold tracking-tight text-ink sm:text-display-sm">
             {title}
           </h1>
-          <div className="mt-3 max-w-prose text-body text-ink-muted">{description}</div>
-          {detail ? <div className="mt-5">{detail}</div> : null}
+          <div className="mt-3 max-w-prose text-pretty text-body text-ink-muted">{description}</div>
+          {detail ? <div className="mt-4 sm:mt-5">{detail}</div> : null}
         </motion.div>
 
         <DestinationPile destinations={destinations} />
@@ -148,13 +148,14 @@ function CopyReference({ id }: { id: string }) {
   }
 
   return (
-    <p className="inline-flex max-w-full flex-wrap items-center justify-center gap-2 text-caption text-ink-muted">
+    <p className="inline-flex max-w-full flex-wrap items-center gap-2 text-caption text-ink-muted">
       <span>Reference</span>
       <code className="max-w-full select-all break-all rounded-sm border border-line bg-paper-sunken px-1.5 py-0.5 font-mono text-ink">{id}</code>
       <button
         type="button"
         onClick={() => void copy()}
-        className="touch-target rounded-sm px-1.5 py-0.5 font-semibold text-ink underline-offset-2 hover:underline"
+        className="min-h-11 min-w-16 rounded-md px-2 font-semibold text-ink transition-colors duration-fast hover:bg-paper-sunken active:bg-line"
+        aria-live="polite"
       >
         {status === "copied" ? "Copied" : "Copy"}
       </button>
@@ -174,19 +175,20 @@ function DestinationPile({ destinations }: { destinations: Destination[] }) {
   const pointerY = useMotionValue(0)
   const tiltX = useSpring(useTransform(pointerY, [-1, 1], [4, -4]), SPRING_LAYOUT)
   const tiltY = useSpring(useTransform(pointerX, [-1, 1], [-5, 5]), SPRING_LAYOUT)
-  const [fanned, setFanned] = useState(false)
+  const [canFan, setCanFan] = useState(false)
+  const fanned = canFan && !reduce
 
   useEffect(() => {
-    if (reduce || typeof window.matchMedia !== "function") return
-    const query = window.matchMedia("(min-width: 640px) and (pointer: fine)")
-    const sync = () => setFanned(query.matches)
+    if (typeof window.matchMedia !== "function") return
+    const query = window.matchMedia("(min-width: 640px) and (pointer: fine) and (prefers-reduced-motion: no-preference)")
+    const sync = () => setCanFan(query.matches)
     sync()
     query.addEventListener("change", sync)
     return () => query.removeEventListener("change", sync)
-  }, [reduce])
+  }, [])
 
   return (
-    <div style={{ perspective: fanned ? 900 : undefined }}>
+    <div className="min-w-0" style={{ perspective: fanned ? 900 : undefined }}>
       <motion.div
         ref={pile}
         style={fanned ? { rotateX: tiltX, rotateY: tiltY, transformStyle: "preserve-3d" } : undefined}
@@ -281,7 +283,7 @@ function DestinationCard({
         aria-hidden="true"
         className={cn(
           "flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border-2 transition-colors duration-fast",
-          ticked ? "border-transparent" : "border-line-strong group-hover/dest:border-ink",
+          ticked ? "border-transparent" : "border-line-strong group-hover/dest:border-ink group-focus-visible/dest:border-ink",
         )}
       >
         {ticked ? <InkCheck size={18} /> : null}
@@ -292,7 +294,7 @@ function DestinationCard({
       </span>
       <span
         aria-hidden="true"
-        className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-paper-sunken text-ink-subtle transition-[color,background-color,transform] duration-fast group-hover/dest:translate-x-0.5 group-hover/dest:bg-ink group-hover/dest:text-paper"
+        className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-paper-sunken text-ink-muted transition-[color,background-color,transform] duration-fast motion-safe:group-hover/dest:translate-x-0.5 group-hover/dest:bg-ink group-hover/dest:text-paper group-focus-visible/dest:bg-ink group-focus-visible/dest:text-paper"
       >
         {ticked ? <ArrowRight className="h-4 w-4" /> : <Icon className="h-4 w-4" />}
       </span>
@@ -300,8 +302,8 @@ function DestinationCard({
   )
 
   const className = cn(
-    "group/dest flex w-full items-center gap-4 rounded-lg border border-line bg-paper p-4 text-left shadow-sm sm:p-5",
-    "transition-[box-shadow,border-color] duration-base hover:border-line-strong hover:shadow-lg",
+    "group/dest flex w-full items-center gap-3 rounded-lg border border-line bg-paper p-3 text-left shadow-sm sm:gap-4 sm:p-5",
+    "transition-[box-shadow,border-color,background-color] duration-base hover:border-line-strong hover:shadow-lg active:bg-paper-sunken active:duration-instant",
     "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
     ticked && "cursor-default",
   )
@@ -310,8 +312,8 @@ function DestinationCard({
     <motion.li
       initial={reduce ? false : { opacity: 0, y: 22, rotate: 0 }}
       animate={{ opacity: 1, y: 0, rotate: angle, x: nudge }}
-      transition={{ ...SPRING_RESPONSIVE, opacity: { duration: 0.3 }, delay: reduce ? 0 : 0.12 + index * 0.07 }}
-      whileHover={fanned ? { rotate: 0, y: -4, scale: 1.015, zIndex: 2 } : undefined}
+      transition={reduce ? { duration: 0 } : { ...SPRING_RESPONSIVE, opacity: { duration: 0.3 }, delay: 0.12 + index * 0.07 }}
+      whileHover={fanned ? { rotate: 0, y: -4, scale: 1.015, zIndex: 2, transition: SPRING_RESPONSIVE } : undefined}
       drag={fanned}
       dragSnapToOrigin
       dragElastic={0.35}
@@ -379,19 +381,22 @@ export function MissingNumeral({ label, onTick }: { label: string; onTick: () =>
           className="absolute inset-0 rounded-full bg-ink"
           initial={false}
           animate={{ scale: ticked ? 1 : 0 }}
-          transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+          transition={reduce ? { duration: 0 } : { duration: 0.22, ease: EASE_OUT_EXPO }}
         />
-        <svg viewBox="0 0 24 24" className="relative h-[46%] w-[46%]" fill="none" aria-hidden="true">
+        <svg viewBox="0 0 24 24" className="relative h-[46%] w-[46%]" fill="none" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          {!ticked && (
+            <path
+              d="M4.5 12.5 L9.5 17.5 L19.5 7"
+              stroke="currentColor"
+              className="opacity-0 transition-opacity duration-fast group-hover/zero:opacity-30 group-focus-visible/zero:opacity-50"
+            />
+          )}
           <motion.path
             d="M4.5 12.5 L9.5 17.5 L19.5 7"
-            stroke={ticked ? "var(--pl-paper)" : "currentColor"}
-            strokeWidth={3}
-            strokeLinecap="round"
-            strokeLinejoin="round"
+            stroke="var(--pl-paper)"
             initial={false}
             animate={{ pathLength: ticked ? 1 : 0, opacity: ticked ? 1 : 0 }}
-            transition={{ duration: 0.24, ease: EASE_OUT_EXPO, delay: ticked ? 0.12 : 0 }}
-            className="group-hover/zero:opacity-25"
+            transition={reduce ? { duration: 0 } : { duration: 0.24, ease: EASE_OUT_EXPO, delay: ticked ? 0.12 : 0 }}
           />
         </svg>
       </motion.button>
@@ -429,8 +434,8 @@ export function SnagMark() {
           strokeWidth="10"
           strokeLinecap="round"
           initial={reduce ? false : { pathLength: 0 }}
-          animate={{ pathLength: trying ? 0.9 : 0.76 }}
-          transition={{ ...SPRING_RESPONSIVE, pathLength: { duration: 0.6, ease: EASE_OUT_EXPO } }}
+          animate={{ pathLength: !reduce && trying ? 0.9 : 0.76 }}
+          transition={reduce ? { duration: 0 } : { ...SPRING_RESPONSIVE, pathLength: { duration: 0.6, ease: EASE_OUT_EXPO } }}
         />
       </motion.svg>
       <span className="absolute inset-0 flex items-center justify-center text-[2.5rem] font-bold leading-none text-alert sm:text-[2.75rem]">!</span>
@@ -462,7 +467,7 @@ export function OfflineMark({ online }: { online: boolean }) {
           strokeLinecap="round"
           initial={false}
           animate={{ pathLength: online ? 1 : 0.22 }}
-          transition={{ duration: 0.5, ease: EASE_OUT_EXPO }}
+          transition={reduce ? { duration: 0 } : { duration: 0.5, ease: EASE_OUT_EXPO }}
           style={{ rotate: -90, transformOrigin: "50% 50%" }}
         />
       </motion.svg>

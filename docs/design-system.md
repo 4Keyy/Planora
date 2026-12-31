@@ -148,7 +148,7 @@ regions is `line`.
 | `paper-muted` | `#e5e5e5` | Text **on** an ink surface — 14.23:1 on ink |
 | `paper-subtle` | `#a3a3a3` | Muted text on an ink surface — 7.11:1 on ink |
 
-The auth pages carry a dark marketing panel, so the ramp has to run in reverse there.
+Use the reversed ramp on dark surfaces such as the toast stack.
 Reusing `ink-muted` on `#171717` measured 2.29:1, which is why `paper-muted` and
 `paper-subtle` exist as their own tokens rather than as opacity on white.
 
@@ -1320,7 +1320,7 @@ geometry with the rendered `Wordmark` and check PNG dimensions, the top cut and 
 | `Field` | Label↔control association, `aria-describedby`, `aria-invalid`, `role="alert"` on the error; `labelAside` for a text-height link on the label's line ("Forgot password?") that stays out of the accessible name |
 | `Wordmark` | The product's name and mark — the private ring from `RedactionBadge`, drawn statically — in two sizes. Every place that names the product uses it |
 | `StatusPanel` | Every empty and error state. Two tones, three sizes |
-| `Pagination` + `lib/pagination` | The pager: ghost Previous/Next, 36px page buttons with `.touch-target`, the current page in ink. `pageWindow` decides which numbers show (the ends, the current page and its neighbours, a gap marker only where it hides two or more). Nothing in it scales on hover |
+| `Pagination` + `lib/pagination` | Below `sm`, keep both arrows, the first, current and last pages, and any gap markers. At three pages or fewer show every number. Wider screens use the full `pageWindow` with neighbours. Preserve 8px between 36px buttons for their 44px hit areas |
 | `components/todos/plate.ts` + `plate-placeholder.tsx` | The control plates above a task list: `PLATE_SURFACE` (a large panel), `PLATE_ROW` (80px from `sm`), `PLATE_ICON` (a 44px ink disc). The placeholders are built from the same strings, so a plate always lands on the space held for it |
 | `surfaces.ts` | `POPOVER_SURFACE` (`rounded-lg border-line bg-paper shadow-lg`), `MENU_ITEM` (a 40px row), `ICON_BUTTON` (a 40px icon button with `.touch-target`). A plain module, so a server component can import the strings |
 | `Overlay` | Portal, dialog semantics, focus trap, Escape, backdrop dismissal, scroll lock |
@@ -1409,8 +1409,10 @@ three destinations from keyboard users and from touch. Here nothing is reachable
 
 ### The auth room
 
-`components/auth/` is the one place outside `components/ui/` with its own primitives, because five
-routes share them and nothing else does:
+Six routes share the primitives in `components/auth/`. On the narrowest screens
+the name fields stack. From 360px they share a row. A long address wraps inside
+the card, including a suggested correction. Leave room for the reveal button
+and the entire row of six verification cells.
 
 | Component | Owns |
 |---|---|
@@ -1902,6 +1904,12 @@ The small decisions that are wrong in most products, and where they are made her
 
 ### Dashboard and Insights
 
+Keep the week links and their arrows together. On narrow screens the heading
+can wrap beside the count. The report's four section shortcuts lead to headings
+with room for the app bar. **Back to top** returns keyboard focus to report
+navigation. Each timing band has a text label and a count. Keep the selection
+mark visible after the pointer leaves.
+
 The overview reserves space for the result, chart and retry state before the
 requests finish. The headline and deadline buttons use the same set of owned
 tasks. Active tasks below can include work shared by others. Keep the two
@@ -1958,6 +1966,10 @@ may have changed, reserve space for rows while verifying them. Never leave
 old links active underneath the heading of a new selection.
 
 ### Focus and the weekly plan
+
+The seven daily targets each keep at least 44px. If there is less room,
+only the chart scrolls horizontally. Make the current keyboard target visible
+and distinguish a selected day from hover.
 
 The live timer answers “What am I working on?” and Recorded time answers
 “How much time is in this report?” Show the running or paused label beside

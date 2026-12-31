@@ -1,0 +1,18 @@
+/* Keep the widths truthful. Reading a legend row dims only the other segments.
+   Empty rows have no segment, so they leave the full distribution visible. */
+@media (hover: hover) and (pointer: fine) {
+  .timing:has([data-legend]:hover) [data-band] {
+    opacity: .4;
+  }
+}
+
+.timing:has([data-legend]:is(:focus-visible, :active)) [data-band] {
+  opacity: .4;
+}
+
+.timing:has([data-legend="closedEarly"]:is(:hover, :focus-visible, :active)) [data-band="closedEarly"],
+.timing:has([data-legend="closedOnDay"]:is(:hover, :focus-visible, :active)) [data-band="closedOnDay"],
+.timing:has([data-legend="closedLate"]:is(:hover, :focus-visible, :active)) [data-band="closedLate"],
+.timing:has([data-legend="closedUndated"]:is(:hover, :focus-visible, :active)) [data-band="closedUndated"] {
+  opacity: 1;
+}

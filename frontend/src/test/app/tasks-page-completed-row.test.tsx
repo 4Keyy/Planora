@@ -122,6 +122,25 @@ const openCompletedRow = async () => {
 }
 
 describe("Tasks page — the Completed row", () => {
+  it("locks the closing preview immediately and restores its actions when reopened", async () => {
+    const user = userEvent.setup()
+    render(<TodosPage />)
+    const card = await openCompletedRow()
+    const toggle = screen.getByRole("button", { name: /Completed/ })
+    const panel = document.getElementById(toggle.getAttribute("aria-controls") ?? "")
+    expect(panel).toContainElement(card)
+    expect(panel).not.toHaveAttribute("inert")
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(toggle).toHaveFocus()
+    expect(panel).toHaveAttribute("inert")
+    await user.click(toggle)
+    expect(panel).not.toHaveAttribute("inert")
+    expect(await within(panel!).findByRole("button", { name: "Complete" })).toBeEnabled()
+    expect(api.put).not.toHaveBeenCalled()
+    expect(api.delete).not.toHaveBeenCalled()
+  })
+
   it("reopens a finished task and reads both lists again", async () => {
     vi.mocked(api.put).mockResolvedValue({ data: { ...finished, status: TodoStatus.Pending, isCompleted: false } })
     render(<TodosPage />)

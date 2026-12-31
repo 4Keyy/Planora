@@ -280,7 +280,7 @@ function Row({ show, className, children }: { show: boolean; className?: string;
       animate={
         show
           ? { opacity: 1, y: 0, visibility: "visible" }
-          : { opacity: 0, y: reduce ? 0 : 8, transitionEnd: { visibility: "hidden" } }
+          : { opacity: 0, y: 8, transitionEnd: { visibility: "hidden" } }
       }
       style={show ? undefined : { visibility: "hidden" }}
       transition={reduce ? { duration: 0 } : { duration: DURATION_UI, ease: EASE_OUT_EXPO }}
@@ -377,6 +377,7 @@ function Step({
           type="button"
           onClick={() => onPress(state)}
           aria-label={stepActionLabel(state)}
+          tabIndex={0}
           whileTap={reduce ? undefined : TAP_PRESS}
           className={cn(
             "touch-target grid h-6 w-6 place-items-center rounded-full border-2 transition-colors duration-fast",
@@ -388,9 +389,9 @@ function Step({
           <motion.span
             key={state}
             className="grid place-items-center"
-            initial={reduce ? false : { scale: 0.5, opacity: 0 }}
+            initial={{ scale: 0.5, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
-            transition={SPRING_RESPONSIVE}
+            transition={reduce ? { duration: 0 } : SPRING_RESPONSIVE}
           >
             {state === "working" && <span className="h-2 w-2 rounded-full bg-warn" />}
             {state === "done" && <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden="true" />}

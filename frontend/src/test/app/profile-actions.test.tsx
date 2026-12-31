@@ -1144,7 +1144,11 @@ describe("Profile friendship actions", () => {
       expect(screen.getByRole("region", { name: "Profile" })).toHaveFocus()
       expect(window.location.hash).toBe("#profile")
       fireEvent.click(screen.getByRole("button", { name: "Manage friends" }))
-      expect(screen.getByRole("region", { name: "Friends" })).toHaveFocus()
+      const friends = screen.getByRole("region", { name: "Friends" })
+      expect(friends).toHaveFocus()
+      expect(window.location.hash).toBe("#friends")
+      fireEvent.click(within(friends).getByRole("button", { name: "Back to profile sections" }))
+      expect(nav.getByRole("button", { name: /Friends/ })).toHaveFocus()
       expect(window.location.hash).toBe("#friends")
     } finally {
       window.history.replaceState(null, "", previous)

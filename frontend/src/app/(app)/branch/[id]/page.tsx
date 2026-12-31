@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { fetchTaskById } from "@/lib/api"
 import { realtime } from "@/lib/realtime/client"
@@ -12,9 +12,12 @@ import { isTodoOwner, type Todo, type UpdateTodoPayload } from "@/types/todo"
 import { useCategories } from "@/hooks/use-categories"
 import { TodoEditor } from "@/components/todos/edit-todo-modal"
 import { Enter, SkeletonSwap } from "@/components/animated/entrance"
-import { MissingTaskScene } from "@/components/errors/scenes"
 import { StatusPanel } from "@/components/ui/status-panel"
-import { ShareTask } from "../../chats/share-task"
+import { MissingTaskScene } from "@/components/errors/scenes"
+import { chatTaskAudience } from "@/lib/chats"
+import { isDemoSession } from "@/lib/demo/flag"
+
+const ShareTask = lazy(() => import("../../chats/share-task").then(m => ({ default: m.ShareTask })))
 
 /**
  * Standalone branch page — the same full task editor the modal shows (title, the inline meta strip
@@ -180,7 +183,7 @@ function BranchSession({ todoId, viewerId }: { todoId?: string; viewerId?: strin
   return (
     <SkeletonSwap
       loading={readState === "loading"}
-      skeleton={<p style={{ fontSize: 14, color: "var(--pl-ink-subtle)", padding: "8px 2px" }}>Loading branch…</p>}
+      skeleton={<p role="status" className="px-1 py-2 text-body-sm font-medium text-ink-muted">Loading branch…</p>}
     >
       {readState === "missing" && (
         <Enter tier="panel">
@@ -201,7 +204,11 @@ function BranchSession({ todoId, viewerId }: { todoId?: string; viewerId?: strin
       )}
       {readState !== "missing" && todo && (
         <BranchCard>
-          {owner && viewerId && readState === "ready" && <ShareTask task={todo} viewer={viewerId} />}
+          {owner && viewerId && readState === "ready" && !isDemoSession() && chatTaskAudience(todo, viewerId).length > 0 && (
+            <Suspense fallback={<div className="h-11 shrink-0" aria-hidden="true" />}>
+              <ShareTask task={todo} viewer={viewerId} />
+            </Suspense>
+          )}
           <TodoEditor
             variant="page"
             todo={todo}
@@ -226,18 +233,8 @@ function BranchCard({ children }: { children: React.ReactNode }) {
   return (
     <Enter
       tier="hero"
-      style={{
-        // Full-width card matching the page's left/right gutters; the branch flex-fills and
-        // scrolls internally so the title/meta stay put.
-        display: "flex", flexDirection: "column",
-        // The viewport less the droplet bar's room and the column's own air.
-        height: "calc(100vh - var(--bar-clearance) - 4rem)", minHeight: 560,
-        background: "var(--pl-paper)",
-        border: "1px solid var(--pl-line)",
-        borderRadius: 24,
-        boxShadow: "0 20px 60px -24px rgba(0,0,0,0.18), 0 4px 14px -6px rgba(0,0,0,0.05)",
-        overflow: "hidden",
-      }}
+      className="flex min-h-[26rem] flex-col overflow-hidden rounded-xl border border-line bg-paper shadow-lg lg:min-h-[35rem]"
+      style={{ height: "calc(100dvh - var(--bar-clearance) - 3rem)" }}
     >
       {children}
     </Enter>

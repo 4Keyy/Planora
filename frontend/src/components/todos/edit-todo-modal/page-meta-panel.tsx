@@ -76,26 +76,14 @@ interface MetaButtonProps {
 /** A full-width row button (the vertical-panel cousin of the modal's InlineToken). */
 function MetaButton({ onClick, isOpen, muted, label, popover, containerRef }: MetaButtonProps) {
   return (
-    <div ref={containerRef as RefObject<HTMLDivElement>} style={{ position: "relative" }}>
+    <div ref={containerRef as RefObject<HTMLDivElement>} className="relative min-w-0">
       <button
         type="button"
         onClick={onClick}
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-disabled={muted || undefined}
-        style={{
-          width: "100%", display: "flex", alignItems: "center", gap: 8,
-          minHeight: 44, padding: "9px 11px", borderRadius: 12,
-          border: `1px solid ${isOpen ? "var(--pl-line)" : "var(--pl-line)"}`,
-          cursor: muted ? "default" : "pointer",
-          background: isOpen ? "var(--pl-paper-sunken)" : "var(--pl-paper)",
-          color: "var(--pl-ink)", textAlign: "left",
-          opacity: muted ? 0.5 : 1,
-          fontSize: 14, fontWeight: 700, letterSpacing: "-0.005em",
-          transition: "background 120ms, border-color 120ms",
-        }}
-        onMouseEnter={(e) => { if (!muted) (e.currentTarget as HTMLButtonElement).style.background = "var(--pl-paper-sunken)" }}
-        onMouseLeave={(e) => { if (!isOpen) (e.currentTarget as HTMLButtonElement).style.background = "var(--pl-paper)" }}
+        className="flex min-h-11 w-full items-center gap-2 rounded-md border border-line bg-paper px-3 py-2 text-left text-body-sm font-bold text-ink transition-colors duration-fast hover:border-line-strong hover:bg-paper-sunken active:bg-line aria-expanded:border-ink aria-expanded:bg-paper-sunken aria-disabled:text-ink-muted"
       >
         {label}
         <ChevronDown size={13} strokeWidth={2} color="var(--pl-ink-subtle)" style={{ marginLeft: "auto", flexShrink: 0, transition: "transform 160ms", transform: isOpen ? "rotate(180deg)" : "none" }} />
@@ -142,7 +130,7 @@ export function PageMetaPanel({
   const rangeDays = isRange ? dueRangeDays(dueDateStart, dueDate) : 0
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+    <div className="flex min-w-0 flex-col gap-4 lg:gap-5">
 
       {/* ── Priority ── */}
       <div>
@@ -190,7 +178,7 @@ export function PageMetaPanel({
                 }}>
                   {CatIcon && <CatIcon size={10} color={activeCat.color ?? "var(--pl-ink-muted)"} />}
                 </div>
-                {activeCat.name}
+                <span className="min-w-0 [overflow-wrap:anywhere]">{activeCat.name}</span>
               </>
             ) : showAuthorHint ? (
               <>
@@ -201,7 +189,7 @@ export function PageMetaPanel({
                 }}>
                   {AuthorCatIcon && <AuthorCatIcon size={10} color={authorCategoryColor ?? "var(--pl-ink-muted)"} />}
                 </div>
-                <span style={{ opacity: 0.55, fontStyle: "italic" }}>Author · {authorCategoryName}</span>
+                <span className="min-w-0 font-semibold italic text-ink-muted [overflow-wrap:anywhere]">Author · {authorCategoryName}</span>
               </>
             ) : (
               <span style={{ color: "var(--pl-ink-subtle)" }}>{categoryPlaceholder}</span>
@@ -264,10 +252,8 @@ export function PageMetaPanel({
           action={dateClearable ? (
             <button
               onClick={() => onDueRangeChange(null, null)}
-              className="touch-target"
-              style={{ background: "none", border: "none", cursor: "pointer", display: "inline-flex", alignItems: "center", minHeight: 36, padding: "0 8px", borderRadius: 8, fontSize: 12, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase", color: "var(--pl-ink-muted)" }}
-              onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = "var(--pl-ink-muted)" }}
-              onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = "var(--pl-ink-subtle)" }}
+              type="button"
+              className="inline-flex min-h-11 items-center rounded-sm px-2 text-caption font-semibold uppercase tracking-wider text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-line"
             >
               Clear
             </button>

@@ -52,15 +52,6 @@ interface InlineTokenStripProps {
   setOpenPopover: (v: OpenPopover) => void
 }
 
-function Dot() {
-  return (
-    <div style={{
-      width: 3, height: 3, borderRadius: "50%", background: "var(--pl-gray-300)",
-      flexShrink: 0, marginLeft: 2, marginRight: 2,
-    }} />
-  )
-}
-
 interface InlineTokenProps {
   onClick: () => void
   isOpen: boolean
@@ -75,26 +66,14 @@ interface InlineTokenProps {
 
 function InlineToken({ onClick, isOpen, label, popover, containerRef, muted }: InlineTokenProps) {
   return (
-    <div ref={containerRef as RefObject<HTMLDivElement>} style={{ position: "relative" }}>
+    <div ref={containerRef as RefObject<HTMLDivElement>} className="relative min-w-0 max-w-full">
       <button
         type="button"
         onClick={onClick}
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-disabled={muted || undefined}
-        style={{
-          display: "flex", alignItems: "center", gap: 5,
-          padding: "5px 10px", borderRadius: 9, border: "none",
-          cursor: muted ? "default" : "pointer",
-          background: isOpen ? "var(--pl-paper-sunken)" : "transparent",
-          color: isOpen ? "var(--pl-ink)" : "var(--pl-ink-muted)",
-          opacity: muted ? 0.45 : 1,
-          fontSize: 12, fontWeight: 700, letterSpacing: "-0.005em",
-          whiteSpace: "nowrap",
-          transition: "background 120ms, color 120ms, opacity 120ms",
-        }}
-        onMouseEnter={(e) => { if (!isOpen && !muted) (e.currentTarget as HTMLButtonElement).style.background = "var(--pl-gray-100)" }}
-        onMouseLeave={(e) => { if (!isOpen) (e.currentTarget as HTMLButtonElement).style.background = "transparent" }}
+        className="flex h-full min-h-11 w-full items-center gap-1.5 rounded-md border border-line bg-paper px-2 py-1 text-left text-caption font-bold text-ink transition-colors duration-fast hover:border-line-strong hover:bg-paper-sunken active:bg-line aria-expanded:border-ink aria-expanded:bg-paper-sunken aria-disabled:text-ink-muted"
       >
         {label}
       </button>
@@ -151,14 +130,9 @@ export function InlineTokenStrip({
         : "nobody yet"
 
   return (
-    // From `sm` up this is a single non-wrapping row: the right-anchored visibility
-    // token is fixed-width (private ⇄ shared · N) so nothing reflows. On phones the
-    // four tokens cannot fit one ~280px line, so the row WRAPS instead of overflowing
-    // the modal and clipping the visibility token off the right edge.
-    <div
-      className="flex flex-wrap items-center gap-x-0 gap-y-1.5 sm:flex-nowrap sm:gap-y-0"
-      style={{ minWidth: 0 }}
-    >
+    // Two pairs on phones. A long range or category may wrap without
+    // pushing the audience control beyond the dialog on larger screens.
+    <div className="grid min-w-0 grid-cols-2 gap-1.5 sm:flex sm:flex-wrap">
 
       {/* ── Priority token ── */}
       <InlineToken
@@ -184,8 +158,6 @@ export function InlineTokenStrip({
         }
       />
 
-      <Dot />
-
       {/* ── Date token ── */}
       <InlineToken
         onClick={() => toggle("date")}
@@ -194,14 +166,14 @@ export function InlineTokenStrip({
         containerRef={dateRef}
         label={
           <>
-            <Calendar size={14} strokeWidth={1.4} />
+            <Calendar size={14} strokeWidth={1.6} className="shrink-0" />
             {dueDate ? (
-              <>
+              <span className="min-w-0">
                 {formatDueRange(dueDateStart, dueDate)}
-                <span style={{ color: "var(--pl-ink-subtle)", fontWeight: 600, marginLeft: 2 }}>
+                <span className="ml-1 inline-block font-semibold text-ink-muted">
                   · {formatRelativeDay(dueDate)}
                 </span>
-              </>
+              </span>
             ) : (
               "Due date"
             )}
@@ -220,8 +192,6 @@ export function InlineTokenStrip({
         }
       />
 
-      <Dot />
-
       {/* ── Category token ── */}
       <InlineToken
         onClick={() => toggle("category")}
@@ -239,10 +209,10 @@ export function InlineTokenStrip({
               }}>
                 {CatIcon && <CatIcon size={9} color={activeCat.color ?? "var(--pl-ink-muted)"} />}
               </div>
-              {activeCat.name}
+              <span className="min-w-0 [overflow-wrap:anywhere]">{activeCat.name}</span>
             </>
           ) : showAuthorHint ? (
-            /* Owner has a category, viewer doesn't — show as semi-transparent hint */
+            /* Owner has a category, viewer doesn't. */
             <>
               <div style={{
                 width: 14, height: 14, borderRadius: 3, flexShrink: 0, opacity: 0.5,
@@ -253,7 +223,7 @@ export function InlineTokenStrip({
                   <AuthorCatIcon size={9} color={authorCategoryColor ?? "var(--pl-ink-muted)"} />
                 )}
               </div>
-              <span style={{ opacity: 0.55, fontStyle: "italic" }}>
+              <span className="min-w-0 font-semibold italic text-ink-muted [overflow-wrap:anywhere]">
                 Author · {authorCategoryName}
               </span>
             </>
@@ -278,7 +248,7 @@ export function InlineTokenStrip({
       />
 
       {/* ── Visibility token (pushed right on sm+, inline on phones) ── */}
-      <div className="sm:ml-auto">
+      <div className="min-w-0 sm:ml-auto [&>div]:h-full">
         <InlineToken
           onClick={() => toggle("visibility")}
           muted={ownerLocked}
@@ -313,7 +283,7 @@ export function InlineTokenStrip({
               />
               {/* Fixed width so changing the audience never reflows the row. Sized for
                   the longest of the three labels, "all friends". */}
-              <span style={{ display: "inline-block", minWidth: 72, textAlign: "left" }}>{visLabel}</span>
+              <span className="min-w-0 sm:min-w-[72px]">{visLabel}</span>
             </>
           }
           popover={

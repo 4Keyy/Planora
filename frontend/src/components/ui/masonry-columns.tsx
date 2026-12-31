@@ -188,6 +188,7 @@ export function MasonryColumns<T>({
   const [measured, setMeasured] = useState(!hydrating)
 
   const boxRef = useRef<HTMLDivElement>(null)
+  const widthProbe = useRef<HTMLSpanElement>(null)
   const nodes = useRef(new Map<string, HTMLElement>())
   const keyOfNode = useRef(new WeakMap<Element, string>())
   const heights = useRef(new Map<string, number>())
@@ -331,15 +332,16 @@ export function MasonryColumns<T>({
     // Everything else it reads is a ref or `live`, this render's values.
   }, [boxHeight])
 
-  /* One observer for the box (its width) and every card (its height). */
+  // Restacking writes the box height synchronously, including fractional pixels.
+  // Observe a zero-height child for width so that write cannot resize our own target.
   useIsomorphicLayoutEffect(() => {
     if (typeof ResizeObserver === "undefined") return
     const ro = new ResizeObserver((entries) => {
       let widthChanged = false
       let heightChanged = false
       for (const entry of entries) {
-        if (entry.target === boxRef.current) {
-          if (Math.abs(boxRef.current.clientWidth - boxWidth.current) > 0.5) widthChanged = true
+        if (entry.target === widthProbe.current) {
+          if (boxRef.current && Math.abs(boxRef.current.clientWidth - boxWidth.current) > 0.5) widthChanged = true
           continue
         }
         const key = keyOfNode.current.get(entry.target)
@@ -368,7 +370,7 @@ export function MasonryColumns<T>({
       }, SETTLE_MS)
     })
     observer.current = ro
-    if (boxRef.current) ro.observe(boxRef.current)
+    if (widthProbe.current) ro.observe(widthProbe.current)
     for (const node of nodes.current.values()) ro.observe(node)
     return () => {
       ro.disconnect()
@@ -423,7 +425,7 @@ export function MasonryColumns<T>({
   const columnWidth = `calc((100% - ${gap * (columnCount - 1)}px) / ${columnCount})`
   const boxStyle: CSSProperties = measured
     ? { position: "relative" }
-    : { display: "grid", gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`, gap: `${gap}px`, alignItems: "start" }
+    : { position: "relative", display: "grid", gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`, gap: `${gap}px`, alignItems: "start" }
 
   return (
     <motion.div ref={boxRef} className={cn("w-full", className)} style={measured ? { ...boxStyle, height: boxHeight } : boxStyle}>
@@ -450,6 +452,7 @@ export function MasonryColumns<T>({
           )
         })}
       </AnimatePresence>
+      <span ref={widthProbe} aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-0" />
     </motion.div>
   )
 }

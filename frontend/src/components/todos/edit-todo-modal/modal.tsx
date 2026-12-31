@@ -651,27 +651,18 @@ export function TodoEditor({
   // right, and a header row carrying the Task Branch label + the editable title + the pill.
   if (isPage) {
     return (
-      <div className="flex h-full min-h-0 flex-col max-lg:overflow-y-auto">
+      <div className="flex h-full min-h-0 flex-col overflow-y-auto">
         {/* Header — mirrors the body's two columns so the editable title lines up with the BRANCH
             (right column), not its settings. The "Task Branch" back-link sits over the settings
             sidebar (left); the title + pill align with the branch content via the same lg:pl-6. */}
-        <div
-          style={{ padding: "16px 26px 0" }}
-          className="flex shrink-0 flex-col gap-2 lg:flex-row lg:items-start lg:gap-0"
-        >
+        <div className="flex shrink-0 flex-col gap-1 px-[var(--pl-editor-gutter)] pt-2 lg:flex-row lg:items-start lg:gap-0 lg:px-6 lg:pt-4">
           {/* Left — spans the settings sidebar (389px) + the 1px divider */}
           <div className="flex-shrink-0 lg:w-[390px]">
             <Link
               href="/tasks"
-              className="touch-target"
-              style={{
-                display: "inline-flex", alignItems: "center", gap: 6, marginTop: 6,
-                minHeight: 36, paddingRight: 8, borderRadius: 8,
-                fontSize: 12, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase",
-                color: "var(--pl-ink-muted)", textDecoration: "none",
-              }}
+              className="group inline-flex min-h-11 items-center gap-2 rounded-sm pr-2 text-caption font-semibold uppercase tracking-wider text-ink-muted transition-colors duration-fast hover:text-ink focus-visible:text-ink"
             >
-              <ArrowLeft size={13} strokeWidth={2.4} /> Task Branch
+              <ArrowLeft size={15} strokeWidth={2.2} aria-hidden className="transition-transform duration-fast ease-emphasized motion-safe:group-hover:-translate-x-0.5" /> Task Branch
             </Link>
           </div>
 
@@ -691,13 +682,12 @@ export function TodoEditor({
              was 13% of it) and widens on lg. `.calendar-bleed` cancels exactly
              this value to run the month grid edge to edge, so the two must stay
              in step — hence the shared custom property rather than two numbers. */
-          style={{ paddingInline: "var(--pl-editor-gutter)" }}
-          className="flex shrink-0 flex-col gap-4 pb-6 pt-3.5 lg:min-h-0 lg:flex-1 lg:flex-row lg:gap-0 lg:px-6"
+          className="flex shrink-0 flex-col gap-5 px-[var(--pl-editor-gutter)] pb-4 pt-3 lg:min-h-[24rem] lg:flex-1 lg:flex-row lg:gap-0 lg:px-6 lg:pb-6"
         >
           <div className="branch-scroll w-full flex-shrink-0 lg:w-[389px] lg:overflow-y-auto lg:pr-6">
             <PageMetaPanel {...metaProps} />
           </div>
-          <div style={{ background: "var(--pl-gray-100)" }} className="hidden w-px flex-shrink-0 lg:block" />
+          <div className="h-px shrink-0 bg-line lg:h-auto lg:w-px" />
           <div className="flex min-w-0 flex-col max-lg:h-[clamp(420px,70dvh,760px)] lg:flex-1 lg:pl-6">
             {autosave}
             {branchNode}
@@ -709,64 +699,35 @@ export function TodoEditor({
 
   // ── Modal layout ── single column: chrome bar, title, horizontal meta strip, branch.
   return (
-    <div
-      style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}
-      className="branch-scroll"
-    >
+    <div className="branch-scroll flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain">
       {/* ── (1) Top chrome bar ── (tighter side padding on phones for more content width) */}
-      <div className="flex items-center justify-between gap-2 px-4 py-4 sm:px-6">
-        <span style={{ fontSize: 12, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase", color: "var(--pl-ink-muted)" }}>
+      <div className="flex shrink-0 flex-wrap items-center gap-x-1 px-4 pt-2 sm:gap-x-2 sm:px-6 sm:pt-3">
+        <span className="mr-auto text-caption font-semibold uppercase tracking-wider text-ink-muted">
           Task Branch
         </span>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          {/* Open this branch on its own page (new tab) — grey, same row as the pill. */}
-          <button
-            onClick={() => window.open(`/branch/${todo.id}`, "_blank", "noopener,noreferrer")}
-            title="Open this branch on its own page"
-            style={{
-              display: "flex", alignItems: "center", gap: 5,
-              background: "transparent", border: "none", cursor: "pointer",
-              padding: "5px 6px", borderRadius: 8,
-              fontSize: 12, fontWeight: 700, letterSpacing: "0.02em",
-              color: "var(--pl-ink-muted)", fontFamily: "inherit",
-              transition: "color 120ms, background 120ms",
-            }}
-            onMouseEnter={(e) => {
-              (e.currentTarget as HTMLButtonElement).style.color = "var(--pl-ink-muted)"
-              ;(e.currentTarget as HTMLButtonElement).style.background = "var(--pl-gray-100)"
-            }}
-            onMouseLeave={(e) => {
-              (e.currentTarget as HTMLButtonElement).style.color = "var(--pl-ink-subtle)"
-              ;(e.currentTarget as HTMLButtonElement).style.background = "transparent"
-            }}
-          >
-            <ExternalLink size={12} strokeWidth={2} />
-            Open page
-          </button>
-
-          {pillNode}
-
-          {/* Close button */}
-          <button
-            onClick={onClose}
-            aria-label="Close task"
-            className="touch-target"
-            style={{
-              width: 30, height: 30, borderRadius: 10, border: "none",
-              display: "flex", alignItems: "center", justifyContent: "center",
-              background: "var(--pl-paper-sunken)", cursor: "pointer", transition: "background 120ms",
-            }}
-            onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--pl-line)" }}
-            onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--pl-paper-sunken)" }}
-          >
-            <X size={12} color="var(--pl-ink-muted)" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => window.open(`/branch/${todo.id}`, "_blank", "noopener,noreferrer")}
+          title="Open this branch on its own page"
+          className="group inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-caption font-bold text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink focus-visible:bg-paper-sunken active:bg-line"
+        >
+          <ExternalLink size={14} aria-hidden className="transition-transform duration-fast ease-emphasized motion-safe:group-hover:-translate-y-0.5 motion-safe:group-hover:translate-x-0.5" />
+          Open page
+        </button>
+        {pillNode && <div className="max-sm:order-last max-sm:basis-full">{pillNode}</div>}
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close task"
+          className="grid h-11 w-11 shrink-0 place-items-center rounded-md bg-paper-sunken text-ink-muted transition-colors duration-fast hover:bg-line hover:text-ink active:bg-line-strong"
+        >
+          <X size={16} aria-hidden />
+        </button>
       </div>
 
       {/* ── (2) Title heading ── */}
-      <div className="px-4 pt-6 pb-3 sm:px-6">
+      <div className="shrink-0 px-4 pb-2 pt-1 sm:px-6 sm:py-3">
         {renderTitle(22, 12, 8)}
       </div>
 
@@ -784,15 +745,15 @@ export function TodoEditor({
       )}
 
       {/* ── (4) Inline token meta strip ── */}
-      <div className="px-4 pb-4 sm:px-5">
+      <div className="shrink-0 px-4 pb-3 sm:px-6">
         <InlineTokenStrip {...metaProps} />
       </div>
 
       {/* Divider */}
-      <div className="mx-4 sm:mx-6" style={{ height: 1, background: "var(--pl-gray-100)" }} />
+      <div className="mx-4 h-px shrink-0 bg-line sm:mx-6" />
 
       {/* ── (4) Branch panel ── (flex-fills the container; scrolls internally) */}
-      <div className="flex flex-1 flex-col px-4 pb-5 pt-4 sm:px-6" style={{ minHeight: 0 }}>
+      <div className="flex min-h-[20rem] flex-1 flex-col px-4 pb-4 pt-3 sm:px-6 sm:pb-5 sm:pt-4">
         {autosave}
         {branchNode}
       </div>

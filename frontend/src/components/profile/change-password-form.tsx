@@ -82,8 +82,8 @@ export function ChangePasswordForm({ onChanged }: { onChanged: (notificationFail
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex flex-1 flex-col">
-      <div className="space-y-5">
+    <form onSubmit={submit} noValidate className="flex min-w-0 flex-1 flex-col">
+      <div className="space-y-4 sm:space-y-5">
         <Field label="Current password" error={errors.currentPassword}>
           {(field) => (
             <PasswordInput
@@ -126,7 +126,7 @@ export function ChangePasswordForm({ onChanged }: { onChanged: (notificationFail
         </Field>
         <AuthBanner message={banner} />
       </div>
-      <div className="mt-auto pt-6">
+      <div className="mt-auto pt-5 sm:pt-6">
         <Button type="submit" loading={saving} className="w-full">
           Change password
         </Button>

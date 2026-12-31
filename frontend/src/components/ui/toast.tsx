@@ -148,14 +148,15 @@ export function Toaster() {
       className="pointer-events-none fixed inset-x-0 bottom-0 z-toast flex justify-center px-4"
       style={{
         paddingBottom: "max(calc(env(safe-area-inset-bottom) + 16px), calc(var(--pl-dock-clearance, 0px) + 12px))",
-        transition: reduce ? undefined : "padding-bottom 320ms cubic-bezier(0.4, 0, 0.2, 1)",
+        // Keep SSR and client styles identical. The reduced-motion rule disables both transitions.
+        transition: "padding-bottom 320ms cubic-bezier(0.4, 0, 0.2, 1)",
       }}
     >
       <ol
         ref={listRef}
         role="presentation"
         className="pointer-events-auto relative w-full max-w-[420px]"
-        style={{ height, transition: reduce ? undefined : "height 240ms cubic-bezier(0.4, 0, 0.2, 1)" }}
+        style={{ height, transition: "height 240ms cubic-bezier(0.4, 0, 0.2, 1)" }}
         // A notice can slide under a stationary cursor after a click on Create.
         // That fires pointerenter without movement and would pause every clock.
         onPointerMove={(e) => { if (!pointerIn && e.pointerType === "mouse") setPointerIn(true) }}

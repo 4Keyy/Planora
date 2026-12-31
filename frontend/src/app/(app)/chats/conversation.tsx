@@ -33,29 +33,32 @@ function Attach({ open, viewer, friend, close, choose }: {
     setNumber(n => n + delta)
   }
   return (
-    <Overlay open={open} title="Attach task" onClose={close}
+    <Overlay open={open} title="Attach task" onClose={close} className="overscroll-contain"
       description="Choose one of your open tasks already shared with this friend. Sending a link doesn’t change access or assign work.">
-      <div inert={!open} className="space-y-3 p-5 sm:p-6">
+      <div inert={!open} className="space-y-4 p-4 sm:p-6">
         {list ? (
           <>
             {list.tasks.length ? (
-              <ul className="max-h-[42vh] divide-y divide-line overflow-y-auto overscroll-contain p-1">
+              <ul className="max-h-[42dvh] divide-y divide-line overflow-y-auto p-1">
                 {list.tasks.map(t => (
                   <li key={t.id}>
-                    <button className="flex min-h-12 w-full items-center rounded-md px-2 text-left font-semibold [overflow-wrap:anywhere] hover:bg-paper-sunken"
-                      onClick={() => choose(t)}>{t.displayTitle}</button>
+                    <button className="group flex min-h-12 w-full items-center gap-3 rounded-md p-3 text-left text-body-sm font-semibold [overflow-wrap:anywhere] duration-fast hover:bg-paper-sunken active:bg-accent-surface motion-safe:transition-colors"
+                      onClick={() => choose(t)}>
+                      <Paperclip aria-hidden size={16} className="shrink-0 text-ink-muted duration-fast group-hover:text-ink motion-safe:transition-transform motion-safe:group-hover:-rotate-12" />
+                      <span className="min-w-0">{t.displayTitle}</span>
+                    </button>
                   </li>
                 ))}
               </ul>
             ) : <p role="status" className="text-body-sm">No shared tasks on this page.</p>}
-            <div className="flex flex-wrap items-center gap-3 text-body-sm">
+            <div className="flex flex-wrap items-center justify-center gap-3 border-t border-line pt-3 text-body-sm tabular-nums">
               {number > 1 && <button className={action} onClick={() => move(-1)}>Previous</button>}
               <span>Page {number}</span>
               {list.more && <button className={action} onClick={() => move(1)}>Next</button>}
             </div>
           </>
         ) : <p role="status">{list === null ? "Couldn’t load shared tasks." : "Loading tasks…"}</p>}
-        <Button variant="ghost" onClick={close}>Cancel</Button>
+        <Button variant="ghost" className="w-full" onClick={close}>Cancel</Button>
       </div>
     </Overlay>
   )
@@ -90,12 +93,12 @@ function ReviewAttachment({ viewer, friend, chat, context }: {
     }
   }
   return (
-    <div className="flex flex-wrap items-center gap-x-3 rounded-lg bg-paper-sunken px-3 py-1 text-body-sm">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-line bg-paper-sunken px-3 py-2 text-body-sm">
       <span className="min-w-0 flex-[1_1_10rem] [overflow-wrap:anywhere]">
         {checked?.displayTitle ?? "Review the saved task link before sending."}
       </span>
       {checked ? <button type="button" className={action} onClick={() => chat.restoreCard(checked)}>Keep task</button>
-        : <button type="button" className={action} disabled={checking} onClick={review}>{checking ? "Checking…" : "Review task"}</button>}
+        : <button type="button" className={action} disabled={checking} aria-busy={checking || undefined} onClick={review}>{checking ? "Checking…" : "Review task"}</button>}
       <button type="button" className={action} onClick={() => chat.setAttachment(undefined)}>Remove task</button>
     </div>
   )
@@ -153,19 +156,23 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
           </button>
         } />
       {!page ? <p role="status" className="text-body-sm text-ink-muted">Loading messages…</p> : (
-        <section className="min-w-0 rounded-xl border border-line bg-paper px-3 pb-4 pt-2 shadow-sm sm:px-5 sm:pb-5 sm:pt-3" aria-label="Conversation">
+        <section className="min-w-0 rounded-xl border border-line bg-paper px-3 pb-3 pt-2 shadow-sm sm:px-6 sm:pb-5 sm:pt-4" aria-label="Conversation">
           <MessageList reader={reader} page={page} chat={chat} viewer={viewer} name={name} pinned={pinned}
             disabled={disabled} remove={setRemove} reply={seq => { setReply(seq); input.current?.focus() }}>
             {threadSeq && <button className={action} disabled={disabled} onClick={() => select({})}>All messages</button>}
-            {older && <button className={action} disabled={disabled}
-              onClick={() => select({ threadSeq, beforeSeq: page.items[0].seq })}>Older messages</button>}
-            {newer && <button className={action} disabled={disabled}
-              onClick={() => select({ threadSeq, afterSeq: last })}>Newer messages</button>}
+            {older && <button className={action} disabled={disabled} aria-label="Older messages"
+              onClick={() => select({ threadSeq, beforeSeq: page.items[0].seq })}>
+              <span>Older<span className="hidden sm:inline"> messages</span></span>
+            </button>}
+            {newer && <button className={action} disabled={disabled} aria-label="Newer messages"
+              onClick={() => select({ threadSeq, afterSeq: last })}>
+              <span>Newer<span className="hidden sm:inline"> messages</span></span>
+            </button>}
             {(beforeSeq || afterSeq) && (
               <button className={action} disabled={disabled} onClick={() => select({ threadSeq })}>Latest</button>
             )}
             {!threadSeq && last && firstUnread(page, viewer) && (
-              <button className={cn(action, "ml-auto")} disabled={disabled} aria-busy={chat.activity === "read" || undefined}
+              <button className={cn(action, "text-ink")} disabled={disabled} aria-busy={chat.activity === "read" || undefined}
                 onClick={() => void chat.change({ read: last })}>
                 {chat.activity === "read" ? <Loader2 aria-hidden size={16} className="motion-safe:animate-spin" /> : <CheckCheck aria-hidden size={16} />}
                 Mark read
@@ -173,7 +180,7 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
             )}
           </MessageList>
 
-          <form className="mt-3 space-y-3 border-t border-line pt-3" onSubmit={event => {
+          <form className="mt-3 min-w-0 space-y-3 border-t border-line pt-3 sm:mt-4 sm:pt-4" onSubmit={event => {
             event.preventDefault()
             if (busy) return
             if (pending?.taskId) {
@@ -184,7 +191,7 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
             chat.send()
           }}>
             {chat.restored && !pending && !!(draft || chat.held || attachment) && (
-              <div className="flex flex-wrap items-center justify-between gap-x-2 rounded-lg bg-paper-sunken px-3 text-caption">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 rounded-lg bg-paper-sunken px-3 py-1 text-caption motion-safe:animate-fade-in">
                 <span role="status">Draft restored in this tab.</span>
                 <button type="button" className={action} disabled={busy} onClick={event => {
                   event.currentTarget.focus({ preventScroll: true })
@@ -192,7 +199,7 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
                 }}>Discard draft</button>
               </div>
             )}
-            {target && <div className="flex flex-wrap items-center gap-x-3 rounded-md border-l-2 border-accent bg-paper-sunken px-3 py-1 text-body-sm motion-safe:animate-fade-in">
+            {target && <div className="flex flex-wrap items-center gap-x-2 rounded-md border-l-2 border-accent bg-paper-sunken px-3 py-2 text-body-sm motion-safe:animate-fade-in">
               <div id="chat-reply" className="min-w-0 flex-[1_1_10rem] py-1 [overflow-wrap:anywhere]">
                 <span className="flex items-center gap-2 font-semibold">
                   <Reply aria-hidden size={15} className="shrink-0" />
@@ -200,7 +207,7 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
                     ? chat.targetDeleted ? "Message deleted. Choose a different reply." : "Reply target unavailable here."
                     : "Replying to #" + target}
                 </span>
-                {!chat.unavailableTarget && chat.targetRow && <span className="line-clamp-2 text-caption text-ink-muted">
+                {!chat.unavailableTarget && chat.targetRow && <span className="mt-1 line-clamp-2 text-caption text-ink-muted">
                   {quote}
                 </span>}
               </div>
@@ -220,10 +227,11 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
             )}
             {chat.held && !pending && <ReviewAttachment viewer={viewer} friend={friend} chat={chat} context={page.context} />}
             {attachment && !pending && (
-              <div className="flex items-center justify-between gap-2 rounded-md bg-paper-sunken px-3 text-body-sm [overflow-wrap:anywhere]">
-                {attachment.displayTitle}
+              <div className="flex items-center gap-2 rounded-md border border-line bg-paper-sunken py-1 pl-3 pr-1 text-body-sm motion-safe:animate-fade-in">
+                <Paperclip size={16} aria-hidden className="shrink-0 text-ink-muted" />
+                <span className="min-w-0 flex-1 py-1 font-semibold [overflow-wrap:anywhere]">{attachment.displayTitle}</span>
                 <button type="button" aria-label="Remove task" disabled={disabled}
-                  className={cn(action, "min-w-11 justify-center")} onClick={() => setAttachment(undefined)}>
+                  className={cn(action, "shrink-0 rounded-full")} onClick={() => setAttachment(undefined)}>
                   <X size={15} aria-hidden />
                 </button>
               </div>
@@ -231,7 +239,7 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
             <CommentFormatting input={input} source={draft} disabled={disabled} onChange={setDraft} />
             <textarea ref={input} rows={2} value={draft} aria-label="Message" disabled={!!pending} readOnly={busy}
               aria-describedby={target ? "chat-reply" : undefined}
-              className="field-box block min-h-20 w-full resize-y rounded-md border border-line-strong bg-paper p-3 text-body text-ink sm:min-h-24"
+              className="field-box block min-h-20 w-full resize-y rounded-lg border border-line-strong bg-paper p-3 text-body text-ink disabled:bg-paper-sunken sm:min-h-24 sm:px-4"
               maxLength={COMMENT_MAX} onChange={e => setDraft(e.target.value)}
               aria-keyshortcuts="Control+Enter Meta+Enter"
               onKeyDown={event => {
@@ -242,26 +250,28 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
                 }
               }}
               placeholder={target ? "Write a reply…" : "Write a message…"} />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <button type="button" className={cn(action, "min-w-11 justify-center hover:bg-paper-sunken")} title="Attach task" disabled={disabled || !!chat.held} onClick={event => {
+            {pending && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg bg-paper-sunken p-1">
+                <Button type="button" variant="ghost" className="flex-1 px-2" disabled={busy} onClick={chat.check}>Check chat</Button>
+                <Button type="button" variant="ghost" className="flex-1 px-2" disabled={busy} onClick={chat.discard}>Discard draft</Button>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className={cn(action, "bg-paper-sunken")} title="Attach task" disabled={disabled || !!chat.held} onClick={event => {
                 // WebKit can leave the composer focused after a pointer click.
                 // Give the dialog a stable return target before it opens.
                 event.currentTarget.focus({ preventScroll: true })
                 setRun(n => n + 1)
                 setPicker(true)
               }}>
-                <Paperclip size={15} aria-hidden /><span className="sr-only min-[360px]:not-sr-only">Attach task</span>
+                <Paperclip size={16} aria-hidden /><span className="sr-only min-[360px]:not-sr-only">Attach task</span>
               </button>
               <span className="ml-auto text-caption tabular-nums text-ink-muted">
-                <span className="mr-3 hidden sm:inline">Ctrl / ⌘ + Enter to send</span>
+                {!pending && <span className="mr-3 hidden sm:inline">Ctrl / ⌘ + Enter to send</span>}
                 {draft.length}/{COMMENT_MAX}
               </span>
-              {pending && <>
-                <Button type="button" variant="ghost" disabled={busy} onClick={chat.check}>Check chat</Button>
-                <Button type="button" variant="ghost" disabled={busy} onClick={chat.discard}>Discard draft</Button>
-              </>}
               <Button type="submit" disabled={busy || (!pending && (!!chat.held || chat.unavailableTarget || (!draft.trim() && !attachment)))}
-                loading={chat.activity === "send"} className="ml-auto sm:ml-0">
+                loading={chat.activity === "send"} className="px-3 sm:px-5">
                 <Send size={16} aria-hidden /> {pending ? "Retry send" : "Send"}
               </Button>
             </div>

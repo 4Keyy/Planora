@@ -74,11 +74,17 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(fu
           onClick={() => setVisible((v) => !v)}
           aria-label={visible ? "Hide password" : "Show password"}
           className={cn(
-            "absolute right-0 top-1/2 flex h-control w-control -translate-y-1/2 items-center justify-center",
-            "rounded-md text-ink-subtle transition-colors duration-fast hover:text-ink",
+            "group/reveal absolute right-0 top-1/2 flex h-control w-control -translate-y-1/2 items-center justify-center",
+            "rounded-md text-ink-muted transition-colors duration-fast hover:text-ink",
           )}
         >
-          {visible ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+          <span
+            aria-hidden="true"
+            className="grid h-8 w-8 place-items-center rounded-full transition-[background-color,transform] duration-fast group-hover/reveal:bg-paper-sunken group-active/reveal:bg-line motion-safe:group-active/reveal:scale-95"
+          >
+            <Eye className={cn("col-start-1 row-start-1 h-4 w-4 transition-opacity duration-fast", visible && "opacity-0")} />
+            <EyeOff className={cn("col-start-1 row-start-1 h-4 w-4 transition-opacity duration-fast", !visible && "opacity-0")} />
+          </span>
         </button>
       </div>
       {capsLockHint && capsLock ? (

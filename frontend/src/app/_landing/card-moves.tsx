@@ -321,6 +321,7 @@ const MoveTile = forwardRef<
     <motion.button
       ref={ref}
       type="button"
+      tabIndex={0}
       onClick={onPress}
       aria-pressed={kind === "toggle" ? on : undefined}
       aria-label={kind === "cycle" ? `${label}: ${value}. Press for the next one.` : label}
@@ -354,9 +355,9 @@ const MoveTile = forwardRef<
           <motion.span
             key={on ? "on" : "off"}
             className="grid place-items-center"
-            initial={reduce ? false : { scale: 0.6, opacity: 0 }}
+            initial={{ scale: 0.6, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
-            transition={SPRING_GENTLE}
+            transition={reduce ? { duration: 0 } : SPRING_GENTLE}
           >
             {icon}
           </motion.span>

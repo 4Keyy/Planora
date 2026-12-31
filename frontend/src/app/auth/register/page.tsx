@@ -142,7 +142,7 @@ export default function RegisterPage() {
       }
     >
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-5 min-[360px]:grid-cols-2 min-[360px]:gap-3">
           <Field label="First name" error={errors.firstName?.message}>
             {(field) => <Input {...register("firstName")} {...field} autoComplete="given-name" />}
           </Field>

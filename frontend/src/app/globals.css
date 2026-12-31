@@ -119,12 +119,12 @@
 
   /* Standalone links stay identifiable in monochrome. Component utilities
      take priority, including controls that already carry a directional icon. */
-  :where(a.text-accent) {
+  :where(a[class~="text-accent"]) {
     text-decoration-line: underline;
     text-decoration-color: theme("colors.line-strong");
     text-underline-offset: 0.2em;
   }
-  :where(a.text-accent:hover, a.text-accent:focus-visible) {
+  :where(a[class~="text-accent"]:is(:hover, :focus-visible)) {
     text-decoration-color: currentColor;
   }
   @media (prefers-reduced-motion: no-preference) {

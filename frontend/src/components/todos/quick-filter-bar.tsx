@@ -61,11 +61,11 @@ export function QuickFilterBar({ categories, selectedIds, onOpen, onClear, dateC
     // paint above the task grid that follows this plate in the DOM (a later non-positioned sibling).
     <div className={cn(PLATE_SURFACE, "relative z-30")}>
       <div className={cn(PLATE_ROW, "flex-col items-stretch gap-4 py-4 sm:flex-row sm:items-center sm:py-0")}>
-        <div className="flex min-w-0 items-center gap-4">
+        <div className="flex min-w-0 flex-1 items-center gap-4">
           <span aria-hidden="true" className={PLATE_ICON}>
             <SlidersHorizontal className="h-5 w-5" />
           </span>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <h2 className="text-body-sm font-bold tracking-tight text-ink">Quick filter</h2>
             {/* Fixed-height subtitle row — children are absolutely positioned so the crossfade
                 between the idle hint and the active-filter summary never changes the plate height. */}
@@ -73,7 +73,7 @@ export function QuickFilterBar({ categories, selectedIds, onOpen, onClear, dateC
               <AnimatePresence mode="wait" initial={false}>
                 {active ? (
                   <motion.div key="active" {...swap} className="absolute inset-0 flex items-center gap-2">
-                    <div className="flex items-center -space-x-1">
+                    <div className="flex min-w-0 items-center -space-x-1 overflow-clip py-1">
                       {shownCats.map((cat) => {
                         const CatIcon = cat.icon ? (ICON_MAP[cat.icon] ?? null) : null
                         return (
@@ -103,7 +103,7 @@ export function QuickFilterBar({ categories, selectedIds, onOpen, onClear, dateC
                       type="button"
                       onClick={onClear}
                       aria-label="Clear category filter"
-                      className="touch-target flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-sm text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink"
+                      className="flex size-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-line"
                     >
                       <X className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />
                     </button>
@@ -112,7 +112,7 @@ export function QuickFilterBar({ categories, selectedIds, onOpen, onClear, dateC
                   <motion.p
                     key="idle"
                     {...swap}
-                    className="absolute inset-0 flex items-center whitespace-nowrap text-caption font-medium text-ink-muted"
+                    className="absolute inset-0 flex items-center text-caption font-medium text-ink-muted"
                   >
                     Filter tasks by category.
                   </motion.p>
@@ -122,15 +122,15 @@ export function QuickFilterBar({ categories, selectedIds, onOpen, onClear, dateC
           </div>
         </div>
 
-        <div className="flex flex-shrink-0 items-center gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           {dateControl}
-          <span className="hidden items-center gap-1.5 text-caption font-semibold text-ink-muted md:inline-flex">
+          <span className="hidden items-center gap-1.5 text-caption font-semibold text-ink-muted lg:inline-flex">
             <kbd className="inline-flex h-6 min-w-6 items-center justify-center rounded-sm border border-line bg-paper-sunken px-1.5 font-sans text-caption font-semibold text-ink-muted">
               F
             </kbd>
             to filter
           </span>
-          <Button variant="outline" onClick={onOpen} className="flex-1 sm:flex-none" aria-keyshortcuts="f">
+          <Button variant="outline" onClick={onOpen} className="shrink-0" aria-keyshortcuts="f">
             Choose categories
           </Button>
         </div>

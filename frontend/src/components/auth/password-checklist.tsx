@@ -29,7 +29,7 @@ export function PasswordChecklist({ value, id }: { value: string; id: string }) 
 
   return (
     <div>
-      <ul id={id} className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
+      <ul id={id} className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-x-3 gap-y-2">
         {PASSWORD_RULES.map((rule) => {
           const met = rule.test(value)
           return (

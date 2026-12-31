@@ -4,7 +4,7 @@ import Link from "next/link"
 import { useEffect, useState, useCallback, useRef, useMemo } from "react"
 import { useCollapseScroll } from "@/hooks/use-collapse-scroll"
 import { useRouter } from "next/navigation"
-import { AnimatePresence } from "framer-motion"
+import { AnimatePresence, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { CheckCircle2, ChevronRight, History, FolderOpen, Trash2 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -169,6 +169,7 @@ export default function TasksPage() {
 }
 
 function ViewerTasks() {
+  const reduceMotion = useReducedMotion()
   const router = useRouter()
   const addToast = useToastStore((s) => s.addToast)
   const isAuthenticated = useAuthStore(s => s.isAuthenticated)
@@ -840,7 +841,7 @@ function ViewerTasks() {
   }, [])
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {completion.dialog}
       <PageHeader
         entranceAt={TASKS_AT.header}
@@ -915,7 +916,7 @@ function ViewerTasks() {
             />
           </Enter>
         ) : (
-          <div className="space-y-10">
+          <div className="space-y-6 sm:space-y-8">
             {activeError && (
               <StatusPanel
                 tone="alert"
@@ -927,7 +928,7 @@ function ViewerTasks() {
                 }}
               />
             )}
-            <div>
+            <div className="empty:hidden">
               {visibleTodos.length === 0 ? !activeError && (
                 <Enter tier="panel" at={TASKS_AT.cards}>
                   {filterCategoryIds.length > 0 ? (
@@ -998,43 +999,48 @@ function ViewerTasks() {
               />
             )}
             {completedTotalCount > 0 && (
-              <Enter tier="row" at={TASKS_AT.completed} className="space-y-4">
+              <Enter tier="row" at={TASKS_AT.completed}>
                 <button
                   type="button"
                   onClick={() => setShowCompleted((prev) => !prev)}
                   aria-expanded={showCompleted}
-                  className="group flex min-h-control w-full items-center gap-3 text-left"
+                  aria-controls="completed-preview"
+                  className="group flex min-h-11 w-full items-center gap-2 rounded-md text-left sm:gap-3"
                 >
                   <span
                     aria-hidden="true"
                     className={cn(
-                      "flex h-8 w-8 items-center justify-center rounded-md transition-colors duration-fast",
-                      showCompleted ? "bg-ink text-paper" : "bg-paper-sunken text-ink-muted group-hover:text-ink",
+                      "flex size-8 shrink-0 items-center justify-center rounded-md duration-fast ease-emphasized",
+                      "motion-safe:transition-[color,background-color,transform] motion-safe:group-active:scale-[0.96]",
+                      showCompleted ? "bg-ink text-paper" : "bg-paper-sunken text-ink-muted group-hover:bg-accent-surface group-hover:text-ink group-focus-visible:bg-accent-surface group-focus-visible:text-ink",
                     )}
                   >
                     <motion.span
                       className="flex"
                       animate={{ rotate: showCompleted ? 90 : 0 }}
-                      transition={SPRING_STANDARD}
+                      transition={reduceMotion ? { duration: 0 } : SPRING_STANDARD}
                     >
                       <ChevronRight className="h-4 w-4" />
                     </motion.span>
                   </span>
                   <span className="text-title-sm font-bold tracking-tight text-ink">Completed</span>
-                  <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-paper-sunken px-2 text-caption font-semibold tabular-nums text-ink-muted ring-1 ring-inset ring-line">
+                  <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-paper-sunken px-2 text-caption font-semibold tabular-nums text-ink-muted ring-1 ring-inset ring-line group-hover:text-ink group-focus-visible:text-ink motion-safe:transition-colors motion-safe:duration-fast">
                     {completedTotalCount}
                   </span>
-                  <span aria-hidden="true" className="h-px flex-1 bg-line" />
+                  <span aria-hidden="true" className="h-px flex-1 bg-line group-hover:bg-line-strong group-focus-visible:bg-line-strong motion-safe:transition-colors motion-safe:duration-fast" />
                 </button>
                 {/* Opacity and a short rise, not `height: auto`: animating height re-laid out
-                    every card below the toggle on every frame of the opening. */}
+                    every card below the toggle on every frame of the opening. The wrapper
+                    blocks actions immediately, even while the old cards fade out. */}
+                <div id="completed-preview" inert={!showCompleted}>
                 <AnimatePresence initial={false}>
                   {showCompleted && (
                     <motion.div
-                      initial={{ opacity: 0, y: 8 }}
+                      className="pt-4 sm:pt-5"
+                      initial={reduceMotion ? false : { opacity: 0, y: 8 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, transition: { duration: DURATION_FAST, ease: EASE_EXIT } }}
-                      transition={{ duration: DURATION_UI, ease: EASE_OUT_EXPO }}
+                      exit={{ opacity: 0, transition: { duration: reduceMotion ? 0 : DURATION_FAST, ease: EASE_EXIT } }}
+                      transition={{ duration: reduceMotion ? 0 : DURATION_UI, ease: EASE_OUT_EXPO }}
                     >
                       <div className="space-y-4">
                         {completedLoading && completedPreview.length === 0 ? (
@@ -1065,8 +1071,8 @@ function ViewerTasks() {
                                 />
                               )}
                             />
-                            <div className="flex flex-col gap-4 rounded-lg border border-line bg-paper p-5 sm:flex-row sm:items-center sm:justify-between">
-                              <div>
+                            <div className="flex flex-col gap-4 rounded-lg border border-line bg-paper-sunken p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:p-5">
+                              <div className="min-w-0">
                                 <p className={FIELD_LABEL_CLASS}>
                                   {completedTotalCount > COMPLETED_PREVIEW_SIZE
                                     ? `Showing the latest ${COMPLETED_PREVIEW_SIZE}`
@@ -1078,7 +1084,7 @@ function ViewerTasks() {
                                     : "All of your completed tasks fit here. The archive can restore or copy any of them."}
                                 </p>
                               </div>
-                              <Button asChild variant="outline" className="flex-shrink-0">
+                              <Button asChild variant="outline" className="min-h-11 flex-shrink-0 motion-reduce:active:scale-100">
                                 <Link href="/tasks/completed">
                                   <History className="h-4 w-4" aria-hidden="true" />
                                   Open the archive
@@ -1091,6 +1097,7 @@ function ViewerTasks() {
                     </motion.div>
                   )}
                 </AnimatePresence>
+                </div>
               </Enter>
             )}
           </div>

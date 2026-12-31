@@ -69,9 +69,9 @@ export function ContactDirectory({ friends, incoming, outgoing, changePage, chil
 
   return (
     <>
-      <div className="space-y-3">
-        <div className="flex items-center gap-2 rounded-lg border border-line bg-paper px-3 text-ink-muted transition-colors duration-fast focus-within:border-accent">
-          <Search size={17} aria-hidden />
+      <div className="min-w-0 space-y-3">
+        <div className="field-shell flex items-center gap-2 rounded-lg border border-line bg-paper pl-4 pr-1 text-ink-muted focus-within:text-ink">
+          <Search size={17} className="shrink-0" aria-hidden />
           <input ref={input} type="search" autoComplete="off" spellCheck={false} maxLength={201}
             className="field-naked min-h-12 min-w-0 flex-1 bg-transparent text-body-sm font-medium text-ink [&::-webkit-search-cancel-button]:hidden"
             aria-label="Search friends and requests by name" placeholder="Search by name"
@@ -83,7 +83,7 @@ export function ContactDirectory({ friends, incoming, outgoing, changePage, chil
                 clear()
               }
             }} />
-          {query && <button type="button" className="grid h-11 w-11 place-items-center rounded-full transition-[color,background-color,transform] duration-fast hover:bg-paper-sunken hover:text-ink motion-safe:active:scale-95 motion-reduce:transition-none"
+          {query && <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-full transition-[color,background-color,transform] duration-fast hover:bg-paper-sunken hover:text-ink motion-safe:active:scale-95 motion-reduce:transition-none"
             aria-label="Clear contact search" onClick={clear}><X size={17} aria-hidden /></button>}
         </div>
         <div role="group" aria-label="Contact filters"
@@ -98,7 +98,7 @@ export function ContactDirectory({ friends, incoming, outgoing, changePage, chil
                   scope === label ? "text-ink" : "text-ink-muted hover:bg-paper/60 hover:text-ink")}>
                 {scope === label && <motion.span layoutId="profile-directory-scope" aria-hidden
                   transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 34 }}
-                  className="absolute inset-0 rounded-lg border border-line-strong bg-paper shadow-sm" />}
+                  className="pointer-events-none absolute inset-0 rounded-lg border border-line-strong bg-paper shadow-sm" />}
                 <span className="relative">{label}</span>
                 {count != null && <span className={cn("relative rounded-full px-1.5 py-0.5 tabular-nums transition-colors duration-base motion-reduce:transition-none",
                   label === "Incoming" && count > 0 ? "bg-ink text-paper" : "text-ink-muted")}>{count}</span>}
@@ -106,7 +106,7 @@ export function ContactDirectory({ friends, incoming, outgoing, changePage, chil
             )
           })}
         </div>
-        <div role="status" className="text-caption font-semibold text-ink-muted empty:hidden">
+        <div role="status" className="px-1 text-caption font-semibold tabular-nums text-ink-muted empty:hidden">
           {pending ? directory.friendStatus === "error" ? (
             <button type="button" className="min-h-11 text-accent underline" onClick={directory.retryFriends}>
               Couldn’t search all friends. Retry search

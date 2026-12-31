@@ -8,8 +8,9 @@ import { cn } from "@/lib/utils"
 import { sameUserId } from "@/types/todo"
 import type { useConversation } from "./use-conversation"
 
-export const chatAction = "inline-flex min-h-11 items-center gap-1.5 rounded-sm px-1 text-caption font-semibold text-ink-muted duration-fast hover:text-ink hover:underline disabled:opacity-50 motion-safe:transition-colors"
-const icon = cn(chatAction, "min-w-11 justify-center rounded-full hover:bg-paper-sunken")
+export const chatAction = "inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md px-1.5 text-caption font-semibold text-ink-muted duration-fast enabled:hover:bg-accent-surface enabled:hover:text-ink enabled:active:bg-paper-muted focus-visible:text-ink disabled:opacity-50 motion-safe:transition-colors sm:px-2"
+const icon = cn(chatAction, "shrink-0 rounded-full")
+const messageAction = cn(chatAction, "enabled:hover:bg-paper")
 const behavior = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
 
 export function firstUnread(page: ChatPage, viewer: string) {
@@ -124,18 +125,31 @@ export function MessageList({ page, chat, pinned, viewer, name, disabled, reply,
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-x-2 sm:gap-x-4">
-        {!!page.items.length && <button ref={trigger} className={cn(chatAction, find && "bg-accent-surface text-accent")} aria-expanded={find} disabled={!reader}
+      <div className={cn("relative mb-2 flex flex-wrap items-center gap-1 empty:hidden sm:gap-x-2", !!page.items.length && "pr-12")}>
+        {!!page.items.length && <button ref={trigger} className={cn(chatAction, find && "bg-accent-surface text-accent forced-colors:underline")}
+          aria-expanded={find} aria-label="Find in messages" disabled={!reader}
           onClick={() => find ? close() : setFind(true)}>
-          <Search size={15} aria-hidden /> Find in messages
+          <Search size={16} aria-hidden /> <span>Find<span className="hidden sm:inline"> in messages</span></span>
         </button>}
-        {chat.jump?.back && <button className={chatAction} disabled={disabled} onClick={chat.backToReply}>Back to reply</button>}
+        {chat.jump?.back && <button className={cn(chatAction, "bg-paper-sunken text-ink")} disabled={disabled} onClick={chat.backToReply}>Back to reply</button>}
         {children}
+        {!!page.items.length && away && (
+          <button type="button" className={cn(icon, "absolute right-0 top-0 size-11 bg-ink text-paper enabled:hover:bg-accent enabled:hover:text-paper enabled:active:bg-ink focus-visible:text-paper")}
+            aria-label="Bottom of page" title="Bottom of page"
+            onClick={() => {
+              pinned.current = true
+              const row = list.current?.lastElementChild as HTMLElement | null
+              row?.focus({ preventScroll: true })
+              row?.scrollIntoView?.({ block: "end", behavior: behavior() })
+            }}>
+            <ArrowDown size={17} aria-hidden className="motion-safe:animate-fade-in" />
+          </button>
+        )}
       </div>
       {find && (
-        <div className="mb-2 flex flex-wrap items-center gap-x-2 rounded-lg border border-line bg-paper-sunken p-2 motion-safe:animate-fade-in" role="search">
+        <div className="mb-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 rounded-lg border border-line bg-paper-sunken p-2 motion-safe:animate-fade-in sm:grid-cols-[minmax(0,1fr)_6rem_auto] sm:gap-2" role="search">
           <input ref={field} type="search" autoComplete="off" maxLength={2000}
-            className="field-box min-h-11 min-w-0 flex-[1_1_100%] rounded-md border border-line-strong bg-paper px-3 text-body sm:basis-40"
+            className="field-box col-span-2 min-h-11 min-w-0 rounded-md border border-line-strong bg-paper px-3 text-body sm:col-span-1"
             aria-label="Find on this page" placeholder="Find on this page" value={search}
             onChange={event => { setSearch(event.target.value); setSelected(undefined) }}
             onKeyDown={event => {
@@ -144,10 +158,10 @@ export function MessageList({ page, chat, pinned, viewer, name, disabled, reply,
               event.preventDefault()
               move(event.shiftKey ? -1 : 1)
             }} />
-          <span role="status" className="mx-1 text-caption tabular-nums text-ink-muted">
+          <span role="status" className="mx-1 text-caption font-semibold tabular-nums text-ink-muted sm:text-center">
             {query ? matches.length ? (current + 1) + " of " + matches.length : "No matches" : "This page"}
           </span>
-          <div className="ml-auto flex">
+          <div className="flex gap-1">
             <button type="button" className={icon} aria-label="Previous match" onKeyDown={closeOnEscape} disabled={matches.length < 2}
               onClick={() => move(-1)}><ChevronUp aria-hidden size={16} /></button>
             <button type="button" className={icon} aria-label="Next match" onKeyDown={closeOnEscape} disabled={matches.length < 2}
@@ -157,9 +171,14 @@ export function MessageList({ page, chat, pinned, viewer, name, disabled, reply,
           </div>
         </div>
       )}
-      {!page.items.length && <p className="py-6 text-center text-body-sm text-ink-muted">No messages here yet.</p>}
+      {!page.items.length && (
+        <div className="grid justify-items-center gap-3 rounded-lg bg-paper-sunken px-4 py-8 text-body-sm text-ink-muted sm:py-12">
+          <MessageCircle aria-hidden size={24} />
+          <p>No messages here yet.</p>
+        </div>
+      )}
       <ol ref={list} aria-label="Messages" hidden={!page.items.length}
-        className="max-h-[clamp(12rem,calc(100dvh-var(--bar-clearance)-27rem),36rem)] space-y-4 overflow-y-auto overscroll-contain p-1 [scrollbar-gutter:stable]"
+        className="max-h-[clamp(12rem,calc(100dvh-var(--bar-clearance)-27rem),36rem)] space-y-4 overflow-y-auto p-1 [scrollbar-gutter:stable] sm:space-y-5 sm:overscroll-contain"
         onScroll={event => {
           const node = event.currentTarget
           pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 40
@@ -168,49 +187,54 @@ export function MessageList({ page, chat, pinned, viewer, name, disabled, reply,
         {page.items.map(m => {
           const mine = sameUserId(m.senderId, viewer)
           return (
-            <li key={m.id} tabIndex={-1} id={"message-" + m.seq} aria-current={hit === m.seq || undefined} className="scroll-my-1 rounded-xl">
+            <li key={m.id} tabIndex={-1} id={"message-" + m.seq} aria-current={hit === m.seq || undefined}
+              className="group/message scroll-my-2 rounded-xl">
               {m.seq === unread && (
-                <div className="mb-2 flex items-center gap-2 text-caption font-semibold text-accent">
-                  <span className="h-px flex-1 bg-line" />Unread messages<span className="h-px flex-1 bg-line" />
+                <div className="mb-3 flex items-center gap-3 text-caption font-semibold text-accent">
+                  <span className="h-px flex-1 bg-line" />
+                  <span className="inline-flex items-center gap-2"><span aria-hidden className="size-1.5 rounded-full bg-accent" />Unread messages</span>
+                  <span className="h-px flex-1 bg-line" />
                 </div>
               )}
-              <div className={cn("w-fit max-w-full rounded-xl border p-3 [overflow-wrap:anywhere] duration-fast motion-safe:transition-colors sm:max-w-[85%] sm:px-4",
+              <div className={cn("w-fit max-w-full rounded-xl border p-3 [overflow-wrap:anywhere] duration-fast motion-safe:transition-colors sm:max-w-[80%] sm:p-4",
+                "group-focus/message:outline group-focus/message:outline-2 group-focus/message:outline-offset-2 group-focus/message:outline-focus",
                 mine ? "ml-auto rounded-br-sm bg-accent-surface" : "rounded-bl-sm bg-paper-sunken",
-                hit === m.seq ? "border-accent ring-1 ring-accent" : "border-line")}>
-                <div className="mb-2 flex flex-wrap items-baseline gap-x-2 text-caption text-ink-muted">
-                  <strong className="text-ink">{mine ? "You" : name}</strong>
+                hit === m.seq ? "border-accent ring-1 ring-inset ring-accent forced-colors:border-dashed" : "border-line")}>
+                <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-caption tabular-nums text-ink-muted sm:mb-3">
+                  <strong className="min-w-0 text-body-sm text-ink">{mine ? "You" : name}</strong>
                   <time dateTime={m.createdAtUtc}>{formatDateTime(m.createdAtUtc)}</time>
-                  <span>#{m.seq}</span>
+                  <span className="ml-auto">#{m.seq}</span>
                 </div>
                 {!m.deleted && m.replyToSeq && (
-                  <button className="mb-2 block min-h-11 w-full rounded-md border-l-2 border-accent bg-paper px-2 py-1 text-left text-caption hover:underline"
+                  <button className="mb-3 block min-h-11 w-full rounded-md border-l-2 border-accent bg-paper px-3 py-2 text-left text-caption underline-offset-2 duration-fast enabled:hover:underline enabled:active:bg-paper-sunken disabled:opacity-50 motion-safe:transition-colors"
                     type="button" aria-label={"Go to message #" + m.replyToSeq} disabled={disabled}
                     onClick={() => { close(false); chat.goTo(m.replyToSeq!, m.seq, m.rootSeq) }}>
                     <span className="block font-semibold text-accent">Reply to #{m.replyToSeq}</span>
-                    <span className="line-clamp-2">{quotes.get(m.replyToSeq)}</span>
+                    <span className="mt-1 line-clamp-2 text-ink-muted">{quotes.get(m.replyToSeq)}</span>
                   </button>
                 )}
-                {m.deleted ? <p tabIndex={-1} id={"deleted-" + m.seq} className="text-body-sm italic text-ink-muted">Message deleted</p> : (
+                {m.deleted ? <p tabIndex={-1} id={"deleted-" + m.seq} className="rounded-sm text-body-sm italic text-ink-muted focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-focus">Message deleted</p> : (
                   <>
                     {m.body && <FormattedMessage source={m.body} />}
                     {m.kind === "task" && (m.task ? (
                       <Link href={"/branch/" + m.task.id} prefetch={false}
-                        className="mt-2 flex min-h-12 items-center justify-between gap-3 rounded-md border border-line bg-paper p-2 text-body-sm font-semibold text-accent hover:underline">
-                        {m.task.displayTitle}<ArrowUpRight size={16} className="shrink-0" aria-hidden />
+                        className="group/task mt-2 flex min-h-12 items-center justify-between gap-3 rounded-md border border-line bg-paper p-3 text-body-sm font-semibold text-accent duration-fast hover:border-line-strong active:bg-paper-sunken motion-safe:transition-colors">
+                        <span className="min-w-0">{m.task.displayTitle}</span>
+                        <ArrowUpRight size={16} className="shrink-0 duration-fast motion-safe:transition-transform motion-safe:group-hover/task:-translate-y-0.5 motion-safe:group-hover/task:translate-x-0.5" aria-hidden />
                       </Link>
                     ) : <p className="mt-1 text-body-sm text-ink-muted">Task unavailable</p>)}
                   </>
                 )}
-                <div className="-mb-2 mt-1 flex flex-wrap gap-x-1 sm:gap-x-3">
+                <div className="-mx-1 -mb-1 mt-2 flex flex-wrap items-center gap-x-1 empty:hidden sm:gap-x-2">
                   {!m.deleted && (
-                    <button className={chatAction} disabled={disabled} onClick={() => reply(m.seq)}><Reply size={14} aria-hidden /> Reply</button>
+                    <button className={messageAction} disabled={disabled} onClick={() => reply(m.seq)}><Reply size={15} aria-hidden /> Reply</button>
                   )}
-                  {!threadSeq && <button className={chatAction} disabled={disabled}
+                  {!threadSeq && <button className={messageAction} disabled={disabled}
                     onClick={() => select({ threadSeq: m.rootSeq })}>
                     <MessageCircle size={14} aria-hidden /> View thread
                   </button>}
                   {mine && !m.deleted && (
-                    <button className={cn(icon, "ml-auto hover:text-alert")} disabled={disabled}
+                    <button className={cn(icon, "ml-auto enabled:hover:bg-alert-surface enabled:hover:text-alert-ink")} disabled={disabled}
                       aria-label="Delete message" onClick={() => remove(m.seq)}>
                       <Trash2 size={15} aria-hidden />
                     </button>
@@ -221,15 +245,6 @@ export function MessageList({ page, chat, pinned, viewer, name, disabled, reply,
           )
         })}
       </ol>
-      {away && (
-        <button type="button" className={cn(chatAction, "mx-auto flex text-accent")}
-          onClick={() => {
-            pinned.current = true
-            const row = list.current?.lastElementChild as HTMLElement | null
-            row?.focus({ preventScroll: true })
-            row?.scrollIntoView?.({ block: "end", behavior: behavior() })
-          }}><ArrowDown size={15} aria-hidden /> Bottom of page</button>
-      )}
     </>
   )
 }

@@ -136,7 +136,7 @@ function ScopeGlyph({ scope, size }: { scope: Scope; size: "sm" | "md" }) {
  */
 export function ScopeChip({ scope, onRemove }: { scope: Scope; onRemove: () => void }) {
   return (
-    <span className="inline-flex max-w-[45%] flex-shrink-0 animate-scale-in items-center gap-1.5 rounded-full border border-line bg-paper-sunken py-0.5 pl-0.5 pr-1 text-body-sm font-semibold text-ink">
+    <span className="inline-flex max-w-[45%] shrink-0 animate-scale-in items-center gap-1 rounded-full border border-line bg-paper-sunken pl-1 text-body-sm font-semibold text-ink">
       <ScopeGlyph scope={scope} size="sm" />
       <span className="truncate">{scope.label}</span>
       <button
@@ -145,7 +145,7 @@ export function ScopeChip({ scope, onRemove }: { scope: Scope; onRemove: () => v
         onMouseDown={keepFocus}
         onClick={onRemove}
         aria-label={`Stop narrowing to ${scope.label}`}
-        className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full text-ink-subtle transition-colors duration-fast hover:bg-ink/5 hover:text-ink"
+        className="flex size-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-ink/5 hover:text-ink active:bg-line"
       >
         <X className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
