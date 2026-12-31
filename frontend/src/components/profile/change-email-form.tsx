@@ -95,7 +95,7 @@ export function ChangeEmailForm({
       <div className="space-y-5">
         <div
           className={cn(
-            "flex items-center gap-3 rounded-lg border px-4 py-3",
+            "flex flex-wrap items-center gap-3 rounded-lg border p-3",
             verified !== false ? "border-line bg-paper-sunken" : "border-warn/30 bg-warn-surface",
           )}
         >
@@ -106,14 +106,14 @@ export function ChangeEmailForm({
           ) : (
             <MailWarning className="h-4 w-4 flex-shrink-0 text-warn" aria-hidden="true" />
           )}
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-body-sm font-semibold text-ink">{currentEmail || "—"}</span>
+          <span className="min-w-0 flex-[1_1_10rem]">
+            <span className="block text-body-sm font-semibold text-ink [overflow-wrap:anywhere]">{currentEmail || "—"}</span>
             <span className={cn("block text-caption font-semibold", verified !== false ? "text-ink-muted" : "text-warn")}>
               {verified === null ? "Verification status unavailable" : verified ? "Verified" : "Not verified yet"}
             </span>
           </span>
           {verified === false && (
-            <Button type="button" variant="outline" size="sm" onClick={onResend} loading={resending} className="flex-shrink-0">
+            <Button type="button" variant="outline" size="sm" onClick={onResend} loading={resending} className="min-h-11 flex-auto">
               Send link again
             </Button>
           )}

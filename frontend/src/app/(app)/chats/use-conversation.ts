@@ -15,6 +15,7 @@ type Change = { send: Outgoing } | { remove: number } | { read: number }
 const status = (error: unknown) => isAxiosError(error) ? error.response?.status : undefined
 const denied = (code?: number) => code === 401 || code === 403 || code === 404
 const uncertain = "Delivery not confirmed. Retry the same message or check the conversation."
+const delivered = "Sent."
 
 export function useConversation(viewer: string, friend: string) {
   const saved = savedConversation(viewer, friend)
@@ -30,7 +31,8 @@ export function useConversation(viewer: string, friend: string) {
   const [reply, setReply] = useState<number>()
   const [rootState, setRootState] = useState<"available" | "deleted" | "missing">("missing")
   const [pending, setPending] = useState<Outgoing>()
-  const [busy, setBusy] = useState(false)
+  const [activity, setActivity] = useState<"send" | "read" | "remove">()
+  const busy = !!activity
   const [notice, setNotice] = useState("")
   const reading = useRef<AbortController | null>(null)
   const writing = useRef<AbortController | null>(null)
@@ -39,6 +41,7 @@ export function useConversation(viewer: string, friend: string) {
   const resume = useRef(true)
   const blocked = useRef(false)
   const refreshAfterWrite = useRef(false)
+  const seeking = useRef<number | undefined>(undefined)
 
   // Persist only after the history API verifies this exact friendship. Pagination
   // changes the rows on screen, never the draft's thread.
@@ -51,6 +54,7 @@ export function useConversation(viewer: string, friend: string) {
 
   const reset = useCallback(() => {
     forgetConversation(viewer, friend)
+    seeking.current = undefined
     context.current = undefined
     setPage(undefined)
     setAttachment(undefined)
@@ -106,6 +110,19 @@ export function useConversation(viewer: string, friend: string) {
       const result = await getMessages(viewer, friend, selection, c.signal, context.current)
       if (c.signal.aborted) return
       context.current = result.context
+      // The reply may have slid off the original page while its quote was open.
+      // Locate it once under the same binding. Later polls must not pull the reader back.
+      const destination = seeking.current
+      if (destination && !result.items.some(row => row.seq === destination)) {
+        const beforeSeq = destination + 1
+        if (selection.beforeSeq !== beforeSeq && Number.isSafeInteger(beforeSeq)) {
+          setSelection({ threadSeq: selection.threadSeq, beforeSeq })
+          return
+        }
+        setNotice("That message is no longer available.")
+        setJump(undefined)
+      }
+      seeking.current = undefined
       // The newest 30 replies may not contain the root. Resolve that one row using the
       // same binding before offering the default reply target. Never splice old rows in.
       const root = selection.threadSeq
@@ -213,6 +230,7 @@ export function useConversation(viewer: string, friend: string) {
       setNotice("")
     }
     setPage(undefined)
+    seeking.current = destination?.seq
     setJump(destination)
     setSelection(next)
   }
@@ -227,8 +245,8 @@ export function useConversation(viewer: string, friend: string) {
   function backToReply() {
     const back = jump?.back
     if (!back || writing.current || pending) return
-    if (selection === back.selection) setJump({ seq: back.seq })
-    else select(back.selection, { seq: back.seq })
+    if (selection === back.selection && page?.items.some(row => row.seq === back.seq)) setJump({ seq: back.seq })
+    else select({ ...back.selection }, { seq: back.seq })
   }
 
   async function change(action: Change) {
@@ -237,7 +255,7 @@ export function useConversation(viewer: string, friend: string) {
     const c = new AbortController()
     writing.current = c
     let refreshing = false
-    setBusy(true)
+    setActivity("send" in action ? "send" : "remove" in action ? "remove" : "read")
     setNotice("")
     try {
       if ("send" in action) {
@@ -255,7 +273,7 @@ export function useConversation(viewer: string, friend: string) {
         setPending(undefined)
         setReply(undefined)
         setJump(undefined)
-        setNotice("Sent.")
+        setNotice(delivered)
       } else if ("remove" in action) {
         await removeMessage(friend, action.remove, c.signal, page.context)
       } else {
@@ -298,7 +316,7 @@ export function useConversation(viewer: string, friend: string) {
     } finally {
       if (!c.signal.aborted) {
         writing.current = null
-        setBusy(false)
+        setActivity(undefined)
         if (refreshAfterWrite.current) {
           refreshAfterWrite.current = false
           refreshing = true
@@ -319,6 +337,11 @@ export function useConversation(viewer: string, friend: string) {
   const threadTarget = !!target && target === selection.threadSeq
   const targetDeleted = threadTarget ? rootState === "deleted" : !!targetRow?.deleted
   const unavailableTarget = !!target && (threadTarget ? rootState !== "available" : !targetRow || targetDeleted)
+  function editDraft(value: string) {
+    if (writing.current || pending) return
+    if (notice === delivered) setNotice("")
+    setDraft(value)
+  }
   function send() {
     if (pending) return void change({ send: pending })
     if (held || unavailableTarget || (!draft.trim() && !attachment)) return
@@ -347,6 +370,6 @@ export function useConversation(viewer: string, friend: string) {
     setNotice(pending ? "Draft discarded. A delivered message stays in the chat." : "Draft discarded.")
   }
 
-  return { page, selection, select, jump, goTo, backToReply, read, retryRead, discard, error, busy, pending, notice, change, send, check,
-    draft, setDraft, restored, attachment, setAttachment, held, restoreCard, reply, setReply, target, targetRow, targetDeleted, unavailableTarget }
+  return { page, selection, select, jump, goTo, backToReply, read, retryRead, discard, error, busy, activity, pending, notice, change, send, check,
+    draft, setDraft: editDraft, restored, attachment, setAttachment, held, restoreCard, reply, setReply, target, targetRow, targetDeleted, unavailableTarget }
 }

@@ -1038,6 +1038,25 @@ describe("Dashboard", () => {
       expect(useAuthStore.getState().isAuthenticated).toBe(true)
     })
 
+    it("keeps a single weekly retry in flight and lets the user retry again after failure", async () => {
+      const request = Promise.withResolvers<TaskStatistics>()
+      const unavailable = { isAxiosError: true, response: { status: 503 } }
+      vi.mocked(getTaskStatistics).mockRejectedValueOnce(unavailable).mockReturnValueOnce(request.promise)
+        .mockResolvedValueOnce(report())
+      await mount()
+      const retry = screen.getByRole("button", { name: "Retry weekly stats" })
+      fireEvent.click(retry)
+      fireEvent.click(retry)
+      expect(getTaskStatistics).toHaveBeenCalledTimes(2)
+      expect(retry).toHaveAttribute("aria-busy", "true")
+      expect(retry).toBeDisabled()
+      await act(async () => request.reject(unavailable))
+      expect(retry).toBeEnabled()
+      await act(async () => { fireEvent.click(retry) })
+      expect(screen.getByRole("heading", { name: /You own 7 open tasks/ })).toBeInTheDocument()
+      expect(getTaskStatistics).toHaveBeenCalledTimes(3)
+    })
+
     it("ignores an aggregate from the previous session even when the response arrives late", async () => {
       const request = Promise.withResolvers<TaskStatistics>()
       vi.mocked(getTaskStatistics).mockReturnValueOnce(request.promise)

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { ArrowLeft, ListChecks } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Overlay } from "@/components/ui/overlay"
 import { formatDay } from "@/lib/calendar-date"
@@ -11,6 +12,7 @@ import { cn } from "@/lib/utils"
 const filters = [
   ["today", "Due today"], ["overdue", "Overdue"], ["later", "Due later"], ["undated", "No due date"],
 ] as const
+const sameTask = (id: string, other?: string) => id.toLowerCase() === other?.toLowerCase()
 
 type List = {
   report: TaskStatistics
@@ -72,6 +74,8 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
   const [restoring, setRestoring] = useState(!!draft?.length)
   const multiple = mode === "plan"
   const [selected, setSelected] = useState<StatisticsItem[]>([])
+  // Keep the reviewed rows stable while a checkbox changes so it can be rechecked in place.
+  const [reviewRows, setReviewRows] = useState<StatisticsItem[]>()
   const [list, setList] = useState<List>()
   const [phase, setPhase] = useState<"loading" | "ready" | "failed" | "checking">("loading")
   const request = useRef<AbortController | null>(null)
@@ -115,6 +119,7 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
     request.current = controller
     const { signal } = controller
     setPhase("loading")
+    setReviewRows(undefined)
     setList(current)
     try {
       const report = current?.report ?? await getTaskStatistics(7, signal)
@@ -164,10 +169,10 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
   }
 
   return (
-    <Overlay open={open} onClose={onCancel} title={multiple ? "Plan this week" : active ? "Switch task" : "Choose task"}
-      description={multiple ? "Choose up to 50 of your open top-level tasks. A new plan replaces any hidden or expired plan. Tasks stay unchanged."
+    <Overlay open={open} onClose={onCancel} className="max-w-xl overscroll-contain" title={multiple ? "Plan this week" : active ? "Switch task" : "Choose task"}
+      description={multiple ? "Pick up to 50 open top-level tasks. Saving replaces any hidden or expired plan and leaves your tasks unchanged."
         : "Your open top-level tasks. Subtasks and hidden tasks are excluded."}>
-      <div inert={!open} className="space-y-4 p-5 sm:p-6">
+      <div inert={!open} className="space-y-3 p-4 sm:space-y-4 sm:p-6">
         {newWeek && (
           <p role="status" className="rounded-lg border border-line bg-paper-sunken p-3 text-body-sm">
             The week changed. Review the selection before saving for the week of {formatDay(newWeek, {
@@ -177,21 +182,36 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
         )}
         {list && !restoring && (
           <>
-            <div className="flex flex-wrap gap-1" role="group" aria-label="Deadline">
-              {filters.map(([id, label]) => (
-                <button key={id} type="button" aria-pressed={id === list.bucket} disabled={!list.report.open[id]}
-                  className={cn("min-h-11 rounded-md px-2 text-caption font-semibold tabular-nums transition-colors duration-fast disabled:opacity-50",
-                    id === list.bucket ? "bg-paper-sunken text-ink forced-colors:underline" : "text-ink-muted hover:text-ink")}
-                  onClick={() => { if (id !== list.bucket) void load({ report: list.report, bucket: id, rows: [] }) }}>
-                  {label} · {list.report.open[id]}
-                </button>
-              ))}
-            </div>
-            {list.rows.length > 0 ? (
-              <div className="max-h-[36vh] space-y-1 overflow-y-auto overscroll-contain p-1">
-                {list.rows.map((item, index) => {
-                  const picked = selected.some(s => s.id === item.id)
-                  const current = !multiple && active?.taskId === item.id
+            {multiple && (
+              <div className="flex flex-wrap items-center justify-between gap-x-2">
+                <p role="status" className="text-body-sm font-semibold tabular-nums">{selected.length} of 50 selected</p>
+                <Button variant="ghost" className="px-2 text-accent" disabled={phase !== "ready" || (!reviewRows && !selected.length)}
+                  onClick={() => setReviewRows(reviewRows ? undefined : selected)}>
+                  {reviewRows ? <><ArrowLeft size={16} aria-hidden /> Back to tasks</> : <><ListChecks size={16} aria-hidden /> Review selection</>}
+                </Button>
+              </div>
+            )}
+            {reviewRows ? (
+              <p role="status" className="rounded-lg bg-paper-sunken p-3 text-body-sm text-ink-muted">
+                Only checked tasks will be saved. You can check a task again to keep it.
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 gap-1 rounded-lg bg-paper-sunken p-1 sm:grid-cols-4" role="group" aria-label="Deadline">
+                {filters.map(([id, label]) => (
+                  <button key={id} type="button" aria-pressed={id === list.bucket} disabled={!list.report.open[id]}
+                    className={cn("min-h-11 rounded-md px-1 text-caption font-semibold tabular-nums motion-safe:transition-colors duration-fast disabled:opacity-50",
+                      id === list.bucket ? "bg-paper text-ink shadow-sm forced-colors:underline" : "text-ink-muted hover:text-ink")}
+                    onClick={() => { if (id !== list.bucket) void load({ report: list.report, bucket: id, rows: [] }) }}>
+                    {label} · {list.report.open[id]}
+                  </button>
+                ))}
+              </div>
+            )}
+            {reviewRows || list.rows.length > 0 ? (
+              <div key={reviewRows ? "review" : list.bucket} className="max-h-[36vh] space-y-2 overflow-y-auto p-1">
+                {(reviewRows ?? list.rows).map((item, index) => {
+                  const picked = selected.some(s => sameTask(s.id, item.id))
+                  const current = !multiple && sameTask(item.id, active?.taskId)
                   const disabled = current || (multiple && !picked && selected.length >= 50)
                   const control = {
                     ref: index === first ? firstNewRow : undefined,
@@ -199,13 +219,13 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
                   }
                   return (
                     <label key={item.id} className={cn(
-                      "flex min-h-12 items-center gap-3 rounded-md border p-2 text-body-sm transition-colors duration-fast",
-                      disabled ? "cursor-default text-ink-muted" : "cursor-pointer hover:bg-paper-sunken",
+                      "flex min-h-12 items-center gap-3 rounded-md border px-3 py-2.5 text-body-sm motion-safe:transition-colors duration-fast",
+                      disabled ? "cursor-default text-ink-muted" : "cursor-pointer hover:border-line-strong",
                       picked ? "border-accent bg-accent-surface" : "border-line",
                     )}>
                       {multiple ? (
                         <input type="checkbox" {...control} onChange={() => {
-                          const next = picked ? selected.filter(s => s.id !== item.id) : [...selected, item]
+                          const next = picked ? selected.filter(s => !sameTask(s.id, item.id)) : [...selected, item]
                           setSelected(next)
                           draftIds.current = next.map(s => s.id)
                           onDraft?.(draftIds.current)
@@ -221,7 +241,7 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
                     </label>
                   )
                 })}
-                {list.cursor && (
+                {!reviewRows && list.cursor && (
                   <Button variant="ghost" loading={phase === "loading"} onClick={() => void load(list)}>Load more</Button>
                 )}
               </div>
@@ -244,11 +264,10 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
             <Button variant="outline" onClick={() => void load()}>Reload tasks</Button>
           </div>
         )}
-        {restoring ? null : multiple ? <p role="status" className="text-body-sm tabular-nums">{selected.length} of 50 selected</p>
-          : selected.length > 0 && <p className="text-body-sm [overflow-wrap:anywhere]">Selected · {selected[0].displayTitle}</p>}
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button variant="ghost" onClick={onCancel}>Cancel</Button>
-          <Button disabled={blocked} onClick={save}>{multiple ? newWeek ? "Save for new week" : "Save plan" : active ? "Switch timer" : "Start timer"}</Button>
+        {!multiple && selected.length > 0 && <p role="status" className="text-body-sm [overflow-wrap:anywhere]">Selected · {selected[0].displayTitle}</p>}
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-4">
+          <Button variant="ghost" className="px-3" onClick={onCancel}>Cancel</Button>
+          <Button disabled={blocked} className="px-4" onClick={save}>{multiple ? newWeek ? "Save for new week" : "Save plan" : active ? "Switch timer" : "Start timer"}</Button>
         </div>
       </div>
     </Overlay>

@@ -17,6 +17,7 @@ import {
 } from "@/lib/task-statistics"
 import { cn } from "@/lib/utils"
 import { linkStyle, panel } from "./archive-chart"
+import { SegmentMarker } from "./chart-controls"
 import { deadlineLabels, TaskDetail } from "./task-detail"
 import { DeadlinePanels, Rhythm } from "./patterns"
 import { ArchiveExplorer, comparableWeek } from "./week-comparison"
@@ -74,6 +75,7 @@ function PersonalInsights() {
   const [view, setView] = useState<View>()
   const [comparison, setComparison] = useState({ calendar: "", index: 3 })
   const [error, setError] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const selection = useRef<Partial<Record<StatisticsPeriod, StatisticsFilter>>>({})
   const request = useRef<AbortController | null>(null)
   const read = useCallback(async (background = false) => {
@@ -106,6 +108,8 @@ function PersonalInsights() {
         setView(undefined)
         setError(true)
       }
+    } finally {
+      if (request.current === controller) setRefreshing(false)
     }
   }, [period])
 
@@ -158,18 +162,25 @@ function PersonalInsights() {
     setView({ report: view.report, filter })
   }
 
-  const refresh = () => { void read() }
-  const inspect = (filter: StatisticsFilter) => {
-    select(filter)
-    requestAnimationFrame(() => document.getElementById("detail-heading")?.focus())
+  const refresh = () => {
+    if (refreshing) return
+    // Keep the current report in place until its replacement arrives. A
+    // visibility or account change still removes the old report immediately.
+    setRefreshing(true)
+    void read(true)
   }
   const jump = (id: string) => {
     const target = document.getElementById(id)
     if (!target) return
     target.focus({ preventScroll: true })
     target.scrollIntoView({ block: "start",
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })
+      behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })
   }
+  const inspect = (filter: StatisticsFilter) => {
+    select(filter)
+    requestAnimationFrame(() => jump("detail-heading"))
+  }
+  const totalOpen = view ? OPEN_BUCKETS.reduce((n, k) => n + view.report.open[k], 0) : 0
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 pb-8 text-ink">
@@ -179,11 +190,12 @@ function PersonalInsights() {
       </div>
       <PageHeader title="Insights" description="Your visible top-level tasks · Subtasks and hidden tasks excluded"
         actions={
-          <div className="inline-flex rounded-full bg-paper-sunken p-1" role="group" aria-label="Period">
+          <div className="relative grid grid-cols-2 rounded-full bg-paper-sunken p-1" role="group" aria-label="Period">
+            <SegmentMarker index={period === 7 ? 0 : 1} count={2} />
             {([7, 28] as const).map(days => (
               <button key={days} aria-pressed={days === period} onClick={() => selectPeriod(days)}
-                className={cn("min-h-11 rounded-full px-5 text-body-sm font-semibold transition-colors duration-fast",
-                  days === period ? "bg-paper shadow-sm forced-colors:underline" : "text-ink-muted hover:text-ink")}>
+                className={cn("relative min-h-11 rounded-full px-5 text-body-sm font-semibold transition-colors duration-fast motion-reduce:transition-none",
+                  days === period ? "forced-colors:underline" : "text-ink-muted hover:text-ink active:bg-accent-surface")}>
                 {days} days
               </button>
             ))}
@@ -196,10 +208,10 @@ function PersonalInsights() {
         <>
           {view.notice && <p className="text-body-sm text-ink-muted" role="status">{view.notice}</p>}
           {view.report.deadlines && (
-            <nav aria-label="Report sections" className="grid grid-cols-4 items-center border-y border-line lg:hidden">
+            <nav aria-label="Report sections" className="grid grid-cols-4 items-center border-y border-line py-1 lg:hidden">
               {(["Rhythm", "Open", "Due", "Timing"] as const).map(label => (
                 <button key={label} onClick={() => jump("insights-" + label.toLowerCase())}
-                  className="min-h-11 rounded-md text-caption font-semibold text-accent transition-colors duration-fast hover:bg-accent-surface">
+                  className="min-h-11 rounded-md text-caption font-semibold text-accent transition-colors duration-fast hover:bg-paper-sunken active:bg-accent-surface motion-reduce:transition-none">
                   {label}
                 </button>
               ))}
@@ -211,7 +223,7 @@ function PersonalInsights() {
                 index={comparison.index} change={index => setComparison({ ...comparison, index })} />
             </Enter>
             <Enter tier="panel" at={170} className="min-w-0">
-              <TaskDetail key={queryFor(period, view.filter)} {...view} refresh={refresh} />
+              <TaskDetail key={queryFor(period, view.filter)} {...view} refresh={refresh} refreshing={refreshing} />
               <Rhythm report={view.report} />
             </Enter>
           </div>
@@ -219,18 +231,22 @@ function PersonalInsights() {
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="scroll-mt-[var(--bar-clearance)] text-title-sm font-bold" id="insights-open" tabIndex={-1}>Open tasks</h2>
               <span className="text-body-sm font-semibold tabular-nums text-ink-muted">
-                {OPEN_BUCKETS.reduce((n, k) => n + view.report.open[k], 0)} in total
+                {totalOpen} in total
               </span>
             </div>
             <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
               {OPEN_BUCKETS.map(bucket => (
                 <button key={bucket} aria-pressed={view.filter.bucket === bucket} aria-controls="task-detail"
-                  className={cn("rounded-lg border p-3 text-left transition-colors duration-fast sm:p-4",
+                  className={cn("group flex min-w-0 flex-col rounded-lg border p-3 text-left transition-colors duration-fast active:bg-accent-surface motion-reduce:transition-none sm:p-4",
                     view.filter.bucket === bucket ? "border-accent bg-accent-surface text-accent forced-colors:underline"
                       : "border-line hover:bg-paper-sunken")}
                   onClick={() => inspect({ bucket })}>
-                  <span className="block text-body-sm font-semibold">{deadlineLabels[bucket]}</span>
-                  <span className="mt-1 block break-all text-title font-bold tabular-nums">{view.report.open[bucket]}</span>
+                  <span className="mb-auto block text-body-sm font-semibold">{deadlineLabels[bucket]}</span>
+                  <span className="mt-1 block max-w-full break-all text-title font-bold tabular-nums">{view.report.open[bucket]}</span>
+                  <span aria-hidden className="mt-3 h-1 w-full overflow-hidden rounded-full bg-line">
+                    <span className="block h-full origin-left rounded-full bg-ink-muted transition-[transform,background-color] duration-base group-hover:bg-ink group-aria-pressed:bg-ink motion-reduce:transition-none"
+                      style={{ transform: "scaleX(" + (totalOpen ? view.report.open[bucket] / totalOpen : 0) + ")" }} />
+                  </span>
                 </button>
               ))}
             </div>
@@ -243,7 +259,10 @@ function PersonalInsights() {
               <p className="mt-1">Each task counts once on its latest completion date. Reopening, hiding or removing a task
                 can change past totals. Today and tasks without a completion date are counted separately.</p>
             </div>
-            <button className={linkStyle} onClick={refresh}><RefreshCw size={16} aria-hidden /> Refresh</button>
+            <button className={cn(linkStyle, "min-w-28 justify-center")} disabled={refreshing} onClick={refresh}>
+              <RefreshCw size={16} aria-hidden className={refreshing ? "motion-safe:animate-spin" : undefined} />
+              {refreshing ? "Refreshing…" : "Refresh"}
+            </button>
           </div>
         </>
       ) : (

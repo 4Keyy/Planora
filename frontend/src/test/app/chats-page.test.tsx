@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import Chats from "@/app/(app)/chats/page"
+import { excerpt } from "@/app/(app)/chats/message-list"
 import {
   getChats, getMessages, getSharedTasks, markChatRead, removeMessage, sendMessage,
   type ChatMessage, type ChatPage,
@@ -58,6 +59,12 @@ afterEach(() => {
 })
 
 describe("private conversations", () => {
+  it("keeps a complete Unicode scalar and the ellipsis inside the reply excerpt limit", () => {
+    const preview = (body: string) => excerpt(text => text, message({ body }))
+    expect(preview("a".repeat(98) + "📌")).toBe("a".repeat(98) + "📌")
+    for (const n of [98, 99]) expect(preview("a".repeat(n) + "📌!")).toBe("a".repeat(n) + "…")
+  })
+
   it("keeps the main draft, task and reply separate from a thread, even after leaving chats", async () => {
     const view = render(<Chats />)
     fireEvent.click(await button("Reply"))
@@ -244,6 +251,31 @@ describe("private conversations", () => {
     expect(getMessages).not.toHaveBeenCalled()
   })
 
+  it.each([503, 403])("handles failed pagination without losing or exposing previous unread counts · %s", async status => {
+    history.replaceState(null, "", "/chats")
+    vi.mocked(getChats).mockResolvedValueOnce({
+      items: [{ friendId: other, unread: 2, lastAtUtc: createdAtUtc, lastSeq: 3 }], nextCursor: "earlier",
+    }).mockRejectedValueOnce({ isAxiosError: true, response: { status } })
+    render(<Chats />)
+    await screen.findByText("2 unread")
+    const filter = await button("Unread only")
+    fireEvent.click(filter)
+    fireEvent.click(await button("Show more"))
+    if (status === 503) {
+      await screen.findByText(/Couldn’t load earlier conversations/)
+      expect(filter).toHaveAttribute("aria-pressed", "true")
+      expect(screen.getByText("2 unread")).toBeInTheDocument()
+      fireEvent.click(await button("Show more"))
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Show more" })).toBeNull())
+      expect(getChats).toHaveBeenLastCalledWith(expect.any(AbortSignal), "earlier")
+    } else {
+      await screen.findByText(/Chat activity unavailable/)
+      expect(filter).toBeDisabled()
+      expect(screen.queryByText("2 unread")).toBeNull()
+    }
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it("waits for the same context after a friend falls between directory pages", async () => {
     const friends = vi.mocked(useFriendList)
     const view = render(<Chats />)
@@ -324,6 +356,8 @@ describe("private conversations", () => {
     read.mockResolvedValueOnce(result()).mockResolvedValue({ ...result(), readThroughSeq: 1 })
     render(<Chats />)
     fireEvent.click(await button("Mark read"))
+    expect(await button("Mark read")).toHaveAttribute("aria-busy", "true")
+    expect(await button("Send")).not.toHaveAttribute("aria-busy")
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden")
     fireEvent(document, new Event("visibilitychange"))
     visibility.mockReturnValue("visible")
@@ -429,6 +463,48 @@ describe("private conversations", () => {
     expect(markChatRead).not.toHaveBeenCalled()
   })
 
+  it("keeps keyboard focus for a single delayed send, then clears its receipt when typing again", async () => {
+    const post = Promise.withResolvers<Awaited<ReturnType<typeof sendMessage>>>()
+    send.mockReturnValueOnce(post.promise)
+    render(<Chats />)
+    fireEvent.click(await button("Reply"))
+    const field = await textbox()
+    fireEvent.change(field, { target: { value: "First" } })
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true })
+    expect(field).toBeEnabled()
+    expect(field).toHaveAttribute("readonly")
+    expect(await button("Send")).toHaveAttribute("aria-busy", "true")
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true })
+    expect(send).toHaveBeenCalledTimes(1)
+    await act(async () => post.resolve({ id, seq: 2, replayed: false }))
+    expect(field).toHaveFocus()
+    expect(field).not.toHaveAttribute("readonly")
+    expect(field).toHaveValue("")
+    expect(screen.getByText("Sent.")).toBeInTheDocument()
+    fireEvent.change(field, { target: { value: "Next" } })
+    expect(screen.queryByText("Sent.")).toBeNull()
+  })
+
+  it("keeps the active search hit when an earlier match is deleted", async () => {
+    const first = message({ body: "Same 1", senderId: self })
+    const later = [2, 3].map(seq => message({ id: String(seq), seq, rootSeq: seq, body: "Same " + seq }))
+    read.mockResolvedValueOnce({ ...result(), items: [first, ...later], lastSeq: 3 })
+      .mockResolvedValue({ ...result(), items: [{ ...first, body: "", deleted: true }, ...later], lastSeq: 3 })
+    render(<Chats />)
+    const find = await button("Find in messages")
+    await waitFor(() => expect(find).toBeEnabled())
+    fireEvent.click(find)
+    const field = screen.getByRole("searchbox")
+    fireEvent.change(field, { target: { value: "Same" } })
+    fireEvent.keyDown(field, { key: "Enter" })
+    expect(screen.getByText("2 of 3")).toBeInTheDocument()
+    fireEvent.click(await button("Delete message"))
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }))
+    await screen.findByText("Message deleted")
+    expect(screen.getByText("1 of 2")).toBeInTheDocument()
+    expect(screen.getAllByRole("listitem")[1]).toHaveAttribute("aria-current", "true")
+  })
+
   it("looks up earlier replies with the current context and returns to the original page", async () => {
     read.mockResolvedValueOnce(result(message({ seq: 32, replyToSeq: 1 })))
       .mockResolvedValueOnce(result()).mockResolvedValue(result(message({ seq: 32, replyToSeq: 1 })))
@@ -440,6 +516,21 @@ describe("private conversations", () => {
     fireEvent.click(await button("Back to reply"))
     await waitFor(() => expect(read).toHaveBeenLastCalledWith(self, other, {}, expect.any(AbortSignal), context))
     await waitFor(() => expect(screen.getByRole("listitem")).toHaveFocus())
+    expect(markChatRead).not.toHaveBeenCalled()
+  })
+
+  it("finds the reply under the same binding when new messages push it off the latest page", async () => {
+    const original = result(message({ seq: 32, replyToSeq: 1 }))
+    read.mockResolvedValueOnce(original).mockResolvedValueOnce(result())
+      .mockResolvedValueOnce({ ...result(message({ seq: 62, rootSeq: 62 })), hasMore: true })
+      .mockResolvedValueOnce(original)
+    render(<Chats />)
+    fireEvent.click(await button("Go to message #1"))
+    fireEvent.click(await button("Back to reply"))
+    await waitFor(() => expect(read).toHaveBeenLastCalledWith(self, other,
+      { beforeSeq: 33 }, expect.any(AbortSignal), context))
+    await waitFor(() => expect(screen.getByRole("listitem")).toHaveFocus())
+    expect(screen.getByRole("listitem")).toHaveAttribute("id", "message-32")
     expect(markChatRead).not.toHaveBeenCalled()
   })
 

@@ -4,12 +4,19 @@ import { formatDay } from "@/lib/calendar-date"
 import { UI_LOCALE } from "@/lib/datetime"
 import { SCHEDULE, TIMING, type StatisticsFilter, type TaskStatistics } from "@/lib/task-statistics"
 import { cn } from "@/lib/utils"
-import { fullDay, panel, shortDate } from "./archive-chart"
+import { compact, fullDay, panel, shortDate } from "./archive-chart"
 import { deadlineLabels } from "./task-detail"
 
 const decimal = new Intl.NumberFormat(UI_LOCALE, { maximumFractionDigits: 2 })
 const metricRow = "flex min-h-12 w-full items-center border-t border-line text-left text-body-sm font-semibold transition-colors duration-fast hover:bg-paper-sunken active:bg-accent-surface motion-reduce:transition-none"
-const compact = new Intl.NumberFormat(UI_LOCALE, { notation: "compact" })
+
+// Rounding must not erase the only on-time or only late task in a large window.
+function onTimeRate(timely: number, dated: number) {
+  const rate = 100 * timely / dated
+  if (timely > 0 && rate < 0.01) return "<0.01%"
+  if (timely < dated && rate > 99.99) return ">99.99%"
+  return decimal.format(rate) + "%"
+}
 
 export function rhythm(report: TaskStatistics) {
   const values = report.days.map(d => d.closed)
@@ -37,11 +44,15 @@ export function Rhythm({ report }: { report: TaskStatistics }) {
   return (
     <section className={cn(panel, "mt-4")} aria-labelledby="insights-rhythm">
       <h2 className={cn(FIELD_LABEL_CLASS, "scroll-mt-[var(--bar-clearance)]")} id="insights-rhythm" tabIndex={-1}>Daily rhythm</h2>
-      <dl className="my-4 grid grid-cols-2 gap-4">
-        {metrics.map(([title, n], i) => <div key={title}>
+      <dl className="my-5 grid grid-cols-2 gap-x-3 gap-y-5">
+        {metrics.map(([title, n], i) => <div key={title} className="min-w-0">
           <dt className="text-caption font-medium text-ink-muted">{title}</dt>
           <dd className="mt-1 break-words text-title-sm font-bold tabular-nums">
             {decimal.format(n)}{i > 1 ? n === 1 ? " day" : " days" : ""}
+            {i > 1 && <span aria-hidden className="mt-2 block h-1 overflow-hidden rounded-full bg-paper-sunken">
+              <span className="block h-full origin-left rounded-full bg-ink-muted transition-transform duration-base motion-reduce:transition-none"
+                style={{ transform: "scaleX(" + n / report.days.length + ")" }} />
+            </span>}
           </dd>
         </div>)}
       </dl>
@@ -84,7 +95,7 @@ export function DeadlinePanels({ report, filter, inspect }: Props) {
               return (
                 <button key={date} aria-label={fullDay(date) + " · " + due + " due"} aria-pressed={selected}
                   aria-controls="task-detail" onClick={() => inspect({ bucket: "dueDay", date })}
-                  className={cn("group flex min-w-0 flex-col items-center gap-1 rounded-lg py-2 text-caption font-semibold tabular-nums transition-colors duration-fast",
+                  className={cn("group flex min-w-0 flex-col items-center gap-1 rounded-lg py-2 text-caption font-semibold tabular-nums transition-colors duration-fast active:bg-accent-surface motion-reduce:transition-none",
                     selected ? "bg-accent-surface text-accent ring-2 ring-inset ring-accent forced-colors:underline" : "hover:bg-paper-sunken")}>
                   <span>{formatDay(date, { weekday: "narrow" })}</span>
                   <span className="text-ink-muted">{formatDay(date, { day: "numeric" })}</span>
@@ -111,7 +122,7 @@ export function DeadlinePanels({ report, filter, inspect }: Props) {
           <h2 id="insights-timing" className="scroll-mt-[var(--bar-clearance)] text-title-sm font-bold" tabIndex={-1}>Deadline timing</h2>
           {dated > 0 ? (
             <p className="mt-3 flex flex-wrap items-baseline gap-x-3">
-              <strong className="text-display tabular-nums">{decimal.format(100 * timely / dated)}%</strong>
+              <strong className="break-words text-title tabular-nums sm:text-display">{onTimeRate(timely, dated)}</strong>
               <span className="text-body-sm font-semibold">{timely} of {dated} dated tasks closed on time</span>
             </p>
           ) : <p className="mt-4 text-body-sm text-ink-muted">No dated tasks closed in this window.</p>}

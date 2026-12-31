@@ -1,8 +1,11 @@
-import { ArrowRight, ArrowUpRight } from "lucide-react"
+import { useState } from "react"
+import { ArrowRight, ArrowUpRight, ChevronDown } from "lucide-react"
+import { formatDay } from "@/lib/calendar-date"
 import { UI_LOCALE } from "@/lib/datetime"
 import { countFor, type StatisticsFilter, type TaskStatistics } from "@/lib/task-statistics"
 import { cn } from "@/lib/utils"
-import { ArchiveChart, panel, shortDate } from "./archive-chart"
+import { ArchiveChart, fullDay, linkStyle, panel, shortDate } from "./archive-chart"
+import { Disclosure, SegmentMarker } from "./chart-controls"
 import { selectionTitle } from "./task-detail"
 
 type Props = {
@@ -44,6 +47,59 @@ function difference(current: number, previous: number) {
   return n + (current > previous ? " more " : " fewer ") + (n === 1 ? "task" : "tasks")
 }
 
+function Weekdays({ report, filter, inspect, index }: Omit<Props, "select" | "change">) {
+  const [open, setOpen] = useState<boolean>()
+  const start = index * 7
+  return (
+    <div className="mt-3 border-t border-line">
+      <button type="button" className={cn(linkStyle, "w-full justify-between")}
+        aria-expanded={!!open} aria-controls="comparison-days" onClick={() => setOpen(!open)}>
+        {open ? "Hide weekdays" : "Compare weekdays"}
+        <ChevronDown size={16} aria-hidden className={cn("transition-transform duration-fast motion-reduce:transition-none",
+          open && "rotate-180")} />
+      </button>
+      <Disclosure id="comparison-days" open={open}>
+        {open !== undefined && <div className="p-1">
+          <table className="w-full table-fixed text-left text-caption tabular-nums sm:text-body-sm">
+            <caption className="sr-only">Closed by weekday. Change is selected minus previous.</caption>
+            <thead className="text-ink-muted">
+              <tr>
+                <th scope="col" className="w-[16%] py-2 font-medium">Day</th>
+                <th scope="col" className="text-center font-medium">Selected</th>
+                <th scope="col" className="text-center font-medium">Previous</th>
+                <th scope="col" className="w-[22%] text-right font-medium">Change</th>
+              </tr>
+            </thead>
+            <tbody>{report.days.slice(start, start + 7).map((current, i) => {
+              const previous = report.days[start - 7 + i]
+              const delta = current.closed - previous.closed
+              return (
+                <tr key={i} className="border-t border-line">
+                  <th scope="row" className="font-semibold">{formatDay(current.date, { weekday: "short" })}</th>
+                  {[current, previous].map(({ date, closed }, position) => (
+                    <td key={position} className="py-1">
+                      <button type="button" aria-controls="task-detail" aria-label={fullDay(date) + ", " + closed + " closed"}
+                        aria-pressed={filter.bucket === "closedDay" && filter.date === date}
+                        onClick={() => inspect({ bucket: "closedDay", date })}
+                        className="flex min-h-11 w-full flex-wrap items-center justify-center gap-x-2 rounded-md p-1 transition-colors duration-fast hover:bg-paper-sunken active:bg-accent-surface aria-pressed:bg-accent-surface aria-pressed:underline aria-pressed:underline-offset-2 motion-reduce:transition-none">
+                        <span className="text-ink-muted">{shortDate(date)}</span>
+                        <strong className="break-all">{closed}</strong>
+                      </button>
+                    </td>
+                  ))}
+                  <td className={cn("break-all text-right font-semibold", !delta && "text-ink-muted")}>
+                    {delta > 0 ? "+" : delta < 0 ? "−" : ""}{Math.abs(delta)}
+                  </td>
+                </tr>
+              )
+            })}</tbody>
+          </table>
+        </div>}
+      </Disclosure>
+    </div>
+  )
+}
+
 function WeekComparison({ report, filter, inspect, index, change }: Omit<Props, "select">) {
   const current = week(report, index)
   const previous = week(report, index - 1)
@@ -54,14 +110,15 @@ function WeekComparison({ report, filter, inspect, index, change }: Omit<Props, 
       <h2 className="text-title-sm font-bold" id="insights-comparison">Compare weeks</h2>
       <fieldset className="mt-3 min-w-0">
         <legend className="mb-1 text-caption font-medium text-ink-muted">Week starting</legend>
-        <div className="grid grid-cols-3 gap-1 rounded-full bg-paper-sunken p-1">
+        <div className="relative grid grid-cols-3 rounded-full bg-paper-sunken p-1">
+          <SegmentMarker index={index - 1} count={3} />
           {[1, 2, 3].map(i => (
             <label key={i} className="relative min-w-0 cursor-pointer">
               <input className="peer sr-only" type="radio" name="comparison-week" checked={index === i}
                 aria-controls="week-comparison" onChange={() => change(i)} />
               <span className={cn("flex min-h-11 items-center justify-center rounded-full text-caption font-semibold tabular-nums sm:text-body-sm",
                 "transition-colors duration-fast motion-reduce:transition-none peer-focus-visible:outline-2 peer-focus-visible:outline-accent",
-                index === i ? "bg-paper shadow-sm forced-colors:underline" : "text-ink-muted hover:text-ink")}>
+                index === i ? "forced-colors:underline" : "text-ink-muted hover:text-ink active:bg-accent-surface")}>
                 {shortDate(report.days[i * 7].date)}
               </span>
             </label>
@@ -75,13 +132,13 @@ function WeekComparison({ report, filter, inspect, index, change }: Omit<Props, 
             <span className="text-body-sm text-ink-muted">than the previous week</span>}
           <span className="sr-only">{current.dates} compared with {previous.dates}.</span>
         </p>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2">
           {[current, previous].map(({ query, values, total, dates, active, average }, position) => {
             const pressed = filter.bucket === "closedWindow" && filter.weekIndex === query.weekIndex
             return (
               <button key={position} type="button" aria-controls="task-detail" aria-pressed={pressed}
                 onClick={() => inspect(query)}
-                className={cn("group min-w-0 rounded-lg border p-3 text-left transition-colors duration-fast motion-reduce:transition-none",
+                className={cn("group min-w-0 rounded-lg border p-4 text-left transition-colors duration-fast active:bg-accent-surface motion-reduce:transition-none",
                   pressed ? "border-accent bg-accent-surface" : "border-line hover:bg-paper-sunken")}>
                 <span className="flex items-center justify-between gap-1 text-caption font-medium text-ink-muted">
                   {position === 0 ? "Selected week" : "Previous week"}
@@ -105,8 +162,9 @@ function WeekComparison({ report, filter, inspect, index, change }: Omit<Props, 
             )
           })}
         </div>
+        <Weekdays report={report} filter={filter} inspect={inspect} index={index} />
       </div>
-      <p className="mt-3 text-caption text-ink-muted">
+      <p className="mt-2 text-caption text-ink-muted">
         Only tasks still closed count. An active day has at least one. Both averages include all seven days.
       </p>
     </section>
@@ -125,9 +183,9 @@ export function ArchiveExplorer({ report, filter, select, inspect, index, change
     <>
       <ArchiveChart report={report} filter={filter} select={choose} />
       <button onClick={() => inspect(filter)}
-        className="flex min-h-12 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-body-sm font-semibold text-accent lg:hidden">
-        {selectionTitle(report, filter)} · {countFor(report, filter)}
-        <ArrowRight size={16} aria-hidden />
+        className="group mt-2 flex min-h-12 w-full items-center justify-between gap-2 rounded-md px-3 text-left text-body-sm font-semibold text-accent transition-colors duration-fast hover:bg-paper-sunken active:bg-accent-surface motion-reduce:transition-none lg:hidden">
+        <span className="min-w-0 break-words">{selectionTitle(report, filter)} · {countFor(report, filter)}</span>
+        <ArrowRight size={16} aria-hidden className="shrink-0 transition-transform duration-fast motion-safe:group-hover:translate-x-0.5 motion-reduce:transition-none" />
       </button>
       {report.days.length === 28 &&
         <WeekComparison report={report} filter={filter} inspect={inspect} index={index} change={change} />}

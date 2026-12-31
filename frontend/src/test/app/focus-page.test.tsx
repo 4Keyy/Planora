@@ -89,6 +89,34 @@ describe("private focus and weekly plan", () => {
     }), zone, expect.any(AbortSignal)))
   })
 
+  it("reviews the whole draft across deadlines and can undo a removal before saving", async () => {
+    stats.mockResolvedValue({ open: { ...open, today: 1, undated: 1 }, snapshot: "live" } as TaskStatistics)
+    items.mockImplementation(async (r, f) => ({
+      ...f, total: 1, snapshot: r.snapshot, nextCursor: null,
+      items: [{ id: f.bucket, displayTitle: f.bucket === "today" ? "Draft" : "Review", dueDay: null, completedAt: null }],
+    }))
+    render(<Focus />)
+    fireEvent.click(await button("Plan this week"))
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Draft" }))
+    fireEvent.click(await button("No due date · 1"))
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Review" }))
+    fireEvent.click(await button("Review selection"))
+    const first = screen.getByRole("checkbox", { name: "Draft" })
+    const second = screen.getByRole("checkbox", { name: "Review" })
+    first.focus()
+    fireEvent.click(first)
+    expect(first).toHaveFocus()
+    fireEvent.click(second)
+    expect(await button("Save plan")).toBeDisabled()
+    fireEvent.click(first)
+    fireEvent.click(await button("Back to tasks"))
+    expect(screen.queryByRole("checkbox", { name: "Draft" })).toBeNull()
+    expect(screen.getByRole("checkbox", { name: "Review" })).not.toBeChecked()
+    expect(items).toHaveBeenCalledTimes(2)
+    fireEvent.click(await button("Save plan"))
+    await waitFor(() => expect(write.mock.calls[0][0]).toMatchObject({ action: "plan", taskIds: ["today"] }))
+  })
+
   it("revalidates expired selections by ID and discards titles from the old snapshot", async () => {
     render(<Focus />)
     fireEvent.click(await button("Plan this week"))
@@ -132,6 +160,38 @@ describe("private focus and weekly plan", () => {
     expect(write.mock.calls[1][0]).toMatchObject({ action: "pause", sessionId: "session-a" })
   })
 
+  it("keeps the active task visible in the plan and marks only its pending pause as busy", async () => {
+    const value = report(session())
+    value.plan = { id: "p", from: value.from, untilExclusive: value.untilExclusive, timeZone: zone, completed: 0, total: 1,
+      items: [{ taskId: "TASK-A", displayTitle: "Draft", completed: false }] }
+    read.mockResolvedValueOnce(value)
+    write.mockImplementationOnce(() => new Promise(() => {}))
+    render(<Focus />)
+    expect(await screen.findByRole("link", { name: /Draft.*Running/i })).toBeInTheDocument()
+    const pause = await button("Pause")
+    fireEvent.click(pause)
+    expect(pause).toHaveAttribute("aria-busy", "true")
+    expect(pause).toBeDisabled()
+    expect(await button("Stop")).not.toHaveAttribute("aria-busy")
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([false, true])("restores keyboard focus after pause unless the reader moved on (moved: %s)", async moved => {
+    let finish!: (value: FocusReport) => void
+    read.mockResolvedValueOnce(report(session())).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    render(<Focus />)
+    const pause = await button("Pause")
+    pause.focus()
+    fireEvent.click(pause)
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+    const dashboard = screen.getByRole("link", { name: /Dashboard/ })
+    if (moved) dashboard.focus()
+    const paused = report({ ...session(), status: "paused", canResume: true, runningSinceUtc: null })
+    await act(async () => finish({ ...paused, revision: 4 }))
+    const resume = await button("Resume")
+    expect(moved ? dashboard : resume).toHaveFocus()
+  })
+
   it.each([404, 409])("reconciles a %i without replaying or retaining the old title", async status => {
     read.mockResolvedValueOnce(report(session()))
     write.mockRejectedValueOnce({ isAxiosError: true, response: { status } })
@@ -163,7 +223,9 @@ describe("private focus and weekly plan", () => {
     read.mockResolvedValueOnce(report(session()))
     render(<Focus />)
     fireEvent.click(await button("Delete active session"))
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }))
+    const confirm = within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" })
+    confirm.focus()
+    fireEvent.click(confirm)
     await button("Choose task")
     await waitFor(() => expect(screen.getByRole("heading", { name: /What will you focus on/ })).toHaveFocus())
     expect(write.mock.calls[0][0]).toMatchObject({ action: "delete", sessionId: "session-a" })
@@ -385,6 +447,14 @@ describe("private focus and weekly plan", () => {
     expect(read).toHaveBeenCalledTimes(1)
   })
 
+  it("distinguishes a subsecond finished session from an empty session", async () => {
+    const value = report()
+    value.sessions = [{ ...session(), status: "stopped", runningSinceUtc: null, endedAtUtc: value.asOfUtc, seconds: 0.6 }]
+    read.mockResolvedValue(value)
+    render(<Focus />)
+    expect(await screen.findByRole("listitem")).toHaveTextContent("<1 s")
+  })
+
   it("can start only open plan items directly, using the current revision", async () => {
     const value = report()
     value.plan = { id: "p", from: value.from, untilExclusive: value.untilExclusive, timeZone: zone, completed: 1, total: 2,
@@ -397,6 +467,26 @@ describe("private focus and weekly plan", () => {
     await waitFor(() => expect(write).toHaveBeenCalledWith(
       expect.objectContaining({ action: "start", taskId: "b", expectedRevision: 3 }), zone, expect.any(AbortSignal)))
     expect(stats).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])("only shows a pending start at the pressed control (from plan: %s)", async fromPlan => {
+    const value = report()
+    value.plan = { id: "p", from: value.from, untilExclusive: value.untilExclusive, timeZone: zone, completed: 0, total: 1,
+      items: [{ taskId: "task-a", displayTitle: "Draft", completed: false }] }
+    read.mockResolvedValueOnce(value)
+    write.mockImplementationOnce(() => new Promise(() => {}))
+    render(<Focus />)
+    const choose = await button("Choose task")
+    const direct = await button("Start timer for Draft")
+    if (fromPlan) fireEvent.click(direct)
+    else {
+      fireEvent.click(choose)
+      fireEvent.click(await screen.findByRole("radio", { name: /Draft/ }))
+      fireEvent.click(await button("Start timer"))
+    }
+    expect(fromPlan ? direct : choose).toHaveAttribute("aria-busy", "true")
+    expect(fromPlan ? choose : direct).not.toHaveAttribute("aria-busy")
+    expect(write).toHaveBeenCalledTimes(1)
   })
 
   it("keeps the demo offline", async () => {

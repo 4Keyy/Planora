@@ -19,9 +19,10 @@
 .body :is(ul, ol) { padding-inline-start: 1.4em; }
 .body ul { list-style-type: disc; }
 .body ol { list-style-type: decimal; }
-.body li > p { margin: .15em 0; }
-.body input[type="checkbox"] { accent-color: var(--pl-accent); margin-right: .25em; }
-.body blockquote { border-inline-start: 3px solid var(--pl-line-strong); padding-inline-start: .8em; color: var(--pl-ink-muted); }
+.body li + li { margin-block-start: .25em; }
+.body ul > li:has(> p:first-child > input[type="checkbox"]) { list-style: none; margin-inline-start: -1.4em; }
+.body input[type="checkbox"] { accent-color: var(--pl-accent); margin-inline-end: .25em; vertical-align: middle; }
+.body blockquote { border-inline-start: 3px solid var(--pl-line-strong); padding: .2em 0 .2em .85em; color: var(--pl-ink-muted); }
 .body code { padding: .08em .25em; border-radius: 4px; background: var(--pl-gray-100); font: .92em ui-monospace, monospace; }
 .body pre, .table { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; border-radius: 8px; border: 1px solid var(--pl-line); }
 .body pre { padding: 10px 12px; background: var(--pl-paper-sunken); white-space: pre; }
@@ -32,7 +33,11 @@
 .body hr { border: 0; border-top: 1px solid var(--pl-line); }
 .body a, .inspect { color: var(--pl-accent); font-weight: 650; text-decoration: underline; text-underline-offset: .17em; }
 .body button { text-align: inherit; overflow-wrap: anywhere; max-width: 100%; }
-.body :is(a, button, pre, .table):focus-visible, .tools button:focus-visible { outline: 2px solid var(--pl-accent); outline-offset: 2px; border-radius: 4px; }
+.body :is(a, button, pre, .table):focus-visible, .tools button:focus-visible, .preview:focus-visible {
+  outline: 2px solid var(--pl-focus);
+  outline-offset: 1px;
+}
+.preview:focus-visible { outline-offset: -2px; }
 .address {
   display: block;
   background: var(--pl-paper);
@@ -42,34 +47,72 @@
   border-radius: 10px;
   font-size: 13px;
 }
-.address [dir="ltr"] { display: block; user-select: all; }
-.address button, .address a { margin-inline-end: 12px; min-height: 32px; font-weight: 650; }
+.address [dir="ltr"] { display: block; user-select: all; padding-block-end: 4px; }
+.address button, .address a {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  margin-inline-end: 4px;
+  min-height: 36px;
+  padding: 4px 8px;
+  font-weight: 650;
+  border-radius: var(--pl-radius-sm);
+}
 /* Wrap the link and its address control as a unit. The URL can still break inside
    the available width without orphaning the icon or clipping a long hostname. */
 .destination { display: inline-flex; align-items: center; vertical-align: middle; max-width: 100%; }
 .destination > a { min-width: 0; overflow-wrap: anywhere; }
 .more { flex: none; min-width: 24px; min-height: 24px; color: var(--pl-ink-muted); border-radius: 8px; }
 .more svg { margin: auto; }
-.tools { container-type: inline-size; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 0 2px 3px; }
+.tools {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--pl-radius-md);
+  background: var(--pl-paper-sunken);
+}
 .tools button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 32px;
-  min-width: 32px;
+  min-height: 36px;
+  min-width: 36px;
   gap: 6px;
   padding: 4px 8px;
-  border-radius: 8px;
+  border-radius: var(--pl-radius-sm);
   color: var(--pl-ink-muted);
   font-size: 12px;
   font-weight: 650;
 }
-.tools button:last-child { margin-inline-start: auto; }
-.tools button:hover:not(:disabled), .more:hover { background: var(--pl-paper-sunken); color: var(--pl-ink); }
-.tools button[aria-pressed="true"] { color: var(--pl-accent); background: var(--pl-accent-surface); }
+.tools button:last-child { margin-inline-start: auto; padding-inline: 10px; }
+@media (hover: hover) {
+  .tools button:hover:not(:disabled, [aria-pressed="true"]) { background: var(--pl-paper); color: var(--pl-ink); }
+  .more:hover, .address :is(button, a):hover { background: var(--pl-paper-sunken); color: var(--pl-ink); }
+}
+.tools button[aria-pressed="true"] { color: var(--pl-paper); background: var(--pl-ink); }
 .tools button:disabled { opacity: .5; }
-.preview { max-height: min(160px, 22dvh); overflow: auto; padding: 10px 12px; border: 1px solid var(--pl-line); border-radius: 12px; margin-bottom: 6px; }
+.preview {
+  max-height: min(180px, 22dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px 14px;
+  border: 1px solid var(--pl-line-strong);
+  border-radius: var(--pl-radius-md);
+  background: var(--pl-paper);
+}
+.formatRegion > :not(:first-child) { margin-top: 6px; }
 .note { color: var(--pl-ink-muted); font-size: 12px; padding: 2px 6px; }
+.warning { display: block; color: var(--pl-alert-ink); font-size: 12px; padding: 4px 6px; }
+.editor {
+  field-sizing: content;
+  min-height: 4.5rem;
+  max-height: min(240px, 32dvh);
+  resize: vertical;
+  font-size: 14px;
+}
 /* The branch lives inside a fixed-height dialog. Keep the input and send button
    reachable even when the keyboard, reply chip and a long preview compete. */
 .formatComposer { display: flex; flex-direction: column; min-height: 0; }
@@ -77,19 +120,35 @@
 .formatRegion { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-block: 4px; }
 @media (max-height: 720px) {
   .formatComposer:has(.preview) { --branch-input-height: 44px; }
-  .formatRegion .preview { max-height: min(88px, 14dvh); }
+  .formatRegion .preview { max-height: min(132px, 20dvh); }
 }
 @media (pointer: coarse), (max-width: 480px) {
   .tools button, .more, .inspect, .address button, .address a { min-width: 44px; min-height: 44px; }
-  .address a { display: inline-flex; align-items: center; }
+  .editor { font-size: 16px; }
   .more svg { width: 16px; height: 16px; }
 }
-@container (max-width: 274px) {
+@container (max-width: 286px) {
   .tools button { flex-grow: 1; }
+  .tools button:last-child span { display: none; }
+}
+/* Five 44px targets plus four gaps fit on the 320px task sheet. */
+@container (max-width: 235px) {
   .tools button:last-child { flex-basis: 100%; }
+  .tools button:last-child span { display: inline; }
+}
+@container (max-width: 187px) {
+  .tools button:not(:last-child) { flex-basis: calc(50% - 2px); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .tools button { transition: background-color 120ms, color 120ms; }
+  .tools button, .more, .address :is(button, a) {
+    transition: background-color 160ms, color 160ms, transform 160ms var(--pl-ease-emphasized);
+  }
+  .tools button:active:not(:disabled), .more:active { transform: scale(.95); }
+  .preview, .address { animation: reveal 160ms var(--pl-ease-emphasized); }
+}
+@keyframes reveal {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 @media (prefers-reduced-motion: reduce) {
   .jumpTarget { outline: 2px solid var(--pl-ink); outline-offset: -2px; }

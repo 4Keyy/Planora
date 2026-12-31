@@ -1,6 +1,6 @@
 "use client"
 
-import { lazy, Suspense, useState, type ComponentType, type RefObject } from "react"
+import { lazy, Suspense, useCallback, useEffect, useId, useState, type ComponentType, type RefObject } from "react"
 import { Bold, Code, Eye, Italic, Link2 } from "lucide-react"
 import { COMMENT_MAX } from "@/lib/limits"
 import styles from "./comment-markdown.module.css"
@@ -33,9 +33,42 @@ interface FormattingProps {
   onChange: (value: string) => void
 }
 
+function wrapsSelection(before: string, after: string, opening: string, closing: string) {
+  // Both actions can remove their own layer from ***bold italic***.
+  if (opening.startsWith("*") && before.endsWith("***") && after.startsWith("***")) {
+    opening = closing = "***"
+  }
+  const delimiter = opening[0]
+  return before.endsWith(opening) && after.startsWith(closing)
+    && !before.endsWith("\\" + opening) && !before.endsWith(delimiter + opening)
+    && !after.startsWith(closing + delimiter)
+}
+
 export function CommentFormatting({ source, input, disabled, onChange }: FormattingProps) {
   const [preview, setPreview] = useState(false)
-  const [limit, setLimit] = useState(false)
+  const [blockedDraft, setBlockedDraft] = useState<string | null>(null)
+  const previewId = useId()
+  if (blockedDraft !== null && blockedDraft !== source) setBlockedDraft(null)
+
+  const closePreview = useCallback(() => {
+    setPreview(false)
+    input.current?.focus()
+  }, [input])
+  const onEscape = useCallback((event: KeyboardEvent) => {
+    if (!preview || event.key !== "Escape" || event.isComposing || event.defaultPrevented) return
+    event.preventDefault()
+    event.stopPropagation()
+    closePreview()
+  }, [closePreview, preview])
+
+  // Each host owns its textarea. Consume Escape there before the editor or
+  // dialog can discard a draft, without capturing keys in a different composer.
+  useEffect(() => {
+    const field = input.current
+    if (!preview || !field) return
+    field.addEventListener("keydown", onEscape)
+    return () => field.removeEventListener("keydown", onEscape)
+  }, [input, onEscape, preview])
 
   const insert = (marker: string) => {
     const el = input.current
@@ -57,14 +90,19 @@ export function CommentFormatting({ source, input, disabled, onChange }: Formatt
     const url = "https://example.org"
     const link = marker === "link"
     const caption = selection.replace(/([\\[\]])/g, "\\$1")
-    const replacement = left + (link ? "[" + caption + "](" + url + ")" : opening + selection + closing) + right
-    if (source.length - (end - start) + replacement.length > COMMENT_MAX) {
-      setLimit(true)
+    const unwrap = !link && raw === selection && wrapsSelection(source.slice(0, start), source.slice(end), opening, closing)
+    const rangeStart = unwrap ? start - opening.length : start
+    const rangeEnd = unwrap ? end + closing.length : end
+    const replacement = unwrap ? selection
+      : left + (link ? "[" + caption + "](" + url + ")" : opening + selection + closing) + right
+    if (source.length - (rangeEnd - rangeStart) + replacement.length > COMMENT_MAX) {
+      setBlockedDraft(source)
+      el.focus()
       return
     }
-    setLimit(false)
-    el.setRangeText(replacement, start, end, "end")
-    const from = start + left.length + (link ? caption.length + 3 : opening.length)
+    setBlockedDraft(null)
+    el.setRangeText(replacement, rangeStart, rangeEnd, "end")
+    const from = unwrap ? rangeStart : start + left.length + (link ? caption.length + 3 : opening.length)
     el.focus()
     el.setSelectionRange(from, from + (link ? url.length : selection.length))
     onChange(el.value)
@@ -75,18 +113,23 @@ export function CommentFormatting({ source, input, disabled, onChange }: Formatt
       <div role="group" aria-label="Markdown formatting" className={styles.tools}>
         {actions.map(({ title, marker, icon: Icon }) => (
           <button key={marker} type="button" aria-label={title} title={title} disabled={disabled}
+            onKeyDown={event => onEscape(event.nativeEvent)}
             onMouseDown={event => event.preventDefault()} onClick={() => insert(marker)}>
             <Icon size={16} aria-hidden />
           </button>
         ))}
-        <button type="button" disabled={disabled} aria-pressed={preview} onClick={() => setPreview(!preview)}>
-          <Eye size={15} aria-hidden /> Preview
+        <button type="button" disabled={disabled} aria-label="Preview" title="Preview" aria-pressed={preview} aria-controls={preview ? previewId : undefined}
+          onKeyDown={event => onEscape(event.nativeEvent)}
+          onMouseDown={event => { if (document.activeElement === input.current) event.preventDefault() }}
+          onClick={() => preview ? closePreview() : setPreview(true)}>
+          <Eye size={15} aria-hidden /><span>Preview</span>
         </button>
       </div>
-      {limit && <p className={styles.note} role="status">Formatting would exceed {COMMENT_MAX} characters.</p>}
+      {blockedDraft !== null && <p className={styles.warning} role="status">Formatting would exceed {COMMENT_MAX} characters.</p>}
       {preview && (
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- keyboard users need to scroll this constrained preview
-        <div className={styles.preview} role="region" aria-label="Message preview" tabIndex={0}>
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex, jsx-a11y/no-noninteractive-element-interactions -- this named region supports keyboard scrolling and Escape returns focus to the draft
+        <div className={styles.preview} id={previewId} role="region" aria-label="Message preview" tabIndex={0}
+          onKeyDown={event => onEscape(event.nativeEvent)}>
           {source.trim() ? <FormattedMessage source={source} /> : <span className={styles.note}>Write a message to preview it.</span>}
         </div>
       )}

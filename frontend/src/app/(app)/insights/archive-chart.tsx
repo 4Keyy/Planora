@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react"
+import { useState } from "react"
 import { ArrowUpRight, ChevronDown } from "lucide-react"
 import { useEnter } from "@/components/animated/entrance"
 import { FIELD_LABEL_CLASS } from "@/components/ui/field-label"
@@ -6,9 +6,10 @@ import { formatDay } from "@/lib/calendar-date"
 import { UI_LOCALE } from "@/lib/datetime"
 import { countFor, type StatisticsFilter, type TaskStatistics } from "@/lib/task-statistics"
 import { cn } from "@/lib/utils"
+import { chartKey, Disclosure } from "./chart-controls"
 
 export const panel = "min-w-0 rounded-xl border border-line bg-paper p-4 shadow-sm sm:p-6 lg:p-8"
-export const linkStyle = "inline-flex min-h-11 items-center gap-1 rounded-sm text-body-sm font-semibold text-accent hover:underline"
+export const linkStyle = "inline-flex min-h-11 items-center gap-1 rounded-sm text-body-sm font-semibold text-accent underline-offset-4 decoration-transparent underline transition-colors duration-fast hover:decoration-current focus-visible:decoration-current active:bg-paper-sunken motion-reduce:transition-none"
 export const shortDate = (d: string) => formatDay(d, { month: "short", day: "numeric" })
 export const fullDay = (d: string) => formatDay(d, { weekday: "long", month: "short", day: "numeric" })
 
@@ -18,16 +19,25 @@ type Props = {
   select: (filter: StatisticsFilter) => void
 }
 
-function ArchiveBar({ index, active, filled }: { index: number; active: boolean; filled: boolean }) {
+export const compact = new Intl.NumberFormat(UI_LOCALE, { notation: "compact" })
+
+function ArchiveBar({ index, active, fraction }: { index: number; active: boolean; fraction: number }) {
+  const filled = fraction > 0
   const entrance = useEnter("chip", { at: 180, index, motion: "grow", ready: filled })
-  return <span className={cn("block h-full origin-bottom rounded-t-sm transition-colors duration-fast forced-colors:border-2",
-    filled && entrance.className, active ? "bg-ink" : filled ? "bg-ink-subtle group-hover:bg-ink-muted" : "bg-line-strong")}
-    style={filled ? entrance.style : undefined} />
+  return (
+    <span className="absolute inset-0 origin-bottom transition-transform duration-base motion-reduce:transition-none"
+      style={{ transform: "scaleY(" + fraction + ")" }}>
+      <span className={cn("block h-full origin-bottom rounded-t-sm transition-colors duration-fast forced-colors:border-2",
+        filled && entrance.className, active ? "bg-ink" : "bg-ink-subtle group-hover:bg-ink-muted")}
+        style={filled ? entrance.style : undefined} />
+    </span>
+  )
 }
 
 export function ArchiveChart({ report, filter, select }: Props) {
-  const [table, showTable] = useState(false)
-  const [calendar, showCalendar] = useState(false)
+  // Defer both sets of daily controls until first opened.
+  const [table, showTable] = useState<boolean>()
+  const [calendar, showCalendar] = useState<boolean>()
   const weekly = report.days.length === 28
   const days = report.days
   const represented = days.filter(day => day.closed > 0).length
@@ -50,15 +60,9 @@ export function ArchiveChart({ report, filter, select }: Props) {
         active: filter.bucket === "closedDay" && filter.date === date,
       }))
   const max = Math.max(1, ...groups.map(g => g.value))
-  const jump = (event: KeyboardEvent<HTMLButtonElement>, i: number) => {
-    if (event.altKey || event.metaKey || event.ctrlKey) return
-    const n = groups.length
-    const index = { ArrowRight: (i + 1) % n, ArrowLeft: (i + n - 1) % n, Home: 0, End: n - 1 }[event.key]
-    if (index === undefined) return
-    event.preventDefault()
-    event.currentTarget.parentElement?.querySelectorAll("button")[index]?.focus()
-    select(groups[index].query)
-  }
+  const activeColumn = Math.max(0, groups.findIndex(g => g.active))
+  const dayIndex = filter.bucket === "closedDay" ? days.findIndex(d => d.date === filter.date) : -1
+  const mapEntry = dayIndex >= 0 ? dayIndex : activeColumn * 7
 
   return (
     <section className={panel} aria-labelledby="archive-heading">
@@ -80,16 +84,21 @@ export function ArchiveChart({ report, filter, select }: Props) {
         <div className="relative flex gap-1" role="group" aria-label={weekly ? "Select a week" : "Select a day"}>
           {groups.map((g, i) => (
             <button type="button" key={g.key} aria-pressed={g.active} aria-controls="task-detail"
+              tabIndex={i === activeColumn ? 0 : -1}
               aria-label={g.name + ", " + g.value + " closed " + (g.value === 1 ? "task" : "tasks")}
-              className={cn("group flex min-w-0 flex-1 flex-col items-center rounded-md pt-8 transition-colors duration-fast",
+              className={cn("group flex min-w-0 flex-1 flex-col items-center rounded-md pt-8 transition-colors duration-fast active:bg-accent-surface motion-reduce:transition-none",
                 g.active ? "bg-accent-surface/60 text-accent" : "text-ink hover:bg-paper-sunken")}
-              onClick={() => select(g.query)} onKeyDown={e => jump(e, i)}>
+              onClick={() => select(g.query)} onKeyDown={e => {
+                const next = chartKey(e, i, groups.length)
+                if (next !== undefined) select(groups[next].query)
+              }}>
               <span className="relative flex h-36 w-full items-end justify-center sm:h-44" aria-hidden>
-                <span className="relative w-2/3 max-w-10" style={{ height: Math.max(1, 100 * g.value / max) + "%" }}>
-                  <span className="absolute bottom-full left-1/2 mb-1 -translate-x-1/2 text-caption font-bold tabular-nums sm:text-body-sm">
-                    {g.value > 999 ? new Intl.NumberFormat(UI_LOCALE, { notation: "compact" }).format(g.value) : g.value}
+                <span className="relative h-full w-2/3 max-w-10">
+                  <span className="absolute left-1/2 mb-1 -translate-x-1/2 text-caption font-bold tabular-nums sm:text-body-sm"
+                    style={{ bottom: 100 * g.value / max + "%" }}>
+                    {g.value > 999 ? compact.format(g.value) : g.value}
                   </span>
-                  <ArchiveBar index={i} active={g.active} filled={g.value > 0} />
+                  <ArchiveBar index={i} active={g.active} fraction={g.value / max} />
                 </span>
               </span>
               <span aria-hidden className={cn("inline-flex min-h-11 items-center text-caption font-semibold sm:text-body-sm",
@@ -110,53 +119,60 @@ export function ArchiveChart({ report, filter, select }: Props) {
       </dl>
       {weekly && (
         <div className="mb-2 border-t border-line">
-          <button type="button" className={linkStyle} aria-expanded={calendar} aria-controls="archive-calendar"
+          <button type="button" className={linkStyle} aria-expanded={!!calendar} aria-controls="archive-calendar"
             onClick={() => showCalendar(!calendar)}>
             {calendar ? "Hide daily map" : "Explore 28 days"}
             <ChevronDown size={16} aria-hidden className={cn("transition-transform duration-fast motion-reduce:transition-none",
               calendar && "rotate-180")} />
           </button>
-          <div id="archive-calendar" hidden={!calendar}>
-            {calendar && <div className="mb-4 grid grid-cols-7 gap-1" role="group" aria-label="Daily map">
+          <Disclosure id="archive-calendar" open={calendar}>
+            {calendar !== undefined && <div className="mb-4 grid grid-cols-7 gap-1 p-1" role="group" aria-label="Daily map">
               {days.slice(0, 7).map(d => (
                 <span key={d.date} className="py-1 text-center text-caption font-medium text-ink-muted">
                   {formatDay(d.date, { weekday: "narrow" })}
                 </span>
               ))}
-              {days.map(({ date, closed }) => {
+              {days.map(({ date, closed }, i) => {
                 const active = filter.bucket === "closedDay" && filter.date === date
                 return (
                   <button type="button" key={date} aria-pressed={active} aria-controls="task-detail"
+                    tabIndex={i === mapEntry ? 0 : -1}
+                    onKeyDown={e => {
+                      const next = chartKey(e, i, days.length, 7)
+                      if (next !== undefined) select({ bucket: "closedDay", date: days[next].date })
+                    }}
                     aria-label={fullDay(date) + " · " + closed + " closed"} onClick={() => select({ bucket: "closedDay", date })}
-                    className={cn("relative flex min-h-14 min-w-0 flex-col items-center justify-center rounded-md text-caption tabular-nums transition-transform duration-fast motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-95",
+                    className={cn("relative flex min-h-14 min-w-0 flex-col items-center justify-center rounded-md text-caption tabular-nums transition-colors duration-fast hover:bg-paper-sunken active:bg-accent-surface",
                       active && "outline outline-2 outline-accent forced-colors:underline")}>
-                    <span aria-hidden className="absolute inset-0 rounded-md bg-accent"
+                    <span aria-hidden className="absolute inset-0 rounded-md bg-accent transition-opacity duration-base motion-reduce:transition-none"
                       style={{ opacity: closed === 0 ? 0.035 : 0.08 + 0.21 * closed / dailyPeak }} />
                     <span aria-hidden className="relative">{formatDay(date, { day: "numeric" })}</span>
-                    <strong aria-hidden className="relative">{closed > 999
-                      ? new Intl.NumberFormat(UI_LOCALE, { notation: "compact" }).format(closed) : closed}</strong>
+                    <strong aria-hidden className="relative">{closed > 999 ? compact.format(closed) : closed}</strong>
                   </button>
                 )
               })}
             </div>}
-          </div>
+          </Disclosure>
         </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-x-4 border-t border-line pt-2">
         <button className={linkStyle} onClick={() => select({ bucket: "closedWindow" })}>
           All {report.closedInWindow} {report.closedInWindow === 1 ? "task" : "tasks"} <ArrowUpRight size={16} aria-hidden />
         </button>
-        <button className={linkStyle} aria-expanded={table} aria-controls="archive-table" onClick={() => showTable(!table)}>
-          {table ? "Hide table" : "View table"} <ChevronDown size={16} aria-hidden className={table ? "rotate-180" : ""} />
+        <button className={linkStyle} aria-expanded={!!table} aria-controls="archive-table" onClick={() => showTable(!table)}>
+          {table ? "Hide table" : "View table"} <ChevronDown size={16} aria-hidden
+            className={cn("transition-transform duration-fast motion-reduce:transition-none", table && "rotate-180")} />
         </button>
       </div>
-      <div id="archive-table" hidden={!table}>
-        {table && <table className="w-full text-left text-body-sm tabular-nums">
+      <Disclosure id="archive-table" open={table}>
+        {table !== undefined && <div className="max-h-96 overflow-y-auto p-1"><table className="w-full text-left text-body-sm tabular-nums">
           <caption className="sr-only">Daily archive totals in {report.timeZone}</caption>
-          <thead><tr><th scope="col">Date</th><th scope="col" className="text-right">Closed</th></tr></thead>
+          <thead className="sticky top-0 bg-paper"><tr><th scope="col" className="py-2">Date</th><th scope="col" className="text-right">Closed</th></tr></thead>
           <tbody>{days.map(d => (
             <tr key={d.date} className="border-t border-line">
-              <th scope="row"><button className={linkStyle} onClick={() => select({ bucket: "closedDay", date: d.date })}>
+              <th scope="row"><button className={cn(linkStyle, "scroll-mt-12 text-left aria-pressed:decoration-current")}
+                aria-controls="task-detail" aria-pressed={filter.bucket === "closedDay" && filter.date === d.date}
+                onClick={() => select({ bucket: "closedDay", date: d.date })}>
                 {fullDay(d.date)}
               </button></th>
               <td className="text-right">{d.closed}</td>
@@ -164,8 +180,8 @@ export function ArchiveChart({ report, filter, select }: Props) {
           ))}</tbody>
           <tfoot><tr className="border-t border-line"><th scope="row" className="py-3">Total</th>
             <td className="text-right font-bold">{report.closedInWindow}</td></tr></tfoot>
-        </table>}
-      </div>
+        </table></div>}
+      </Disclosure>
       <div className="mt-2 flex flex-wrap justify-between gap-x-4">
         <button className={linkStyle} onClick={() => select({ bucket: "closedDay", date: report.untilExclusive })}>
           Today · {report.closedToday} closed

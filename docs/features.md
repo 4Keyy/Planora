@@ -118,9 +118,9 @@ Let users manage profile data, password/email changes, email verification, sessi
 
 ### Frontend Behavior
 
-- The profile is a continuously scrolling center using the product's light-only semantic palette: an identity header (avatar with click-or-drag upload, status pills, and a metric grid), identity, security, sessions, login history, friends and role-gated administration.
-- Navigation is a sticky side rail (horizontal scroller on mobile) driven by a scroll-spy: the rail highlights whichever section is in view via `aria-current`, and clicking a rail item smooth-scrolls to that section. All sections render at once; each section's data is fetched lazily the first time it scrolls into view, and per-section `Refresh` buttons re-fetch on demand.
-- Motion is deliberately restrained and never moves layout on scroll (which read as jank): the route-level `template.tsx` handles the page-enter fade (opacity only), the active rail item is tracked by a spring-animated sliding pill via a shared `layoutId`, and friend cards lift subtly on hover. The page root uses no entrance transform and `overflow-x: clip` (not `hidden`) so the sticky section rail anchors to the viewport correctly — a transform or `overflow: hidden` on the root would create a containing block / scroll context and break `position: sticky`. The rail sticks at `--bar-clearance`, clear of the floating droplet bar. Every animation collapses under `useReducedMotion()` (including switching smooth scroll to instant and the rail pill to zero duration). All existing Auth API calls are preserved unchanged for profile update, password/email changes, email verification, 2FA setup, session revocation, friend requests, and admin user lookup.
+- The profile header shows the avatar, identity and account status. The security summary counts verified email and two-factor authentication. It shows **Checks unavailable** until both states are known. In the name form, Enter saves and **Reset names** restores the last saved values.
+- The section rail sticks below the desktop toolbar. On smaller screens the links wrap into a grid. The current section carries `aria-current`. Picking a section moves focus to that section and respects reduced motion. Sections load on first view and can be refreshed separately.
+- Friends, incoming requests, sent requests and blocked contacts each keep their own controls. Back navigation from a conversation returns to the Friends section. Administration requires the corresponding role.
 - Character-limited profile fields use the shared input counter and warning styling used elsewhere in the frontend.
 - **Changing the password** (`frontend/src/components/profile/change-password-form.tsx`): three labelled
   password fields with Caps Lock warnings; the new one shows the live `PasswordChecklist` and is checked
@@ -343,7 +343,7 @@ joined back to the rail by connectors. Creation adds no standalone system-commen
 the backend emits `SubtaskChanged` live sync and a `subtask.added` notification to other
 participants.
 
-- the **card** (task-like, same **slide-from-right red delete panel**), offset onto the sub-branch.
+- the **card** (with its own **slide-from-right red delete panel**), offset onto the sub-branch.
   Its **completion toggle is the subtask's ONLY marker**, sitting on the sub-branch at the card's
   **vertical centre** (not at the top); a state-tinted fork reaches in from the main rail;
 - the delete panel slides in while the pointer is over the **50px strip** at the card's right edge,
@@ -887,6 +887,11 @@ entry is not in a list anyone is scanning and the undo bar has nowhere to sit th
 
 ### Task actions on every page
 
+An expanded task card has a dedicated 44px delete button for the owner.
+It sits above the completion control on an active task and beside the
+title on a completed task. It stays disabled while visibility or completion
+is changing. A collapsed card hides it.
+
 Dashboard, Tasks, the archive (`/tasks/completed`), the branch page (`/branch/{id}`) and the
 landing page's keyboard console send a task's actions through one hook,
 `frontend/src/hooks/use-task-actions.ts` (audit FE-24). The hook owns the request each action sends,
@@ -1335,7 +1340,10 @@ never reads the Todo database. Two integration boundaries keep it consistent (IN
 ### Formatting a branch message
 
 The branch composer supports **bold**, *italic*, code and links through its formatting
-controls. Preview uses the same renderer as the posted message. Users can also type
+controls. Press the same bold, italic or code control again to remove that formatting
+from the selection. Preview uses the same renderer as the posted message. Escape
+closes Preview and returns to the selection. Changing the link destination closes
+its inspector and clears the previous copy status. Users can also type
 headings, lists, read-only checkboxes, tables, quotes, strikethrough and fenced code.
 The client loads the parser when needed. Legacy comments and system messages stay plain.
 Source indentation and hard breaks survive edits. A conflicting save requires a refresh.
@@ -1858,7 +1866,7 @@ can see it — and let a signed-out visitor verify it with their hands before ma
 | The badge never says public | `RedactionBadge` once announced "Public. Anyone with the link can see this." on every all-friends task — a link the product has never had, on the one sentence whose job is to say exactly who can see a task. It now says "Shared with the friends you had when you shared it.", prints "All friends", and draws the widest open cut: nothing in Planora is public, and the ring never closes |
 | Block 7 proves rather than claims | Five of six proofs run live — the product's undo and autosave hooks, a SHA-256 fingerprint, the browser's own list of contacted origins, a PBKDF2 guess timed at 210,000 rounds — and the sixth (delivery across a restart) is captioned as an illustration. Every claim comes from a code-verified list; `crypto`, `performance` and `document` are read only in handlers, never during render |
 | Block 7 is one proof at a time | `TrustLab` (`app/_landing/trust-lab.tsx`) replaced two tabs of three side-by-side cards, whose demos ran out of room at a third of the width (a truncated task, a status pill outside its well). An index of six proofs under "Stays put" and "Stays yours" — a column from `lg`, a row of pills that scrolls itself to the chosen one on a phone — drives one full-width stage; the selection is one surface that springs from row to row (`SPRING_STANDARD`), and a stage arrives in three beats (words, well, footer). Arrows, Home and End move through the index. A proof the visitor runs gets a green check on its icon and counts toward "n of 6 tried"; every stage offers **Next**, and nothing advances by itself. The demos say their point in a picture: undo draws the request wire to a server counter that stays at zero, autosave strokes every key against the few saves, the fingerprint shows the key and what is kept side by side, the password timing adds what a million guesses would take on this device (`formatSpan`). Delivery's Change/Notice pills centre their text and lucide checks in equal 28px boxes within the reserved 32px row; screen readers hear "Change saved" / "Notice saved". All six stages share one grid cell, so switching moves nothing; the eight "Also true" facts sit once below, in two columns |
-| Block 5 is one card and five moves | `CardMoves` (`app/_landing/card-moves.tsx`) puts the product's own `TodoCard` on a stage and five moves under it, each a real feature users run into: Category cycles Home → Work → Travel → none (the chip and the watermark); Share frames it in graphite and opens the ring for two; Urgency cycles urgent (full priority, red frame) → two days late ("Overdue") → calm; Take it turns the check the category's colour and updates the worker count on shared tasks; Finish presses the card's own circle, so the product's completion — burst, sweep, drawn check — is what plays. The card stays live (its eye folds it, its right edge deletes it). It replaced a builder with a title field and some twenty buttons, which asked visitors to make a task when the point was to see what a card says |
+| Block 5 is one card and five moves | `CardMoves` (`app/_landing/card-moves.tsx`) puts the product's own `TodoCard` on a stage and five moves under it, each a real feature users run into: Category cycles Home → Work → Travel → none (the chip and the watermark); Share frames it in graphite and opens the ring for two; Urgency cycles urgent (full priority, red frame) → two days late ("Overdue") → calm; Take it turns the check the category's colour and updates the worker count on shared tasks; Finish presses the card's own circle, so the product's completion — burst, sweep, drawn check — is what plays. The card stays live (its eye folds it, its trash button deletes it). It replaced a builder with a title field and some twenty buttons, which asked visitors to make a task when the point was to see what a card says |
 | Block 5 keeps the page still | The card's box is reserved at its tallest state, the sentence under it is the one live region at two lines, the overdue date exists only after mount (from the visitor's clock), cycles show where they are with a row of dots and name their current value, and the first move sends one hint ring on first sight if nothing has been pressed. Pure local state: no `api`, no global stores |
 | Block 2 is driven by a row of seats | `SeatRail` (`app/_landing/seat-rail.tsx`) replaced a browser range input flanked by minus and plus buttons: eleven seats — you, then ten people — and a ring slid along them; everyone up to the ring is a face, the rail is inked to it and dashed past the eighth seat. One `role="slider"` with arrows, Page Up/Down and Home/End, drags and presses (`touch-action: pan-y`, so a vertical swipe still scrolls), and a hover preview of the seat a press would pick. One numeric spring animates the seat coordinate; a value clamped to 0–10 drives both the ring's percentage transform and the line's 0–1 fill, so interrupted gestures cannot amplify percentage-string velocity or separate the two visuals. It needs no measuring, the server and client renders agree, and reduced motion jumps directly to the selected seat. The count is centred in the gauge's ring; the gauge, legend and sentence derive from `lib/landing-audience.ts`; the count sweeps 0 → 3 once on first sight and yields to any interaction |
 | The hero's seats are pressable | The plus on an empty seat reads as an invitation, and pressing it now lets that person in (pressing their face again lets them out). The seats are pointer targets inside the `aria-hidden` picture (`tabIndex={-1}`); the chips below remain the named, keyboard-reachable control with their pressed state, so the toggle is announced once. The first seat's plus sends out two rings once if nothing has been pressed. Each seat's circle sits exactly on its coordinates — it used to share a centred column with the name, 10px above the point its line aimed at |
@@ -2008,11 +2016,17 @@ notifications from June were still in the bell.
   it with the preceding seven days. The latest group ends yesterday. The cards
   show the difference in tasks, average per day including zeroes, and days with
   at least one closure. Selecting either card opens its tasks. A group with
-  zero closures still has a meaningful count difference.
+  zero closures still has a meaningful count difference. **Compare weekdays**
+  pairs the two Mondays, the two Tuesdays and so on. Either date opens its
+  underlying tasks and keeps the selected weeks. The detail list shows the
+  completion date, due date and difference in calendar days when available.
+  The on-time share uses `<0.01%` and `>99.99%` for values close to either
+  extreme. Only exact zero and full shares are shown as 0% and 100%.
 - **Focus.** An owner can run or pause one timer, resume it, stop it, delete a session
   or switch directly to a different open root. Switching ends the old session and
   starts the next at one server instant. A completed task can still have its timer
-  stopped. Hiding a root stops its timer and excludes its sessions. Removing the task
+  stopped. Hiding a root stops its timer and excludes its sessions. This also
+  applies if sharing the task again reactivates a hidden preference. Removing the task
   removes its sessions and any plan containing it. Task titles come from the current
   authorized task. Private focus data stays out of shared activity and notifications.
 - **Time totals.** Up to 50 stopped sessions ending in the selected window are shown,
@@ -2020,7 +2034,9 @@ notifications from June were still in the bell.
   the whole session. Daily totals use every visible interval clipped to the selected
   window, including running time through the report instant and excluding pauses.
   Totals preserve fractional seconds and respect shorter or longer local days.
-- **Weekly plan.** Select 1–50 currently open roots. The original task set remains
+- **Weekly plan.** Select 1–50 currently open roots. **Review selection** gathers
+  choices across due dates. Uncheck and reselect tasks here before saving.
+  The original task set remains
   fixed for the Monday-based week in the creation zone. Completion reflects current
   state, so reopening a task changes progress. A missing or hidden item suppresses
   the entire plan to keep the original denominator private and intact. A fresh plan
@@ -2038,6 +2054,11 @@ Messages support replies and a thread view. Reading advances the current user's
 position only. Unread counts exclude deleted and self-authored messages. Deleting an
 own message clears its text and task reference. A placeholder preserves the order
 and links from other replies. Notifications contain a generic message notice.
+
+Ctrl+Enter or Command+Enter sends a message and keeps focus in the composer.
+The read receipt and send status update independently. Search keeps the selected
+message as the conversation refreshes. An interrupted page load offers a retry
+with the current list and filter intact.
 
 Each thread and the main conversation have their own drafts for this tab.
 Leaving and returning within the app restores a draft after the server confirms

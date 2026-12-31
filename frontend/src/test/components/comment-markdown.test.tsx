@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useRef, useState } from "react"
-import { describe, expect, it } from "vitest"
-import CommentMarkdown from "@/components/todos/edit-todo-modal/comment-markdown"
+import { describe, expect, it, vi } from "vitest"
+import CommentMarkdown, { visibleMarkdown } from "@/components/todos/edit-todo-modal/comment-markdown"
 import { CommentFormatting } from "@/components/todos/edit-todo-modal/comment-formatting"
 import { commentLink } from "@/components/todos/edit-todo-modal/comment-link"
 
@@ -50,6 +50,19 @@ describe("task comment Markdown", () => {
     expect(screen.getByRole("link", { name: "www.example.com/a" })).toHaveAttribute("href", "https://www.example.com/a")
   })
 
+  it("gives the address control Escape even when a pointer click does not move focus", async () => {
+    const user = userEvent.setup()
+    const dismiss = vi.fn()
+    render(<div onKeyDown={dismiss}><CommentMarkdown source="https://example.org/a?k=one" /></div>)
+    const toggle = screen.getByRole("button", { name: /Inspect/ })
+    // WebKit can click a button without focusing it.
+    fireEvent.click(toggle)
+    expect(toggle).toHaveFocus()
+    await user.keyboard("{Escape}")
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(dismiss).not.toHaveBeenCalled()
+  })
+
   it("distinguishes abbreviated URLs without displaying their hidden query strings", async () => {
     const user = userEvent.setup()
     const { container } = render(<CommentMarkdown source="https://example.org/a?k=one and https://example.org/a?k=two" />)
@@ -70,6 +83,47 @@ describe("task comment Markdown", () => {
     expect(screen.queryByRole("link")).toBeNull()
     await user.click(screen.getByRole("button", { name: /example\.org:8080/ }))
     expect(screen.getByRole("link", { name: "Open link" })).toHaveAttribute("href", "http://example.org:8080/doc")
+  })
+
+  it("requires fresh inspection when a link changes in place, even with the same abbreviated label", async () => {
+    const user = userEvent.setup()
+    const first = "http://example.org/doc?v=first"
+    const next = "http://example.org/doc?v=next"
+    const { rerender } = render(<CommentMarkdown source={first} />)
+    await user.click(screen.getByRole("button", { name: /example\.org/ }))
+    await user.click(screen.getByRole("button", { name: "Copy address" }))
+    expect(await screen.findByText("Copied")).toBeVisible()
+    rerender(<CommentMarkdown source={next} />)
+    expect(screen.queryByRole("link")).toBeNull()
+    expect(screen.queryByText(next)).toBeNull()
+    await user.click(screen.getByRole("button", { name: /example\.org/ }))
+    expect(screen.getByRole("button", { name: "Copy address" })).toBeVisible()
+    expect(screen.getByRole("link", { name: "Open link" })).toHaveAttribute("href", next)
+  })
+
+  it("uses the same abbreviated link in checkbox names and search as in the message", () => {
+    const source = "- [x] Read https://example.org/page?hidden=value#section"
+    render(<CommentMarkdown source={source} />)
+    const label = "Read example.org/page?…#…"
+    expect(screen.getByRole("checkbox")).toHaveAccessibleName(label)
+    expect(visibleMarkdown(source)).toBe(label)
+  })
+
+  it("explains clipboard failure and keeps the address available to copy manually", async () => {
+    const user = userEvent.setup()
+    const copy = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("Denied"))
+    try {
+      const source = "https://example.org/doc?v=first"
+      render(<CommentMarkdown source={source} />)
+      const inspect = screen.getByRole("button", { name: /Inspect/ })
+      await user.click(inspect)
+      await user.click(screen.getByRole("button", { name: "Copy address" }))
+      expect(await screen.findByRole("status")).toHaveTextContent("Couldn’t copy")
+      expect(screen.getByText(source)).toBeVisible()
+      await user.keyboard("{Escape}")
+      expect(inspect).toHaveFocus()
+      expect(screen.queryByRole("status")).toBeNull()
+    } finally { copy.mockRestore() }
   })
 
   it.each(["", "//example.org", "ftp://example.org/", "https://example.org/\nnext", "https://name@example.org",
@@ -107,6 +161,61 @@ function Editor() {
 
 describe("comment formatting", () => {
   it.each([
+    ["Bold", "Plan "],
+    ["Italic", "Plan"],
+    ["Code", "`draft`"],
+  ])("removes %s on a second click without changing adjacent text", async (action, text) => {
+    const user = userEvent.setup()
+    render(<Editor />)
+    const box = screen.getByRole("textbox") as HTMLTextAreaElement
+    const source = "A " + text + " B"
+    fireEvent.change(box, { target: { value: source } })
+    box.setSelectionRange(2, 2 + text.length)
+    const button = screen.getByRole("button", { name: action })
+    await user.click(button)
+    await user.click(button)
+    expect(box).toHaveValue(source)
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe(text.trim())
+  })
+
+  it("allows nested emphasis without mistaking bold for italic", async () => {
+    const user = userEvent.setup()
+    render(<Editor />)
+    const box = screen.getByRole("textbox") as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: "**Plan**" } })
+    box.setSelectionRange(2, 6)
+    const italic = screen.getByRole("button", { name: "Italic" })
+    await user.click(italic)
+    expect(box).toHaveValue("***Plan***")
+    await user.click(italic)
+    expect(box).toHaveValue("**Plan**")
+  })
+
+  it("returns to the selected line on closing preview by button or Escape", async () => {
+    const user = userEvent.setup()
+    render(<Editor />)
+    const box = screen.getByRole("textbox") as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: "One\nTwo\nThree" } })
+    box.focus()
+    box.setSelectionRange(4, 7)
+    const preview = screen.getByRole("button", { name: "Preview" })
+    await user.click(preview)
+    await user.click(preview)
+    expect(box).toHaveFocus()
+    preview.focus()
+    await user.keyboard("{Enter}{Escape}")
+    expect(preview).toHaveAttribute("aria-pressed", "false")
+    expect(box).toHaveFocus()
+    await user.click(preview)
+    const region = screen.getByRole("region", { name: "Message preview" })
+    region.focus()
+    await user.keyboard("{Escape}")
+    expect(region).not.toBeInTheDocument()
+    expect(box).toHaveFocus()
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe("Two")
+  })
+
+  it.each([
     ["Bold", "Plan ", "**Plan** ", "Plan"],
     ["Italic", "ready", "*ready*", "ready"],
     ["Code", "use `here`", "`` use `here` ``", "use `here`"],
@@ -131,5 +240,7 @@ describe("comment formatting", () => {
     await userEvent.click(screen.getByRole("button", { name: "Bold" }))
     expect(box).toHaveValue(text)
     expect(screen.getByRole("status")).toHaveTextContent("2000")
+    fireEvent.change(box, { target: { value: "Short" } })
+    expect(screen.queryByRole("status")).toBeNull()
   })
 })

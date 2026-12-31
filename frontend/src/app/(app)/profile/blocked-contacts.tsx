@@ -51,16 +51,16 @@ export function useContactBlocks(onChange: (unblocked: boolean) => void) {
 
   return {
     block: (userId: string, displayName: string, disabled = false) => (
-      <button type="button" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-alert disabled:opacity-50"
+      <button type="button" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-[color,background-color,transform] duration-fast hover:bg-paper-sunken hover:text-alert disabled:opacity-50 motion-safe:active:scale-95 motion-reduce:transition-none"
         aria-label={"Block " + displayName} title="Block contact" disabled={pending || disabled}
         onClick={() => setConfirm({ userId, displayName, unblock: false })}>
         <Ban size={17} aria-hidden />
       </button>
     ),
     panel: (
-      <div className="rounded-xl border border-line bg-paper px-4 py-2">
+      <div className="rounded-xl border border-line bg-paper px-2 py-2">
         <button type="button" aria-expanded={expanded} disabled={pending}
-          className="flex min-h-11 w-full items-center justify-between gap-2 text-body-sm font-semibold"
+          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-3 text-body-sm font-semibold transition-colors duration-fast hover:bg-paper-sunken active:bg-accent-surface motion-reduce:transition-none"
           onClick={() => {
             if (expanded) { reading.current?.abort(); setRows(undefined) }
             else void load()
@@ -71,7 +71,7 @@ export function useContactBlocks(onChange: (unblocked: boolean) => void) {
         </button>
         {failed && <p role="alert" className="py-2 text-body-sm text-alert">Couldn’t confirm the change. Check your contacts and try again.</p>}
         {expanded && (
-          <div className="border-t border-line py-3 text-body-sm">
+          <div className="mx-3 mt-2 border-t border-line py-3 text-body-sm motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 motion-safe:duration-base">
             {rows === null ? <Button variant="secondary" onClick={load}>Retry blocked contacts</Button>
               : !rows ? <p role="status">Loading contacts…</p>
                 : !rows.length ? <p>No blocked contacts</p> : (

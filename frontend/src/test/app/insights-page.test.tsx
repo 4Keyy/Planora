@@ -49,6 +49,116 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 describe("Insights", () => {
+  it("keeps the active report during manual refresh and removes it if access changes", async () => {
+    let reject!: () => void
+    const pending = new Promise<TaskStatistics>((_, fail) => { reject = () => fail({ response: { status: 403 } }) })
+    vi.mocked(getTaskStatistics).mockResolvedValueOnce(report(7)).mockReturnValueOnce(pending)
+    render(<Insights />)
+    const task = await screen.findByText("Archive draft")
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }))
+    expect(task).toBeVisible()
+    expect(screen.getByRole("button", { name: "Refreshing…" })).toBeDisabled()
+    await act(async () => reject())
+    expect(screen.queryByText("Archive draft")).toBeNull()
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible()
+  })
+
+  it.each([false, true])("moves focus with one explicit scroll, reduced motion %s", async reduced => {
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockClear()
+    vi.stubGlobal("matchMedia", () => ({ matches: reduced }))
+    try {
+      render(<Insights />)
+      fireEvent.click(await screen.findByRole("button", { name: /Overdue/ }))
+      await waitFor(() => expect(screen.getByRole("heading", { name: "Overdue" })).toHaveFocus())
+      expect(scroll).toHaveBeenCalledTimes(1)
+      expect(scroll).toHaveBeenCalledWith({ block: "start", behavior: reduced ? "instant" : "smooth" })
+    } finally {
+      scroll.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("uses one Tab stop per chart and moves by week in the daily map without intercepting shortcuts", async () => {
+    history.replaceState(null, "", "/insights?days=28&bucket=closedDay&date=2026-03-03")
+    render(<Insights />)
+    const chart = await screen.findByRole("group", { name: "Select a week" })
+    expect(within(chart).getAllByRole("button").map(b => b.tabIndex)).toEqual([-1, -1, 0, -1])
+    fireEvent.click(screen.getByRole("button", { name: "Explore 28 days" }))
+    const map = within(screen.getByRole("group", { name: "Daily map" }))
+    const days = map.getAllByRole("button")
+    expect(days.filter(b => b.tabIndex === 0)).toEqual([days[20]])
+    days[20].focus()
+    fireEvent.keyDown(days[20], { key: "ArrowUp" })
+    expect(days[13]).toHaveFocus()
+    expect(location.search).toContain("date=2026-02-24")
+    expect(fireEvent.keyDown(days[13], { key: "ArrowLeft", altKey: true })).toBe(true)
+    expect(days[13]).toHaveFocus()
+    fireEvent.keyDown(days[13], { key: "ArrowDown" })
+    expect(days[20]).toHaveFocus()
+    fireEvent.keyDown(days[20], { key: "End" })
+    expect(days[27]).toHaveFocus()
+    expect(days[27].tabIndex).toBe(0)
+    expect(days[20].tabIndex).toBe(-1)
+    fireEvent.keyDown(days[27], { key: "ArrowRight" })
+    expect(days[0]).toHaveFocus()
+    expect(location.search).toContain("date=2026-02-11")
+    fireEvent.click(screen.getByRole("button", { name: "Hide daily map" }))
+    expect(screen.queryByRole("group", { name: "Daily map" })).toBeNull()
+  })
+
+  it("compares the same weekdays and drills into the baseline day without changing the pair", async () => {
+    const r = weeklyReport([...Array(14).fill(0), 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0])
+    vi.mocked(getTaskStatistics).mockResolvedValue(r)
+    history.replaceState(null, "", "/insights?days=28&bucket=closedDay&date=2026-03-04")
+    render(<Insights />)
+    const compare = within(await screen.findByRole("region", { name: "Compare weeks" }))
+    fireEvent.click(compare.getByRole("button", { name: "Compare weekdays" }))
+    const rows = compare.getAllByRole("row")
+    expect(rows).toHaveLength(8)
+    expect(rows[1]).toHaveTextContent(/Wed.*Mar 4.*Feb 25.*−1/)
+    expect(rows[2]).toHaveTextContent(/Thu.*Mar 5.*Feb 26.*\+2/)
+    expect(rows[3]).toHaveTextContent(/Fri.*0$/)
+    expect(getStatisticsItems).not.toHaveBeenCalled()
+    fireEvent.click(within(rows[1]).getByRole("button", { name: /Feb 25/ }))
+    expect(await screen.findByText("Archive draft")).toBeInTheDocument()
+    expect(location.search).toBe("?days=28&bucket=closedDay&date=2026-02-25")
+    expect(compare.getByRole("radio", { name: "Mar 4" })).toBeChecked()
+    expect(getStatisticsItems).toHaveBeenCalledTimes(1)
+  })
+
+  it("shows a closure in the report zone and compares calendar dates across the spring clock change", async () => {
+    const r = { ...report(7), timeZone: "America/Los_Angeles" }
+    vi.mocked(getTaskStatistics).mockResolvedValue(r)
+    vi.mocked(getStatisticsItems).mockResolvedValue({
+      bucket: "closedDay", date: "2026-03-08", snapshot: r.snapshot, total: 1, nextCursor: null,
+      items: [{ id: "local", displayTitle: "Local finish", completedAt: "2026-03-09T06:30:00Z", dueDay: "2026-03-07" }],
+    })
+    history.replaceState(null, "", "/insights?bucket=closedDay&date=2026-03-08")
+    render(<Insights />)
+    const row = await screen.findByRole("link", { name: /Local finish/ })
+    expect(row).toHaveTextContent("Closed Mar 8")
+    expect(row).toHaveTextContent("Due Mar 7")
+    expect(row).toHaveTextContent("1 day late")
+  })
+
+  it.each([[1, "<0.01%"], [99999, ">99.99%"], [100000, "100%"], [0, "0%"]] as const)(
+    "keeps the on-time percentage honest with %i timely and 100000 dated tasks",
+    async (timely, label) => {
+      const r = report(7)
+      r.closedInWindow = 100000
+      r.days = r.days.map((row, i) => ({ ...row, closed: i === 0 ? 100000 : 0 }))
+      r.deadlines = {
+        closedEarly: 0, closedOnDay: timely, closedLate: 100000 - timely, closedUndated: 0,
+        overdueOlder: 1, overdueRecent: 0, beyondWeek: 2,
+        upcoming: Array.from({ length: 7 }, (_, i) => ({ date: addDays(r.untilExclusive, 1 + i), due: 0 })),
+      }
+      history.replaceState(null, "", "/insights?bucket=today")
+      vi.mocked(getTaskStatistics).mockResolvedValue(r)
+      render(<Insights />)
+      expect(await screen.findByText(label)).toBeInTheDocument()
+    },
+  )
+
   it("compares adjacent full weeks, including zero days, without fetching either list until requested", async () => {
     const user = userEvent.setup()
     const r = weeklyReport([

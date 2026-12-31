@@ -4,7 +4,7 @@ import { finishedByTask, focusClock, type FocusReport } from "@/lib/focus"
 import { cn } from "@/lib/utils"
 
 const dateLabel = (date: string) => formatDay(date, { weekday: "long", month: "short", day: "numeric" })
-const duration = (seconds: number) => seconds > 0 && seconds < 1 ? "<1 s" : focusClock(seconds)
+export const duration = (seconds: number) => seconds > 0 && seconds < 1 ? "<1 s" : focusClock(seconds)
 
 export function Activity({ days }: Pick<FocusReport, "days">) {
   const today = days.length - 1
@@ -87,7 +87,7 @@ export function TaskFilters({ sessions, selected, select }: Pick<FocusReport, "s
             onClick={() => select(selected === task.taskId ? undefined : task.taskId)}
             className={cn("min-w-0 rounded-lg border p-3 text-left text-body-sm motion-safe:transition-colors",
               selected === task.taskId ? "border-accent bg-accent-surface forced-colors:underline" : "border-line hover:bg-paper-sunken")}>
-            <span className="block truncate font-semibold">{task.displayTitle}</span>
+            <span className="block font-semibold [overflow-wrap:anywhere]">{task.displayTitle}</span>
             <span className="mt-1 flex flex-wrap items-center justify-between gap-x-1 text-caption">
               <span className="text-ink-muted">{task.count} {task.count === 1 ? "session" : "sessions"}</span>
               <span className="font-semibold tabular-nums">{duration(task.seconds)}</span>

@@ -241,6 +241,37 @@ describe("BranchFeed", () => {
     }
   })
 
+  it("follows a shrinking Markdown viewport only when already at the bottom", async () => {
+    const observers = new Map<Element, () => void>()
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private resize: () => void) {}
+      observe(target: Element) { observers.set(target, this.resize) }
+      unobserve(target: Element) { observers.delete(target) }
+      disconnect() { observers.forEach((fn, key) => { if (fn === this.resize) observers.delete(key) }) }
+    })
+    try {
+      const view = renderFeed()
+      const feed = view.container.querySelector<HTMLElement>(".branch-scroll")!
+      const toggle = await screen.findByRole("button", { name: "Format message" })
+      fireEvent.wheel(feed)
+      let height = 400
+      Object.defineProperty(feed, "scrollHeight", { value: 1000 })
+      Object.defineProperty(feed, "clientHeight", { get: () => height })
+      feed.scrollTop = 600
+      fireEvent.click(toggle)
+      fireEvent.click(screen.getByRole("button", { name: "Preview" }))
+      height = 250
+      observers.get(feed)?.()
+      expect(feed.scrollTop).toBe(750)
+      feed.scrollTop = 680
+      height = 200
+      observers.get(feed)?.()
+      expect(feed.scrollTop).toBe(680)
+      fireEvent.click(toggle)
+      expect(observers.has(feed)).toBe(false)
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it("shows the conversation and who is typing", async () => {
     typing.names = ["Ada Lovelace"]
     serve([
@@ -301,6 +332,28 @@ describe("BranchFeed", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Message preview" })).toBeNull())
     expect(await screen.findByText("Ready", { selector: "strong" })).toBeInTheDocument()
     expect(screen.getByText("https://example.org", { selector: "code" })).toBeInTheDocument()
+  })
+
+  it("closes Markdown preview before cancelling a message edit and ignores IME Escape", async () => {
+    const user = hoverUser()
+    serve([message({ content: "**Saved**", authorId: ME, isOwn: true, format: "markdown-v1", revision: 1 })])
+    renderFeed()
+    await user.hover(await screen.findByText("Saved", { selector: "strong" }))
+    await user.click(screen.getByRole("button", { name: "Edit message" }))
+    const input = screen.getByRole("textbox", { name: "Message source" })
+    fireEvent.change(input, { target: { value: "Unsent changes" } })
+    const preview = screen.getByRole("button", { name: "Preview" })
+    await user.click(preview)
+    input.focus()
+    fireEvent.keyDown(input, { key: "Escape", isComposing: true })
+    expect(preview).toHaveAttribute("aria-pressed", "true")
+    await user.keyboard("{Escape}")
+    expect(preview).toHaveAttribute("aria-pressed", "false")
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue("Unsent changes")
+    await user.keyboard("{Escape}")
+    expect(input).not.toBeInTheDocument()
+    expect(api.updateComment).not.toHaveBeenCalled()
   })
 
   it("keeps historical text literal, applies format-only refreshes and edits the original revision", async () => {

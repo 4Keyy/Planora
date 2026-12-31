@@ -388,6 +388,14 @@
   .dropdown-surface[data-state="closed"] {
     animation: dropdown-out theme("transitionDuration.fast") var(--pl-ease-exit) forwards;
   }
+  :is(#navbar-account, #navbar-sheet) [aria-current="page"] {
+    background: theme("colors.ink");
+    color: theme("colors.paper");
+  }
+  .dropdown-surface :is(button:enabled, a[href]):active {
+    background-color: theme("colors.gray.200");
+    color: theme("colors.ink");
+  }
   .dropdown-surface > * {
     animation: dropdown-content theme("transitionDuration.base") var(--pl-ease-emphasized) 30ms backwards;
   }
@@ -580,14 +588,6 @@
     pointer-events: auto;
   }
 
-  /* Frosted surface for floating chrome (navbar, sheets). */
-  .glass {
-    background: rgba(255, 255, 255, 0.75);
-    backdrop-filter: blur(24px) saturate(180%);
-    -webkit-backdrop-filter: blur(24px) saturate(180%);
-    border: 1px solid rgba(255, 255, 255, 0.5);
-  }
-
   /* Skeleton shimmer. The sweep is a translated pseudo-element rather than an
      animated `background-position`, so it composites on the GPU. */
   .skeleton {
@@ -614,25 +614,6 @@
     to   { transform: translateX(100%); }
   }
 
-  /* Stagger helper for lists that are not driven by framer-motion. */
-  .stagger-list > * {
-    animation: stagger-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
-  }
-
-  @keyframes stagger-enter {
-    from { opacity: 0; transform: translateY(8px); }
-    to   { opacity: 1; transform: translateY(0); }
-  }
-
-  .stagger-list > *:nth-child(1) { animation-delay: 0ms; }
-  .stagger-list > *:nth-child(2) { animation-delay: 40ms; }
-  .stagger-list > *:nth-child(3) { animation-delay: 80ms; }
-  .stagger-list > *:nth-child(4) { animation-delay: 120ms; }
-  .stagger-list > *:nth-child(5) { animation-delay: 160ms; }
-  .stagger-list > *:nth-child(6) { animation-delay: 200ms; }
-  .stagger-list > *:nth-child(7) { animation-delay: 240ms; }
-  /* Past the eighth item the delay would outlast the user's patience. */
-  .stagger-list > *:nth-child(n+8) { animation-delay: 280ms; }
 }
 
 /* Task card density modifier. (A `--sparse` one set min-height: 3rem, which the control
@@ -652,11 +633,6 @@
 *::-webkit-scrollbar-thumb:hover { background: theme("colors.gray.300"); }
 
 /* ── Branch surface ───────────────────────────────────────────────────────── */
-
-@keyframes pl_pulse {
-  0%, 100% { opacity: 0.25; transform: scale(1);   }
-  50%      { opacity: 0;    transform: scale(1.9); }
-}
 
 /* Branch feed / branch-page sidebar scrollbar. scrollbar-gutter:stable reserves the scrollbar's
    space even when there's nothing to scroll, so the visibility panel growing or shrinking
@@ -790,6 +766,7 @@ a, button, [role="button"], label, summary {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0s !important;
+    transition-delay: 0s !important;
     scroll-behavior: auto !important;
   }
   /* A dropdown's content and its cascading rows also wait on a delay, which the rule

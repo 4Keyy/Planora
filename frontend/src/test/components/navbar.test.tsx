@@ -94,6 +94,19 @@ describe("Navbar", () => {
     expect(within(menu).getByText("ada@example.com")).toBeInTheDocument()
   })
 
+  it("warms the workspace route on keyboard intent and identifies the open profile", async () => {
+    routerMocks.pathname = "/profile"
+    const user = userEvent.setup()
+    render(<Navbar />)
+    await user.click(await screen.findByRole("button", { name: /User menu for Ada/ }))
+    const menu = within(document.getElementById("navbar-account")!)
+    expect(routerMocks.prefetch).not.toHaveBeenCalledWith("/chats", expect.anything())
+    act(() => menu.getByRole("link", { name: "Chats" }).focus())
+    expect(routerMocks.prefetch).toHaveBeenCalledWith("/chats", { kind: "full" })
+    expect(menu.getByRole("button", { name: "Profile" })).toHaveAttribute("aria-current", "page")
+    expect(routerMocks.push).not.toHaveBeenCalled()
+  })
+
   it("navigates to the profile from the account menu", async () => {
     const user = userEvent.setup()
     render(<Navbar />)

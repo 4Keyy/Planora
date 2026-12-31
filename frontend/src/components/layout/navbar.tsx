@@ -212,13 +212,19 @@ export function Navbar() {
     size: 36,
   }
   const activeTab = NAV_TABS.find(({ href }) => pathname === href || pathname.startsWith(`${href}/`))
-  const workspaceLinks = (mobile: boolean) => WORKSPACE_LINKS.map(({ href, label, icon: Icon }) => (
-    <Link key={href} href={href} prefetch={false} onClick={() => setOpen(null)}
-      aria-current={pathname === href ? "page" : undefined}
-      className={cn(MENU_ITEM, mobile && "h-12 rounded-xl px-4", pathname === href && "bg-paper-sunken font-semibold text-accent")}>
-      <Icon className="h-4 w-4" aria-hidden />{label}
-    </Link>
-  ))
+  const profileCurrent = pathname === "/profile" ? "page" : undefined
+  const workspaceLinks = (mobile: boolean) => WORKSPACE_LINKS.map(({ href, label, icon: Icon }) => {
+    // Opening the menu alone should not fetch three more routes on a phone.
+    const prepare = () => { if (pathname !== href) router.prefetch(href, FULL_PREFETCH) }
+    return (
+      <Link key={href} href={href} prefetch={false} onClick={() => setOpen(null)}
+        onFocus={prepare} onPointerEnter={e => { if (e.pointerType === "mouse") prepare() }}
+        aria-current={pathname === href ? "page" : undefined}
+        className={cn(MENU_ITEM, mobile && "h-16 flex-col justify-center gap-1 rounded-xl bg-paper-sunken px-1 text-caption")}>
+        <Icon className="h-4 w-4" aria-hidden />{label}
+      </Link>
+    )
+  })
 
   const goToProfile = () => {
     setOpen(null)
@@ -369,7 +375,7 @@ export function Navbar() {
                       href={tab.href}
                       prefetch={TAB_PREFETCH}
                       aria-current={active ? "page" : undefined}
-                      onPointerEnter={() => setHoverTab(tab.href)}
+                      onPointerEnter={e => { if (e.pointerType === "mouse") setHoverTab(tab.href) }}
                       className={cn(
                         "relative flex h-11 items-center rounded-full px-4 text-body-sm font-semibold transition-colors duration-fast",
                         active ? "text-paper" : "text-ink-muted hover:text-ink",
@@ -501,7 +507,7 @@ export function Navbar() {
                   <div className="my-1 h-px bg-line" aria-hidden="true" />
                   {workspaceLinks(false)}
                   <div className="my-1 h-px bg-line" aria-hidden="true" />
-                  <button type="button" disabled={!ready} onClick={goToProfile} className={MENU_ITEM}>
+                  <button type="button" disabled={!ready} aria-current={profileCurrent} onClick={goToProfile} className={MENU_ITEM}>
                     <User className="h-4 w-4" aria-hidden="true" />
                     Profile
                   </button>
@@ -572,7 +578,7 @@ export function Navbar() {
                 })}
               </nav>
 
-              <nav aria-label="Workspace" className="mt-2 border-t border-line pt-2">
+              <nav aria-label="Workspace" data-cascade className="mt-2 grid grid-cols-3 gap-1 border-t border-line pt-2">
                 {workspaceLinks(true)}
               </nav>
               <div className="mt-2 border-t border-line pt-2">
@@ -583,7 +589,7 @@ export function Navbar() {
                     {user?.email ? <p className="truncate text-caption text-ink-muted">{user.email}</p> : null}
                   </div>
                 </div>
-                <button type="button" disabled={!ready} onClick={goToProfile} className={cn(MENU_ITEM, "h-12 rounded-xl px-4 disabled:opacity-50")}>
+                <button type="button" disabled={!ready} aria-current={profileCurrent} onClick={goToProfile} className={cn(MENU_ITEM, "h-12 rounded-xl px-4 disabled:opacity-50")}>
                   <User className="h-4 w-4" aria-hidden="true" />
                   Profile
                 </button>

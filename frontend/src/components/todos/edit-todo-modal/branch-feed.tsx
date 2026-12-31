@@ -526,6 +526,7 @@ function BranchTimeline({
   }, [todoId, branchUnread, perTaskTruncated, markTaskRead])
 
   const feedRef           = useRef<HTMLDivElement>(null)
+  const beforeFormatting  = useRef<number | null>(null)
   const composeRef        = useRef<HTMLTextAreaElement>(null)
   const genesisEditRef    = useRef<HTMLTextAreaElement>(null)
   const genesisCardRef    = useRef<HTMLDivElement>(null)
@@ -825,6 +826,27 @@ function BranchTimeline({
 
   // A reader scrolling up or following a quote takes precedence over late layout.
   const releasePin = () => { pinBottomRef.current = false; reading.current = null }
+
+  // Preview and its lazy content shrink the viewport in separate frames.
+  // Follow only a reader who was flush with the bottom before each resize.
+  useLayoutEffect(() => {
+    const feed = feedRef.current
+    if (!formatting || composeMode !== "text" || !feed) return
+    let previous = beforeFormatting.current ?? feed.clientHeight
+    beforeFormatting.current = null
+    const resize = () => {
+      const height = feed.clientHeight
+      if (height < previous && feed.scrollHeight - feed.scrollTop <= previous + 1) {
+        feed.scrollTop = feed.scrollHeight - height
+      }
+      previous = height
+    }
+    resize()
+    if (typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(resize)
+    observer.observe(feed)
+    return () => observer.disconnect()
+  }, [formatting, composeMode])
 
   // Honour a pending pin-to-bottom request once the new content has laid out. The programmatic
   // scrollTop change fires onScroll, which re-evaluates the condensed-note visibility.
@@ -2169,7 +2191,12 @@ function BranchTimeline({
           {composeMode === "text" && (
             <button type="button" className={COMPOSE_BUTTON}
               aria-expanded={formatting} aria-label="Format message" title="Format message" disabled={submitting}
-              onClick={() => { setPlusMenuOpen(false); setFormatting(open => !open) }}>
+              onMouseDown={event => { if (document.activeElement === composeRef.current) event.preventDefault() }}
+              onClick={() => {
+                if (!formatting) beforeFormatting.current = feedRef.current?.clientHeight ?? null
+                setPlusMenuOpen(false)
+                setFormatting(open => !open)
+              }}>
               <span className={cn(COMPOSE_TILE, "text-sm font-bold", formatting ? "bg-accent-surface text-accent" : "text-ink-muted group-hover/compose:bg-gray-100")}>Aa</span>
             </button>
           )}
@@ -3443,11 +3470,11 @@ function MessageItem({
               if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); onEditSave(c.id) }
               if (e.key === "Escape") { e.stopPropagation(); onEditCancel() }
             }}
-            className="field-box border border-line hover:border-line-strong transition-[border-color,background-color,box-shadow] duration-base ease-emphasized"
+            className={cn(markdownStyles.editor, "field-box border border-line hover:border-line-strong transition-[border-color,background-color,box-shadow] duration-base ease-emphasized")}
             style={{
               width: "100%", borderRadius: 10,
-              padding: "8px 10px", fontSize: 14, lineHeight: 1.55, fontFamily: "inherit",
-              resize: "none", background: "var(--pl-paper)", color: "var(--pl-ink)", boxSizing: "border-box",
+              padding: "10px 12px", lineHeight: 1.55, fontFamily: "inherit",
+              background: "var(--pl-paper)", color: "var(--pl-ink)", boxSizing: "border-box",
             }}
           />
           <div style={{ display: "flex", gap: 6 }}>

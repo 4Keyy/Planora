@@ -19,30 +19,30 @@ const buttonVariants = cva(
    * tasks", "Back to tasks") was a 36px target that measured 44 to anyone reading the class
    * list. Nothing inside a button needs clipping: the loading spinner is centred in the box.
    */
-  "touch-target relative inline-flex items-center justify-center gap-2 whitespace-nowrap font-semibold transition-[color,background-color,border-color,opacity,transform,box-shadow] duration-base ease-emphasized disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed group",
+  "touch-target relative inline-flex items-center justify-center gap-2 whitespace-nowrap font-semibold transition-[color,background-color,border-color,opacity,transform,box-shadow] duration-base ease-emphasized motion-safe:active:scale-[0.98] active:duration-instant disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed group",
   {
     variants: {
       variant: {
         default:
-          "bg-ink text-paper shadow-md hover:bg-gray-900 hover:shadow-lg active:scale-[0.96] hover:translate-y-[-2px] duration-base",
+          "bg-ink text-paper shadow-md hover:bg-gray-900 hover:shadow-lg",
 
         secondary:
-          "bg-gray-100 text-ink shadow-sm hover:bg-gray-200 hover:shadow-md active:scale-[0.96] hover:translate-y-[-1px]",
+          "bg-gray-100 text-ink shadow-sm hover:bg-gray-200 hover:shadow-md",
 
         outline:
-          "border-2 border-line bg-paper text-ink hover:bg-paper-sunken hover:border-line-strong hover:shadow-sm active:scale-[0.96] transition-[color,background-color,border-color,opacity,transform,box-shadow]",
+          "border-2 border-line bg-paper text-ink hover:bg-paper-sunken hover:border-line-strong hover:shadow-sm",
 
         accent:
-          "bg-gray-900 text-paper shadow-md hover:bg-ink hover:shadow-lg active:scale-[0.96] hover:translate-y-[-2px]",
+          "bg-gray-900 text-paper shadow-md hover:bg-ink hover:shadow-lg",
 
         ghost:
-          "text-ink-muted hover:bg-gray-100 hover:text-ink active:scale-[0.96] transition-[color,background-color,border-color,opacity,transform,box-shadow]",
+          "text-ink-muted hover:bg-gray-100 hover:text-ink",
 
         link:
           "text-ink underline-offset-4 hover:underline hover:opacity-80 active:opacity-70 font-medium",
 
         destructive:
-          "bg-alert text-paper shadow-md hover:bg-alert hover:shadow-lg active:scale-[0.96] hover:translate-y-[-2px]",
+          "bg-alert text-paper shadow-md hover:bg-alert hover:shadow-lg",
       },
       size: {
         sm: "h-control-sm rounded-md px-4 text-caption font-semibold tracking-wide",
@@ -103,7 +103,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
           />
         )}
         {/* Keep the label in the accessibility tree and reserve its original dimensions. */}
-        <span className={cn("inline-flex items-center gap-2", loading && "opacity-0")}>
+        <span className={cn("inline-flex items-center gap-2 transition-opacity duration-instant", loading && "opacity-0")}>
           {children}
         </span>
       </button>

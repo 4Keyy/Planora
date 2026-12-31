@@ -46,7 +46,7 @@ import { cn } from "@/lib/utils"
  *    the burst, the sweep, the drawn check — and the card steps back onto grey.
  *
  * The card stays live under all of it: its eye folds it to one line and a press opens it
- * again, its right edge deletes it (and "Make another" brings it back), and hovering shows
+ * again, the trash button deletes it (and "Make another" brings it back), and hovering shows
  * the lift and the shadow. It replaced a builder with a title field and some twenty buttons,
  * which asked the visitor to make a task when the point was to see what a card says.
  *
@@ -274,8 +274,8 @@ export function CardMoves() {
       </div>
 
       <p className="mt-5 text-center text-caption text-ink-muted">
-        Nothing here is saved, and the people are made up. The card itself is live: its eye folds
-        it, its right edge deletes it.
+        Try the eye to fold the card or the trash button to delete it. The people are fictional,
+        and nothing here is saved.
       </p>
     </div>
   )

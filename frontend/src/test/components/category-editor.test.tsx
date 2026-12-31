@@ -19,6 +19,8 @@ const category = { id: "work", name: "Work", description: "Projects", color: "#0
 async function openEditor() {
   render(<CategoriesPage />)
   fireEvent.click(await screen.findByRole("button", { name: "Edit category Work" }))
+  // The dialog loads on demand. Wait for its module before measuring the UI response.
+  await act(async () => { await vi.dynamicImportSettled() })
   await screen.findByText("Nothing in this category yet")
   return screen.getByRole("textbox", { name: "Description" })
 }

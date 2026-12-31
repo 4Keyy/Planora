@@ -1067,7 +1067,11 @@ sets of seven. Choose group 1, 2 or 3 to compare it with its predecessor
 (indices start at 0). Both charts use the same peak. Changing the comparison
 uses the summary already in memory. Opening either card loads that group's
 tasks while keeping the pair in place. The selection survives a background
-refresh with the same report zone and start date.
+refresh with the same report zone and start date. The weekday comparison
+uses those same fourteen dates. Either column opens a `closedDay` filter.
+The daily map and weekly chart share `insights/chart-controls.tsx` for
+keyboard navigation. The detail list uses the report zone for closure
+dates and compares calendar dates to avoid fractional days around DST.
 
 **Focus.** `lib/focus.ts` reads a 1-, 7- or 28-day report through today.
 The active clock uses the server’s session duration plus monotonic time
@@ -1083,14 +1087,20 @@ expired plan. Deleting a plan or session requires confirmation and leaves
 the tasks intact. Commands carry a revision and a unique request ID. A lost
 response offers a retry with the same body and zone. After a successful
 change the client reads the journal again and signals other open journal
-tabs to refresh without sending task details.
+tabs to refresh without sending task details. Review selection reuses
+the picker’s selected rows across buckets without another list request.
+The live clock can show a moving seconds indicator. Reduced motion keeps
+the numeric duration.
 
 **Chats.** The directory combines the friend list with paginated activity.
 Opening a conversation reads up to 30 messages. Earlier and later pages
 use sequence numbers. A thread filters on the root sequence and replies
 reference their parent by sequence. Marking a conversation read is explicit
 and unavailable while viewing a single thread. Visible conversations refresh
-every 30 seconds and on return to the tab.
+every 30 seconds and on return to the tab. Search follows the selected
+sequence through incoming updates. Earlier messages, the filter and the
+retry control stay together if pagination fails. Keyboard submission
+keeps focus in the composer. Quotes use the visible message text.
 
 The composer and message list reuse the comment Markdown profile and its
 2,000 UTF-16 code unit limit. A task attachment sends only its ID alongside

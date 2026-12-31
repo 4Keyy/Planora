@@ -250,10 +250,9 @@ describe("TodoCard", () => {
     fireEvent.click(screen.getByText("Write coverage tests"))
     expect(onEdit).toHaveBeenCalledOnce()
 
-    const deleteButton = container.querySelector('button[class*="bg-alert"]')
-    expect(deleteButton).not.toBeNull()
-    fireEvent.click(deleteButton as HTMLButtonElement)
+    fireEvent.click(screen.getByRole("button", { name: "Delete task: Write coverage tests" }))
     expect(onDelete).toHaveBeenCalledOnce()
+    expect(onEdit).toHaveBeenCalledOnce()
   })
 
   it("warns before completing a task that still has open subtasks, then persists opt-out", async () => {
@@ -302,7 +301,7 @@ describe("TodoCard", () => {
     expect(screen.queryByText("Some subtasks are still open")).not.toBeInTheDocument()
   })
 
-  it("exercises desktop hover controls and neutral priority styling", async () => {
+  it("deletes without a preceding hover and keeps the editor separate", async () => {
     const onDelete = vi.fn()
     const onEdit = vi.fn()
     const { container } = render(
@@ -329,21 +328,48 @@ describe("TodoCard", () => {
     fireEvent.mouseEnter(cardRoot)
     fireEvent.mouseLeave(cardRoot)
 
-    const desktopDeleteZone = screen.getAllByRole("button", { name: /Delete task/ })[0]
-    fireEvent.mouseEnter(desktopDeleteZone)
-    await waitFor(() =>
-      expect(container.querySelector('div[class*="text-paper"][class*="cursor-pointer"]')).not.toBeNull(),
-    )
-    const desktopDeletePanel = container.querySelector('div[class*="text-paper"][class*="cursor-pointer"]') as HTMLElement
-    fireEvent.click(desktopDeletePanel)
+    const remove = screen.getByRole("button", { name: /Delete task/ })
+    await userEvent.setup({ skipHover: true }).click(remove)
     expect(onDelete).toHaveBeenCalledOnce()
-    fireEvent.mouseLeave(desktopDeleteZone)
+    expect(onEdit).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByText("Write coverage tests"))
     expect(onEdit).toHaveBeenCalledOnce()
   })
 
-  it.each(["default", "completed"] as const)("limits both delete controls to the owner on a %s card", (variant) => {
+  it.each(["{Enter}", " "])("activates Delete exactly once from the keyboard with %s", async key => {
+    const user = userEvent.setup()
+    const onDelete = vi.fn()
+    const onEdit = vi.fn()
+    const onComplete = vi.fn()
+    render(<TodoCard todo={baseTodo()} onComplete={onComplete} onDelete={onDelete} onEdit={onEdit} />)
+    await user.tab() // The focusable card precedes its controls.
+    await user.tab()
+    expect(screen.getByRole("button", { name: /Delete task/ })).toHaveFocus()
+    await user.keyboard(key)
+    expect(onDelete).toHaveBeenCalledOnce()
+    expect(onComplete).not.toHaveBeenCalled()
+    expect(onEdit).not.toHaveBeenCalled()
+  })
+
+  it.each(["visibilityPending", "actionPending"])("blocks deletion during %s and permits retry", (pending) => {
+    const todo = baseTodo()
+    const onDelete = vi.fn()
+    const onEdit = vi.fn()
+    const card = (busy: boolean) => (
+      <TodoCard todo={todo} onComplete={vi.fn()} onDelete={onDelete} onEdit={onEdit}
+        visibilityPending={busy && pending === "visibilityPending"} actionPending={busy && pending === "actionPending"} />
+    )
+    const { rerender } = render(card(true))
+    for (const button of screen.getAllByRole("button", { name: /Delete task/ })) fireEvent.click(button)
+    expect(onDelete).not.toHaveBeenCalled()
+    expect(onEdit).not.toHaveBeenCalled()
+    rerender(card(false))
+    fireEvent.click(screen.getByRole("button", { name: /Delete task/ }))
+    expect(onDelete).toHaveBeenCalledOnce()
+  })
+
+  it.each(["default", "completed"] as const)("limits the delete control to the owner on a %s card", (variant) => {
     const todo = baseTodo(variant === "completed" ? { status: TodoStatus.Done, isCompleted: true } : {})
     const card = (viewerId: string) => (
       <TodoCard todo={todo} viewerId={viewerId} variant={variant}
@@ -352,7 +378,7 @@ describe("TodoCard", () => {
     const { rerender } = render(card("owner-1"))
     const deletes = () => screen.queryAllByRole("button", { name: `Delete task: ${todo.title}` })
     const meters = () => screen.queryAllByRole("img", { name: /^Priority / })
-    expect(deletes()).toHaveLength(2)
+    expect(deletes()).toHaveLength(1)
     expect(meters()).toHaveLength(variant === "completed" ? 0 : 1)
     rerender(card("friend-1"))
     expect(deletes()).toHaveLength(0)
@@ -409,6 +435,7 @@ describe("TodoCard", () => {
     expect(clear).not.toHaveAttribute("aria-hidden")
     expect(container.querySelector(".border-alert")).not.toBeNull()
     expect(screen.queryByText("Write coverage tests")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Delete task/ })).not.toBeInTheDocument()
 
     const collapsed = container.querySelector(".group\\/collapsed") as HTMLElement
     fireEvent.pointerEnter(collapsed)

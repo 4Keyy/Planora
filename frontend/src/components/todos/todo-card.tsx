@@ -9,7 +9,7 @@ import {
 import { ICON_MAP } from "@/lib/icon-map"
 import { Card, CardContent } from "@/components/ui/card-frame"
 import { isTodoOwner, type Todo } from "@/types/todo"
-import { truncateText, formatPublicName, cn } from "@/lib/utils"
+import { formatPublicName, cn } from "@/lib/utils"
 import { calendarDayOf, formatDay, localDay } from "@/lib/calendar-date"
 import { useAuthStore } from "@/store/auth"
 import { useNotificationStore, useTaskUnread } from "@/store/notifications"
@@ -24,7 +24,6 @@ import {
   TAP_PRESS,
   TWEEN_EXIT,
   TWEEN_FAST,
-  TWEEN_UI,
   VARIANTS_CARD,
 } from "@/lib/animations"
 import { haptic } from "@/lib/haptics"
@@ -50,6 +49,7 @@ import { usePriorityTarget } from "@/hooks/use-priority-target"
  */
 const CHIP_CLASS =
   "inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-sm border border-line bg-paper-sunken px-2 text-caption font-semibold text-ink-muted"
+const COLLAPSED_CHIP_CLASS = cn(CHIP_CLASS, "block min-w-0 truncate py-px leading-5 transition-opacity duration-base [grid-area:1/1]")
 
 const PRIORITY_CONFIG: Record<string, { num: number }> = {
   "1": { num: 1 },
@@ -167,7 +167,6 @@ function TodoCardComponent({
   const [completionPhase, setCompletionPhase] = useState<CompletionPhase>(null)
   const [showCompletionCelebration, setShowCompletionCelebration] = useState(false)
   const [isControlHover, setIsControlHover] = useState(false)
-  const [isDeleteZoneHovered, setIsDeleteZoneHovered] = useState(false)
   const [isButtonHovered, setIsButtonHovered] = useState(false)
   // Whether the "finish a task that still has unfinished subtasks?" confirmation is open.
   const [subtaskWarnOpen, setSubtaskWarnOpen] = useState(false)
@@ -199,7 +198,7 @@ function TodoCardComponent({
   const isDueToday = !isCompleted && dueDay !== null && dueDay === today
   const fallbackIsShared = todo.isPublic || (todo.sharedWithUserIds?.length ?? 0) > 0
   const fallbackIsVisuallyUrgent = isUrgent || (isDueOverdue ?? false) || isDueToday
-  const cardCategoryLabel = todo.categoryName?.trim() ? truncateText(todo.categoryName, 18) : "No category"
+  const cardCategoryLabel = todo.categoryName?.trim() || "No category"
   const isOwner = isTodoOwner(todo, viewerId)
   const isShared = todo.hasSharedAudience ?? fallbackIsShared
   const isEffectivelyWorking = isOwner
@@ -582,19 +581,15 @@ function TodoCardComponent({
           "[&[data-selected]]:after:absolute [&[data-selected]]:after:inset-1 [&[data-selected]]:after:rounded-md [&[data-selected]]:after:border-2 [&[data-selected]]:after:border-accent [&[data-selected]]:after:pointer-events-none [&[data-selected]]:after:z-20",
         )}
       >
-      {/* Unread notification plate — top-right, above the card surface (the Card clips its own
-          overflow). A labeled pill so a glance reads what happened and who/where (people/branch
-          motif + human label + count), not just a colored dot. Hidden while the delete affordance
-          is active so the two never collide. */}
+      {/* Keep the unread mark outside the clipped surface and clear of the archive action. */}
       <AnimatePresence>
-        {unread && unread.count > 0 && !isDeleteZoneHovered && (
+        {unread && unread.count > 0 && (
           <NotificationBadgeCluster
             key="unread-cluster"
             groups={unread.groups}
             total={unread.count}
             pulse={!isCompleted}
-            // Left of the phone's delete button (right-2 top-2) below `md`, where the two sat on top of each other.
-            className="pointer-events-none absolute -top-2 right-14 z-40 md:right-2"
+            className={cn("pointer-events-none absolute -top-2 z-40", isCompleted && canDelete ? "right-14" : "right-2")}
           />
         )}
       </AnimatePresence>
@@ -642,76 +637,37 @@ function TodoCardComponent({
           )}
         </AnimatePresence>
 
-        {/* Delete Trigger Area (Desktop - slide from right) */}
+        {/* One native target for touch, keyboard and mouse. On an open card it sits
+            above the check on the same axis. At the 148px floor its hit area ends
+            at y=51, just before the check's starts at y=52. Completed cards have
+            no rail minimum, so their delete action sits beside the title. */}
         {!isCollapsed && canDelete && (
-          <div
-            role="button"
-            tabIndex={0}
+          <button
+            type="button"
             aria-label={`Delete task: ${todo.title}`}
-            // Ring inside the edge: the card clips its overflow, which would cut an outward one away.
-            className="absolute inset-y-0 right-0 z-30 hidden w-16 overflow-hidden focus-visible:-outline-offset-2 md:flex"
-            onMouseEnter={() => { setIsDeleteZoneHovered(true); setIsControlHover(true) }}
-            onMouseLeave={() => { setIsDeleteZoneHovered(false); setIsControlHover(false) }}
-            onFocus={() => setIsDeleteZoneHovered(true)}
-            onBlur={() => setIsDeleteZoneHovered(false)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault()
-                e.stopPropagation()
-                onDelete()
-              }
+            disabled={isVisibilityPending || isCompletionPending}
+            onMouseEnter={() => setIsControlHover(true)}
+            onMouseLeave={() => setIsControlHover(false)}
+            onPointerDownCapture={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation()
+              onDelete()
             }}
+            className={cn(
+              "group/delete absolute z-30 flex h-11 w-11 items-center justify-center rounded-full text-ink-muted disabled:cursor-wait disabled:opacity-60",
+              isCompleted ? "right-2 top-1/2 -translate-y-1/2" : "left-3.5 top-1.5 pt-3",
+            )}
           >
-            <AnimatePresence>
-              {isDeleteZoneHovered && (
-                <motion.div
-                  key="delete-panel"
-                  // Slides in from the card's edge — a transform, not an animated
-                  // `clip-path`, which repainted the strip on every frame.
-                  variants={{
-                    hidden: { x: "100%", transition: TWEEN_EXIT },
-                    visible: { x: 0, transition: TWEEN_UI },
-                  }}
-                  initial="hidden"
-                  animate="visible"
-                  exit="hidden"
-                  className="flex h-full w-full cursor-pointer items-center justify-center bg-gradient-to-r from-alert/0 via-alert/85 via-35% to-alert text-paper"
-                  whileHover={{ opacity: 0.92 }}
-                  onClick={(e) => { e.stopPropagation(); onDelete() }}
-                >
-                  <motion.div
-                    variants={{
-                      hidden: { scale: 0.5, opacity: 0, y: 6 },
-                      visible: { scale: 1, opacity: 1, y: 0, transition: { ...SPRING_RESPONSIVE, delay: 0.06 } },
-                    }}
-                  >
-                    <Trash className="h-5 w-5" aria-hidden="true" />
-                  </motion.div>
-                </motion.div>
+            <span
+              className={cn(
+                "pointer-events-none flex h-7 w-7 items-center justify-center rounded-full transition-[color,background-color,transform] duration-fast ease-emphasized",
+                "group-hover/delete:bg-alert-surface group-hover/delete:text-alert group-focus-visible/delete:bg-alert-surface group-focus-visible/delete:text-alert",
+                "motion-safe:group-active/delete:scale-90 motion-reduce:transition-none",
               )}
-            </AnimatePresence>
-          </div>
-        )}
-
-        {/* Mobile Delete Button */}
-        {!isCollapsed && canDelete && (
-          <div className="absolute right-2 top-2 z-30 md:hidden">
-            <motion.button
-              whileTap={TAP_PRESS}
-              onClick={(e) => {
-                e.stopPropagation();
-                onDelete();
-              }}
-              aria-label={`Delete task: ${todo.title}`}
-              /* Neutral until pressed. Eleven saturated circles used to be the
-                 loudest thing on a list screen, which gave the one action a user
-                 least wants to hit the most visual weight. The product's one
-                 saturated colour is reserved for the confirmation that follows. */
-              className="flex h-11 w-11 items-center justify-center rounded-full text-ink-muted transition-colors duration-fast active:bg-alert-surface active:text-alert"
             >
               <Trash className="h-4 w-4" aria-hidden="true" />
-            </motion.button>
-          </div>
+            </span>
+          </button>
         )}
 
         {/* Subtle category watermark */}
@@ -745,7 +701,7 @@ function TodoCardComponent({
               className="relative flex items-center justify-between gap-3 group/collapsed"
             >
               <div className="flex items-center gap-4 min-w-0">
-                <div className="flex w-8 items-center justify-center">
+                <div className="flex w-8 shrink-0 items-center justify-center">
                   <motion.button
                     ref={expandButtonRef}
                     type="button"
@@ -780,22 +736,21 @@ function TodoCardComponent({
                     opacity: isVisibilityPending ? 0.62 : 1,
                   }}
                   transition={contentTransition}
-                  className="inline-grid"
+                  className="inline-grid min-w-0 grid-cols-1"
                 >
                   <span
                     aria-hidden="true"
                     className={cn(
-                      CHIP_CLASS,
-                      "blur-[3px] transition-opacity duration-base [grid-area:1/1]",
-                      "group-hover/card:opacity-0 group-focus-within/collapsed:opacity-0",
+                      COLLAPSED_CHIP_CLASS,
+                      "blur-[3px] group-hover/card:opacity-0 group-focus-within/collapsed:opacity-0",
                     )}
                   >
                     {cardCategoryLabel}
                   </span>
                   <span
                     className={cn(
-                      CHIP_CLASS,
-                      "border-line-strong text-ink opacity-0 transition-opacity duration-base [grid-area:1/1]",
+                      COLLAPSED_CHIP_CLASS,
+                      "border-line-strong text-ink opacity-0",
                       "group-hover/card:opacity-100 group-focus-within/collapsed:opacity-100",
                     )}
                   >
@@ -994,12 +949,8 @@ function TodoCardComponent({
                     <div className="flex items-center gap-2">
                       <h3
                         className={cn(
-                          // pr-10 on phones reserves the lane the delete button occupies;
-                          // without it the first line ran underneath it. Titles are shown in
-                          // full up to three lines — they used to be cut at 40 characters in
-                          // JavaScript ("battery for the smok…") whatever the card's width.
-                          "line-clamp-3 break-words text-body font-semibold leading-snug tracking-tight transition-colors duration-fast sm:text-title-sm",
-                          canDelete && !isCollapsed && "pr-10 md:pr-0",
+                          "min-w-0 line-clamp-3 [overflow-wrap:anywhere] text-body font-semibold leading-snug tracking-tight transition-colors duration-fast sm:text-title-sm",
+                          isCompleted && canDelete && "pr-10",
                           isCompleting
                             ? "text-ink-subtle line-through decoration-positive/70 decoration-2"
                             : isCompleted
@@ -1038,7 +989,7 @@ function TodoCardComponent({
                     {!isCompleted && (
                       <div className="flex flex-wrap items-center gap-2">
                         {todo.categoryName && (
-                          <span className={cn(CHIP_CLASS, "max-w-40")}>
+                          <span className={cn(CHIP_CLASS, "min-w-0 max-w-full")}>
                             <span className="truncate">{todo.categoryName}</span>
                           </span>
                         )}
@@ -1065,7 +1016,7 @@ function TodoCardComponent({
                           />
                         )}
                         {showShareBadge && !isOwner && (
-                          <span className={cn(CHIP_CLASS, "max-w-48")}>
+                          <span className={cn(CHIP_CLASS, "min-w-0 max-w-full")}>
                             <Share2 className="h-3 w-3 flex-shrink-0" aria-hidden="true" />
                             <span className="truncate">{publicBadgeLabel}</span>
                           </span>
@@ -1100,7 +1051,7 @@ function TodoCardComponent({
                     )}
                   </div>
                   {!isCompleted && todo.description && (
-                    <p className="mt-3 line-clamp-2 break-words text-body-sm text-ink-muted">{todo.description}</p>
+                    <p className="mt-3 line-clamp-2 [overflow-wrap:anywhere] text-body-sm text-ink-muted">{todo.description}</p>
                   )}
                   {(isDueOverdue || (todo.dueDate && !isCompleted)) && (
                     <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption font-medium">

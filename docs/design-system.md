@@ -405,6 +405,15 @@ On `emphasized` the travel is front-loaded: a `hero` is within 1.5px of its plac
 not a wait. The fade is always shorter than the travel, so nothing crosses the screen
 half-transparent.
 
+### Feedback in the workspace
+
+Use a short press on enabled buttons (scale 0.98 when motion is allowed).
+Keep the label's space while a busy indicator is visible. The compact
+workspace menu uses three columns. The active destination stays marked
+when the pointer leaves. Escape returns focus to the trigger. Keep profile
+section links visible by wrapping them below desktop width. The desktop
+rail stays below the toolbar as the page scrolls.
+
 ### DOM motion
 
 HTML motion components use `motion` from `@/components/ui/motion`; Framer hooks,
@@ -1121,8 +1130,9 @@ over another. Keep the date, count and full accessible name together.
 When space is tight, provide the same data in a readable list or table.
 
 The Markdown toolbar can wrap. Keep each formatting button, link inspector
-and address action at least 44px on a coarse pointer. Give Preview a new
-line before shrinking controls or allowing them to overlap. Check the first
+and address action at least 44px on a coarse pointer. At narrow widths,
+use the eye icon with the accessible name Preview. Wrap when five targets
+and four gaps no longer fit. Check the first
 and last buttons at 320px with a long draft and the keyboard open.
 
 ### The `.touch-target` utility
@@ -1927,6 +1937,7 @@ as a refresh action and remove its rows.
 | Archive day | Tasks still closed whose completion falls on that local day | Underline the day and repeat its full date and count above the result |
 | Four-week view | Four consecutive seven-day groups ending yesterday | Keep the 28 individual dates available in the daily map and table |
 | Compare weeks | Tasks still closed, closures per day and active days in two adjacent groups | Use one bar scale for both groups. Keep the chosen pair when opening the preceding week's list |
+| Compare weekdays | Two dates for each weekday and their difference | Align the columns, keep the full date in each accessible name and underline the chosen date |
 | Dashboard totals | Today and closures without timestamps sit outside the seven bars | Give the bars one moving tab stop. Put both extra links after them in reading order |
 | Open deadlines | Overdue, today, later and undated tasks | The seven upcoming dates start tomorrow. When tomorrow becomes today, carry the selection to Today and update the address |
 | Deadline timing | Early, on the day, late and undated closures | Keep the four rows in bar order. Show the on-time numerator and dated denominator. With no dated tasks, explain why there is no percentage |
@@ -2024,7 +2035,7 @@ once. It is worth reading as a worked example.
 |---|---|---|
 | Surface | `bg-paper`, `border` (1px), `rounded-lg` via `Card`, `shadow-sm`, lift `y: -2` on hover | Keep the paper opaque and the elevation neutral. Confine category colour to the task's identifying marks. The shadow should never be needed to read the task's state |
 | Title | `body` on phones, `title-sm` from `sm`, `font-semibold`, `ink`, `line-clamp-3` | Shown in full up to three lines. It used to be cut at 40 characters in JavaScript whatever the card's width, so a wide card still read "battery for the smok…" |
-| Controls | The completion mark in a 32px rail: a stretched `1fr auto 1fr` grid with the circle in the middle row and the eye absolutely pinned below it on the same x centre. An active rail reserves 106px; open cards keep `p-5` | The circle stays at the card's vertical centre (error ≤0.5 CSSpx). The eye always stays directly below it, including sparse cards, with 23px left and 22px bottom insets. Two 44px hit areas just touch at the 148px card minimum and do not overlap — the eye's is moved 6px down into the bottom padding; taller cards keep their natural content height. The visible circle retains its existing spring and tap. Completed cards have neither an eye nor this rail minimum |
+| Controls | A 32px rail centres the completion mark between equal tracks. Active cards reserve 106px inside `p-5`. The eye sits below the circle | On expanded active cards the owner’s trash button sits above the circle. Keep the three 44px targets separate even at the 148px minimum height. On completed cards place the trash button by the title. Disable deletion during a visibility or completion change |
 | Chips | one shape: `h-6 rounded-sm border-line bg-paper-sunken px-2 text-caption font-semibold text-ink-muted` | Category, audience, workers, expected date and delay. There were five chip styles on one card; "in work" is the only tinted one (`accent-surface`), and delay the only warn one |
 | Completion control | `InkCheck`, 44 × 44 | The one multi-step entrance in the product |
 | Priority | `PriorityMeter` | Magnitude as filled length — never hue (rule 5) |

@@ -126,7 +126,7 @@ async function settleProfileReads() {
 }
 
 describe("Profile overview recovery", () => {
-  it.each([true, false])("waits for the profile and security facts before showing a verdict, verified: %s", async verified => {
+  it.each([true, false])("counts only verified email and enabled two-factor once both are known, verified: %s", async verified => {
     const read = vi.mocked(api.get).getMockImplementation()!
     const failures = new Set([meUrl, meUrl + "/security"])
     profile = { ...me, isEmailVerified: verified }
@@ -137,7 +137,7 @@ describe("Profile overview recovery", () => {
     await act(async () => { render(<ProfilePage />) })
     const resend = () => screen.queryByRole("button", { name: "Send link again" })
     const health = () => within(screen.getByText("Account health").parentElement!)
-    expect(health().queryByText("66")).toBeNull()
+    expect(health().queryByRole("meter")).toBeNull()
     expect(health().getByText("Email status unknown")).toBeInTheDocument()
     expect(screen.queryByText("Not verified yet")).toBeNull()
     expect(resend()).toBeNull()
@@ -147,11 +147,55 @@ describe("Profile overview recovery", () => {
     }
     refresh("Profile")
     expect(await health().findByText(verified ? "Email verified" : "Email pending")).toBeInTheDocument()
-    expect(health().queryByText("66")).toBeNull()
+    expect(health().queryByRole("meter")).toBeNull()
     if (verified) expect(resend()).toBeNull()
     else expect(resend()).toBeEnabled()
     refresh("Security")
-    expect(await health().findByText("66")).toBeInTheDocument()
+    const meter = await health().findByRole("meter", { name: "Account checks completed" })
+    expect(meter).toHaveAttribute("aria-valuenow", verified ? "1" : "0")
+    expect(meter).toHaveAttribute("aria-valuemax", "2")
+  })
+
+  it("does not mark an unverified email complete when two-factor is on and no login failed", async () => {
+    twoFactorEnabled = true
+    await renderProfile()
+    const meter = await screen.findByRole("meter", { name: "Account checks completed" })
+    expect(meter).toHaveAttribute("aria-valuenow", "1")
+    expect(meter).toHaveAttribute("aria-valuemax", "2")
+    expect(screen.queryByText("/ 100")).toBeNull()
+  })
+
+  it("keeps the active name field during a refresh and lets Reset restore the latest name without a write", async () => {
+    await renderProfile()
+    const section = within(screen.getByRole("region", { name: "Profile" }))
+    const input = section.getByLabelText("First name")
+    const pending = Promise.withResolvers<{ data: UserDto }>()
+    vi.mocked(api.get).mockReturnValueOnce(pending.promise)
+    input.focus()
+    fireEvent.change(input, { target: { value: "Eli" } })
+    fireEvent.click(section.getByRole("button", { name: "Refresh" }))
+    expect(input).toHaveFocus()
+    fireEvent.change(input, { target: { value: "Eliza" } })
+    await act(async () => pending.resolve({ data: { ...me, firstName: "Avery" } }))
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue("Eliza")
+    fireEvent.click(section.getByRole("button", { name: "Reset names" }))
+    expect(input).toHaveValue("Avery")
+    expect(input).toHaveFocus()
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
+  it("submits a name from the keyboard independently of photo and security controls", async () => {
+    const visitor = userEvent.setup()
+    await renderProfile()
+    const input = screen.getByLabelText("First name")
+    fireEvent.change(input, { target: { value: "Riley" } })
+    input.focus()
+    await visitor.keyboard("{Enter}")
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+    expect(api.put).toHaveBeenCalledWith(meUrl, expect.objectContaining({ firstName: "Riley" }))
+    expect(api.post).not.toHaveBeenCalled()
+    expect(api.delete).not.toHaveBeenCalled()
   })
 })
 
@@ -1222,13 +1266,13 @@ describe("Profile friendship actions", () => {
   })
 
   it.each([
-    ["friend@planora.app", "ada@example.com", "Send"],
-    ["00000000-0000-0000-0000-000000000000", "00000000-0000-4000-8000-000000000001", "Add"],
-  ])("locks %s during a request and keeps the next draft", async (placeholder, value, name) => {
+    ["By email", "ada@example.com", "Send"],
+    ["By user ID", "00000000-0000-4000-8000-000000000001", "Add"],
+  ])("locks %s during a request and keeps the next draft", async (label, value, name) => {
     const pending = Promise.withResolvers<{ data: object }>()
     vi.mocked(api.post).mockReturnValueOnce(pending.promise)
     await renderProfile()
-    const input = screen.getByPlaceholderText(placeholder)
+    const input = screen.getByLabelText(label)
     const submit = screen.getByRole("button", { name })
     fireEvent.change(input, { target: { value } })
     fireEvent.keyDown(input, { key: "Enter", isComposing: true })
@@ -1306,7 +1350,7 @@ describe("Profile friendship actions", () => {
   it("sends a request by user ID, and refuses one that is not an ID", async () => {
     const user = userEvent.setup()
     await renderProfile()
-    const id = screen.getByPlaceholderText("00000000-0000-0000-0000-000000000000")
+    const id = screen.getByLabelText("By user ID")
 
     await user.type(id, "not-an-id")
     await user.click(screen.getByRole("button", { name: "Add" }))

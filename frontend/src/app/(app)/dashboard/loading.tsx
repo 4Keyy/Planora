@@ -16,8 +16,8 @@ export default function DashboardLoading() {
     // (`.skeleton-defer`), the inner one pulses — one `animation` each, or one would win.
     <div aria-busy="true" aria-hidden="true" className="skeleton-defer">
       <div className="animate-pulse space-y-10">
-        <div className="rounded-xl border border-line bg-paper p-6 shadow-sm sm:p-8">
-          <div className="flex flex-col gap-8 lg:flex-row lg:items-center lg:justify-between">
+        <div className="rounded-xl border border-line bg-paper p-5 shadow-sm sm:p-8">
+          <div className="flex flex-col gap-6 sm:gap-8 lg:flex-row lg:items-center lg:justify-between">
             <div className="min-w-0 lg:flex-1">
               <p className="text-caption">
                 <span className={`${bar} w-20`}>&nbsp;</span>
@@ -25,15 +25,15 @@ export default function DashboardLoading() {
               <div className="mt-2 w-72 max-w-full rounded-md bg-paper-sunken text-title font-bold max-[375px]:min-h-[2lh] sm:text-display-sm">&nbsp;</div>
               <div className="mt-4 w-40 max-w-full rounded-sm bg-paper-sunken text-caption">&nbsp;</div>
               <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
-                {Array.from({ length: 4 }, (_, i) => <div key={i} className="h-11 rounded-md bg-paper-sunken" />)}
+                {Array.from({ length: 4 }, (_, i) => <div key={i} className="h-11 rounded-md bg-paper-sunken xl:h-[4.5rem]" />)}
               </div>
             </div>
-            <div className="min-w-0 border-t border-line pt-6 lg:w-96 lg:flex-shrink-0 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
-              <div className="min-h-40">
+            <div className="min-w-0 border-t border-line pt-5 sm:pt-6 lg:w-96 lg:flex-shrink-0 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
+              <div className="min-h-44">
                 <div className="w-36 max-w-full rounded-sm bg-paper-sunken text-caption">&nbsp;</div>
-                <div className="mt-1 w-28 rounded-md bg-paper-sunken text-title">&nbsp;</div>
-                <div className="mt-1 h-14 rounded-md bg-paper-sunken" />
-                <div className="mt-2 grid grid-cols-2 gap-2">
+                <div className="mt-2 w-28 rounded-md bg-paper-sunken text-title">&nbsp;</div>
+                <div className="mt-2 h-14 rounded-md bg-paper-sunken" />
+                <div className="mt-3 grid grid-cols-2 gap-2">
                   <div className="h-11 rounded-md bg-paper-sunken" />
                   <div className="h-11 rounded-md bg-paper-sunken" />
                 </div>
@@ -43,10 +43,12 @@ export default function DashboardLoading() {
         </div>
 
         <div className="space-y-6">
-          <div className="flex min-h-control items-center justify-between">
-            <p className="text-title-sm font-bold">
-              <span className={`${bar} w-40`}>&nbsp;</span>
-            </p>
+          <div>
+            <div className="flex h-control-sm items-center justify-between">
+              <span className={`${bar} h-5 w-40`} />
+              <span className={`${bar} h-4 w-16`} />
+            </div>
+            <div className="h-4 w-32 rounded-sm bg-paper-sunken" />
           </div>
           <CreatePlatePlaceholder />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">

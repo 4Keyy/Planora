@@ -15,7 +15,7 @@ type Entry = {
   token: Token
   children: Entry[]
   link?: Destination
-  task?: { checked: boolean; label: string }
+  taskChecked?: boolean
 }
 
 const textOf = (items: Entry[]): string => items.map(({ token, children }) =>
@@ -61,7 +61,7 @@ function parseMessage(source: string): Entry[] | null {
           const marker = first?.token.type === "text" && /^\[([ xX])\]\s+/.exec(first.token.content)
           if (marker) {
             first.token.content = first.token.content.slice(marker[0].length)
-            p.task = { checked: marker[1] !== " ", label: textOf(p.children).trim() || "List item" }
+            p.taskChecked = marker[1] !== " "
           }
         }
         continue
@@ -85,25 +85,39 @@ function parseMessage(source: string): Entry[] | null {
   }
 }
 
+function CopyAddress({ href, onKeyDown }: { href: string; onKeyDown: (event: KeyboardEvent<HTMLElement>) => void }) {
+  const [status, setStatus] = useState<"idle" | "copying" | "copied" | "failed">("idle")
+  const copy = async () => {
+    if (status === "copying") return
+    setStatus("copying")
+    try {
+      await navigator.clipboard.writeText(href)
+      setStatus("copied")
+    } catch { setStatus("failed") }
+  }
+  return <>
+    <button type="button" onClick={copy} onKeyDown={onKeyDown} aria-disabled={status === "copying"} aria-live="polite">
+      {status === "copied" ? "Copied" : status === "copying" ? "Copying…" : "Copy address"}
+    </button>
+    {status === "failed" && <span role="status" className={styles.warning}>Couldn’t copy. Select the address above.</span>}
+  </>
+}
+
 function MessageLink({ link, children }: { link: Destination; children: ReactNode }) {
   const [open, setOpen] = useState(false)
-  const [copied, setCopied] = useState(false)
   const toggle = useRef<HTMLButtonElement>(null)
   const label = <>{link.caption && <><bdi>{children}</bdi> · </>}<bdi dir="ltr">{link.label}</bdi>{link.suffix}</>
   const close = () => {
     toggle.current?.focus()
     setOpen(false)
-    setCopied(false)
   }
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(link.href)
-      setCopied(true)
-    } catch { setCopied(false) }
+  const onToggle = () => {
+    // WebKit can leave focus on the enclosing dialog after a pointer click.
+    toggle.current?.focus({ preventScroll: true })
+    setOpen(!open)
   }
-  const onToggle = () => { if (open) close(); else setOpen(true) }
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (open && event.key === "Escape") {
+    if (open && event.key === "Escape" && !event.nativeEvent.isComposing) {
       event.preventDefault()
       event.stopPropagation()
       close()
@@ -130,7 +144,7 @@ function MessageLink({ link, children }: { link: Destination; children: ReactNod
           <span dir="ltr">{link.href}</span>
           <a {...anchor}>Open link</a>
           {typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function" && (
-            <button type="button" onClick={copy} onKeyDown={onKeyDown}>{copied ? "Copied" : "Copy address"}</button>
+            <CopyAddress href={link.href} onKeyDown={onKeyDown} />
           )}
           <button type="button" onClick={close} onKeyDown={onKeyDown}>Close</button>
         </span>
@@ -141,7 +155,7 @@ function MessageLink({ link, children }: { link: Destination; children: ReactNod
 
 const containers = new Set(["p", "strong", "em", "s", "ul", "li", "blockquote", "thead", "tbody", "tr"])
 
-function renderEntry({ token, children, link, task }: Entry, index: number): ReactNode {
+function renderEntry({ token, children, link, taskChecked }: Entry, index: number): ReactNode {
   switch (token.type) {
     case "text": return token.content
     case "softbreak":
@@ -157,7 +171,8 @@ function renderEntry({ token, children, link, task }: Entry, index: number): Rea
   const content = children.map(renderEntry)
   switch (token.type) {
     case "link_open":
-      return link ? <MessageLink key={index} link={link}>{content}</MessageLink> : content
+      // An edited destination must not inherit inspection or clipboard state.
+      return link ? <MessageLink key={index + ":" + link.href} link={link}>{content}</MessageLink> : content
     case "ordered_list_open":
       return <ol key={index} start={Number(token.attrGet("start") ?? 1)}>{content}</ol>
     case "table_open":
@@ -173,8 +188,8 @@ function renderEntry({ token, children, link, task }: Entry, index: number): Rea
     case "heading_open":
       return createElement(["h3", "h4", "h5"][Number(token.tag.slice(1)) - 1] ?? "h6", { key: index }, content)
   }
-  if (task) return <p key={index}>
-    <input type="checkbox" disabled checked={task.checked} aria-label={task.label} /> {content}
+  if (taskChecked !== undefined) return <p key={index}>
+    <input type="checkbox" disabled checked={taskChecked} aria-label={visibleText(children) || "List item"} /> {content}
   </p>
   return containers.has(token.tag) ? createElement(token.tag, { key: index }, content) : content
 }
@@ -186,10 +201,8 @@ export default memo(function CommentMarkdown({ source }: { source: string }) {
   </div>
 })
 
-/** Search and reply excerpts must never index a destination hidden by the link control. */
-export function visibleMarkdown(source: string): string {
-  const entries = parseMessage(source)
-  if (!entries) return ""
+/** Search, replies and accessible names share the same abbreviated destinations. */
+function visibleText(entries: Entry[]): string {
   function visible({ token, children, link }: Entry): string {
     if (link) {
       const caption = link.caption ? children.map(visible).join("") + " · " : ""
@@ -201,4 +214,9 @@ export function visibleMarkdown(source: string): string {
     return token.block ? text + " " : text
   }
   return entries.map(visible).join("").replace(/\s+/g, " ").trim()
+}
+
+export function visibleMarkdown(source: string): string {
+  const entries = parseMessage(source)
+  return entries ? visibleText(entries) : ""
 }

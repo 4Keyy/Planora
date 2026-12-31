@@ -209,6 +209,21 @@ describe("Completed page stable loading", () => {
     expect(requests).toHaveLength(1)
   })
 
+  it("honours reduced motion when paging the archive", async () => {
+    archiveApi([...Array.from({ length: 20 }, (_, i) => ({ ...work, id: "work-" + i })), home])
+    render(<CompletedTasksPage />)
+    const next = await screen.findByRole("button", { name: "Next page" })
+    const scroll = vi.spyOn(window, "scrollTo")
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(prefers-reduced-motion: reduce)" }))
+    try {
+      fireEvent.click(next)
+      expect(scroll).toHaveBeenCalledWith({ top: 0, behavior: "instant" })
+      expect(await screen.findByTestId("task-home")).toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("counts OR matches before paging and sends repeated categoryIds on the first read", async () => {
     localStorage.setItem("todos-cat-filter:viewer", '["cat","home"]')
     const rows = Array.from({ length: 20 }, (_, i) => ({ ...work, id: "work-" + i }))

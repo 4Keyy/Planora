@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from "react"
 import { Search, X } from "lucide-react"
+import { useReducedMotion } from "framer-motion"
+import { motion } from "@/components/ui/motion"
 import { useFriendList } from "@/hooks/use-friends"
 import { cn } from "@/lib/utils"
 import type { FriendDto, FriendRequestDto, PagedResult } from "@/types/auth"
@@ -23,6 +25,7 @@ const fold = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toL
 // The shared, session-scoped picker does the cross-page read only for a real name search.
 export function ContactDirectory({ friends, incoming, outgoing, changePage, children }: Props) {
   const [scope, setScope] = useState<Scope>("All")
+  const reduced = useReducedMotion()
   const [query, setQuery] = useState("")
   const [page, setPage] = useState(1)
   const input = useRef<HTMLInputElement>(null)
@@ -80,7 +83,7 @@ export function ContactDirectory({ friends, incoming, outgoing, changePage, chil
                 clear()
               }
             }} />
-          {query && <button type="button" className="grid h-11 w-11 place-items-center rounded-full hover:text-ink"
+          {query && <button type="button" className="grid h-11 w-11 place-items-center rounded-full transition-[color,background-color,transform] duration-fast hover:bg-paper-sunken hover:text-ink motion-safe:active:scale-95 motion-reduce:transition-none"
             aria-label="Clear contact search" onClick={clear}><X size={17} aria-hidden /></button>}
         </div>
         <div role="group" aria-label="Contact filters"
@@ -91,10 +94,14 @@ export function ContactDirectory({ friends, incoming, outgoing, changePage, chil
               <button type="button" key={label} aria-pressed={scope === label}
                 aria-label={count == null ? label : `${label} ${count}`}
                 onClick={() => { setScope(label); setPage(1) }}
-                className={cn("flex min-h-11 flex-wrap items-center justify-center gap-1.5 rounded-lg px-1 text-caption font-bold transition-[background-color,color,box-shadow,transform] duration-fast motion-safe:active:scale-[.98] motion-reduce:transition-none",
-                  scope === label ? "bg-paper text-ink shadow-sm" : "text-ink-muted hover:text-ink")}>
-                {label}
-                {count != null && <span className={cn("tabular-nums", label === "Incoming" && count > 0 && "text-accent")}>{count}</span>}
+                className={cn("relative flex min-h-11 flex-wrap items-center justify-center gap-1.5 rounded-lg px-1 text-caption font-bold transition-[background-color,color,transform] duration-fast motion-safe:active:scale-[.98] motion-reduce:transition-none",
+                  scope === label ? "text-ink" : "text-ink-muted hover:bg-paper/60 hover:text-ink")}>
+                {scope === label && <motion.span layoutId="profile-directory-scope" aria-hidden
+                  transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 34 }}
+                  className="absolute inset-0 rounded-lg border border-line-strong bg-paper shadow-sm" />}
+                <span className="relative">{label}</span>
+                {count != null && <span className={cn("relative rounded-full px-1.5 py-0.5 tabular-nums transition-colors duration-base motion-reduce:transition-none",
+                  label === "Incoming" && count > 0 ? "bg-ink text-paper" : "text-ink-muted")}>{count}</span>}
               </button>
             )
           })}

@@ -308,7 +308,7 @@ Critical files:
 | `app/(app)/layout.tsx` | the signed-in route group: renders `AppShell` (the sticky app bar, `<main id="main">`, the `container-app` column, the `AuthGuard`) once for all five signed-in routes, so the bar persists across them |
 | `app/(app)/template.tsx` | the page fade between signed-in routes (opacity only; nothing on the first page of a visit) |
 | `app/auth/layout.tsx` + `app/auth/template.tsx` | the auth frame and the card's entrance between auth routes |
-| `app/(app)/dashboard/page.tsx` | overview: `StatRow`, `WeekBars`, the `pathLength` progress ring, New task panel, undo-window delete |
+| `app/(app)/dashboard/page.tsx` | personal open buckets, seven complete days in `WeekBars`, New task panel, task list and undo-window delete |
 | `app/(app)/tasks/page.tsx` | the working list: masonry cards, `useListNavigation`, `SelectionBar`, `UpdatePill`, New task panel, undo-window delete |
 | `app/(app)/tasks/completed/page.tsx` | the archive, with the completion-date filter inside the QuickFilter plate |
 | `app/(app)/branch/[id]/page.tsx` | the same full task editor the modal shows, on its own URL so a card can be opened in a new tab |
