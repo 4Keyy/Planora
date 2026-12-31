@@ -1926,6 +1926,8 @@ as a refresh action and remove its rows.
 |---|---|---|
 | Archive day | Tasks still closed whose completion falls on that local day | Underline the day and repeat its full date and count above the result |
 | Four-week view | Four consecutive seven-day groups ending yesterday | Keep the 28 individual dates available in the daily map and table |
+| Compare weeks | Tasks still closed, closures per day and active days in two adjacent groups | Use one bar scale for both groups. Keep the chosen pair when opening the preceding week's list |
+| Dashboard totals | Today and closures without timestamps sit outside the seven bars | Give the bars one moving tab stop. Put both extra links after them in reading order |
 | Open deadlines | Overdue, today, later and undated tasks | The seven upcoming dates start tomorrow. When tomorrow becomes today, carry the selection to Today and update the address |
 | Deadline timing | Early, on the day, late and undated closures | Keep the four rows in bar order. Show the on-time numerator and dated denominator. With no dated tasks, explain why there is no percentage |
 
@@ -1934,6 +1936,10 @@ the viewer's day. An end date of 12 March remains 12 March for someone west
 of UTC, even when their completion belongs to 11 March. Show the report zone
 next to the period. Distinguish an empty interval from a failed request and
 from a previous result awaiting verification.
+
+On narrow phones, reserve two lines for the Dashboard headline in both its
+skeleton and loaded states. A one-line loading label can otherwise move the
+task list when a count arrives.
 
 Keep the period control mounted during a refresh. Preserve the number of
 pages the reader opened and their scroll anchor. When access or membership
@@ -1974,6 +1980,7 @@ Offer a direct route to the latest messages.
 | Find text | Highlight the visible words. Give a position within the matches | Closing search restores the trigger. A background refresh preserves the query |
 | Inspect a link | Keep the readable label and destination distinguishable | Reveal the full address on request. Excerpts and search use the visible text |
 | Attach a task | Show the attachment beside the draft and provide a removal control | Recheck access after returning. An uncertain retry states that it includes the original task |
+| Return to a conversation | Identify the restored draft and offer to discard it | Each thread has its own draft. Wait for a verified conversation before showing it |
 | Send | Keep the composer sized and the action locked while awaiting confirmation | Retry with the same command or check the latest history. Explicitly discarding a draft does not delete a delivered message |
 | Replace a friend code | Keep the square frame stable while the request runs | Hide an unconfirmed replacement and offer a fresh code. Describe only the version whose status is known |
 

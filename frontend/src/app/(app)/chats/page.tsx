@@ -18,6 +18,7 @@ import { useAuthStore } from "@/store/auth"
 import type { FriendDto } from "@/types/auth"
 import { sameUserId } from "@/types/todo"
 import { Conversation } from "./conversation"
+import { keepCurrentFriends } from "./drafts"
 
 const link = "inline-flex min-h-11 items-center gap-1 rounded-sm text-body-sm font-semibold text-accent hover:underline"
 const displayName = (f: FriendDto) => [f.firstName, f.lastName].filter(Boolean).join(" ").trim() || "Friend"
@@ -144,7 +145,10 @@ function Directory({ friends }: { friends: FriendDto[] }) {
 }
 
 function Messages({ viewer, friend }: { viewer: string; friend: string | null }) {
-  const { friends, friendStatus, retryFriends } = useFriendList(true)
+  const { friends, friendStatus, retryFriends, completeSnapshot } = useFriendList(true)
+  useEffect(() => {
+    if (completeSnapshot && friendStatus === "ready") keepCurrentFriends(viewer, friends)
+  }, [completeSnapshot, friendStatus, friends, viewer])
   // A background refresh retains the last verified list for this sign-in. Keep the same
   // conversation and pending command mounted until membership actually changes. The chat
   // API independently binds every read and write to the current friendship.

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import Link from "next/link"
-import { ArrowLeft, ArrowRight, RefreshCw, Timer } from "lucide-react"
+import { ArrowLeft, RefreshCw, Timer } from "lucide-react"
 import { Enter } from "@/components/animated/entrance"
 import { PageHeader } from "@/components/layout/page-header"
 import { StatusPanel } from "@/components/ui/status-panel"
@@ -12,13 +12,14 @@ import { useFeedSync, useRealtimeResync } from "@/lib/realtime/hooks"
 import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
 import { useAuthStore } from "@/store/auth"
 import {
-  countFor, getTaskStatistics, OPEN_BUCKETS, SCHEDULE, TIMING, validateDeadlines,
+  getTaskStatistics, OPEN_BUCKETS, SCHEDULE, TIMING, validateDeadlines,
   type StatisticsFilter, type StatisticsPeriod, type TaskStatistics,
 } from "@/lib/task-statistics"
 import { cn } from "@/lib/utils"
-import { ArchiveChart, linkStyle, panel } from "./archive-chart"
-import { deadlineLabels, selectionTitle, TaskDetail } from "./task-detail"
+import { linkStyle, panel } from "./archive-chart"
+import { deadlineLabels, TaskDetail } from "./task-detail"
 import { DeadlinePanels, Rhythm } from "./patterns"
+import { ArchiveExplorer, comparableWeek } from "./week-comparison"
 
 function initialFilter(params: URLSearchParams, report: TaskStatistics): StatisticsFilter {
   const name = params.get("bucket")
@@ -71,6 +72,7 @@ function PersonalInsights() {
   const params = useSearchParams()
   const [period, setPeriod] = useState<StatisticsPeriod>(params.get("days") === "28" ? 28 : 7)
   const [view, setView] = useState<View>()
+  const [comparison, setComparison] = useState({ calendar: "", index: 3 })
   const [error, setError] = useState(false)
   const selection = useRef<Partial<Record<StatisticsPeriod, StatisticsFilter>>>({})
   const request = useRef<AbortController | null>(null)
@@ -92,6 +94,11 @@ function PersonalInsights() {
         && (params.get("bucket") !== filter.bucket || !("date" in filter) || params.get("date") !== filter.date)
       if (moved) window.history.replaceState(null, "", queryFor(period, filter))
       selection.current[period] = filter
+      if (period === 28) {
+        const calendar = report.timeZone + "/" + report.from
+        setComparison(previous => previous.calendar === calendar ? previous
+          : { calendar, index: comparableWeek(report, filter) ?? 3 })
+      }
       setView({ report, filter, notice: movedToToday ? "The selected deadline is today."
         : moved ? "That date is outside this report. Showing the latest available selection." : undefined })
     } catch {
@@ -200,12 +207,8 @@ function PersonalInsights() {
           )}
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
             <Enter tier="panel" at={120} className="min-w-0">
-              <ArchiveChart report={view.report} filter={view.filter} select={select} />
-              <button onClick={() => document.getElementById("detail-heading")?.focus()}
-                className="flex min-h-12 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-body-sm font-semibold text-accent lg:hidden">
-                {selectionTitle(view.report, view.filter)} · {countFor(view.report, view.filter)}
-                <ArrowRight size={16} aria-hidden />
-              </button>
+              <ArchiveExplorer report={view.report} filter={view.filter} select={select} inspect={inspect}
+                index={comparison.index} change={index => setComparison({ ...comparison, index })} />
             </Enter>
             <Enter tier="panel" at={170} className="min-w-0">
               <TaskDetail key={queryFor(period, view.filter)} {...view} refresh={refresh} />

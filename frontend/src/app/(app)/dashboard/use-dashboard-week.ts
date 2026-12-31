@@ -12,7 +12,7 @@ type Calendar = { today: string; zone?: string }
 type Week = {
   total: number
   chart: WeekChart | null
-  archive?: Pick<TaskStatistics, "open" | "closedToday" | "closedWithoutTime">
+  archive?: Pick<TaskStatistics, "open" | "closedToday" | "closedWithoutTime" | "untilExclusive">
 }
 type Result = { viewer: string; epoch: number; week: Week | null }
 
@@ -29,7 +29,7 @@ async function readWeek(stamp: Calendar, signal: AbortSignal, current: () => boo
     return {
       total: closedInWindow,
       chart: weekChart(closedInWindow, days, true),
-      archive: { open, closedToday, closedWithoutTime },
+      archive: { open, closedToday, closedWithoutTime, untilExclusive: report.untilExclusive },
     }
   } catch (error) {
     // Older gateways do not serve this route. Never replace a failed/unauthorised

@@ -112,6 +112,7 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
   const [run, setRun] = useState(0)
   const { mounted } = useExitPresence(picker)
   const [confirmTask, setConfirmTask] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [remove, setRemove] = useState<number>()
   const input = useRef<HTMLTextAreaElement>(null)
   const last = page?.items.at(-1)?.seq
@@ -132,6 +133,7 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
       pinned.current = true
       setPicker(false)
       setConfirmTask(false)
+      setConfirmDiscard(false)
       setRemove(undefined)
     }
   }, [page])
@@ -146,7 +148,7 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
   return (
     <>
       <PageHeader title={<span className="[overflow-wrap:anywhere]">{name}</span>}
-        description={threadSeq ? "Thread #" + threadSeq : "Direct messages"} actions={
+        description={page && threadSeq ? "Thread #" + threadSeq : "Direct messages"} actions={
           <button className={action} disabled={busy} onClick={() => void chat.read(true)}>
             <RefreshCw size={15} aria-hidden /> Refresh
           </button>
@@ -181,10 +183,26 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
             pinned.current = true
             chat.send()
           }}>
+            {chat.restored && !pending && !!(draft || chat.held || attachment) && (
+              <div className="flex flex-wrap items-center justify-between gap-x-2 rounded-lg bg-paper-sunken px-3 text-caption">
+                <span role="status">Draft restored in this tab.</span>
+                <button type="button" className={action} disabled={busy} onClick={event => {
+                  event.currentTarget.focus({ preventScroll: true })
+                  setConfirmDiscard(true)
+                }}>Discard draft</button>
+              </div>
+            )}
             {target && <div className="flex flex-wrap items-center gap-x-3 text-body-sm">
-              {chat.deletedTarget ? "Message deleted. Choose a different reply." : "Replying to #" + target}
-              {!chat.deletedTarget && <span className="line-clamp-1 min-w-0 flex-1 text-ink-muted [overflow-wrap:anywhere]">
-                {excerpt(reader, page.items.find(m => m.seq === target))}
+              {chat.unavailableTarget && !pending
+                ? chat.targetDeleted ? "Message deleted. Choose a different reply." : "Reply target unavailable here."
+                : "Replying to #" + target}
+              {chat.unavailableTarget && !chat.targetRow && !pending && target !== threadSeq
+                && beforeSeq !== target + 1 && Number.isSafeInteger(target + 1) && (
+                  <button type="button" className={action} disabled={disabled}
+                    onClick={() => select({ threadSeq, beforeSeq: target + 1 }, { seq: target })}>Show message #{target}</button>
+                )}
+              {!chat.unavailableTarget && <span className="line-clamp-1 min-w-0 flex-1 text-ink-muted [overflow-wrap:anywhere]">
+                {excerpt(reader, chat.targetRow)}
               </span>}
               {chat.reply && !pending && <button type="button" className={action} disabled={disabled}
                 onClick={() => setReply(undefined)}>{threadSeq ? "Reply to thread" : "Cancel reply"}</button>}
@@ -213,14 +231,20 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
               onKeyDown={event => {
                 if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return
                 event.preventDefault()
-                if (!disabled && !chat.held && !event.repeat && !chat.deletedTarget && (draft.trim() || attachment)) {
+                if (!disabled && !chat.held && !event.repeat && !chat.unavailableTarget && (draft.trim() || attachment)) {
                   event.currentTarget.form?.requestSubmit()
                 }
               }}
               placeholder={target ? "Write a reply…" : "Write a message…"} />
             <p role="status" className={cn("text-body-sm", !chat.notice && "sr-only")}>{chat.notice}</p>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <button type="button" className={action} disabled={disabled || !!chat.held} onClick={() => { setRun(n => n + 1); setPicker(true) }}>
+              <button type="button" className={action} disabled={disabled || !!chat.held} onClick={event => {
+                // WebKit can leave the composer focused after a pointer click.
+                // Give the dialog a stable return target before it opens.
+                event.currentTarget.focus({ preventScroll: true })
+                setRun(n => n + 1)
+                setPicker(true)
+              }}>
                 <Paperclip size={15} aria-hidden /> Attach task
               </button>
               <span className="ml-auto text-caption tabular-nums text-ink-muted">
@@ -231,7 +255,7 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
                 <Button type="button" variant="ghost" disabled={busy} onClick={chat.check}>Check chat</Button>
                 <Button type="button" variant="ghost" disabled={busy} onClick={chat.discard}>Discard draft</Button>
               </>}
-              <Button type="submit" disabled={!pending && (!!chat.held || chat.deletedTarget || (!draft.trim() && !attachment))} loading={busy}>
+              <Button type="submit" disabled={!pending && (!!chat.held || chat.unavailableTarget || (!draft.trim() && !attachment))} loading={busy}>
                 <Send size={16} aria-hidden /> {pending ? "Retry send" : "Send"}
               </Button>
             </div>
@@ -249,6 +273,10 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
               pinned.current = true
               chat.send()
             }} />
+          <ConfirmDialog isOpen={confirmDiscard} title="Discard draft?" confirmText="Discard"
+            description="This removes the unsent text and any task link from this draft."
+            onClose={() => setConfirmDiscard(false)}
+            onConfirm={() => { setConfirmDiscard(false); chat.discard() }} />
           <ConfirmDialog isOpen={!!remove} title="Delete message?" confirmText="Delete"
             description="The text and any task link will be removed. Replies stay in the thread."
             onClose={() => setRemove(undefined)}

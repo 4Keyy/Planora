@@ -1993,8 +1993,9 @@ notifications from June were still in the bell.
   calendar. The previous 7 or 28 complete days and today have separate totals.
   Reopening a task removes its prior completion from the current view. A later
   completion uses the new timestamp. Hiding or removing a task also changes earlier
-  counts. These numbers cannot establish a history of all work or a period-over-period
-  trend. Opening a bucket rechecks access and the exact summary snapshot.
+  counts. A comparison describes the tasks that remain closed in one current
+  snapshot. It cannot reconstruct earlier snapshots or measure historical output.
+  Opening a bucket rechecks access and the exact summary snapshot.
 - **Insights.** Daily and weekly bars open the corresponding task list. The 28-day
   map and the table expose every day. The mean and median include zeroes. Runs
   count consecutive complete days with at least one task still closed, bounded by
@@ -2003,6 +2004,11 @@ notifications from June were still in the bell.
   that window. With no dated closures there is no percentage. Rescheduling can
   change this measure because it uses the current deadline. Overdue tasks split
   at seven days. The due calendar opens the tasks on each of the next seven dates.
+- **Compare weeks.** Select one of the last three seven-day groups to compare
+  it with the preceding seven days. The latest group ends yesterday. The cards
+  show the difference in tasks, average per day including zeroes, and days with
+  at least one closure. Selecting either card opens its tasks. A group with
+  zero closures still has a meaningful count difference.
 - **Focus.** An owner can run or pause one timer, resume it, stop it, delete a session
   or switch directly to a different open root. Switching ends the old session and
   starts the next at one server instant. A completed task can still have its timer
@@ -2032,6 +2038,12 @@ Messages support replies and a thread view. Reading advances the current user's
 position only. Unread counts exclude deleted and self-authored messages. Deleting an
 own message clears its text and task reference. A placeholder preserves the order
 and links from other replies. Notifications contain a generic message notice.
+
+Each thread and the main conversation have their own drafts for this tab.
+Leaving and returning within the app restores a draft after the server confirms
+the same friendship. Reloading the tab or signing out clears drafts. An uncertain
+send waits for an explicit retry using the original command. Discarding a draft
+leaves any message already delivered in the conversation.
 
 A task card points to an existing visible root owned by the sender. The recipient
 must already have access. Sending a card never grants access, adds a worker or

@@ -19,6 +19,8 @@ const viewerId = () => selectViewer(useAuthStore.getState())
 export interface FriendList {
   friends: FriendDto[]
   friendStatus: "loading" | "ready" | "error"
+  /** Only a single complete response can establish absence without a page-boundary race. */
+  completeSnapshot?: boolean
   retryFriends: () => void
 }
 
@@ -49,8 +51,9 @@ const PAGE_LIMIT = 50
 // Keep profile-specific requests out of every surface that offers a friend picker.
 export { retry as friendListRetry, viewerId as friendViewerId }
 
-async function fetchAllFriends(signal: AbortSignal): Promise<FriendDto[]> {
+async function fetchAllFriends(signal: AbortSignal) {
   const byId = new Map<string, FriendDto>()
+  let completeSnapshot = false
   let page = 1
   let retries = 0
 
@@ -78,13 +81,15 @@ async function fetchAllFriends(signal: AbortSignal): Promise<FriendDto[]> {
     // A friendship accepted while the pages load can shift a friend across a page boundary; keep
     // each friend once.
     for (const friend of items) byId.set(friend.id, friend)
+    completeSnapshot = page === 1 && data?.pageNumber === 1 && data.hasNextPage === false
+      && Array.isArray(data.items) && items.length === byId.size && data.totalCount === byId.size
     // The server says when it is done; a page shorter than the size it applied is the last one too.
     if (!data?.hasNextPage || items.length < (data.pageSize || PAGE_SIZE)) break
     page++
     if (page > PAGE_LIMIT) break
   }
 
-  return [...byId.values()]
+  return { friends: [...byId.values()], completeSnapshot }
 }
 
 /** One paging loop for every picker and name resolver in this session. */
@@ -104,10 +109,10 @@ function readFriends(force: boolean): Promise<FriendDto[]> {
 
   const controller = new AbortController()
   const promise = fetchAllFriends(controller.signal)
-    .then((value) => {
+    .then(({ friends, completeSnapshot }) => {
       if (!isCurrent()) return EMPTY
-      publish({ friends: value, friendStatus: "ready", at: Date.now(), generation })
-      return value
+      publish({ friends, friendStatus: "ready", completeSnapshot, at: Date.now(), generation })
+      return friends
     })
     .catch((error: unknown) => {
       if (!isCurrent()) return EMPTY
@@ -141,8 +146,8 @@ export function useFriendList(enabled: boolean): FriendList {
     if (enabled && userId) void getCachedFriends().catch(() => undefined)
   }, [enabled, userId, current.generation])
 
-  const { friends, friendStatus } = current
-  return { friends, friendStatus, retryFriends }
+  const { friends, friendStatus, completeSnapshot } = current
+  return { friends, friendStatus, completeSnapshot: friendStatus === "ready" && !!completeSnapshot, retryFriends }
 }
 
 export function useFriends(enabled: boolean): FriendDto[] {

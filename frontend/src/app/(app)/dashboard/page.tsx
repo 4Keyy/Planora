@@ -1,11 +1,11 @@
 "use client"
 
-import { useEffect, useMemo, useState, useCallback, useRef } from "react"
+import { lazy, Suspense, useEffect, useMemo, useState, useCallback, useRef } from "react"
 import { useCollapseScroll } from "@/hooks/use-collapse-scroll"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { AnimatePresence } from "framer-motion"
-import { Plus, CheckCircle2, AlertTriangle, CalendarClock, Users, ArrowRight } from "lucide-react"
+import { Plus, CheckCircle2, AlertTriangle, ArrowRight } from "lucide-react"
 import { api, parseApiResponse, type ApiResponse } from "@/lib/api"
 import { readTaskPage } from "@/lib/task-pages"
 import { useAuthStore } from "@/store/auth"
@@ -34,7 +34,7 @@ import { TASK_GRID_BREAKPOINTS, TASK_GRID_COLUMNS } from "@/lib/task-grid"
 import { CreatePlatePlaceholder } from "@/components/todos/plate-placeholder"
 import { sortTasks, getTaskWeight } from "@/utils/sort-tasks"
 import { putBack } from "@/utils/todo-utils"
-import { calendarDayOf, localDay } from "@/lib/calendar-date"
+import { calendarDayOf } from "@/lib/calendar-date"
 import { useDashboardWeek } from "./use-dashboard-week"
 import { TodoSkeleton } from "@/components/todos/todo-skeleton"
 import { StatusPanel } from "@/components/ui/status-panel"
@@ -42,7 +42,6 @@ import { Pagination } from "@/components/ui/pagination"
 import { FIELD_LABEL_CLASS } from "@/components/ui/field-label"
 import { NumberRoll } from "@/components/ui/number-roll"
 import { WeekBars } from "@/components/ui/week-bars"
-import { StatRow } from "@/components/ui/stat-row"
 import { useNewTaskShortcut } from "@/hooks/use-new-task-shortcut"
 import { UndoBar, useUndoableAction } from "@/components/ui/undo-bar"
 import { openSubtaskCountPatch, useListCompletion } from "../tasks/use-list-completion"
@@ -57,6 +56,8 @@ import { rememberOrigin } from "@/lib/shared-origin"
 import { barClearance, holdScroll, isScrollHeld } from "@/lib/scroll-hold"
 import { KeyHintsDock } from "@/components/todos/keyboard-hints"
 
+const PageStats = lazy(() => import("./page-stats"))
+const closureLink = "flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-x-1 rounded-md bg-paper-sunken px-2 py-1 font-medium transition-colors duration-fast hover:bg-accent/10 hover:text-ink active:bg-accent/15"
 const FIRST_RUN_STORAGE_KEY = "planora-first-run"
 const DUE_FILTERS = [
   { id: "overdue", label: "Overdue" },
@@ -341,33 +342,6 @@ export default function DashboardPage() {
     const filtered = todos.filter(t => t.isCompletedByViewer !== true)
     return sortTasks(filtered, user?.userId)
   }, [todos, user?.userId])
-
-  /**
-   * The three questions a person actually arrives at a dashboard with: what is
-   * late, what is today, and what are other people waiting on me for. A total —
-   * which is all this hero used to say — answers none of them.
-   *
-   * Computed from the active list already in memory: no extra request, and the
-   * numbers cannot disagree with the cards underneath them.
-   */
-  const heroStats = useMemo(() => {
-    // Due dates are calendar days; "today" is the viewer's own (lib/calendar-date).
-    const today = localDay()
-
-    let overdue = 0
-    let dueToday = 0
-    let shared = 0
-
-    for (const t of activeTodos) {
-      const dueDay = calendarDayOf(t.dueDate)
-      if (dueDay) {
-        if (dueDay < today) overdue++
-        else if (dueDay === today) dueToday++
-      }
-      if (t.hasSharedAudience ?? (t.isPublic || (t.sharedWithUserIds?.length ?? 0) > 0)) shared++
-    }
-    return { overdue, dueToday, shared }
-  }, [activeTodos])
 
   const totalPages = Math.ceil(totalCount / pageSize)
   const lastPage = Math.max(1, totalPages)
@@ -674,7 +648,7 @@ export default function DashboardPage() {
               tier="text"
               at={DASH.headline}
               ready={headlineKnown || (todosLoaded && week !== undefined)}
-              className="mt-2 text-title font-bold tracking-tight text-ink sm:text-display-sm"
+              className="mt-2 text-title font-bold tracking-tight text-ink max-[375px]:min-h-[2lh] max-[375px]:content-center sm:text-display-sm"
             >
               {headlineKnown ? (
                 <>
@@ -701,6 +675,7 @@ export default function DashboardPage() {
                     <Link
                       key={id}
                       href={`/insights?bucket=${id}`}
+                      tabIndex={0}
                       prefetch={false}
                       className={cn(
                         "flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-x-1 rounded-md border px-2 py-1 text-caption font-medium transition-colors duration-fast",
@@ -720,31 +695,25 @@ export default function DashboardPage() {
                 <p className="mt-4 flex flex-wrap gap-x-2 text-caption text-ink-muted">
                   <span>On this page</span>·<span>Opens all tasks</span>
                 </p>
-                <StatRow
-                  className="mt-2 grid grid-cols-2 sm:flex lg:grid xl:flex [&>button]:min-h-11 [&>button]:gap-1 [&>button]:px-2 max-sm:[&>button>svg]:hidden"
-                  entranceAt={DASH.stats}
-                  ready={todosLoaded}
-                  stats={[
-                    { id: "overdue", label: "overdue", value: countsKnown ? heroStats.overdue : null, icon: AlertTriangle, tone: "alert", onSelect: () => router.push("/tasks") },
-                    { id: "today", label: "due today", value: countsKnown ? heroStats.dueToday : null, icon: CalendarClock, onSelect: () => router.push("/tasks") },
-                    { id: "shared", label: "shared", value: countsKnown ? heroStats.shared : null, icon: Users, onSelect: () => router.push("/tasks") },
-                  ]}
-                />
+                <Suspense fallback={<div className="mt-2 h-24 sm:h-11 lg:h-24 xl:h-11" />}>
+                  <PageStats tasks={activeTodos} today={stamp.today} known={countsKnown} ready={todosLoaded}
+                    at={DASH.stats} openTasks={() => router.push("/tasks")} />
+                </Suspense>
               </>
             )}
           </div>
 
           <div className="min-w-0 border-t border-line pt-6 lg:w-96 lg:flex-shrink-0 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
-            <div className="min-h-[7.5rem] min-w-0" aria-busy={week === undefined} data-dashboard-week="">
+            <div className="min-h-40 min-w-0" aria-busy={week === undefined} data-dashboard-week="">
               <Enter as="p" tier="text" at={DASH.weekLabel}
                 className={cn(FIELD_LABEL_CLASS, "flex flex-wrap items-center justify-between gap-x-2 gap-y-7")}>
                 {archive ? (
                   <>
-                    <Link href="/insights" prefetch={false} className="touch-target flex items-center gap-1 text-accent hover:underline">
+                    <Link href="/insights" tabIndex={0} prefetch={false} className="touch-target flex items-center gap-1 text-accent hover:underline">
                       Insights · 7 full days
                       <ArrowRight className="hidden h-4 w-4 sm:block" aria-hidden="true" />
                     </Link>
-                    <Link href="/focus" prefetch={false} className="touch-target text-accent hover:underline">Focus</Link>
+                    <Link href="/focus" tabIndex={0} prefetch={false} className="touch-target text-accent hover:underline">Focus</Link>
                   </>
                 ) : "Last 7 days"}
               </Enter>
@@ -767,10 +736,16 @@ export default function DashboardPage() {
                     <WeekBars interactive={!!archive} className={archive ? undefined : "mt-3"} entranceAt={DASH.week} chart={week.chart} />
                   ) : <p className="mt-3 text-caption text-ink-muted">Daily breakdown unavailable</p>}
                   {archive && (
-                    <p className="flex flex-wrap justify-between gap-x-2 text-caption tabular-nums text-ink-muted">
-                      <span>Today {archive.closedToday}</span>
-                      <span>No date {archive.closedWithoutTime}</span>
-                    </p>
+                    <div className="mt-2 grid grid-cols-2 gap-2 text-caption tabular-nums text-ink-muted">
+                      <Link href={"/insights?bucket=closedDay&date=" + archive.untilExclusive} tabIndex={0} prefetch={false}
+                        className={closureLink}>
+                        Closed today <strong className="text-ink">{archive.closedToday}</strong>
+                      </Link>
+                      <Link href="/insights?bucket=closedWithoutTime" tabIndex={0} prefetch={false}
+                        aria-label={"Closed · No timestamp " + archive.closedWithoutTime} className={closureLink}>
+                        No timestamp <strong className="text-ink">{archive.closedWithoutTime}</strong>
+                      </Link>
+                    </div>
                   )}
                 </>
               )}

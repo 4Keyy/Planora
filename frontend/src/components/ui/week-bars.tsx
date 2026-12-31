@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { useState } from "react"
 import { useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { useEnter, useEnterEach } from "@/components/animated/entrance"
@@ -22,6 +23,7 @@ export interface WeekBarsProps {
 export function WeekBars({ chart, className, entranceAt = 0, ready = true, interactive = false }: WeekBarsProps) {
   const labels = useEnterEach("text", { at: entranceAt })
   const { days } = chart
+  const [tabStop, setTabStop] = useState(days.length - 1)
   const peak = Math.max(1, ...days.map((d) => d.closed))
 
   return (
@@ -81,7 +83,8 @@ export function WeekBars({ chart, className, entranceAt = 0, ready = true, inter
         <div className="absolute inset-0 grid grid-cols-7 gap-1" role="group" aria-label="Closed tasks by date">
           {days.map((d, index) => (
             <Link key={d.date} href={"/insights?bucket=closedDay&date=" + d.date} prefetch={false}
-              title={d.title} aria-label={d.title + " closed"} tabIndex={index === 6 ? 0 : -1}
+              title={d.title} aria-label={d.title + " closed"} tabIndex={index === tabStop ? 0 : -1}
+              onFocus={() => setTabStop(index)}
               aria-keyshortcuts="ArrowLeft ArrowRight Home End"
               onKeyDown={event => {
                 if (event.altKey || event.metaKey || event.ctrlKey) return

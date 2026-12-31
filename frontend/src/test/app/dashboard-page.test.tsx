@@ -23,8 +23,8 @@ import { TodoPriority, TodoStatus, type CreateTodoPayload, type Todo, type Updat
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
 vi.mock("next/navigation", () => ({ useRouter: () => router, usePathname: () => "/dashboard" }))
 vi.mock("next/link", () => ({
-  default: ({ href, children, onKeyDown, tabIndex, title }: HTMLAttributes<HTMLAnchorElement> & { href: string }) =>
-    <a href={href} title={title} onKeyDown={onKeyDown} tabIndex={tabIndex}>{children}</a>,
+  default: ({ href, children, onKeyDown, onFocus, tabIndex, title, "aria-label": label }: HTMLAttributes<HTMLAnchorElement> & { href: string }) =>
+    <a href={href} title={title} aria-label={label} onKeyDown={onKeyDown} onFocus={onFocus} tabIndex={tabIndex}>{children}</a>,
 }))
 
 const live = vi.hoisted(() => ({ feed: undefined as ((signal: { actorId?: string }) => void) | undefined }))
@@ -995,8 +995,12 @@ describe("Dashboard", () => {
       expect(screen.getByText("Including shared tasks")).toBeInTheDocument()
       expect(screen.getByText("My visible top-level tasks")).toBeInTheDocument()
       expect(screen.getByText(/^16 still closed from the previous seven full days/)).toBeInTheDocument()
-      expect(screen.getByText("Today 2")).toBeInTheDocument()
-      expect(screen.getByText("No date 3")).toBeInTheDocument()
+      expect(screen.getByRole("link", { name: "Closed today 2" })).toHaveAttribute(
+        "href", "/insights?bucket=closedDay&date=" + report().untilExclusive,
+      )
+      expect(screen.getByRole("link", { name: "Closed · No timestamp 3" })).toHaveAttribute(
+        "href", "/insights?bucket=closedWithoutTime",
+      )
       for (const [bucket, n] of Object.entries(report().open)) {
         expect(document.querySelector(`a[href="/insights?bucket=${bucket}"]`)).toHaveTextContent(String(n))
       }
@@ -1005,6 +1009,9 @@ describe("Dashboard", () => {
       expect(dates).toHaveLength(7)
       expect(dates[0]).toHaveAttribute("href", "/insights?bucket=closedDay&date=" + report().days[0].date)
       fireEvent.keyDown(dates[6], { key: "Home" })
+      expect(dates[0]).toHaveFocus()
+      expect([...dates].filter(day => day.tabIndex === 0)).toEqual([dates[0]])
+      fireEvent.keyDown(dates[0], { key: "ArrowRight", altKey: true })
       expect(dates[0]).toHaveFocus()
       fireEvent.keyDown(dates[0], { key: "ArrowLeft" })
       expect(dates[6]).toHaveFocus()
@@ -1043,7 +1050,7 @@ describe("Dashboard", () => {
       expect(signal.aborted).toBe(true)
       await act(async () => request.resolve(report()))
       weeklyTotal(0)
-      expect(screen.queryByText("Today 2")).toBeNull()
+      expect(screen.queryByRole("link", { name: "Closed today 2" })).toBeNull()
     })
 
     it.each([

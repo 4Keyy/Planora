@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { useRealtimeResync } from "@/lib/realtime/hooks"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import Insights from "@/app/(app)/insights/page"
@@ -26,6 +27,13 @@ function report(n: 7 | 28): TaskStatistics {
     snapshot: "sensitive-snapshot",
   }
 }
+function weeklyReport(closed: number[], end = "2026-03-11", timeZone = "UTC"): TaskStatistics {
+  return {
+    ...report(28), timeZone, untilExclusive: end, from: addDays(end, -28),
+    days: closed.map((n, i) => ({ date: addDays(end, i - 28), closed: n })),
+    closedInWindow: closed.reduce((a, b) => a + b, 0),
+  }
+}
 beforeEach(() => {
   viewer.user.userId = "owner"
   vi.mocked(getTaskStatistics).mockImplementation(async days => report(days))
@@ -41,6 +49,99 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 describe("Insights", () => {
+  it("compares adjacent full weeks, including zero days, without fetching either list until requested", async () => {
+    const user = userEvent.setup()
+    const r = weeklyReport([
+      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 2, 0, 0, 0, 0,
+      0, 2, 2, 1, 0, 0, 0,
+      1, 0, 0, 0, 0, 0, 1,
+    ])
+    history.replaceState(null, "", "/insights?days=28&bucket=closedWindow&weekIndex=2")
+    vi.mocked(getTaskStatistics).mockResolvedValue(r)
+    render(<Insights />)
+    const comparison = within(await screen.findByRole("region", { name: "Compare weeks" }))
+    const chosen = comparison.getByRole("radio", { name: "Feb 25" })
+    expect(chosen).toBeChecked()
+    expect(comparison.getByRole("status")).toHaveTextContent("3 more tasks")
+    const current = comparison.getByRole("button", { name: /Feb 25 – Mar 3/ })
+    expect(current).toHaveTextContent("0.71 per day")
+    expect(current).toHaveTextContent("3 active days")
+    expect(current).toHaveAttribute("aria-pressed", "true")
+    chosen.focus()
+    await user.keyboard("{ArrowLeft}")
+    expect(comparison.getByRole("radio", { name: "Feb 18" })).toBeChecked()
+    expect(comparison.getByRole("status")).toHaveTextContent("2 more tasks")
+    expect(comparison.getByRole("button", { name: /Feb 18 – Feb 24/ })).toHaveTextContent("1 active day")
+    expect(comparison.getByRole("button", { name: /Feb 11 – Feb 17/ })).toHaveTextContent("0 per day")
+    expect(comparison.getByRole("status")).not.toHaveTextContent(/%|NaN|Infinity/)
+    await user.click(comparison.getByRole("radio", { name: "Mar 4" }))
+    expect(comparison.getByRole("status")).toHaveTextContent("3 fewer tasks")
+    expect(getTaskStatistics).toHaveBeenCalledTimes(1)
+    expect(getStatisticsItems).toHaveBeenCalledTimes(1)
+    for (const [weekIndex, label] of [[3, "Mar 4 – Mar 10"], [2, "Feb 25 – Mar 3"]] as const) {
+      await user.click(comparison.getByRole("button", { name: new RegExp(label) }))
+      expect(location.search).toBe("?days=28&bucket=closedWindow&weekIndex=" + weekIndex)
+      expect(getStatisticsItems).toHaveBeenLastCalledWith(r, { bucket: "closedWindow", weekIndex },
+        expect.any(AbortSignal), undefined)
+      await waitFor(() => expect(screen.getByRole("heading", { name: label })).toHaveFocus())
+      expect(comparison.getByRole("radio", { name: "Mar 4" })).toBeChecked()
+    }
+    expect(getTaskStatistics).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps an empty week pair honest and follows archive bar selections", async () => {
+    const r = weeklyReport(Array(28).fill(0))
+    vi.mocked(getTaskStatistics).mockResolvedValue(r)
+    history.replaceState(null, "", "/insights?days=28")
+    render(<Insights />)
+    const comparison = within(await screen.findByRole("region", { name: "Compare weeks" }))
+    expect(comparison.getAllByRole("radio")).toHaveLength(3)
+    expect(comparison.getByRole("status")).toHaveTextContent("No tasks remain closed in either week")
+    fireEvent.click(within(screen.getByRole("group", { name: "Select a week" })).getAllByRole("button")[0])
+    expect(comparison.getByRole("radio", { name: "Feb 18" })).toBeChecked()
+    const first = comparison.getByRole("button", { name: /Feb 11 – Feb 17/ })
+    expect(first).toHaveTextContent("0 active days")
+    expect(first).toHaveAttribute("aria-pressed", "true")
+    expect(getStatisticsItems).not.toHaveBeenCalled()
+    expect(screen.getByText("No tasks in this selection.")).toBeVisible()
+  })
+
+  it("recalculates the comparison from the replacement snapshot when the report zone changes", async () => {
+    history.replaceState(null, "", "/insights?days=28&bucket=closedWindow&weekIndex=3")
+    const next = weeklyReport([...Array(21).fill(0), 1, 0, 0, 0, 0, 0, 0], "2026-03-12", "Pacific/Kiritimati")
+    vi.mocked(getTaskStatistics).mockResolvedValueOnce(report(28)).mockResolvedValueOnce({ ...next, snapshot: "replacement" })
+    render(<Insights />)
+    const panel = await screen.findByRole("region", { name: "Compare weeks" })
+    expect(within(panel).getByRole("status")).toHaveTextContent("7 tasks")
+    fireEvent.click(within(panel).getByRole("radio", { name: "Feb 18" }))
+    act(() => vi.mocked(useRealtimeResync).mock.lastCall![0]())
+    const radio = await screen.findByRole("radio", { name: "Mar 5" })
+    expect(radio).toBeChecked()
+    const replacement = within(screen.getByRole("region", { name: "Compare weeks" }))
+    expect(replacement.getByRole("status")).toHaveTextContent("1 more task")
+    expect(replacement.getByRole("button", { name: /Mar 5 – Mar 11/ })).toHaveTextContent("0.14 per day")
+    expect(screen.queryByRole("radio", { name: "Feb 18" })).toBeNull()
+  })
+
+  it("keeps the comparison after hiding private rows and returning to the same calendar", async () => {
+    history.replaceState(null, "", "/insights?days=28&bucket=closedWindow&weekIndex=3")
+    const visibility = vi.spyOn(document, "visibilityState", "get")
+    try {
+      render(<Insights />)
+      const radio = await screen.findByRole("radio", { name: "Feb 18" })
+      fireEvent.click(radio)
+      expect(radio).toBeChecked()
+      visibility.mockReturnValue("hidden")
+      fireEvent(document, new Event("visibilitychange"))
+      expect(screen.queryByRole("region", { name: "Compare weeks" })).toBeNull()
+      visibility.mockReturnValue("visible")
+      fireEvent(document, new Event("visibilitychange"))
+      expect(await screen.findByRole("radio", { name: "Feb 18" })).toBeChecked()
+      expect(getTaskStatistics).toHaveBeenCalledTimes(2)
+    } finally { visibility.mockRestore() }
+  })
+
   it.each([7, 28] as const)("keeps a deadline that rolled into today and corrects the URL (%i days)", async days => {
     history.replaceState(null, "", "/insights?days=" + days + "&bucket=dueDay&date=2026-03-11")
     render(<Insights />)
@@ -191,6 +292,7 @@ describe("Insights", () => {
   it("requests four full weeks and exposes the same 28 daily values in the table", async () => {
     render(<Insights />)
     await screen.findByText("Archive draft")
+    expect(screen.queryByRole("region", { name: "Compare weeks" })).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "28 days" }))
     await waitFor(() => expect(getTaskStatistics).toHaveBeenCalledWith(28, expect.any(AbortSignal)))
     fireEvent.click(await screen.findByRole("button", { name: "Explore 28 days" }))

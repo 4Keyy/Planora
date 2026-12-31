@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { isAxiosError } from "axios"
 import {
   getMessages, markChatRead, removeMessage, sendMessage,
@@ -6,6 +6,7 @@ import {
 } from "@/lib/chats"
 import { useFeedSync } from "@/lib/realtime/hooks"
 import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
+import { forgetConversation, rememberDraft, savedConversation } from "./drafts"
 
 type HeldCard = { id: string; context: string; epoch: number }
 type Position = { seq: number; selection: ChatSelection }
@@ -13,56 +14,81 @@ type Jump = { seq: number; back?: Position }
 type Change = { send: Outgoing } | { remove: number } | { read: number }
 const status = (error: unknown) => isAxiosError(error) ? error.response?.status : undefined
 const denied = (code?: number) => code === 401 || code === 403 || code === 404
+const uncertain = "Delivery not confirmed. Retry the same message or check the conversation."
 
 export function useConversation(viewer: string, friend: string) {
-  const [selection, setSelection] = useState<ChatSelection>({})
+  const saved = savedConversation(viewer, friend)
+  const [selection, setSelection] = useState<ChatSelection>(() => saved?.active ? { threadSeq: saved.active } : {})
   const [jump, setJump] = useState<Jump>()
   const [page, setPage] = useState<ChatPage>()
   const [error, setError] = useState<"unavailable" | "failed">()
   const [draft, setDraft] = useState("")
+  const [restored, setRestored] = useState(false)
   const [card, setAttachment] = useState<ChatTask | HeldCard>()
   const attachment = card && "displayTitle" in card ? card : undefined
   const held = card && "context" in card ? card : undefined
   const [reply, setReply] = useState<number>()
-  const [missingRoot, setMissingRoot] = useState(false)
+  const [rootState, setRootState] = useState<"available" | "deleted" | "missing">("missing")
   const [pending, setPending] = useState<Outgoing>()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState("")
   const reading = useRef<AbortController | null>(null)
   const writing = useRef<AbortController | null>(null)
   const lifetime = useRef<AbortSignal | null>(null)
-  const context = useRef<string | undefined>(undefined)
+  const context = useRef(saved?.context)
+  const resume = useRef(true)
   const blocked = useRef(false)
   const refreshAfterWrite = useRef(false)
 
-  const newConversation = useCallback(() => {
+  // Persist only after the history API verifies this exact friendship. Pagination
+  // changes the rows on screen, never the draft's thread.
+  useLayoutEffect(() => {
+    if (!page || busy || writing.current || lifetime.current?.aborted || context.current !== page.context) return
+    rememberDraft(viewer, friend, page.context, selection.threadSeq, {
+      body: draft, reply, taskId: card?.id, pending,
+    })
+  }, [busy, card?.id, draft, friend, page, pending, reply, selection.threadSeq, viewer])
+
+  const reset = useCallback(() => {
+    forgetConversation(viewer, friend)
     context.current = undefined
     setPage(undefined)
     setAttachment(undefined)
     setReply(undefined)
     setPending(undefined)
     setDraft("")
+    setRestored(false)
     setSelection({})
     setJump(undefined)
+  }, [viewer, friend])
+
+  const newConversation = useCallback(() => {
+    reset()
     setNotice("Conversation changed. Check the latest messages before sending again.")
+  }, [reset])
+
+  const holdTask = useCallback(() => {
+    const binding = context.current
+    const epoch = sessionEpoch()
+    setAttachment(current => {
+      if (!binding || !current) return undefined
+      return "context" in current ? current : { id: current.id, context: binding, epoch }
+    })
   }, [])
 
   const unavailable = useCallback((code?: number) => {
-    setPage(undefined)
-    setAttachment(undefined)
     if (denied(code)) {
       // No automatic reads after access loss. A manual retry starts a new unbound page.
       blocked.current = true
-      context.current = undefined
-      setSelection({})
+      reset()
       setNotice("")
-      setDraft("")
-      setReply(undefined)
-      setPending(undefined)
-      setJump(undefined)
       setError("unavailable")
-    } else setError("failed")
-  }, [])
+    } else {
+      setPage(undefined)
+      holdTask()
+      setError("failed")
+    }
+  }, [holdTask, reset])
 
   const read = useCallback(async (clear = false) => {
     if (blocked.current || lifetime.current?.aborted || document.visibilityState === "hidden") return
@@ -83,13 +109,26 @@ export function useConversation(viewer: string, friend: string) {
       // The newest 30 replies may not contain the root. Resolve that one row using the
       // same binding before offering the default reply target. Never splice old rows in.
       const root = selection.threadSeq
-      let available = !root || result.items.some(m => m.seq === root && !m.deleted)
-      if (root && !result.items.some(m => m.seq === root) && Number.isSafeInteger(root + 1)) {
+      let rootRow = result.items.find(m => m.seq === root)
+      if (root && !rootRow && Number.isSafeInteger(root + 1)) {
         const first = await getMessages(viewer, friend, { threadSeq: root, beforeSeq: root + 1 }, c.signal, result.context)
         if (c.signal.aborted) return
-        available = first.items.some(m => m.seq === root && !m.deleted)
+        rootRow = first.items.find(m => m.seq === root)
       }
-      setMissingRoot(!available)
+      setRootState(!rootRow ? "missing" : rootRow.deleted ? "deleted" : "available")
+      if (resume.current) {
+        resume.current = false
+        const previous = savedConversation(viewer, friend)
+        const entry = previous?.context === result.context ? previous.drafts.get(root) : undefined
+        if (entry) {
+          setDraft(entry.body)
+          setReply(entry.reply)
+          setPending(entry.pending)
+          setRestored(!entry.pending)
+          if (entry.pending) setNotice(uncertain)
+          else if (entry.taskId) setAttachment({ id: entry.taskId, context: result.context, epoch: sessionEpoch() })
+        }
+      }
       setPage(result)
     } catch (error) {
       if (c.signal.aborted) return
@@ -108,12 +147,7 @@ export function useConversation(viewer: string, friend: string) {
     const hide = () => {
       reading.current?.abort()
       setPage(undefined)
-      const binding = context.current
-      const epoch = sessionEpoch()
-      setAttachment(current => {
-        if (!binding || !current) return undefined
-        return "context" in current ? current : { id: current.id, context: binding, epoch }
-      })
+      holdTask()
     }
     const visibility = () => document.visibilityState === "hidden" ? hide() : void read(true)
     const show = (event: PageTransitionEvent) => { if (event.persisted) void read(true) }
@@ -133,7 +167,7 @@ export function useConversation(viewer: string, friend: string) {
       window.removeEventListener("pagehide", hide)
       abort()
     }
-  }, [read])
+  }, [holdTask, read])
   useFeedSync(({ taskId }) => {
     // Keep an unrelated draft card. The server checks its audience again before delivery.
     if (card && card.id.toLowerCase() === taskId?.toLowerCase()) {
@@ -163,15 +197,21 @@ export function useConversation(viewer: string, friend: string) {
     reading.current?.abort()
     setPage(undefined)
     setJump(undefined)
-    setAttachment(undefined)
-    setReply(undefined)
-    setSelection({})
+    holdTask()
+    setSelection(selection.threadSeq ? { threadSeq: selection.threadSeq } : {})
   }
 
   function select(next: ChatSelection, destination?: Jump) {
     if (writing.current || pending) return
     reading.current?.abort()
-    setReply(undefined)
+    if (selection.threadSeq !== next.threadSeq) {
+      resume.current = true
+      setDraft("")
+      setReply(undefined)
+      setAttachment(undefined)
+      setRestored(false)
+      setNotice("")
+    }
     setPage(undefined)
     setJump(destination)
     setSelection(next)
@@ -201,9 +241,16 @@ export function useConversation(viewer: string, friend: string) {
     setNotice("")
     try {
       if ("send" in action) {
+        // Leaving the route can abort the response after the server commits.
+        // Remember the original command before the request can reach it.
+        rememberDraft(viewer, friend, page.context, selection.threadSeq, {
+          body: action.send.body, pending: action.send,
+        })
         await sendMessage(friend, action.send, c.signal, page.context)
         if (c.signal.aborted) return
+        rememberDraft(viewer, friend, page.context, selection.threadSeq)
         setDraft("")
+        setRestored(false)
         setAttachment(undefined)
         setPending(undefined)
         setReply(undefined)
@@ -218,10 +265,21 @@ export function useConversation(viewer: string, friend: string) {
     } catch (error) {
       if (c.signal.aborted) return
       const code = status(error)
-      if (code === 409) newConversation()
-      else if (code === 404) {
+      if (code === 409) {
+        // A replay of a deleted message can conflict under a valid friendship.
+        // Only a bound history read can tell whether all its drafts are stale.
+        if ("send" in action) {
+          setPending(action.send)
+          setAttachment(undefined)
+        }
+        latest()
+        setNotice("This action conflicts with the current history. Check the latest messages.")
+      } else if (code === 404) {
         // A missing target or a revoked friendship share this status. Revalidate before
         // revealing the draft again. Keep the existing binding for this one fresh GET.
+        if ("send" in action && !pending) {
+          rememberDraft(viewer, friend, page.context, selection.threadSeq, { body: draft, reply, taskId: card?.id })
+        }
         latest()
         setNotice(pending ? "Delivery not confirmed. The reply or attached task may be unavailable."
           : "The message or attached task is no longer available. Review your draft before sending.")
@@ -230,8 +288,7 @@ export function useConversation(viewer: string, friend: string) {
         // Even a later rate limit cannot prove that the first attempt was not committed.
         setPending(action.send)
         if (action.send.taskId) setAttachment(undefined)
-        setNotice(code === 429 ? "Too many requests. Wait before retrying this same message."
-          : "Delivery not confirmed. Retry the same message or check the conversation.")
+        setNotice(code === 429 ? "Too many requests. Wait before retrying this same message." : uncertain)
       } else {
         setPending(undefined)
         setAttachment(undefined)
@@ -258,11 +315,13 @@ export function useConversation(viewer: string, friend: string) {
   }
 
   const target = pending ? pending.replyToSeq : reply ?? selection.threadSeq
-  const deletedTarget = !!target && (target === selection.threadSeq ? missingRoot
-    : !page?.items.some(m => m.seq === target && !m.deleted))
+  const targetRow = target ? page?.items.find(m => m.seq === target) : undefined
+  const threadTarget = !!target && target === selection.threadSeq
+  const targetDeleted = threadTarget ? rootState === "deleted" : !!targetRow?.deleted
+  const unavailableTarget = !!target && (threadTarget ? rootState !== "available" : !targetRow || targetDeleted)
   function send() {
     if (pending) return void change({ send: pending })
-    if (held || deletedTarget || (!draft.trim() && !attachment)) return
+    if (held || unavailableTarget || (!draft.trim() && !attachment)) return
     if (!globalThis.crypto?.randomUUID) {
       setNotice("Open Planora in a secure browser to send messages.")
       return
@@ -279,14 +338,15 @@ export function useConversation(viewer: string, friend: string) {
     latest()
   }
   function discard() {
-    if (writing.current || !pending) return
+    if (writing.current || (!pending && !restored)) return
     setReply(undefined)
     setAttachment(undefined)
     setDraft("")
+    setRestored(false)
     setPending(undefined)
-    setNotice("Draft discarded. A delivered message stays in the chat.")
+    setNotice(pending ? "Draft discarded. A delivered message stays in the chat." : "Draft discarded.")
   }
 
-  return { page, selection, select, jump, goTo, backToReply, read, retryRead, discard, error, busy, pending, notice, change, send, check, deletedTarget,
-    draft, setDraft, attachment, setAttachment, held, restoreCard, reply, setReply, target }
+  return { page, selection, select, jump, goTo, backToReply, read, retryRead, discard, error, busy, pending, notice, change, send, check,
+    draft, setDraft, restored, attachment, setAttachment, held, restoreCard, reply, setReply, target, targetRow, targetDeleted, unavailableTarget }
 }

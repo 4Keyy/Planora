@@ -1047,9 +1047,10 @@ Two traps this machine has hit before, recorded in
 `getTaskStatistics(7)`. They cover the viewer’s visible top-level tasks.
 The list below also includes shared work and has its own count. Each bucket
 links to the matching selection in `/insights`. The seven bars count tasks
-still closed from the previous seven complete local dates. Today and closed
-tasks without a timestamp have separate labels. Reopening or hiding a task
-can change these counts.
+still closed from the previous seven complete local dates. The seven links
+share a single tab stop that follows arrow-key focus. Two more links open
+the report date for today's closures and the separate list of closures without
+a timestamp. Reopening or hiding a task can change these counts.
 
 An older gateway can return 404 or 405 for statistics. Only then does
 `dashboard/use-dashboard-week.ts` read the legacy seven-day window including
@@ -1058,7 +1059,15 @@ the task list. The legacy chart requires up to two complete pages of 100
 rows each, distinct IDs and valid timestamps in the same window. When the
 breakdown cannot be verified, a verified total can still stand alone.
 Other summary failures offer a retry. The weekly panel reserves space for
-loading, results and failure without a percentage ring.
+loading, results and failure. The fallback counts in `dashboard/page-stats.tsx`
+load separately when the personal report is unavailable.
+
+**Insights.** The 28-day report groups the server's ordered dates into four
+sets of seven. Choose group 1, 2 or 3 to compare it with its predecessor
+(indices start at 0). Both charts use the same peak. Changing the comparison
+uses the summary already in memory. Opening either card loads that group's
+tasks while keeping the pair in place. The selection survives a background
+refresh with the same report zone and start date.
 
 **Focus.** `lib/focus.ts` reads a 1-, 7- or 28-day report through today.
 The active clock uses the server’s session duration plus monotonic time
@@ -1088,11 +1097,18 @@ The composer and message list reuse the comment Markdown profile and its
 the user’s text. It never grants access or assigns work. The server checks
 current visibility for both participants. An unavailable card has no link
 or title. Deleting one's own message leaves a placeholder for existing
-replies. After an uncertain send the same command can be retried. Drafts
-and command keys remain in memory for the current conversation and sign-in.
+replies. After an uncertain send the same command can be retried. The composer
+records the command before awaiting a receipt, including when navigation
+interrupts delivery. `chats/drafts.ts` keeps drafts in tab memory for the current
+sign-in, keyed by viewer, friend and thread. A successful read with the same
+binding is required before restoration. A resumed attachment needs review
+against the current task. The draft keeps only its ID. Reloading clears memory.
 Subsequent reads and all writes carry the current friendship context in
-`X-Chat-Context`. A 409 clears the selection, draft and pending send before
+`X-Chat-Context`. A write conflict triggers a history read with the same
+binding. A 409 on that read clears all drafts for that friendship before
 loading a new conversation. The old command is never replayed into it.
+An incomplete or paginated friend list can hide a conversation but cannot
+prove removal, since membership may change while pages are loading.
 
 On `/branch/[id]`, **Share in chat** is available to owners of open,
 visible top-level tasks with a stored audience. The recipient picker

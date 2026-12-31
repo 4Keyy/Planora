@@ -40,6 +40,22 @@ describe("useFriends", () => {
     vi.restoreAllMocks()
   })
 
+  it("does not treat a shifted or truncated directory as proof of removal", async () => {
+    vi.spyOn(api, "get")
+      .mockResolvedValueOnce({ data: { ...page([friend("one")], true, 1), totalCount: 2 } })
+      .mockResolvedValueOnce({ data: { ...page([]), pageNumber: 2, totalCount: 1 } })
+      .mockResolvedValueOnce({ data: { ...page([]), totalCount: 1 } })
+      .mockResolvedValueOnce({ data: page([]) })
+    const { result } = renderHook(() => useFriendList(true))
+    await waitFor(() => expect(result.current.friendStatus).toBe("ready"))
+    expect(result.current.completeSnapshot).toBe(false)
+    act(() => result.current.retryFriends())
+    await waitFor(() => expect(result.current.friendStatus).toBe("ready"))
+    expect(result.current.completeSnapshot).toBe(false)
+    act(() => result.current.retryFriends())
+    await waitFor(() => expect(result.current.completeSnapshot).toBe(true))
+  })
+
   it("drops the previous retry timer on a new login with the same user id", async () => {
     vi.useFakeTimers()
     const get = vi.spyOn(api, "get").mockRejectedValueOnce(limited())
