@@ -18,12 +18,13 @@ public sealed class HttpLoggingMiddleware
 
     private static readonly HashSet<string> SensitiveHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Authorization", "Cookie", "Set-Cookie", "X-API-Key", "X-Auth-Token"
+        "Authorization", "Cookie", "Set-Cookie", "X-API-Key", "X-Auth-Token",
+        "X-Chat-Context", "X-Statistics-Snapshot", "X-Statistics-Cursor"
     };
 
     private static readonly HashSet<string> SensitiveQueryParams = new(StringComparer.OrdinalIgnoreCase)
     {
-        "password", "token", "apikey", "api_key", "secret", "access_token", "refresh_token"
+        "password", "token", "apikey", "api_key", "secret", "access_token", "refresh_token", "cursor"
     };
 
     public HttpLoggingMiddleware(RequestDelegate next, ILogger<HttpLoggingMiddleware> logger)

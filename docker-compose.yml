@@ -424,6 +424,7 @@ services:
       JwtSettings__Audience: "Planora.Clients"
       GrpcSettings__ServiceKey: ${GRPC_SERVICE_KEY:?GRPC_SERVICE_KEY env var must be set}
       GrpcServices__AuthApi: "http://auth-api:81"
+      GrpcServices__TodoApi: "http://todo-api:81"
     depends_on:
       postgres:
         condition: service_healthy

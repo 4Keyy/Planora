@@ -19,6 +19,8 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
 {
     public sealed class UpdateTodoCommandHandler : IRequestHandler<UpdateTodoCommand, Result<TodoItemDto>>
     {
+        private static readonly Error AudienceChanged = Error.Conflict(
+            "TODO_AUDIENCE_CHANGED", "Refresh the task and confirm the participants before sharing.");
         private readonly ITodoRepository _repository;
         private readonly IUnitOfWork _unitOfWork;
         private readonly IMapper _mapper;
@@ -226,6 +228,13 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
             var previousStatus = todoItem.Status;
             var wasCompleted = todoItem.IsCompleted;
             var previousSharedWith = todoItem.SharedWith.Select(s => s.SharedWithUserId).ToList();
+            // A frozen public circle has no direct recipients in the editor. A stale
+            // edit must never turn that circle into a fresh grant after re-friending.
+            if (request.ExpectedIsPublic.HasValue && request.ExpectedIsPublic != wasPublic ||
+                wasPublic && request.ExpectedSharedWithUserIds is { Count: > 0 } ||
+                !wasPublic && request.ExpectedSharedWithUserIds is not null &&
+                !previousSharedWith.ToHashSet().SetEquals(request.ExpectedSharedWithUserIds))
+                return Result<TodoItemDto>.Failure(AudienceChanged);
             var previousSnapshotAt = todoItem.AllFriendsSnapshotAt;
             var previousAudience = await RealtimeAudience.ResolveAsync(
                 todoItem.UserId, wasPublic, previousSharedWith, _friendshipService,
@@ -300,6 +309,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
                     {
                         var friendships = await _friendshipService.GetFriendshipsAsync(userId, cancellationToken);
                         todoItem.FreezeAllFriendsAudience(AllFriendsSnapshotAudience.Current(friendships), DateTime.UtcNow, userId);
+                        todoItem.BindFriendshipEpochs(AllFriendsSnapshotAudience.Epochs(friendships));
                     }
                     else if (todoItem.AllFriendsSnapshotAt == null)
                     {
@@ -314,14 +324,23 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
                     {
                         var sharedWith = (request.SharedWithUserIds ?? Array.Empty<Guid>())
                             .Where(id => id != Guid.Empty && id != userId).Distinct().ToList();
+                        IReadOnlyList<FriendshipInfo> added = [];
                         if (sharedWith.Count > 0)
                         {
-                            var friendIds = AllFriendsSnapshotAudience.Current(await _friendshipService.GetFriendshipsAsync(userId, cancellationToken));
-                            var allowed = friendIds.ToHashSet();
+                            var friendships = await _friendshipService.GetFriendshipsAsync(userId, cancellationToken);
+                            var allowed = friendships.Select(friend => friend.FriendId).ToHashSet();
                             if (sharedWith.Any(id => !allowed.Contains(id)))
                                 throw new ForbiddenException("You can only share tasks with accepted friends");
+                            // Never renew stale grants just because an editor echoed the old list.
+                            var newIds = wasPublic ? sharedWith.ToHashSet() : sharedWith.Except(previousSharedWith).ToHashSet();
+                            added = friendships.Where(friend => newIds.Contains(friend.FriendId)).ToArray();
+                            if (request.ExpectedSharedWithUserIds is null &&
+                                added.Any(friend => friend.AccessEpoch.HasValue &&
+                                    (friend.AcceptedAt == null || friend.AcceptedAt > todoItem.CreatedAt)))
+                                return Result<TodoItemDto>.Failure(AudienceChanged);
                         }
                         todoItem.SetSharedWith(sharedWith, userId);
+                        todoItem.BindFriendshipEpochs(AllFriendsSnapshotAudience.Epochs(added));
                         todoItem.SetPublic(false, userId);
                     }
                     else if (request.IsPublic.HasValue)

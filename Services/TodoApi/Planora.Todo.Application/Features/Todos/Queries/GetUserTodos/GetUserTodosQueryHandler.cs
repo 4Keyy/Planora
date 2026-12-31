@@ -65,8 +65,8 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
                     .ToList();
             }
 
-            var friendIds = (AllFriendsSnapshotAudience.Current(await _friendshipService.GetFriendshipsAsync(userId, cancellationToken))).ToList();
-            _logger.LogInformation("Retrieved {Count} friends for user {UserId}", friendIds.Count, userId);
+            var friendships = await _friendshipService.GetFriendshipsAsync(userId, cancellationToken);
+            _logger.LogInformation("Retrieved {Count} friends for user {UserId}", friendships.Count, userId);
 
             // Keep the original single-category parameter. Repeated categoryIds
             // form a union with it and require only one viewer-preference query.
@@ -113,7 +113,7 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
 
             var predicate = BuildPredicateWithFriends(
                 userId,
-                friendIds,
+                friendships,
                 request,
                 requestedStatuses,
                 categoryIdsFilter,
@@ -308,7 +308,7 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
 
         private static Expression<Func<TodoItem, bool>> BuildPredicateWithFriends(
             Guid userId,
-            List<Guid> friendIds,
+            IReadOnlyList<FriendshipInfo> friendships,
             GetUserTodosQuery request,
             List<TodoStatus>? requestedStatuses,
             Guid[] categoryIdsFilter,
@@ -373,7 +373,7 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetUserTodos
                            (x.UserId != userId &&
                             (!hasCategoryFilter || viewerCategoryTodoIds.Contains(x.Id)))
                        );
-            return TodoAccessPolicy.And(filters, TodoAccessPolicy.VisibleTo(userId, friendIds));
+            return TodoAccessPolicy.And(filters, TodoAccessPolicy.VisibleToFriends(userId, friendships));
         }
 
     }

@@ -356,7 +356,13 @@ public sealed class CommentMutationOutboxPostgresTests
         Assert.Equal(seed.Quote.AuthorId, dto.ReplyToAuthorId);
         Assert.Equal("Live Quoted", dto.ReplyToAuthorName);
         Assert.Equal("/synthetic/live-quoted.png", dto.ReplyToAuthorAvatarUrl);
-        Assert.Equal(mode == Mode.AddReply ? "First quoted line Second quoted line" : "Stored quote excerpt", dto.ReplyToPreview);
+        // Both add and edit return the same live preview as GET. The persisted
+        // snapshot still belongs to the original reply and must not be rewritten.
+        Assert.Equal("First quoted line Second quoted line", dto.ReplyToPreview);
+        if (mode == Mode.UpdateReply)
+            Assert.Equal("Stored quote excerpt", stored.ReplyToPreview);
+        Assert.Equal(Comment.Plain, dto.Format);
+        Assert.Equal(mode == Mode.AddReply ? 0 : 1, dto.Revision);
         Assert.False(dto.ReplyToDeleted);
     }
 

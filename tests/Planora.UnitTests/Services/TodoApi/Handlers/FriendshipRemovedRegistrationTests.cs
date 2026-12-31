@@ -21,7 +21,8 @@ public sealed class FriendshipRemovedRegistrationTests
         var owner = Guid.NewGuid(); var friend = Guid.NewGuid();
         using var cancellation = new CancellationTokenSource();
         var repository = new Mock<ITodoRepository>();
-        repository.Setup(r => r.StageRevokeFriendshipAccessAsync(owner, friend, cancellation.Token))
+        var epoch = Guid.NewGuid();
+        repository.Setup(r => r.StageRevokeFriendshipAccessAsync(owner, friend, epoch, cancellation.Token))
             .ReturnsAsync(Array.Empty<TodoItem>());
         var services = new ServiceCollection();
         services.AddSingleton(repository.Object);
@@ -33,8 +34,8 @@ public sealed class FriendshipRemovedRegistrationTests
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         await using var scope = provider.CreateAsyncScope();
         var consumer = scope.ServiceProvider.GetRequiredService<FriendshipRemovedEventConsumer>();
-        await consumer.HandleAsync(new FriendshipRemovedIntegrationEvent(owner, friend), cancellation.Token);
-        repository.Verify(r => r.StageRevokeFriendshipAccessAsync(owner, friend, cancellation.Token), Times.Once);
+        await consumer.HandleAsync(new FriendshipRemovedIntegrationEvent(owner, friend) { AccessEpoch = epoch }, cancellation.Token);
+        repository.Verify(r => r.StageRevokeFriendshipAccessAsync(owner, friend, epoch, cancellation.Token), Times.Once);
         repository.Verify(r => r.RemoveSharesBetweenUsersAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }

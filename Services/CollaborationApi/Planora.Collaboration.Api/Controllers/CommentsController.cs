@@ -52,7 +52,7 @@ namespace Planora.Collaboration.Api.Controllers
             CancellationToken cancellationToken = default)
         {
             var result = await _mediator.Send(
-                new AddCommentCommand(taskId, request.Content, request.ReplyTo?.Type, request.ReplyTo?.Id),
+                new AddCommentCommand(taskId, request.Content, request.ReplyTo?.Type, request.ReplyTo?.Id, request.Format),
                 cancellationToken);
             if (result.IsFailure)
                 return BadRequest(result.Error);
@@ -60,6 +60,7 @@ namespace Planora.Collaboration.Api.Controllers
         }
 
         [HttpPut("{taskId}/{commentId}")]
+        [ProducesResponseType(StatusCodes.Status409Conflict)]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         [ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -70,7 +71,11 @@ namespace Planora.Collaboration.Api.Controllers
             [FromBody] UpdateCommentRequest request,
             CancellationToken cancellationToken = default)
         {
-            var result = await _mediator.Send(new UpdateCommentCommand(taskId, commentId, request.Content), cancellationToken);
+            var result = await _mediator.Send(
+                new UpdateCommentCommand(taskId, commentId, request.Content, request.Format, request.ExpectedRevision),
+                cancellationToken);
+            if (result.Error?.Type == Planora.BuildingBlocks.Domain.ErrorType.Conflict)
+                return Conflict(result.Error);
             if (result.IsFailure)
                 return BadRequest(result.Error);
             return Ok(result.Value);
@@ -99,6 +104,6 @@ namespace Planora.Collaboration.Api.Controllers
     /// </summary>
     public sealed record ReplyToRequest(string Type, Guid Id);
 
-    public sealed record AddCommentRequest(string Content, ReplyToRequest? ReplyTo = null);
-    public sealed record UpdateCommentRequest(string Content);
+    public sealed record AddCommentRequest(string Content, ReplyToRequest? ReplyTo = null, string? Format = null);
+    public sealed record UpdateCommentRequest(string Content, string? Format = null, int? ExpectedRevision = null);
 }

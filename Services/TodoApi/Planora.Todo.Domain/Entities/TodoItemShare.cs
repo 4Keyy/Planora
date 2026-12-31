@@ -4,5 +4,6 @@ namespace Planora.Todo.Domain.Entities
     {
         public Guid TodoItemId { get; set; }
         public Guid SharedWithUserId { get; set; }
+        public Guid? FriendshipEpoch { get; set; }
     }
 }

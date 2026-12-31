@@ -65,9 +65,10 @@ namespace Planora.Todo.Application.Features.Todos.Commands.CreateTodo
                 return Result<TodoItemDto>.Failure(DirectSharingLimit.Exceeded);
 
             DateTime? snapshotAt = null;
+            IReadOnlyList<FriendshipInfo> friendships = [];
             if (request.IsPublic)
             {
-                var friendships = await _friendshipService.GetFriendshipsAsync(userId, cancellationToken);
+                friendships = await _friendshipService.GetFriendshipsAsync(userId, cancellationToken);
                 var allowed = friendships.Select(friend => friend.FriendId).ToHashSet();
                 if (sharedWith.Any(id => !allowed.Contains(id)))
                     throw new ForbiddenException("You can only share tasks with accepted friends");
@@ -76,8 +77,8 @@ namespace Planora.Todo.Application.Features.Todos.Commands.CreateTodo
             }
             else if (sharedWith.Count > 0)
             {
-                var friendIds = AllFriendsSnapshotAudience.Current(await _friendshipService.GetFriendshipsAsync(userId, cancellationToken));
-                var allowed = new HashSet<Guid>(friendIds);
+                friendships = await _friendshipService.GetFriendshipsAsync(userId, cancellationToken);
+                var allowed = friendships.Select(friend => friend.FriendId).ToHashSet();
                 if (sharedWith.Any(id => !allowed.Contains(id)))
                     throw new ForbiddenException("You can only share tasks with accepted friends");
             }
@@ -109,6 +110,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.CreateTodo
                     request.DueDateStart,
                     snapshotAt);
 
+            todoItem.BindFriendshipEpochs(AllFriendsSnapshotAudience.Epochs(friendships));
             await _repository.AddAsync(todoItem, cancellationToken);
 
             var authorName = _currentUserContext.Name ?? _currentUserContext.Email ?? userId.ToString();

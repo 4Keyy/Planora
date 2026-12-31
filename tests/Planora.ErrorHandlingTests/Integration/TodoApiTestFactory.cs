@@ -357,6 +357,9 @@ public class MockCategoryGrpcClient : ICategoryGrpcClient
 /// </summary>
 public class MockFriendshipService : IFriendshipService
 {
+    public Task<bool> AreFriendsInEpochAsync(Guid userId1, Guid userId2, Guid expectedEpoch, CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+
     public Task<IReadOnlyList<FriendshipInfo>> GetFriendshipsAsync(Guid userId, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<FriendshipInfo>>(Array.Empty<FriendshipInfo>());
 

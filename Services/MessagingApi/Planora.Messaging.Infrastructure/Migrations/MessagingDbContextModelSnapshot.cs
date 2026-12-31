@@ -149,6 +149,114 @@ namespace Planora.Messaging.Infrastructure.Migrations
                     b.ToTable("InboxMessages");
                 });
 
+            modelBuilder.Entity("Planora.Messaging.Domain.Entities.DirectChat", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Epoch")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("FirstId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("FirstReadSeq")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("LastAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("LastSeq")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("SecondId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("SecondReadSeq")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FirstId", "LastAtUtc", "Id");
+
+                    b.HasIndex("FirstId", "SecondId", "Epoch")
+                        .IsUnique();
+
+                    b.HasIndex("SecondId", "LastAtUtc", "Id");
+
+                    b.ToTable("direct_chats", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_chat_pair", "\"FirstId\" < \"SecondId\"");
+
+                            t.HasCheckConstraint("ck_chat_sequence", "((\"LastSeq\" >= 1) AND (\"LastSeq\" <= '9007199254740991'::bigint) AND ((\"FirstReadSeq\" >= 0) AND (\"FirstReadSeq\" <= \"LastSeq\")) AND ((\"SecondReadSeq\" >= 0) AND (\"SecondReadSeq\" <= \"LastSeq\")))");
+                        });
+                });
+
+            modelBuilder.Entity("Planora.Messaging.Domain.Entities.DirectChatEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<Guid>("ChatId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CommandId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Deleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<long?>("ReplyToSeq")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("RootSeq")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("SenderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Seq")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid?>("TaskId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChatId", "Seq")
+                        .IsUnique();
+
+                    b.HasIndex("SenderId", "CommandId")
+                        .IsUnique();
+
+                    b.HasIndex("ChatId", "RootSeq", "Seq");
+
+                    b.ToTable("direct_chat_entries", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_chat_entry_order", "((\"Seq\" >= 1) AND (\"Seq\" <= '9007199254740991'::bigint) AND ((\"RootSeq\" >= 1) AND (\"RootSeq\" <= \"Seq\")) AND ((\"ReplyToSeq\" IS NULL) OR ((\"ReplyToSeq\" >= 1) AND (\"ReplyToSeq\" <= (\"Seq\" - 1)))))");
+                        });
+                });
+
+            modelBuilder.Entity("Planora.Messaging.Domain.Entities.ErasedChatParticipant", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("erased_chat_participants", (string)null);
+                });
+
             modelBuilder.Entity("Planora.Messaging.Domain.Entities.Message", b =>
                 {
                     b.Property<Guid>("Id")
@@ -216,6 +324,15 @@ namespace Planora.Messaging.Infrastructure.Migrations
                         .HasDatabaseName("ix_messages_sender_recipient_created");
 
                     b.ToTable("Messages");
+                });
+
+            modelBuilder.Entity("Planora.Messaging.Domain.Entities.DirectChatEntry", b =>
+                {
+                    b.HasOne("Planora.Messaging.Domain.Entities.DirectChat", null)
+                        .WithMany()
+                        .HasForeignKey("ChatId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }

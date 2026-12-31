@@ -56,6 +56,17 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.UpdateCom
             if (!access.HasAccess)
                 throw new ForbiddenException("You do not have access to this task");
 
+            if (userId != comment.AuthorId)
+                throw new ForbiddenException("Only the author can edit this comment");
+
+            // Legacy requests can edit plain comments only. Never reinterpret or silently
+            // downgrade a formatted message when an older editor has trimmed its source.
+            if ((comment.Format == Comment.MarkdownV1 && (request.Format is null || request.ExpectedRevision is null)) ||
+                (request.Format is not null && request.Format != (comment.Format ?? Comment.Plain)) ||
+                (request.ExpectedRevision.HasValue && request.ExpectedRevision != comment.Revision))
+                return Result<CommentDto>.Failure(Error.Conflict(
+                    "COMMENT_REVISION_CONFLICT", "This message has changed. Refresh the discussion before editing."));
+
             // The task description ("Author's Note") is no longer a stored comment — it is edited
             // on the task itself (PUT /todos), so this handler only edits real user comments.
             comment.UpdateContent(request.Content, userId);
@@ -70,6 +81,15 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.UpdateCom
                 idsToResolve.Add(replyAuthorId);
 
             var profiles = await _userService.GetUserProfilesAsync(idsToResolve, cancellationToken);
+
+            var targetDeleted = comment.ReplyToDeleted;
+            var preview = comment.ReplyToPreview;
+            if (comment.ReplyToType == ReplyTargetType.Comment && comment.ReplyToId is Guid quotedId)
+            {
+                var target = await _commentRepository.GetByIdAsync(quotedId, cancellationToken);
+                targetDeleted = target is null || target.IsDeleted || target.TaskId != request.TaskId;
+                preview = targetDeleted ? null : target!.GetQuotePreview();
+            }
 
             // Live: the edited content reconciles in every open branch view of this task.
             await _outboxRepository.StageIntegrationEventAsync(
@@ -87,8 +107,6 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.UpdateCom
                 authorAvatarUrl = authorProfile.AvatarUrl;
             }
 
-            // Reply author name falls back to the snapshot captured at reply time when the user is
-            // gone; the avatar is live-only (never snapshotted), and the preview is the stored snapshot.
             string? replyAuthorName = comment.ReplyToAuthorName;
             string? replyAuthorAvatarUrl = null;
             if (comment.ReplyToAuthorId is { } rid && rid != Guid.Empty && profiles.TryGetValue(rid, out var replyProfile))
@@ -120,8 +138,10 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.UpdateCom
                 ReplyToAuthorId: comment.ReplyToAuthorId,
                 ReplyToAuthorName: replyAuthorName,
                 ReplyToAuthorAvatarUrl: replyAuthorAvatarUrl,
-                ReplyToPreview: comment.ReplyToPreview,
-                ReplyToDeleted: comment.ReplyToDeleted));
+                ReplyToPreview: targetDeleted ? null : preview,
+                ReplyToDeleted: targetDeleted,
+                Format: comment.Format ?? Comment.Plain,
+                Revision: comment.Revision));
         }
     }
 }

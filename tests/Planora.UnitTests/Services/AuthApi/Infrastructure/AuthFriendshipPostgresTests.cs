@@ -1,4 +1,8 @@
 using System.Data.Common;
+using System.Text.Json;
+using Planora.Auth.Application.Features.Friendships.Commands.AcceptFriendRequest;
+using Planora.Auth.Infrastructure.Services.Authentication;
+using Planora.BuildingBlocks.Application.Messaging.Events;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -19,6 +23,84 @@ namespace Planora.UnitTests.Services.AuthApi.Infrastructure;
 
 public sealed class AuthFriendshipPostgresTests
 {
+    [PostgresFact]
+    public async Task Block_AbortedOutboxInsertRollsBackTheBlockAndTheFriendshipTogether()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        var (owner, target) = await SeedUsersAsync(database);
+        await using var db = CreateContext(database.Options<AuthDbContext>());
+        var accepted = Friendship.Create(owner.Id, target.Id);
+        accepted.Accept(target.Id);
+        db.Friendships.Add(accepted);
+        await db.SaveChangesAsync();
+        using var attempt = new CancellationTokenSource();
+        await using var interrupted = CreateContext(new DbContextOptionsBuilder<AuthDbContext>(database.Options<AuthDbContext>())
+            .AddInterceptors(new CancelFirstSave(attempt)).Options);
+        var blocks = new ContactBlockService(interrupted);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => blocks.SetAsync(owner.Id, target.Id, true, attempt.Token));
+        Assert.Empty(await db.OutboxMessages.ToListAsync());
+        Assert.Equal(FriendshipStatus.Accepted, (await db.Friendships.AsNoTracking().SingleAsync()).Status);
+        Assert.Empty(await blocks.ListAsync(owner.Id, default));
+        Assert.True(await blocks.SetAsync(owner.Id, target.Id, true, default));
+        Assert.Single(await db.OutboxMessages.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Blocking_ClosesEveryActiveDirectionAndOldRequestWithoutRevealingTheBlock()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        var (owner, target) = await SeedUsersAsync(database);
+        await using var db = CreateContext(database.Options<AuthDbContext>());
+        var service = new ContactBlockService(db);
+        Assert.False(await service.SetAsync(owner.Id, target.Id, true, default));
+        var accepted = Friendship.Create(owner.Id, target.Id);
+        accepted.Accept(target.Id);
+        var reciprocal = Friendship.Create(target.Id, owner.Id);
+        reciprocal.Accept(owner.Id);
+        var incoming = Friendship.Create(target.Id, owner.Id);
+        var outgoing = Friendship.Create(owner.Id, target.Id);
+        db.Friendships.AddRange(accepted, reciprocal, incoming, outgoing);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        await using var late = CreateContext(database.Options<AuthDbContext>());
+        var stale = await late.Friendships.AsTracking().SingleAsync(f => f.Id == incoming.Id);
+        Assert.True(await service.SetAsync(owner.Id, target.Id, true, default));
+        Assert.True(await service.SetAsync(owner.Id, target.Id, true, default));
+        Assert.Empty(await service.ListAsync(target.Id, default));
+        Assert.Equal(target.Id, Assert.Single(await service.ListAsync(owner.Id, default)).UserId);
+        Assert.False(await db.Friendships.AnyAsync(f => f.Status == FriendshipStatus.Pending ||
+            f.Status == FriendshipStatus.Accepted));
+        var messages = await db.OutboxMessages.AsNoTracking().ToListAsync();
+        var epochs = messages.Select(message =>
+            JsonSerializer.Deserialize<FriendshipRemovedIntegrationEvent>(message.Content)!.AccessEpoch).ToArray();
+        Assert.Equal(2, epochs.Length);
+        Assert.Contains(accepted.Id, epochs);
+        Assert.Contains(reciprocal.Id, epochs);
+
+        stale.Accept(owner.Id);
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => late.SaveChangesAsync());
+        var accept = new AcceptFriendRequestCommandHandler(new FriendshipRepository(db), db,
+            CurrentUser(owner.Id), NullLogger<AcceptFriendRequestCommandHandler>.Instance);
+        Assert.True((await accept.Handle(new AcceptFriendRequestCommand(incoming.Id), default)).IsFailure);
+        var log = Mock.Of<IBusinessEventLogger>();
+        var byId = await SendById(db, target.Id, log).Handle(new SendFriendRequestCommand(owner.Id), default);
+        Assert.Equal("USER_NOT_FOUND", byId.Error?.Code);
+        var byEmail = await SendByEmail(db, owner.Id, log)
+            .Handle(new SendFriendRequestByEmailCommand(target.Email.Value), default);
+        Assert.True(byEmail.IsSuccess);
+        Assert.False(await db.Friendships.AnyAsync(f => f.Status == FriendshipStatus.Pending));
+        Assert.True(await service.SetAsync(target.Id, owner.Id, true, default));
+        Assert.True(await service.SetAsync(owner.Id, target.Id, false, default));
+        Assert.True(await service.SetAsync(owner.Id, target.Id, false, default));
+        Assert.True((await SendById(db, owner.Id, log).Handle(new SendFriendRequestCommand(target.Id), default)).IsFailure);
+        var erased = await db.Users.AsTracking().SingleAsync(user => user.Id == owner.Id);
+        erased.MarkAsDeleted(owner.Id);
+        await db.SaveChangesAsync();
+        Assert.Equal("Unavailable account", Assert.Single(await service.ListAsync(target.Id, default)).DisplayName);
+        Assert.True(await service.SetAsync(target.Id, owner.Id, false, default));
+        Assert.Empty(await service.ListAsync(target.Id, default));
+    }
+
     [PostgresFact]
     public Task SendAsync_ReciprocalGuidAndEmailRequests_CommitOnePendingAndKeepGenericEmailResult() =>
         CheckConcurrentSendAsync(reciprocal: true, secondByEmail: true);

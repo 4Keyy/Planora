@@ -31,6 +31,9 @@ namespace Planora.Auth.Infrastructure.Migrations
                     b.Property<DateTime?>("AcceptedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("AccessEpoch")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("AddresseeId")
                         .HasColumnType("uuid");
 
@@ -635,6 +638,51 @@ namespace Planora.Auth.Infrastructure.Migrations
                     b.ToTable("AuditLogs", (string)null);
                 });
 
+            modelBuilder.Entity("Planora.Auth.Infrastructure.Persistence.Configurations.ContactBlock", b =>
+                {
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TargetId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("BlockedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("OwnerId", "TargetId");
+
+                    b.HasIndex("TargetId");
+
+                    b.ToTable("ContactBlocks", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ContactBlocks_NotSelf", "\"OwnerId\" <> \"TargetId\"");
+                        });
+                });
+
+            modelBuilder.Entity("Planora.Auth.Infrastructure.Persistence.Configurations.FriendCode", b =>
+                {
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Digest")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("Version")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("OwnerId");
+
+                    b.HasIndex("Digest")
+                        .IsUnique();
+
+                    b.ToTable("FriendCodes", (string)null);
+                });
+
             modelBuilder.Entity("Planora.BuildingBlocks.Application.Outbox.OutboxMessage", b =>
                 {
                     b.Property<Guid>("Id")
@@ -859,6 +907,30 @@ namespace Planora.Auth.Infrastructure.Migrations
                     b.Navigation("Role");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Planora.Auth.Infrastructure.Persistence.Configurations.ContactBlock", b =>
+                {
+                    b.HasOne("Planora.Auth.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Planora.Auth.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("TargetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Planora.Auth.Infrastructure.Persistence.Configurations.FriendCode", b =>
+                {
+                    b.HasOne("Planora.Auth.Domain.Entities.User", null)
+                        .WithOne()
+                        .HasForeignKey("Planora.Auth.Infrastructure.Persistence.Configurations.FriendCode", "OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Planora.Auth.Domain.Entities.Role", b =>

@@ -115,7 +115,7 @@ namespace Planora.Todo.Domain.Repositories
         /// the caller stages sync events and saves the entire write set once.
         /// </summary>
         Task<IReadOnlyList<TodoItem>> StageRevokeFriendshipAccessAsync(
-            Guid userId, Guid friendId, CancellationToken cancellationToken = default);
+            Guid userId, Guid friendId, Guid? revokedEpoch, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Removes what a deleted account left on other people's tasks: the shares naming it, its

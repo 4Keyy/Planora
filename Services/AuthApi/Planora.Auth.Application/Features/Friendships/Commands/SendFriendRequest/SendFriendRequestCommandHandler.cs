@@ -71,6 +71,10 @@ namespace Planora.Auth.Application.Features.Friendships.Commands.SendFriendReque
 
                 return Result.Success();
             }
+            catch (ContactUnavailableException)
+            {
+                return Result.Failure("USER_NOT_FOUND", "Friend not found");
+            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "Failed to send friend request from {UserId} to {FriendId}", userId, request.FriendId);

@@ -7,9 +7,13 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.AddCommen
         public AddCommentCommandValidator()
         {
             RuleFor(x => x.TaskId).NotEmpty().WithMessage("TaskId is required");
+            RuleFor(x => x.Format).Must(format => format is null or Comment.Plain or Comment.MarkdownV1)
+                .WithMessage("Unsupported comment format");
             RuleFor(x => x.Content)
                 .NotEmpty().WithMessage("Content cannot be empty")
-                .MaximumLength(2000).WithMessage("Content cannot exceed 2000 characters");
+                .Must((request, content) => content is null ||
+                    (request.Format == Comment.MarkdownV1 ? Comment.NormalizeLineEndings(content) : content).Length <= 2000)
+                .WithMessage("Content cannot exceed 2000 characters");
 
             // The reply reference is all-or-nothing: a type without an id (or vice versa)
             // is a malformed request, not "a plain comment".

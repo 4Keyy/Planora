@@ -181,6 +181,7 @@ namespace Planora.Todo.Domain.Entities
 
             // Inherit the parent's shared audience so branch access matches the parent exactly.
             subtask.SetSharedWith(parent._sharedWith.Select(s => s.SharedWithUserId), ownerId);
+            subtask.BindFriendshipEpochs(parent._sharedWith.ToDictionary(s => s.SharedWithUserId, s => s.FriendshipEpoch));
             subtask.MarkAsModified(ownerId);
             // Touch the tracked parent in the same transaction as the child/outbox insert.
             // Its xmin check rejects a concurrently frozen or edited inherited audience.
@@ -217,6 +218,7 @@ namespace Planora.Todo.Domain.Entities
             AllFriendsSnapshotAt = parent.AllFriendsSnapshotAt;
             // SetSharedWith also evicts workers who lost access — keeps capacity consistent.
             SetSharedWith(parent._sharedWith.Select(s => s.SharedWithUserId), userId);
+            BindFriendshipEpochs(parent._sharedWith.ToDictionary(s => s.SharedWithUserId, s => s.FriendshipEpoch));
             MarkAsModified(userId);
         }
 
@@ -422,6 +424,7 @@ namespace Planora.Todo.Domain.Entities
 
         public void SetSharedWith(IEnumerable<Guid> userIds, Guid userId)
         {
+            var previous = _sharedWith.ToDictionary(s => s.SharedWithUserId, s => s.FriendshipEpoch);
             _sharedWith.Clear();
 
             foreach (var shareUserId in userIds.Distinct())
@@ -433,11 +436,27 @@ namespace Planora.Todo.Domain.Entities
                 {
                     TodoItemId = Id,
                     SharedWithUserId = shareUserId,
+                    FriendshipEpoch = previous.GetValueOrDefault(shareUserId),
                 });
             }
 
             CleanupWorkersOnAccessChange(_sharedWith.Select(s => s.SharedWithUserId));
             MarkAsModified(userId);
+        }
+
+        // Only newly granted access or an explicit new audience may acquire a new epoch.
+        // An existing worker never transfers implicitly to another friendship.
+        public void BindFriendshipEpochs(IReadOnlyDictionary<Guid, Guid?> grants)
+        {
+            foreach (var share in _sharedWith)
+                if (grants.TryGetValue(share.SharedWithUserId, out var epoch))
+                    share.FriendshipEpoch = epoch;
+            foreach (var worker in _workers.Where(worker => worker.UserId != UserId &&
+                         grants.TryGetValue(worker.UserId, out var epoch) && worker.FriendshipEpoch != epoch).ToArray())
+            {
+                _workers.Remove(worker);
+                AddDomainEvent(new TodoWorkerRemovedDomainEvent(Id, worker.UserId));
+            }
         }
 
         public void SetRequiredWorkers(int? value, Guid userId)
@@ -506,6 +525,7 @@ namespace Planora.Todo.Domain.Entities
             {
                 TodoItemId = Id,
                 UserId = workerUserId,
+                FriendshipEpoch = _sharedWith.FirstOrDefault(share => share.SharedWithUserId == workerUserId)?.FriendshipEpoch,
                 JoinedAt = joinedAt,
             });
 
@@ -529,13 +549,15 @@ namespace Planora.Todo.Domain.Entities
         }
 
         /// <summary>Revokes one former friend's share and worker row, preserving every other participant.</summary>
-        public bool RevokeSharedAccess(Guid revokedUserId)
+        public bool RevokeSharedAccess(Guid revokedUserId, Guid? revokedEpoch = null)
         {
             if (revokedUserId == UserId)
                 return false;
 
-            var removedShares = _sharedWith.RemoveAll(share => share.SharedWithUserId == revokedUserId);
-            var worker = _workers.FirstOrDefault(item => item.UserId == revokedUserId);
+            var removedShares = _sharedWith.RemoveAll(share => share.SharedWithUserId == revokedUserId &&
+                share.FriendshipEpoch == revokedEpoch);
+            var worker = _workers.FirstOrDefault(item => item.UserId == revokedUserId &&
+                item.FriendshipEpoch == revokedEpoch);
             if (worker != null)
             {
                 _workers.Remove(worker);

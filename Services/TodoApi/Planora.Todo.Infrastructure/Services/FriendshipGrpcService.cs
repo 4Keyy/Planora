@@ -75,6 +75,8 @@ namespace Planora.Todo.Infrastructure.Services
                     new GetFriendshipsRequest { UserId = userId.ToString() },
                     deadline: DateTime.UtcNow.AddSeconds(10),
                     cancellationToken: cancellationToken);
+                if (!response.SupportsAccessEpochs)
+                    throw new InvalidDataException("Auth does not support friendship access epochs");
                 var friends = new List<FriendshipInfo>(response.Friendships.Count);
                 var ids = new HashSet<Guid>();
                 foreach (var entry in response.Friendships)
@@ -87,7 +89,14 @@ namespace Planora.Todo.Infrastructure.Services
                     // rounding an acceptance after CreatedAt into a historical audience.
                     if (entry.AcceptedAt is not null && entry.AcceptedAt.Nanos % 100 != 0)
                         throw new InvalidDataException("Auth returned an unrepresentable friendship timestamp");
-                    friends.Add(new FriendshipInfo(friendId, entry.AcceptedAt?.ToDateTime()));
+                    Guid? epoch = null;
+                    if (entry.AccessEpoch.Length > 0)
+                    {
+                        if (!Guid.TryParse(entry.AccessEpoch, out var value) || value == Guid.Empty)
+                            throw new InvalidDataException("Auth returned an invalid friendship access epoch");
+                        epoch = value;
+                    }
+                    friends.Add(new FriendshipInfo(friendId, entry.AcceptedAt?.ToDateTime(), epoch));
                 }
                 return friends;
             }
@@ -106,10 +115,17 @@ namespace Planora.Todo.Infrastructure.Services
             }
         }
 
-        public async Task<bool> AreFriendsAsync(
+        public Task<bool> AreFriendsAsync(Guid userId1, Guid userId2, CancellationToken cancellationToken = default)
+            => CheckGrantAsync(userId1, userId2, null, cancellationToken);
+
+        public Task<bool> AreFriendsInEpochAsync(Guid userId1, Guid userId2, Guid expectedEpoch, CancellationToken cancellationToken = default)
+            => CheckGrantAsync(userId1, userId2, expectedEpoch, cancellationToken);
+
+        private async Task<bool> CheckGrantAsync(
             Guid userId1,
             Guid userId2,
-            CancellationToken cancellationToken = default)
+            Guid? expectedEpoch,
+            CancellationToken cancellationToken)
         {
             try
             {
@@ -117,9 +133,15 @@ namespace Planora.Todo.Infrastructure.Services
                     new AreFriendsRequest
                     {
                         UserId1 = userId1.ToString(),
-                        UserId2 = userId2.ToString()
+                        UserId2 = userId2.ToString(),
+                        CheckAccessEpoch = true,
+                        ExpectedAccessEpoch = expectedEpoch?.ToString() ?? string.Empty
                     },
+                    deadline: DateTime.UtcNow.AddSeconds(10),
                     cancellationToken: cancellationToken);
+
+                if (!response.AccessEpochChecked)
+                    throw new InvalidDataException("Auth did not check the friendship access epoch");
 
                 _logger.LogInformation(
                     "Auth gRPC friendship check for {UserId1} and {UserId2}: {AreFriends}",

@@ -177,10 +177,12 @@ namespace Planora.Auth.Api.Grpc
                 throw new RpcException(new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.Internal,
                     result.Error?.Message ?? "Failed to get friendships"));
 
-            var response = new GetFriendshipsResponse();
+            var response = new GetFriendshipsResponse { SupportsAccessEpochs = true };
             foreach (var friendship in result.Value)
             {
                 var entry = new FriendshipSummary { FriendId = friendship.FriendId.ToString() };
+                if (friendship.AccessEpoch is Guid epoch)
+                    entry.AccessEpoch = epoch.ToString();
                 if (friendship.AcceptedAt is DateTime acceptedAt)
                 {
                     if (acceptedAt.Kind != DateTimeKind.Utc)
@@ -199,7 +201,14 @@ namespace Planora.Auth.Api.Grpc
                 !Guid.TryParse(request.UserId2, out var areFriendsId2))
                 throw new RpcException(new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.InvalidArgument, "Invalid user ID format"));
 
-            var query = new AreFriendsQuery(areFriendsId1, areFriendsId2);
+            Guid? expected = null;
+            if (request.CheckAccessEpoch && request.ExpectedAccessEpoch.Length != 0)
+            {
+                if (!Guid.TryParse(request.ExpectedAccessEpoch, out var epoch) || epoch == Guid.Empty)
+                    throw new RpcException(new global::Grpc.Core.Status(global::Grpc.Core.StatusCode.InvalidArgument, "Invalid access epoch"));
+                expected = epoch;
+            }
+            var query = new AreFriendsQuery(areFriendsId1, areFriendsId2, request.CheckAccessEpoch, expected);
             var result = await _mediator.Send(query, context.CancellationToken);
 
             if (result.IsFailure)
@@ -209,7 +218,8 @@ namespace Planora.Auth.Api.Grpc
 
             return new AreFriendsResponse
             {
-                AreFriends = result.Value
+                AreFriends = result.Value,
+                AccessEpochChecked = request.CheckAccessEpoch
             };
         }
     }

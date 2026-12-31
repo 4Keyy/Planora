@@ -35,6 +35,48 @@ namespace Planora.UnitTests.Services.CollaborationApi.Infrastructure;
 public sealed class CommentQuotePostgresTests
 {
     [PostgresFact]
+    public async Task MarkdownRevision_OnlyOneWriterWinsAndQuotedDestinationsRemainPrivate()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = new CollaborationDbContext(database.Options<CollaborationDbContext>());
+        var task = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        await using var app = await StartAsync(db, task, user);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        var path = $"/api/v1/comments/{task}";
+        const string format = Comment.MarkdownV1;
+        using var original = await client.PostAsJsonAsync(path, new { content = "    **a**\r\n  ", format });
+        Assert.Equal(HttpStatusCode.Created, original.StatusCode);
+        var dto = await original.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("    **a**\n  ", dto.GetProperty("content").GetString());
+        Assert.Equal(format, dto.GetProperty("format").GetString());
+        Assert.Equal(0, dto.GetProperty("revision").GetInt32());
+        var id = dto.GetProperty("id").GetGuid();
+        var writes = await Task.WhenAll(new[] { "one", "two" }.Select(value =>
+            client.PutAsJsonAsync($"{path}/{id}", new
+            {
+                content = $"[Open](https://example.test/?q={value})", format, expectedRevision = 0
+            })));
+        try
+        {
+            Assert.Single(writes, result => result.StatusCode == HttpStatusCode.OK);
+            Assert.Single(writes, result => result.StatusCode == HttpStatusCode.Conflict);
+        }
+        finally
+        {
+            foreach (var response in writes) response.Dispose();
+        }
+        using var legacy = await client.PutAsJsonAsync($"{path}/{id}", new { content = "old client" });
+        Assert.Equal(HttpStatusCode.Conflict, legacy.StatusCode);
+        using var reply = await client.PostAsJsonAsync(path, new { content = "reply", replyTo = new { type = "comment", id } });
+        Assert.Equal(HttpStatusCode.Created, reply.StatusCode);
+        var rows = await db.Comments.AsNoTracking().ToArrayAsync();
+        Assert.Equal(1, Assert.Single(rows, row => row.Id == id).Revision);
+        Assert.Null(Assert.Single(rows, row => row.ReplyToId == id).ReplyToPreview);
+        Assert.DoesNotContain("example.test", await reply.Content.ReadAsStringAsync());
+    }
+
+    [PostgresFact]
     public async Task SubtaskDeletion_RejectsStaleHttpReplyAndReplayedActivityButKeepsTheParentOpen()
     {
         await using var database = await TemporaryDatabase.CreateAsync();
@@ -388,11 +430,15 @@ public sealed class CommentQuotePostgresTests
         Assert.Equal(firstReceipt.ProcessedOn, (await db.InboxMessages.AsNoTracking().SingleAsync()).ProcessedOn);
         var after = await ReadAsync();
         Assert.DoesNotContain(target.Id, after.Keys);
-        Assert.Equal("Keep this quote", after[unaffected.Id].GetProperty("replyToPreview").GetString());
+        // The deleted target is unrelated to the erased account. Preserve the
+        // snapshot in storage, while withholding the deleted text on the wire.
+        Assert.False(after[unaffected.Id].TryGetProperty("replyToPreview", out var exposed) &&
+            exposed.ValueKind != JsonValueKind.Null);
         Assert.True(after[unaffected.Id].GetProperty("replyToDeleted").GetBoolean());
         var stored = await db.Comments.IgnoreQueryFilters().AsNoTracking().ToDictionaryAsync(c => c.Id);
         Assert.True(stored[target.Id].IsDeleted);
         Assert.True(stored[hidden.Id].IsDeleted);
+        Assert.Equal("Keep this quote", stored[unaffected.Id].ReplyToPreview);
         foreach (var original in new[] { reply, legacy, hidden, subtask })
         {
             var row = stored[original.Id];

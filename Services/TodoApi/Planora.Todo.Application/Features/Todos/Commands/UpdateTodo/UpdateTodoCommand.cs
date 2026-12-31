@@ -23,5 +23,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
         // Explicitly clears the due date/interval. Required because a plain null DueDate is
         // indistinguishable from "unchanged" on the full-payload autosave path — mirrors
         // ClearRequiredWorkers. When true, DueDate/DueDateStart are both wiped.
-        bool ClearDueDate = false) : ICommand<Result<TodoItemDto>>;
+        bool ClearDueDate = false,
+        IReadOnlyList<Guid>? ExpectedSharedWithUserIds = null,
+        bool? ExpectedIsPublic = null) : ICommand<Result<TodoItemDto>>;
 }

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Moq.Protected;
 using Planora.Auth.Api.Grpc;
+using Planora.Auth.Application.Features.Friendships.Queries.AreFriends;
 using Planora.Auth.Application.Features.Friendships.Queries.GetFriendships;
 using Planora.Auth.Domain.Entities;
 using Planora.Auth.Infrastructure.Persistence;
@@ -50,6 +51,7 @@ public sealed class AuthFriendshipsSnapshotContractTests
         var legacy = Friendship.Create(legacyFriend, owner);
         legacy.Accept(owner);
         RetentionTestKit.Set(legacy, nameof(Friendship.AcceptedAt), null);
+        RetentionTestKit.Set(legacy, nameof(Friendship.AccessEpoch), null);
         var pending = Friendship.Create(owner, Guid.NewGuid());
         var removed = Friendship.Create(owner, Guid.NewGuid());
         removed.Accept(removed.AddresseeId);
@@ -73,6 +75,14 @@ public sealed class AuthFriendshipsSnapshotContractTests
         Assert.Equal(2, result.Value.Count);
         Assert.Equal(acceptedAt, result.Value.Single(f => f.FriendId == oldFriend).AcceptedAt);
         Assert.Null(result.Value.Single(f => f.FriendId == legacyFriend).AcceptedAt);
+        Assert.Null(result.Value.Single(f => f.FriendId == legacyFriend).AccessEpoch);
+        Assert.Equal(old.Id, result.Value.Single(f => f.FriendId == oldFriend).AccessEpoch);
+        var check = new AreFriendsQueryHandler(new FriendshipRepository(db));
+        Assert.True((await check.Handle(new AreFriendsQuery(oldFriend, owner, true, old.Id), default)).Value);
+        Assert.False((await check.Handle(new AreFriendsQuery(owner, oldFriend, true, null), default)).Value);
+        Assert.False((await check.Handle(new AreFriendsQuery(owner, oldFriend, true, Guid.NewGuid()), default)).Value);
+        Assert.True((await check.Handle(new AreFriendsQuery(owner, legacyFriend, true, null), default)).Value);
+        Assert.False((await check.Handle(new AreFriendsQuery(owner, removed.AddresseeId, true, removed.Id), default)).Value);
         Assert.Empty(db.ChangeTracker.Entries());
     }
 
@@ -87,8 +97,9 @@ public sealed class AuthFriendshipsSnapshotContractTests
         var context = new Mock<ServerCallContext>();
         context.Protected().Setup<CancellationToken>("CancellationTokenCore").Returns(cancellation.Token);
         var mediator = new Mock<IMediator>();
+        var epoch = Guid.NewGuid();
         IReadOnlyList<FriendshipInfoDto> friends =
-            [new(accepted, time), new(legacy, null)];
+            [new(accepted, time, epoch), new(legacy, null)];
         mediator.Setup(m => m.Send(It.Is<GetFriendshipsQuery>(q => q.UserId == owner), cancellation.Token))
             .ReturnsAsync(Result.Success(friends));
         var service = new AuthGrpcService(mediator.Object, NullLogger<AuthGrpcService>.Instance);
@@ -97,6 +108,9 @@ public sealed class AuthFriendshipsSnapshotContractTests
 
         Assert.Equal(time, response.Friendships.Single(f => f.FriendId == accepted.ToString()).AcceptedAt.ToDateTime());
         Assert.Null(response.Friendships.Single(f => f.FriendId == legacy.ToString()).AcceptedAt);
+        Assert.True(response.SupportsAccessEpochs);
+        Assert.Equal(epoch.ToString(), response.Friendships.Single(f => f.FriendId == accepted.ToString()).AccessEpoch);
+        Assert.Empty(response.Friendships.Single(f => f.FriendId == legacy.ToString()).AccessEpoch);
         mediator.VerifyAll();
     }
 

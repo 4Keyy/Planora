@@ -52,7 +52,10 @@ namespace Planora.Auth.Application.Features.Friendships.Commands.RemoveFriend
                     friendship.Remove(userId);
 
                 // One pair, one cleanup event. Both directions and the outbox row commit together.
-                var removed = new FriendshipRemovedIntegrationEvent(userId, request.FriendId);
+                var removed = new FriendshipRemovedIntegrationEvent(userId, request.FriendId)
+                {
+                    AccessEpoch = Friendship.CurrentAccessEpoch(accepted)
+                };
                 await _outbox.StageAsync(new OutboxMessage(
                     typeof(FriendshipRemovedIntegrationEvent).AssemblyQualifiedName!,
                     JsonSerializer.Serialize(removed), removed.OccurredOn), cancellationToken);

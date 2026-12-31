@@ -36,6 +36,58 @@ namespace Planora.UnitTests.Services.TodoApi.Handlers;
 public sealed class AllFriendsSnapshotHandlersTests
 {
     [Fact]
+    public async Task ReacceptingAnOldFriend_RequiresAnExplicitGrantAndRejectsStaleEditors()
+    {
+        var f = new Fixture();
+        var friend = Guid.NewGuid();
+        var old = Guid.NewGuid();
+        var renewed = Guid.NewGuid();
+        var task = TodoItem.Create(f.ViewerId, "Direct", sharedWithUserIds: [friend]);
+        task.BindFriendshipEpochs(new Dictionary<Guid, Guid?> { [friend] = old });
+        f.Todos.Add(task);
+        f.Friendships.Setup(service => service.GetFriendshipsAsync(f.ViewerId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new FriendshipInfo(friend, task.CreatedAt.AddSeconds(1), renewed)]);
+        var echo = new UpdateTodoCommand(task.Id, SharedWithUserIds: [friend]);
+        Assert.True((await f.Update().Handle(echo with { Title = "Edited" }, default)).IsSuccess);
+        Assert.Equal(old, Assert.Single(task.SharedWith).FriendshipEpoch);
+        Assert.True(task.RevokeSharedAccess(friend, old));
+        var stale = await f.Update().Handle(echo with { ExpectedSharedWithUserIds = [friend] }, default);
+        Assert.Equal("TODO_AUDIENCE_CHANGED", stale.Error?.Code);
+        Assert.True((await f.Update().Handle(echo, default)).IsFailure);
+        Assert.Empty(task.SharedWith);
+        Assert.True((await f.Update().Handle(echo with { ExpectedSharedWithUserIds = [] }, default)).IsSuccess);
+        Assert.Equal(renewed, Assert.Single(task.SharedWith).FriendshipEpoch);
+        Assert.False(task.RevokeSharedAccess(friend, old));
+        Assert.True((await f.Update().Handle(new UpdateTodoCommand(task.Id, IsPublic: true,
+            ExpectedSharedWithUserIds: [friend]), default)).IsSuccess);
+        Assert.Equal(renewed, Assert.Single(task.SharedWith).FriendshipEpoch);
+        Assert.True((await f.Update().Handle(echo with { IsPublic = false, ExpectedSharedWithUserIds = [] }, default)).IsSuccess);
+        Assert.Equal(renewed, Assert.Single(task.SharedWith).FriendshipEpoch);
+    }
+
+    [Fact]
+    public async Task Audience_mode_changes_reject_stale_grants_in_both_directions()
+    {
+        var f = new Fixture();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        f.Accept(f.ViewerId, first);
+        f.Accept(f.ViewerId, second);
+        var task = f.Frozen(f.ViewerId, second);
+        var edit = new UpdateTodoCommand(task.Id, IsPublic: false,
+            SharedWithUserIds: [first, second], ExpectedSharedWithUserIds: [first], ExpectedIsPublic: false);
+        foreach (var stale in new[] { edit, edit with { ExpectedIsPublic = null }, edit with { ExpectedSharedWithUserIds = [] } })
+            Assert.Equal("TODO_AUDIENCE_CHANGED", (await f.Update().Handle(stale, default)).Error?.Code);
+        Assert.True(task.IsPublic);
+        Assert.Equal(second, Assert.Single(task.SharedWith).SharedWithUserId);
+        var close = new UpdateTodoCommand(task.Id, IsPublic: false, SharedWithUserIds: [],
+            ExpectedSharedWithUserIds: [], ExpectedIsPublic: true);
+        Assert.True((await f.Update().Handle(close, default)).IsSuccess);
+        Assert.Equal("TODO_AUDIENCE_CHANGED", (await f.Update().Handle(close with { SharedWithUserIds = [first] }, default)).Error?.Code);
+        Assert.Empty(task.SharedWith);
+    }
+
+    [Fact]
     public async Task CreatePublic_UsesUncachedCurrentFriendsAndUnlimitedCapacity()
     {
         var f = new Fixture(); var early = Guid.NewGuid(); var late = Guid.NewGuid();
@@ -211,6 +263,27 @@ public sealed class AllFriendsSnapshotHandlersTests
             if (surface == "create") await f.Create().Handle(new CreateTodoCommand(null, "direct", null, null, null, null, SharedWithUserIds: [formerFriend]), default);
             else await f.Update().Handle(new UpdateTodoCommand(task.Id, SharedWithUserIds: [formerFriend]), default);
         });
+    }
+
+    [Fact]
+    public async Task Copy_limits_capacity_to_remaining_direct_audience_without_rewriting_original_plan()
+    {
+        var f = new Fixture();
+        var first = Guid.NewGuid();
+        var former = Guid.NewGuid();
+        f.Accept(f.ViewerId, first);
+        var source = TodoItem.Create(f.ViewerId, "direct", sharedWithUserIds: [first, former], requiredWorkers: 3);
+        f.Todos.Add(source);
+        var result = await f.Duplicate().Handle(new DuplicateTodoCommand(source.Id), default);
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, result.Value!.RequiredWorkers);
+        Assert.Equal(3, source.RequiredWorkers);
+        Assert.True(source.RevokeSharedAccess(former));
+        Assert.Equal(3, source.RequiredWorkers);
+        var afterCleanup = await f.Duplicate().Handle(new DuplicateTodoCommand(source.Id), default);
+        Assert.Equal(2, afterCleanup.Value!.RequiredWorkers);
+        Assert.True(source.RevokeSharedAccess(first));
+        Assert.Equal(3, source.RequiredWorkers);
     }
 
     [Fact]

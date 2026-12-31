@@ -70,21 +70,27 @@ Reviewed migration chains are tracked for all six stores and explicitly admitted
 build contexts. Auth, Category and Messaging use `InitialReviewedBaseline` migrations;
 Collaboration has a pre-replies baseline followed by `AddReplyReferences`,
 `AddSubtaskActivityIdentity`, `AddBranchDeletionMarkers`, `ExpandCommentNameSnapshots` and
-`TrackSystemActivityActor`. Their helpers use
+`TrackSystemActivityActor`, followed by `AddCommentFormat`. Their helpers use
 `VersionedDatabaseStartup`: a session advisory lock serializes preparation, history must be a
 chronological prefix of the compiled chain, and mapped types, nullability, defaults, keys and
 indexes are checked before adoption and after migration. Auth's role seeds have stable IDs;
-compatible adoption preserves existing role IDs and user-role rows. Newly generated migrations
-remain ignored unless their exact paths are reviewed and admitted explicitly.
+compatible adoption preserves existing role IDs and user-role rows. For unmanaged databases,
+Auth accepts exact reviewed migration targets through `AddContactBlocks` and Messaging through
+`AddDirectChats`. A partial match never qualifies. Newly generated migrations remain ignored
+unless their exact paths are reviewed and admitted explicitly.
 
 Todo uses `TodoDatabaseStartup` before subscriptions and hosted backfill. It rejects unknown
 or gapped migration history and validates mapped columns, nullability, database defaults,
 primary/foreign keys and indexes before upgrading a managed schema. For a migration-less
-model-created Todo schema, it proves equivalence with the June baseline under a transaction
-and advisory lock before recording exactly those eight historical IDs. It then applies the
-additive snapshot migration normally; existing task/share/worker rows are preserved. Partial
-or conflicting schemas stop startup without adopting history. Legacy comments require an
-explicit Collaboration migration; nonempty comments are never dropped by startup.
+model-created Todo schema, it first proves compatibility with the June baseline under a
+transaction and advisory lock. Legacy layouts receive the eight historical IDs before the
+normal migration chain runs. If any focus table, erasure barrier or friendship epoch column
+already exists, startup executes the reviewed additive snapshot SQL inside the adoption
+transaction and requires an exact match to the schema through `AddFocusEraseBarrier`
+before recording that prefix. Incomplete or conflicting layouts roll back both schema and
+history changes. Later migrations still run through EF. Existing task, audience, worker and
+journal rows are preserved. Legacy comments require an explicit Collaboration migration.
+Startup never drops nonempty legacy comments.
 
 Realtime retains its separately guarded startup path and initial migration; see
 [Realtime Persistence](#realtime-persistence). `DatabaseStartup.EnsureReadyAsync` remains a
@@ -141,6 +147,19 @@ when a property has no explicit configuration statement.
 
 DbContext: `Services/AuthApi/Planora.Auth.Infrastructure/Persistence/AuthDbContext.cs`
 
+Migration `20261231100723_AddContactBlocks` adds `ContactBlocks`. Its directed
+primary key is `(OwnerId, TargetId)`, with two cascading user references, an index
+on the target, a self-block check and a UTC `BlockedAt` timestamp. The relation
+stores no name, email or message. Automatic downgrade refuses to discard existing
+blocks. Soft-deleted or inactive accounts have no display name in the list.
+
+Migration `20261231095238_AddSingleUseFriendCodes` creates `FriendCodes`.
+The owner FK is the primary key and cascades on physical account deletion.
+The unique digest index supports the scan lookup. Version and UTC expiry
+are checked on use. A replacement overwrites the single row. Consumption and
+revocation delete it. An expired digest can remain until replacement or removal.
+Rolling this migration back invalidates outstanding codes.
+
 ### Tables / DbSets
 
 | DbSet / table | Purpose | Key and important constraints |
@@ -150,7 +169,7 @@ DbContext: `Services/AuthApi/Planora.Auth.Infrastructure/Persistence/AuthDbConte
 | `UserRoles` | User-role join | PK `Id` (not a composite PK); unique `(UserId, RoleId)`; both required UUID FKs with cascade deletion; query excludes deleted join/user/role. |
 | `RefreshTokens` | Session records | PK `Id`; unique required `Token varchar(500)` stores SHA-256 hash; required user FK, expiry/IP; nullable device fingerprint ≤64/name ≤255 and revocation fields; `RememberMe=false`, `LoginCount=1`, `LastLoginAt=NOW()` defaults; partial unique `(UserId, DeviceFingerprint)` where `RevokedAt IS NULL`. |
 | `LoginHistory` | Login attempts | PK `Id`; required user FK, IP ≤50, user agent ≤500, attempt time/success; nullable failure reason ≤500; query excludes deleted history/users. |
-| `Friendships` | Requester/addressee state | PK `Id`; two required user FKs with `Restrict`; required string status, nullable requested/accepted/rejected dates; requester/addressee pair indexes are **not unique**; `xmin` concurrency; query excludes deleted rows and deleted endpoints. |
+| `Friendships` | Requester/addressee state | PK `Id`, two required user FKs with `Restrict`, required string status, nullable requested/accepted/rejected dates and UUID `AccessEpoch`. Pair indexes are non-unique. `xmin` guards updates. The query excludes deleted rows and deleted endpoints. |
 | `AuditLogs` | Auth audit trail | PK `Id`; required `Action` ≤50, `EntityName` ≤100 and `EntityId`; old/new values, details, IP and severity nullable; no global soft-delete filter. |
 | `PasswordHistory` | Previous password hashes | PK `Id`; required `UserId`, password hash ≤500 and changed time; no configured user FK or global query filter. |
 | `UserRecoveryCodes` | Single-use 2FA recovery codes | PK `Id`; required `UserId`, PBKDF2 `CodeHash` ≤500, `IsUsed`; nullable `UsedAt`; `(UserId, IsUsed)` index; no configured user FK or global query filter. |
@@ -245,7 +264,7 @@ explicit repository-policy decision. Do not use `git add -f` without authorizati
 | `20260602111500_AddSubtaskParentTodoId` | Parent self-reference and tree index. |
 | `20261007205138_AddAllFriendsSnapshot` | Nullable UTC `AllFriendsSnapshotAt timestamptz`, audience batch index, title width1500, creator/date-start fields and completion/retention indexes. |
 
-The last migration replaces the five warning-only startup DDL blocks. Guarded additive SQL
+The All friends snapshot migration replaces the five warning-only startup DDL blocks. Guarded additive SQL
 supports existing compatible fields and indexes; read-only preflight rejects name/type
 conflicts before it runs. PostgreSQL `xmin` remains a system column. Repeated startup is
 idempotent. Docker admits only these reviewed migration files and their snapshot.
@@ -254,9 +273,18 @@ The snapshot migration refuses automatic downgrade: an older binary could reinte
 public rows as available to later friends. Use a compatible backup or an explicit migration
 plan that preserves audience privacy; do not drop the stamp and run an older binary.
 
+Auth migration `20261231094732_AddFriendshipAccessEpoch` adds nullable UUID
+`Friendships.AccessEpoch`. Todo migration `20261231095135_BindFriendshipEpochs` adds
+nullable UUID `FriendshipEpoch` on both `todo_item_shares` and `todo_item_workers`.
+Neither migration rewrites historical rows. Existing null grants match only legacy
+accepted friendships. Each new acceptance uses its own friendship ID. The schemas
+share no foreign keys. Deploy Auth before Todo and pause changes to audiences until
+all replicas understand these grants. Both migrations refuse automatic downgrade
+because discarding the binding could revive revoked access.
+
 `AllFriendsSnapshotAt` stays null only for legacy public rows awaiting backfill. The worker
 reads uncached accepted friendships with nullable UTC acceptance times and freezes at the
-task's original `CreatedAt`. It includes historically accepted friends and existing explicit
+task's original `CreatedAt`. It includes historically accepted legacy friends and existing explicit
 shares, propagates to children, evicts unauthorized workers and saves each batch atomically.
 An Auth outage leaves that batch unchanged and retries with bounded backoff; `xmin` conflicts
 retry from fresh state without overwriting the winning edit.
@@ -368,7 +396,12 @@ activity contains a display name in the sentence.
 `20261104053345_InitialPreReplyBaseline`, `20261104053426_AddReplyReferences`,
 `20261106182312_AddSubtaskActivityIdentity`,
 `20261119213424_AddBranchDeletionMarkers`, `20261226094932_ExpandCommentNameSnapshots`
-and `20261227231557_TrackSystemActivityActor` chain.
+followed by `20261227231557_TrackSystemActivityActor` and `20261231093818_AddCommentFormat`.
+The latter adds nullable `Format varchar(16)` and `Revision integer NOT NULL DEFAULT 0`.
+Historical null formats are read as plain text. The application adds `Revision` and
+`IsDeleted` to the concurrency check on tracked mutations. These changes require no
+comment content conversion. Preserve both fields on rollback to avoid losing the format
+or accepting stale edits after redeployment.
 Preparation can adopt an equivalent unmanaged schema up to the reviewed subtask identity
 migration, preserving comments, then apply the remaining migrations. A partial
 reply or identity schema or unknown or gapped history is rejected. The dependency waiter
@@ -616,3 +649,51 @@ Dead-lettered / failed outbox/inbox rows are deliberately kept for investigation
 DeletedAt)` scan indexes are represented in the reviewed service baselines and Todo snapshot
 migration, or Realtime startup preparation. An older existing schema must pass the applicable
 compatibility/upgrade path; a model declaration alone does not add an index to it.
+
+## Personal statistics and focus storage
+
+The statistics endpoints read an ordered projection of the current Todo tables.
+They add no analytics store, event stream or historical copy of task titles. Every
+details request repeats the authorized projection to verify its digest. Work scales
+with the number of visible owned roots, even for small result pages.
+
+Todo migration `20261231094534_AddPersonalFocusJournal` creates six tables under
+`todo`. A journal owns the revision and the last accepted time. A unique nullable
+`focus_sessions.OpenOwnerId` limits each owner to one running or paused session.
+`focus_intervals` contain completed UTC segments. An open segment uses
+`RunningSinceUtc` on the session. `focus_receipts` de-duplicate commands by owner
+and command UUID, with a seven-day retry window. Each new accepted command clears
+up to 100 expired receipts. Session and plan removal also cascades to dependent
+receipts. `focus_plans` and `focus_plan_items` store the chosen week, time zone,
+original count and task IDs. A read uses a repeatable-read transaction. Journal
+commands and root hide/delete operations serialize under the same owner transaction
+lock. Stopped sessions have no automatic age-based purge.
+
+Todo migration `20261231101749_AddFocusEraseBarrier` adds
+`todo.erased_focus_owners`. Account erasure deletes the journal and its dependents
+and retains only an owner UUID in this table to reject delayed commands.
+
+## Direct chat storage
+
+Messaging migration `20261231095824_AddDirectChats` adds `direct_chats`,
+`direct_chat_entries` and `erased_chat_participants` in the default schema. Each
+conversation has a unique ordered user pair and friendship epoch. An empty epoch
+represents an accepted legacy friendship. Entries have unique (chat, sequence) and
+(sender, command UUID) keys and an index for (chat, thread root, sequence). A task
+card stores only the task UUID. Sequence allocation, writes and generic notification
+outbox records share a transaction. Read positions advance monotonically.
+
+Writes take shared participant locks in deterministic order and an exclusive pair
+lock. The `messaging.user-deleted` consumer takes the corresponding exclusive
+participant lock, retains only the erased user UUID as a permanent write barrier
+and deletes all affected conversations across epochs. Entries cascade on deletion.
+The consumer can process duplicate events. The two services keep their barriers
+locally so a delayed first command or stale directory response cannot restore
+erased content. These UUID markers have no automatic expiry.
+
+Revoking a friendship removes access while preserving previous conversation rows.
+The opt-in legacy `Messages` retention policy does not cover direct conversations.
+Message deletion clears the body and task ID while preserving sequencing metadata.
+Any rollback that drops these tables would destroy private data and erasure
+barriers. Review backups, migration history and old-client behavior before changing
+an existing deployment.

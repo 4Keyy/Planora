@@ -6,7 +6,8 @@ namespace Planora.Auth.Infrastructure.Persistence;
 public static class AuthDatabaseStartup
 {
     public const string BaselineMigrationId = "20261103201759_InitialReviewedBaseline";
+    public const string ContactBlocksMigrationId = "20261231100723_AddContactBlocks";
 
     public static Task EnsureReadyAsync(AuthDbContext db, ILogger logger, CancellationToken cancellationToken = default) =>
-        VersionedDatabaseStartup.EnsureReadyAsync(db, BaselineMigrationId, logger, cancellationToken);
+        VersionedDatabaseStartup.EnsureReadyAsync(db, BaselineMigrationId, logger, cancellationToken, ContactBlocksMigrationId);
 }

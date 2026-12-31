@@ -264,7 +264,8 @@ public class TodoGrpcClientTests
                 return response;
             }
 
-            return new AreFriendsResponse { AreFriends = true };
+            Assert.True(Assert.IsType<AreFriendsRequest>(request).CheckAccessEpoch);
+            return new AreFriendsResponse { AreFriends = true, AccessEpochChecked = true };
         });
 
         var friendIds = await service.GetFriendIdsAsync(userId, CancellationToken.None);

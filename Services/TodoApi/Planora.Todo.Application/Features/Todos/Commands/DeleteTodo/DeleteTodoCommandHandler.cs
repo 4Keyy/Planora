@@ -4,6 +4,7 @@ using Planora.BuildingBlocks.Application.Outbox;
 using Planora.BuildingBlocks.Domain;
 using Planora.BuildingBlocks.Domain.Exceptions;
 using Planora.Todo.Application.Common;
+using Planora.Todo.Application.Features.Focus;
 using Planora.Todo.Application.Services;
 using Planora.Todo.Domain.Repositories;
 using MediatR;
@@ -18,6 +19,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.DeleteTodo
         private readonly ILogger<DeleteTodoCommandHandler> _logger;
         private readonly ICurrentUserContext _currentUserContext;
         private readonly IFriendshipService _friendshipService;
+        private readonly IFocusLifecycle? _focus;
 
         public DeleteTodoCommandHandler(
             ITodoRepository repository,
@@ -25,8 +27,10 @@ namespace Planora.Todo.Application.Features.Todos.Commands.DeleteTodo
             IUnitOfWork unitOfWork,
             ILogger<DeleteTodoCommandHandler> logger,
             ICurrentUserContext currentUserContext,
-            IFriendshipService friendshipService)
+            IFriendshipService friendshipService,
+            IFocusLifecycle? focus = null)
         {
+            _focus = focus;
             _repository = repository;
             _outboxRepository = outboxRepository;
             _unitOfWork = unitOfWork;
@@ -102,7 +106,10 @@ namespace Planora.Todo.Application.Features.Todos.Commands.DeleteTodo
                     cancellationToken);
             }
 
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            if (!todoItem.IsSubtask && _focus != null)
+                await _focus.SaveDeletedTaskAsync(todoItem.UserId, todoItem.Id, cancellationToken);
+            else
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
 
             _logger.LogInformation("Todo item deleted: {TodoId} by user {UserId}", request.TodoId, userId);
 

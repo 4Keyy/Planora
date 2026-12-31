@@ -251,6 +251,12 @@ Services/TodoApi/Planora.Todo.Infrastructure/Migrations/*
 !/Services/TodoApi/Planora.Todo.Infrastructure/Migrations/20260602111500_AddSubtaskParentTodoId.cs
 !/Services/TodoApi/Planora.Todo.Infrastructure/Migrations/20261007205138_AddAllFriendsSnapshot.Designer.cs
 !/Services/TodoApi/Planora.Todo.Infrastructure/Migrations/20261007205138_AddAllFriendsSnapshot.cs
+!/Services/TodoApi/Planora.Todo.Infrastructure/Migrations/20261231094534_AddPersonalFocusJournal.cs
+!/Services/TodoApi/Planora.Todo.Infrastructure/Migrations/20261231094534_AddPersonalFocusJournal.Designer.cs
+!/Services/TodoApi/Planora.Todo.Infrastructure/Migrations/20261231095135_BindFriendshipEpochs.cs
+!/Services/TodoApi/Planora.Todo.Infrastructure/Migrations/20261231095135_BindFriendshipEpochs.Designer.cs
+!/Services/TodoApi/Planora.Todo.Infrastructure/Migrations/20261231101749_AddFocusEraseBarrier.cs
+!/Services/TodoApi/Planora.Todo.Infrastructure/Migrations/20261231101749_AddFocusEraseBarrier.Designer.cs
 !/Services/TodoApi/Planora.Todo.Infrastructure/Migrations/TodoDbContextModelSnapshot.cs
 
 # Reviewed service migration sources.
@@ -258,6 +264,12 @@ Services/TodoApi/Planora.Todo.Infrastructure/Migrations/*
 /Services/AuthApi/Planora.Auth.Infrastructure/Migrations/**
 !/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/20261103201759_InitialReviewedBaseline.cs
 !/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/20261103201759_InitialReviewedBaseline.Designer.cs
+!/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/20261231094732_AddFriendshipAccessEpoch.cs
+!/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/20261231094732_AddFriendshipAccessEpoch.Designer.cs
+!/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/20261231095238_AddSingleUseFriendCodes.cs
+!/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/20261231095238_AddSingleUseFriendCodes.Designer.cs
+!/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/20261231100723_AddContactBlocks.cs
+!/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/20261231100723_AddContactBlocks.Designer.cs
 !/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/AuthDbContextModelSnapshot.cs
 !/Services/CategoryApi/Planora.Category.Infrastructure/Migrations/
 /Services/CategoryApi/Planora.Category.Infrastructure/Migrations/**
@@ -278,9 +290,13 @@ Services/TodoApi/Planora.Todo.Infrastructure/Migrations/*
 !/Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20261226094932_ExpandCommentNameSnapshots.Designer.cs
 !/Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20261227231557_TrackSystemActivityActor.cs
 !/Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20261227231557_TrackSystemActivityActor.Designer.cs
+!/Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20261231093818_AddCommentFormat.cs
+!/Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20261231093818_AddCommentFormat.Designer.cs
 !/Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/CollaborationDbContextModelSnapshot.cs
 !/Services/MessagingApi/Planora.Messaging.Infrastructure/Migrations/
 /Services/MessagingApi/Planora.Messaging.Infrastructure/Migrations/**
 !/Services/MessagingApi/Planora.Messaging.Infrastructure/Migrations/20261103201805_InitialReviewedBaseline.cs
 !/Services/MessagingApi/Planora.Messaging.Infrastructure/Migrations/20261103201805_InitialReviewedBaseline.Designer.cs
+!/Services/MessagingApi/Planora.Messaging.Infrastructure/Migrations/20261231095824_AddDirectChats.cs
+!/Services/MessagingApi/Planora.Messaging.Infrastructure/Migrations/20261231095824_AddDirectChats.Designer.cs
 !/Services/MessagingApi/Planora.Messaging.Infrastructure/Migrations/MessagingDbContextModelSnapshot.cs

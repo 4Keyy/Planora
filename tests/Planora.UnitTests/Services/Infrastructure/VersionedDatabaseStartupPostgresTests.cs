@@ -73,6 +73,23 @@ public sealed class VersionedDatabaseStartupPostgresTests
 
     [VersionedPostgresTheory]
     [InlineData("auth")]
+    [InlineData("messaging")]
+    public async Task PartialNewUnmanagedTables_DoNotAdoptAnOlderPrefix(string service)
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = Context(service, database);
+        await db.Database.EnsureCreatedAsync();
+        if (service == "auth")
+            await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "ContactBlocks" ADD COLUMN unreviewed integer""");
+        else
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE direct_chat_entries DROP CONSTRAINT ck_chat_entry_order");
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => Start(db));
+        Assert.False(await db.Database.SqlQueryRaw<bool>(
+            """SELECT to_regclass('public."__EFMigrationsHistory"') IS NOT NULL AS "Value" """).SingleAsync());
+    }
+
+    [VersionedPostgresTheory]
+    [InlineData("auth")]
     [InlineData("category")]
     [InlineData("collaboration")]
     [InlineData("messaging")]

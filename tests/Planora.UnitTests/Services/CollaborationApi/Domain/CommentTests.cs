@@ -13,6 +13,32 @@ public class CommentTests
     // ─── Create ───────────────────────────────────────────────────────────────
 
     [Fact]
+    public void Markdown_PreservesIndentationAndLineBreaks_AndVersionsEachEdit()
+    {
+        var comment = Comment.Create(_taskId, _authorId, "Alice", "    https://example.org  \r\nnext\r", "markdown-v1");
+        Assert.Equal("markdown-v1", comment.Format);
+        Assert.Equal("    https://example.org  \nnext\n", comment.Content);
+        Assert.Equal(0, comment.Revision);
+        Assert.Null(comment.GetQuotePreview());
+        comment.UpdateContent("    **literal**  ", _authorId);
+        Assert.Equal("    **literal**  ", comment.Content);
+        Assert.Equal(1, comment.Revision);
+    }
+
+    [Fact]
+    public void Markdown_ValidatesNormalizedLength_AndRejectsUnknownFormats()
+    {
+        var content = new string('x', 1999) + "\r\n";
+        var comment = Comment.Create(_taskId, _authorId, "Alice", content, "markdown-v1");
+        Assert.Equal(2000, comment.Content.Length);
+        Assert.Throws<InvalidValueObjectException>(() => comment.UpdateContent(content + "!", _authorId));
+        Assert.Throws<InvalidValueObjectException>(() => Comment.Create(_taskId, _authorId, "Alice", "a", "unknown"));
+        var plain = Comment.Create(_taskId, _authorId, "Alice", "   **plain**  ");
+        Assert.Null(plain.Format);
+        Assert.Equal("**plain**", plain.GetQuotePreview());
+    }
+
+    [Fact]
     public void Create_ShouldProduceValidComment()
     {
         var comment = Comment.Create(_taskId, _authorId, "Alice", "Hello world");

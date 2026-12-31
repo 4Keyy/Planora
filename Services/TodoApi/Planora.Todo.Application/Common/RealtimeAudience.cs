@@ -57,10 +57,11 @@ namespace Planora.Todo.Application.Common
                 var friendships = await friendshipService.GetFriendshipsAsync(todo.UserId, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 // One lookup per friend instead of scanning all shares for each one.
-                var shares = dynamicAudience ? null : todo.SharedWith.Select(s => s.SharedWithUserId).ToHashSet();
-                foreach (var friendId in AllFriendsSnapshotAudience.Current(friendships))
-                    if (shares is null || shares.Contains(friendId))
-                        audience.Add(friendId);
+                var shares = todo.SharedWith.ToDictionary(s => s.SharedWithUserId, s => s.FriendshipEpoch);
+                foreach (var friend in friendships)
+                    if ((dynamicAudience && friend.AccessEpoch == null) ||
+                        (shares.TryGetValue(friend.FriendId, out var epoch) && friend.AccessEpoch == epoch))
+                        audience.Add(friend.FriendId);
             }
             catch (OperationCanceledException)
             {

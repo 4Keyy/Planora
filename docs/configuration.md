@@ -246,7 +246,7 @@ whole seconds, including zero, to cover the last blocked second. The fallback is
 | Category REST | `5281` | `5281 -> 80` | REST endpoint used by gateway. |
 | Category gRPC | `5282` | `5282 -> 81` | Todo uses `GrpcServices__CategoryApi=http://category-api:81` in Compose. |
 | Collaboration API | `5060` | `5060 -> 80` | Comment/timeline API; gRPC client of Auth and Todo. |
-| Messaging API | `5058` | `5058 -> 80` | Includes `/api/v1/messages/health`. |
+| Messaging API | `5058` | `5058 -> 80` | Includes `/api/v1/messages/health`. For chats, set `GrpcServices:AuthApi` and `GrpcServices:TodoApi` to HTTP/2 endpoints. Use ports `5031` and `5101` locally. Compose uses `http://auth-api:81` and `http://todo-api:81`. |
 | Realtime API | `5032` | `5032 -> 80` | SignalR hub path is `/hubs/notifications` inside the service; gateway exposes realtime through `/realtime/{everything}`. |
 | PostgreSQL | container `5432` | `127.0.0.1:5433` | The local launcher uses host port 5433 for missing targets and the Compose host `postgres`. Explicit loopback addresses keep their own ports. |
 | Redis | `6379` | `127.0.0.1:6379` | Password required in Docker. |

@@ -70,6 +70,42 @@ public sealed class TodoDatabaseStartupTests
     }
 
     [PostgresFact]
+    public async Task PartialFocusSchema_StopsWithoutAdoptingOrChangingRows()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = new TodoDbContext(database.Options<TodoDbContext>());
+        await db.Database.EnsureCreatedAsync();
+        var owner = Guid.NewGuid();
+        db.Add(new FocusJournal { OwnerId = owner, Revision = 8, LastCommandUtc = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlRawAsync("DROP TABLE todo.focus_intervals");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Prepare(db));
+        Assert.False(await HistoryExists(db));
+        Assert.Equal(8, (await db.Set<FocusJournal>().AsNoTracking().SingleAsync()).Revision);
+        Assert.False(await db.Database.SqlQueryRaw<bool>(
+            """SELECT to_regclass('todo.focus_intervals') IS NOT NULL AS "Value" """).SingleAsync());
+    }
+
+    [PostgresFact]
+    public async Task AlteredFocusConstraint_RejectsBeforeBaselineOrAdditiveSchemaWrites()
+    {
+        await using var database = await TemporaryDatabase.CreateAsync();
+        await using var db = new TodoDbContext(database.Options<TodoDbContext>());
+        await db.Database.EnsureCreatedAsync();
+        await db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE todo."TodoItems" DROP COLUMN "AllFriendsSnapshotAt";
+            ALTER TABLE todo.focus_intervals DROP CONSTRAINT ck_focus_interval_order;
+            ALTER TABLE todo.focus_intervals ADD CONSTRAINT ck_focus_interval_order CHECK (TRUE)
+            """);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Prepare(db));
+        Assert.False(await HistoryExists(db));
+        Assert.False(await db.Database.SqlQueryRaw<bool>("""
+            SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='todo'
+                AND table_name='TodoItems' AND column_name='AllFriendsSnapshotAt') AS "Value"
+            """).SingleAsync());
+    }
+
+    [PostgresFact]
     public async Task PartialUnmanagedSchema_RejectsBeforeCreatingHistoryOrOtherTables()
     {
         await using var database = await TemporaryDatabase.CreateAsync();
@@ -174,11 +210,14 @@ public sealed class TodoDatabaseStartupTests
         await db.Database.EnsureCreatedAsync();
         var friend=Guid.NewGuid(); var stamp=new DateTime(2026,10,7,12,0,0,DateTimeKind.Utc);
         var todo=TodoItem.Create(Guid.NewGuid(),"keep snapshot",isPublic:true,sharedWithUserIds:[friend],allFriendsSnapshotAt:stamp);
-        db.Add(todo);await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+        db.Add(todo);
+        db.Add(new FocusJournal { OwnerId = todo.UserId, Revision = 9, LastCommandUtc = stamp });
+        await db.SaveChangesAsync(); db.ChangeTracker.Clear();
         await Prepare(db);
         var stored=await db.TodoItems.Include(t=>t.SharedWith).SingleAsync();
         Assert.Equal(stamp,stored.AllFriendsSnapshotAt);Assert.Equal(friend,Assert.Single(stored.SharedWith).SharedWithUserId);
         await Prepare(db);
+        Assert.Equal(9, (await db.Set<FocusJournal>().AsNoTracking().SingleAsync()).Revision);
         Assert.Equal(db.Database.GetMigrations(),await db.Database.GetAppliedMigrationsAsync());
     }
     [PostgresFact]

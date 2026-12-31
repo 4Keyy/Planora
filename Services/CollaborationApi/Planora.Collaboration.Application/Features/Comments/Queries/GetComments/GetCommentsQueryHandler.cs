@@ -142,10 +142,9 @@ namespace Planora.Collaboration.Application.Features.Comments.Queries.GetComment
                     {
                         // Live target → current text (edits propagate); missing → deleted.
                         if (liveTargets.TryGetValue(targetId, out var live))
-                            replyToPreview = Comment.TruncatePreview(live.Content);
+                            replyToPreview = live.GetQuotePreview();
                         else
                         {
-                            replyToPreview = c.ReplyToPreview;
                             replyToDeleted = true;
                         }
                     }
@@ -176,9 +175,11 @@ namespace Planora.Collaboration.Application.Features.Comments.Queries.GetComment
                     ReplyToAuthorId: c.ReplyToAuthorId,
                     ReplyToAuthorName: replyToAuthorName,
                     ReplyToAuthorAvatarUrl: replyToAuthorAvatarUrl,
-                    ReplyToPreview: replyToPreview,
+                    ReplyToPreview: replyToDeleted ? null : replyToPreview,
                     ReplyToDeleted: replyToDeleted,
-                    SourceSubtaskId: c.SourceSubtaskId));
+                    SourceSubtaskId: c.SourceSubtaskId,
+                    Format: c.Format ?? Comment.Plain,
+                    Revision: c.Revision));
             }
 
             return Result<PagedResult<CommentDto>>.Success(

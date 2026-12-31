@@ -1,9 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
+using Planora.BuildingBlocks.Infrastructure.Persistence;
 
 namespace Planora.Todo.Infrastructure.Persistence;
 
@@ -19,6 +21,11 @@ public static class TodoDatabaseStartup
         "20260525143832_AddCommentAvatarUrl", "20260526201043_RemoveCommentAvatarSnapshot",
         CommentRemoval, HistoricalBaseline
     ];
+    private static readonly string[] ReviewedAdditions =
+    [
+        "20261007205138_AddAllFriendsSnapshot", "20261231094534_AddPersonalFocusJournal",
+        "20261231095135_BindFriendshipEpochs", "20261231101749_AddFocusEraseBarrier"
+    ];
 
     public static async Task EnsureReadyAsync(TodoDbContext db, ILogger logger, CancellationToken cancellationToken)
     {
@@ -33,9 +40,8 @@ public static class TodoDatabaseStartup
 
         if (applied.Length == 0 && await HasTodoTablesAsync(db, cancellationToken))
         {
-            // The old migration-less bootstrap created the current model without recording history.
-            // Adopt only the reviewed June baseline, after proving schema equivalence. The additive
-            // migration still runs normally; its ID is never fabricated or pre-stamped.
+            // Legacy bootstraps start with the reviewed June baseline. A newer EnsureCreated
+            // database can also contain all three later DDL additions without migration history.
             if (await LegacyCommentsTableExistsAsync(db, cancellationToken))
                 throw Incompatible("legacy task comments require an explicit Collaboration migration before baseline adoption");
             var baseline = assembly.CreateMigration(assembly.Migrations[HistoricalBaseline], db.Database.ProviderName!).TargetModel;
@@ -50,9 +56,12 @@ public static class TodoDatabaseStartup
                 if (rechecked.Length == 0)
                 {
                     await TodoSchemaCompatibility.VerifyAsync(db, baseline, currentModel, allowWiderTitle: true, cancellationToken);
+                    var adoptCurrent = await HasReviewedAdditionsAsync(db, cancellationToken);
+                    if (adoptCurrent)
+                        await VerifyModelCreatedAdditionsAsync(db, assembly, known, cancellationToken);
                     var history = db.GetService<IHistoryRepository>();
                     await db.Database.ExecuteSqlRawAsync(history.GetCreateIfNotExistsScript(), cancellationToken);
-                    foreach (var id in Historical)
+                    foreach (var id in adoptCurrent ? Historical.Concat(ReviewedAdditions) : Historical)
                         await db.Database.ExecuteSqlRawAsync(history.GetInsertScript(new HistoryRow(id, "10.0.8")), cancellationToken);
                 }
                 await transaction.CommitAsync(cancellationToken);
@@ -75,6 +84,41 @@ public static class TodoDatabaseStartup
         await db.Database.MigrateAsync(cancellationToken);
         await TodoSchemaCompatibility.VerifyAsync(db, currentModel, currentModel, allowWiderTitle: false, cancellationToken);
         logger.LogInformation("Todo database is ready with {Count} reviewed migrations", known.Length);
+    }
+
+    private static Task<bool> HasReviewedAdditionsAsync(TodoDbContext db, CancellationToken token) =>
+        db.Database.SqlQueryRaw<bool>("""
+            SELECT EXISTS (
+              SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname='todo' AND (
+                c.relname IN ('focus_journals','focus_sessions','focus_intervals','focus_receipts',
+                              'focus_plans','focus_plan_items','erased_focus_owners')
+                OR (c.relname IN ('todo_item_shares','todo_item_workers') AND EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_attribute a
+                    WHERE a.attrelid=c.oid AND a.attname='FriendshipEpoch' AND NOT a.attisdropped))
+              )
+            ) AS "Value"
+            """).SingleAsync(token);
+
+    private static async Task VerifyModelCreatedAdditionsAsync(TodoDbContext db, IMigrationsAssembly assembly,
+        string[] known, CancellationToken token)
+    {
+        if (!known.Skip(Historical.Length).Take(ReviewedAdditions.Length).SequenceEqual(ReviewedAdditions))
+            throw Incompatible("the reviewed additive migration chain is missing from this build");
+
+        // Execute the reviewed, repeatable snapshot Up inside the adoption transaction. Its column
+        // can be absent on a model-created schema. Any incompatible object rolls this operation back.
+        var snapshot = assembly.CreateMigration(assembly.Migrations[ReviewedAdditions[0]], db.Database.ProviderName!);
+        if (snapshot.UpOperations is not [SqlOperation { SuppressTransaction: false } operation])
+            throw Incompatible("the reviewed snapshot migration changed");
+        await db.Database.ExecuteSqlRawAsync(operation.Sql, token);
+
+        // No CREATE TABLE/ADD COLUMN is skipped based on a name alone. Only the exact schema of
+        // the pinned target is eligible. Future migrations always go through the normal migrator.
+        var target = assembly.CreateMigration(assembly.Migrations[ReviewedAdditions[^1]], db.Database.ProviderName!).TargetModel;
+        var reviewed = db.GetService<IModelRuntimeInitializer>().Initialize(target, designTime: true);
+        try { await PostgreSqlSchemaCompatibility.VerifyAsync(db, reviewed, token); }
+        catch (DatabaseSchemaCompatibilityException ex) { throw Incompatible(ex.Message); }
     }
 
     private static void VerifyHistory(string[] known, string[] applied)

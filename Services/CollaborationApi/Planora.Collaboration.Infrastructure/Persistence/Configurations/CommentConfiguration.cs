@@ -22,11 +22,13 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Configurations
             builder.Property(x => x.Content)
                 .IsRequired()
                 .HasMaxLength(5000);
+            builder.Property(x => x.Format).HasMaxLength(16);
+            builder.Property(x => x.Revision).HasDefaultValue(0).IsConcurrencyToken();
 
             builder.Property(x => x.CreatedAt).IsRequired();
             builder.Property(x => x.UpdatedAt).IsRequired(false);
             builder.Property(x => x.DeletedAt).IsRequired(false);
-            builder.Property(x => x.IsDeleted).HasDefaultValue(false);
+            builder.Property(x => x.IsDeleted).HasDefaultValue(false).IsConcurrencyToken();
 
             builder.Property(x => x.IsSystemComment)
                 .IsRequired()

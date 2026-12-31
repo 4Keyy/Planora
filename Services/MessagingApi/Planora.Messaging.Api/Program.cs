@@ -11,6 +11,9 @@ using Planora.BuildingBlocks.Infrastructure.Security;
 using StackExchange.Redis;
 using Planora.Messaging.Api.Grpc;
 using Planora.Messaging.Application;
+using Planora.BuildingBlocks.Application.Messaging;
+using Planora.BuildingBlocks.Application.Messaging.Events;
+using Planora.Messaging.Infrastructure.Services;
 using Planora.Messaging.Infrastructure.Persistence;
 using Serilog;
 using Serilog.Events;
@@ -192,6 +195,10 @@ namespace Planora.Messaging.Api
                             await Task.Delay(TimeSpan.FromSeconds(5 * migrationRetries), app.Lifetime.ApplicationStopping);
                         }
                     }
+
+                    await provider.GetRequiredService<IEventBus>()
+                        .SubscribeAsync<UserDeletedIntegrationEvent, ChatUserDeletedConsumer>(
+                            "messaging.user-deleted", app.Lifetime.ApplicationStopping);
                 }
 
                 // MIDDLEWARE PIPELINE

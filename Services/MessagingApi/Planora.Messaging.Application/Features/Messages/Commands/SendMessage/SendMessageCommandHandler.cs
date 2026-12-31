@@ -61,7 +61,7 @@ namespace Planora.Messaging.Application.Features.Messages.Commands.SendMessage
                 new NotificationEvent(
                     request.RecipientId,
                     "New message",
-                    $"New message: {request.Subject}",
+                    "You have a new message.",
                     "MessageReceived"),
                 cancellationToken);
 

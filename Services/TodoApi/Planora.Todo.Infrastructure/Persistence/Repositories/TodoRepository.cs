@@ -411,7 +411,7 @@ namespace Planora.Todo.Infrastructure.Persistence.Repositories
                         (todo.UserId == userId && friendIds.Contains(share.SharedWithUserId)) ||
                         (friendIds.Contains(todo.UserId) && share.SharedWithUserId == userId)),
                     (todo, share) => new TodoFriendShareKey(
-                        todo.Id, todo.UserId, todo.UpdatedAt ?? todo.CreatedAt, share.SharedWithUserId))
+                        todo.Id, todo.UserId, todo.UpdatedAt ?? todo.CreatedAt, share.SharedWithUserId, share.FriendshipEpoch))
                 .ToListAsync(cancellationToken);
         }
 
@@ -473,7 +473,7 @@ namespace Planora.Todo.Infrastructure.Persistence.Repositories
         }
 
         public async Task<IReadOnlyList<TodoItem>> StageRevokeFriendshipAccessAsync(
-            Guid userId, Guid friendId, CancellationToken cancellationToken = default)
+            Guid userId, Guid friendId, Guid? revokedEpoch, CancellationToken cancellationToken = default)
         {
             if (userId == friendId)
                 return Array.Empty<TodoItem>();
@@ -482,11 +482,11 @@ namespace Planora.Todo.Infrastructure.Persistence.Repositories
                 .AsTracking()
                 .Where(todo =>
                     (todo.UserId == userId &&
-                        (todo.SharedWith.Any(share => share.SharedWithUserId == friendId) ||
-                         todo.Workers.Any(worker => worker.UserId == friendId))) ||
+                        (todo.SharedWith.Any(share => share.SharedWithUserId == friendId && share.FriendshipEpoch == revokedEpoch) ||
+                         todo.Workers.Any(worker => worker.UserId == friendId && worker.FriendshipEpoch == revokedEpoch))) ||
                     (todo.UserId == friendId &&
-                        (todo.SharedWith.Any(share => share.SharedWithUserId == userId) ||
-                         todo.Workers.Any(worker => worker.UserId == userId))))
+                        (todo.SharedWith.Any(share => share.SharedWithUserId == userId && share.FriendshipEpoch == revokedEpoch) ||
+                         todo.Workers.Any(worker => worker.UserId == userId && worker.FriendshipEpoch == revokedEpoch))))
                 .OrderBy(todo => todo.Id)
                 .AsSplitQuery()
                 .Include(todo => todo.SharedWith)
@@ -495,7 +495,7 @@ namespace Planora.Todo.Infrastructure.Persistence.Repositories
 
             var changed = new List<TodoItem>();
             foreach (var todo in todos)
-                if (todo.RevokeSharedAccess(todo.UserId == userId ? friendId : userId))
+                if (todo.RevokeSharedAccess(todo.UserId == userId ? friendId : userId, revokedEpoch))
                     changed.Add(todo);
             return changed;
         }

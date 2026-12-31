@@ -18,6 +18,7 @@ public sealed class FriendshipSnapshotGrpcTests
         var owner = Guid.NewGuid();
         var accepted = Guid.NewGuid();
         var legacy = Guid.NewGuid();
+        var epoch = Guid.NewGuid();
         var when = new DateTime(2025, 4, 3, 2, 1, 0, DateTimeKind.Utc);
         using var cancellation = new CancellationTokenSource();
         CallOptions captured = default;
@@ -25,7 +26,7 @@ public sealed class FriendshipSnapshotGrpcTests
         {
             Assert.Equal(owner.ToString(), request.UserId);
             captured = options;
-            return Response(new() { FriendId = accepted.ToString(), AcceptedAt = Timestamp.FromDateTime(when) },
+            return Response(new() { FriendId = accepted.ToString(), AcceptedAt = Timestamp.FromDateTime(when), AccessEpoch = epoch.ToString() },
                 new() { FriendId = legacy.ToString() });
         });
 
@@ -34,11 +35,22 @@ public sealed class FriendshipSnapshotGrpcTests
         Assert.Equal(when, result.Single(f => f.FriendId == accepted).AcceptedAt);
         Assert.Equal(DateTimeKind.Utc, result.Single(f => f.FriendId == accepted).AcceptedAt!.Value.Kind);
         Assert.Null(result.Single(f => f.FriendId == legacy).AcceptedAt);
+        Assert.Null(result.Single(f => f.FriendId == legacy).AccessEpoch);
+        Assert.Equal(epoch, result.Single(f => f.FriendId == accepted).AccessEpoch);
         Assert.Equal(cancellation.Token, captured.CancellationToken);
         Assert.NotNull(captured.Deadline);
     }
 
+    [Fact]
+    public async Task Client_RefusesSnapshotsFromOlderAuthReplicas()
+    {
+        var service = Client((_, _) => new GetFriendshipsResponse());
+        await Assert.ThrowsAsync<ExternalServiceUnavailableException>(() => service.GetFriendshipsAsync(Guid.NewGuid()));
+    }
+
     [Theory]
+    [InlineData("epoch")]
+    [InlineData("empty-epoch")]
     [InlineData("id")]
     [InlineData("empty")]
     [InlineData("owner")]
@@ -54,6 +66,8 @@ public sealed class FriendshipSnapshotGrpcTests
         var bad = new FriendshipSummary { FriendId = Guid.NewGuid().ToString() };
         switch (invalid)
         {
+            case "epoch": bad.AccessEpoch = "invalid"; break;
+            case "empty-epoch": bad.AccessEpoch = Guid.Empty.ToString(); break;
             case "id": bad.FriendId = "invalid"; break;
             case "empty": bad.FriendId = Guid.Empty.ToString(); break;
             case "owner": bad.FriendId = owner.ToString(); break;
@@ -114,7 +128,7 @@ public sealed class FriendshipSnapshotGrpcTests
 
     private static GetFriendshipsResponse Response(params FriendshipSummary[] friends)
     {
-        var response = new GetFriendshipsResponse();
+        var response = new GetFriendshipsResponse { SupportsAccessEpochs = true };
         response.Friendships.AddRange(friends);
         return response;
     }

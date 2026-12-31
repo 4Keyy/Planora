@@ -762,3 +762,65 @@ Public non-owner DTOs redact friend IDs on reads, mutations and internal branch 
 Friendship removal denies content access immediately through live checks; content-free sync
 signals may still reach a user who just lost access so their card can disappear. Existing
 WebSocket membership is a separate documented limit and does not grant authorized refetches.
+
+### Re-adding a friend
+
+Auth issues a new access epoch on each acceptance. Todo binds each new share and worker
+to that friendship. List reads check the owner and epoch together. Point reads and
+branch writes request a live epoch check. Notification audience resolution uses the
+same accepted relationships. A delayed removal only clears shares and worker seats
+from the revoked epoch, in either direction. A later friendship alone grants nothing.
+
+Existing accepted relationships, shares and old removal messages have a null epoch.
+Null matches only another null. This rollout cannot reconstruct removals that predate
+the migration. Review surviving historical grants before rollout if prior removal
+delivery is uncertain. Upgrade every Auth replica before deploying Todo. Pause changes
+to friendship and task audiences during a mixed-version rollout. New Todo instances
+reject an Auth response that cannot confirm epoch support. Old Todo instances lack
+the check, so do not roll back to those binaries after issuing versioned grants.
+
+### Friend code lifecycle
+
+The issuer and scanner must have active, verified accounts. Auth generates
+32 random bytes, stores a SHA-256 digest and draws the QR locally using
+QRCoder. The link uses the configured `Frontend:BaseUrl` origin and a
+fragment. Use HTTPS on real devices. Loopback HTTP is for local testing.
+Never forward the code, image, preview proof or request bodies to logs or
+telemetry. The client clears the fragment before mounting the signed-in shell.
+The scanner sees the issuer’s display name and must confirm the request.
+
+The five-minute code is valid for one request. A new version replaces the
+old one. A proof binds the displayed name, account, JWT ID, issuer and version
+through Data Protection. All Auth replicas must share a protected key ring.
+Auth rechecks the pair under the same advisory lock as an ordinary invitation,
+then locks the active code row before consuming it and writing a pending
+request in one transaction. Expired and consumed codes cannot be reused.
+Someone holding a screenshot can still try to send a request before expiry.
+Verify the sender before accepting and revoke unused codes.
+
+### Contact blocks
+
+A block is directional. Only the authenticated owner can list or remove it.
+Either direction prevents new contact by ID, email or friend code. The scanner
+receives no name when blocked. A random ID or one-sided outgoing request cannot
+be used to add a user to the list and discover their name.
+
+Block and unblock acquire the same PostgreSQL pair lock as request creation.
+Block locks existing friendship rows in ID order, closes duplicate pending and
+accepted records in both directions, and stages one removal message per accepted
+epoch in the same transaction. An acceptance that read a pending row earlier
+cannot overwrite the closure because PostgreSQL checks its original `xmin`.
+Unblocking removes only the caller's restriction. It grants no other access.
+Deploy every Auth replica with these checks before exposing the client action.
+
+### Formatted comments
+
+Only explicit `markdown-v1` comments enter the parser. Rendering builds React elements
+from allowed tokens. HTML and embedded images cannot execute or fetch content.
+Links must parse as absolute HTTP(S) destinations. Credentials, control characters,
+direction overrides and malformed authorities are rejected. The displayed host is
+the browser's canonical host, including any non-default port. HTTP, IP literals,
+single-label hosts, non-default ports and internationalized hostnames require
+inspection before navigation. The client never fetches a preview or contacts a
+shortening service. A shortened label is visual only. URLs in the source remain
+visible to authorized readers and must never carry secrets.

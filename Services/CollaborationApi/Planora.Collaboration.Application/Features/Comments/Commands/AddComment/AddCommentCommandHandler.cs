@@ -64,10 +64,10 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.AddCommen
             }
 
             var comment = target is null
-                ? Comment.Create(request.TaskId, userId, authorName, request.Content)
+                ? Comment.Create(request.TaskId, userId, authorName, request.Content, request.Format)
                 : Comment.CreateReply(
                     request.TaskId, userId, authorName, request.Content,
-                    target.Type, target.Id, target.AuthorId, target.AuthorName, target.Preview);
+                    target.Type, target.Id, target.AuthorId, target.AuthorName, target.Preview, request.Format);
 
             var append = await _timeline.AppendAsync(comment, cancellationToken, async token =>
             {
@@ -112,7 +112,9 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.AddCommen
                 ReplyToAuthorName: target?.AuthorName,
                 ReplyToAuthorAvatarUrl: target?.AuthorAvatarUrl,
                 ReplyToPreview: comment.ReplyToPreview,
-                ReplyToDeleted: false));
+                ReplyToDeleted: false,
+                Format: comment.Format ?? Comment.Plain,
+                Revision: comment.Revision));
         }
 
         /// <summary>The validated, server-captured snapshot of what a reply quotes.</summary>
@@ -151,7 +153,7 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.AddCommen
                         // Live name when available; the stored name is the fallback snapshot.
                         string.IsNullOrWhiteSpace(profile?.DisplayName) ? targetComment.AuthorName : profile!.DisplayName,
                         profile?.AvatarUrl,
-                        Comment.TruncatePreview(targetComment.Content));
+                        targetComment.GetQuotePreview());
                 }
 
                 case "subtask":

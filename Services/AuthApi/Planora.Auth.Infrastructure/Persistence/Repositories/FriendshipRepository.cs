@@ -1,5 +1,6 @@
 using System.Data;
 using Planora.Auth.Domain.Enums;
+using Planora.Auth.Infrastructure.Persistence.Configurations;
 
 namespace Planora.Auth.Infrastructure.Persistence.Repositories
 {
@@ -8,6 +9,9 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
         public FriendshipRepository(AuthDbContext context) : base(context)
         {
         }
+
+        public Task<bool> IsContactBlockedAsync(Guid first, Guid second, CancellationToken token) =>
+            ContactBlock.Between(Context, first, second).AnyAsync(token);
 
         public async Task<FriendshipStatus?> TryCreatePendingAsync(
             Friendship candidate,
@@ -18,7 +22,7 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             if (first.CompareTo(second) > 0)
                 (first, second) = (second, first);
 
-            var lockName = $"planora.auth.friendship:{first:N}:{second:N}";
+            var lockName = PairLock(first, second);
             try
             {
                 return await Context.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
@@ -28,6 +32,8 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
                         await context.Database.ExecuteSqlInterpolatedAsync(
                             $"SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended({lockName}, 0))", token);
                         // Read in a separate statement so it sees the preceding lock holder's commit.
+                        if (await IsContactBlockedAsync(first, second, token))
+                            throw new ContactUnavailableException();
                         var existingStatus = await ForPair(first, second)
                             .Where(f => f.Status == FriendshipStatus.Accepted || f.Status == FriendshipStatus.Pending)
                             .OrderByDescending(f => f.Status == FriendshipStatus.Accepted)
@@ -51,6 +57,10 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             }
         }
 
+        internal static string PairLock(Guid first, Guid second) =>
+            first.CompareTo(second) < 0 ? $"planora.auth.friendship:{first:N}:{second:N}"
+                : $"planora.auth.friendship:{second:N}:{first:N}";
+
         private IQueryable<Friendship> ForPair(Guid first, Guid second) =>
             Context.Friendships.Where(f =>
                 (f.RequesterId == first && f.AddresseeId == second) ||
@@ -62,6 +72,13 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
                 .AsTracking()
                 .Where(f => f.Status == FriendshipStatus.Accepted)
                 .OrderBy(f => f.Id)
+                .ToListAsync(cancellationToken);
+
+        public async Task<IReadOnlyList<Friendship>> GetAcceptedPairAsync(
+            Guid userId, Guid friendId, CancellationToken cancellationToken) =>
+            await ForPair(userId, friendId)
+                .AsNoTracking()
+                .Where(f => f.Status == FriendshipStatus.Accepted)
                 .ToListAsync(cancellationToken);
 
         public Task<Friendship?> GetFriendshipAsync(Guid userId1, Guid userId2, CancellationToken cancellationToken = default) =>

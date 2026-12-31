@@ -79,6 +79,10 @@ public sealed class SendFriendRequestByEmailCommandHandler : IRequestHandler<Sen
 
             return Result.Success();
         }
+        catch (ContactUnavailableException)
+        {
+            return Result.Success();
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Failed to send email friend request from {UserId}", userId);

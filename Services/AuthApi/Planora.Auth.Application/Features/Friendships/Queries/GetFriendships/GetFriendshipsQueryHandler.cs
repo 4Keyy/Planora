@@ -13,7 +13,8 @@ public sealed class GetFriendshipsQueryHandler(IFriendshipRepository repository)
             // Preserve the earliest acceptance (or the explicit legacy-null convention).
             .GroupBy(f => f.RequesterId == request.UserId ? f.AddresseeId : f.RequesterId)
             .Select(group => new FriendshipInfoDto(group.Key,
-                group.Any(f => f.AcceptedAt is null) ? null : group.Min(f => f.AcceptedAt)))
+                group.Any(f => f.AcceptedAt is null) ? null : group.Min(f => f.AcceptedAt),
+                Friendship.CurrentAccessEpoch(group)))
             .ToArray();
         return Result.Success(result);
     }

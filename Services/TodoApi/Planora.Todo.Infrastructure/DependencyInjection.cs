@@ -8,6 +8,8 @@ using Planora.Todo.Domain.Repositories;
 using Planora.Todo.Infrastructure.Persistence;
 using Planora.Todo.Infrastructure.Persistence.Repositories;
 using Planora.Todo.Application.Interfaces;
+using Planora.Todo.Application.Features.Todos.Queries.GetTodoStatistics;
+using Planora.Todo.Application.Features.Focus;
 using Planora.Todo.Application.Services;
 using Planora.Todo.Infrastructure.Grpc;
 using Planora.GrpcContracts;
@@ -51,6 +53,11 @@ namespace Planora.Todo.Infrastructure
             services.AddScoped<IUnitOfWork, TodoUnitOfWork>();
             services.AddScoped<IViewerWriteScope, ViewerWriteScope>();
             services.AddScoped<ITodoRepository, TodoRepository>();
+            services.AddScoped<ITodoStatisticsReader, TodoStatisticsReader>();
+            services.AddScoped<IChatTaskCards, ChatTaskCards>();
+            services.AddScoped<IFocusJournalStore, FocusJournalStore>();
+            services.AddScoped<IFocusLifecycle, FocusLifecycle>();
+            services.AddDataProtection();
             services.AddScoped<IRepository<TodoItem>, TodoRepository>();
             services.AddScoped<IUserTodoViewPreferenceRepository, UserTodoViewPreferenceRepository>();
 

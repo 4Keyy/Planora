@@ -2,6 +2,7 @@ using Planora.BuildingBlocks.Domain;
 using Planora.BuildingBlocks.Domain.Exceptions;
 using Planora.BuildingBlocks.Application.Context;
 using Planora.Todo.Application.DTOs;
+using Planora.Todo.Application.Features.Focus;
 using Planora.Todo.Application.Interfaces;
 using Planora.Todo.Domain.Entities;
 using Planora.Todo.Domain.Repositories;
@@ -18,6 +19,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.SetTodoHidden
         private readonly ILogger<SetTodoHiddenCommandHandler> _logger;
         private readonly ICategoryGrpcClient _categoryGrpcClient;
         private readonly IUserTodoViewPreferenceRepository _viewerPreferenceRepository;
+        private readonly IFocusLifecycle? _focus;
 
         public SetTodoHiddenCommandHandler(
             ITodoRepository repository,
@@ -25,8 +27,10 @@ namespace Planora.Todo.Application.Features.Todos.Commands.SetTodoHidden
             ICurrentUserContext currentUserContext,
             ILogger<SetTodoHiddenCommandHandler> logger,
             ICategoryGrpcClient categoryGrpcClient,
-            IUserTodoViewPreferenceRepository viewerPreferenceRepository)
+            IUserTodoViewPreferenceRepository viewerPreferenceRepository,
+            IFocusLifecycle? focus = null)
         {
+            _focus = focus;
             _repository = repository;
             _unitOfWork = unitOfWork;
             _currentUserContext = currentUserContext;
@@ -74,7 +78,10 @@ namespace Planora.Todo.Application.Features.Todos.Commands.SetTodoHidden
                 _repository.Update(todoItem);
             }
 
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            if (request.Hidden && !todoItem.IsSubtask && _focus != null)
+                await _focus.SaveHiddenTaskAsync(userId, todoItem.Id, cancellationToken);
+            else
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
 
             _logger.LogInformation(
                 "Todo {TodoId} hidden state set to {Hidden} by user {UserId}",

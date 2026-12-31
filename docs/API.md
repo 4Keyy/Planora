@@ -614,6 +614,20 @@ A failed read does not change the selected audience.
 | `GET` | `/requests?incoming=true` | list incoming or outgoing requests |
 | `GET` | `/friend-ids?userId=<guid>` | internal friend id helper |
 | `GET` | `/are-friends?userId1=<guid>&userId2=<guid>` | internal friendship helper |
+| `GET` | `/blocks` | List contacts blocked by the caller |
+| `PUT` | `/blocks/{userId}` | Block a known contact and close current requests and friendships |
+| `DELETE` | `/blocks/{userId}` | Remove the caller's block only |
+
+Block operations derive the owner from the authenticated subject. GET returns an
+array of `{ userId, displayName, blockedAt }` ordered newest first. Unavailable
+accounts have the label `Unavailable account`. The two write operations take no
+body and return `204` on success, including retries. An empty or self target returns
+`400`. PUT returns `404` for an unknown contact. A previous friendship or a request
+from the target counts as contact. An outgoing request alone does not.
+
+While either block exists, a request by ID receives the same response as a missing
+target. Requests by email keep the normal generic response. A blocked QR preview
+returns no name. Unblocking never restores a request, friendship or task grant.
 
 Send by id:
 
@@ -641,6 +655,25 @@ The friend list is paged with the normalised page size it reports (at most 100) 
 |---|---|
 | `FriendDto` | `id`, `email`, `firstName`, `lastName`, `profilePictureUrl`, `friendsSince` |
 | `FriendRequestDto` | `friendshipId`, `userId`, `email`, `firstName`, `lastName`, `profilePictureUrl`, `requestedAt`, `status` |
+
+### One-time friend codes
+
+The same authenticated prefixes also expose the following POST operations.
+The web client uses `/friendships/codes`. Send the normal CSRF header for
+writes. The action rate policy is `auth` and responses disallow caching.
+
+| Suffix | Body | Success |
+|---|---|---|
+| `/codes` | `{}` | 200 with `version` (UUID), `image` (PNG data URL) and `expiresAtUtc` |
+| `/codes/preview` | `{code}` | 200 with `displayName` and a temporary `proof` for the caller |
+| `/codes/send` | `{code, proof}` | 204 after a pending friend request commits |
+| `/codes/revoke` | `{version}` | 204, including an already replaced version |
+
+Use the same signed-in access token for preview and confirmation. A refreshed
+token requires a fresh preview. An unavailable scan returns 404. Treat it as
+unavailable without inferring the reason. After an uncertain send check the
+outgoing requests. The issuer must accept independently. Revoking a code
+does not withdraw a request already sent.
 
 ## Analytics Events
 
@@ -920,9 +953,9 @@ otherwise inaccessible task. The palette and category-detail list blur hidden ro
 for. Ordinary task feeds omit the flag; detail reads retain their usual redaction behavior.
 
 `includeSubtasks` (default `false`) is the only way to see subtasks in a task list: every list query
-filters to `parentTodoId == null` unless it is set. The dashboard statistics fetch opts in so
-completed subtasks still count toward the weekly numbers, then filters them out of the displayed grid
-by `parentTodoId`. `GET /public` has no such switch — it always excludes subtasks.
+filters to `parentTodoId == null` unless it is set. Only the compatibility dashboard fetch against
+an older API opts in. Current `owner-stock.v2` statistics always exclude subtasks.
+`GET /public` also excludes subtasks.
 
 `completedFrom` / `completedTo` are an **optional, inclusive completion-date window** (ISO 8601
 instants) used by the completed archive's "find a task by roughly when it was finished" search. Each
@@ -1123,7 +1156,16 @@ What that means per field — and, where a field can be cleared, how:
 | `expectedDate`, `actualDate` | unchanged | nothing: these have no clear flag and cannot be removed through this endpoint |
 | `priority`, `isPublic`, `requiredWorkers` | unchanged | `clearRequiredWorkers: true` for the last one |
 | `sharedWithUserIds` | unchanged | `[]` — a non-null array **replaces** the whole audience |
+| `expectedSharedWithUserIds` | legacy edit | the prior direct audience from the loaded task, or `[]` for no prior direct audience |
+| `expectedIsPublic` | boolean, optional for compatibility | the mode before this edit, including when both the old and new direct lists are empty |
 | `status` | unchanged (empty string too) | — |
+
+Send `expectedIsPublic` and `expectedSharedWithUserIds` when changing the audience. A changed mode or direct list returns a conflict. Omit both lists and the expected mode on unrelated
+edits. The server compares the previous direct audience as a set. A changed set returns
+`409 TODO_AUDIENCE_CHANGED`. Refresh and ask the owner to confirm the new selection.
+For All friends → direct, send `[]` as the expected direct audience. The frozen public
+snapshot is server-owned. Adding a person whose current friendship started after task
+creation requires the expected list. An unchanged direct list never renews old grants.
 
 `clearDueDate` and `clearRequiredWorkers` exist because `null` already means "unchanged" for those
 fields, leaving no way to express "remove it". They are the explicit erase signal, and they win over
@@ -1503,6 +1545,8 @@ is kept so frontend timeline components are unchanged):
   "authorName": "Alice",
   "authorAvatarUrl": null,
   "content": "Looks good!",
+  "format": "plain",
+  "revision": 0,
   "createdAt": "2026-05-10T14:00:00Z",
   "updatedAt": null,
   "isOwn": true,
@@ -1533,7 +1577,8 @@ the stored snapshot and the live preview of an edited comment.
 The quoted author (`replyToAuthorId` / `replyToAuthorName` / `replyToAuthorAvatarUrl`) is resolved
 **live** from Auth on every read — the stored name is only a fallback. For **comment** targets the
 preview is refreshed from the live target on read (edits propagate) and `replyToDeleted` flips to
-`true` the moment the target is gone (the stored snapshot then backs the preview). For **subtask**
+`true` the moment the target is gone. Deleted targets and Markdown sources return no
+preview text. For **subtask**
 targets the preview is the title snapshot taken at reply time and `replyToDeleted` is maintained by
 the `SubtaskDeletedIntegrationEvent` consumer. Reply chains are just replies whose target is itself
 a reply — there is no nesting limit and no extra endpoint.
@@ -1541,7 +1586,7 @@ a reply — there is no nesting limit and no extra endpoint.
 Account deletion has a separate rule. When Collaboration handles `UserDeletedIntegrationEvent`,
 it soft-deletes the account's comments and detaches matching comment and subtask quotes.
 The respondent's message stays intact and returns the plain comment fields above. This does
-not change the respondent's edit time. Ordinary comment deletion still preserves the quote.
+not change the respondent's edit time. Ordinary deletion retains the reference but hides the excerpt.
 
 `isOwn` is `true` for a regular comment by the caller. The synthesised genesis is the exception: it is a system comment but reports `isOwn=true` to its task owner. `isEdited` is
 `true` when `updatedAt > createdAt + 5 seconds` for a regular user comment; system comments
@@ -1560,16 +1605,21 @@ access check is unavailable.
 
 ### `POST /collaboration/api/v1/comments/{taskId}`
 
-Add a comment. Caller must have task access. Comment writes are saved before the subsequent sync/notification outbox operations; the current implementation is not one atomic comment-plus-notification transaction. A successful comment save does not prove a notification was durably enqueued. Body:
+Add a comment with current task access. Collaboration stages the comment and its
+sync and notification outbox records in one save. External delivery is asynchronous.
 
 ```json
 {
-  "content": "Great progress!",
+  "content": "**Great** progress!",
+  "format": "markdown-v1",
   "replyTo": { "type": "comment", "id": "00000000-0000-0000-0000-000000000000" }
 }
 ```
 
-`content` — required, max 2000 characters. `replyTo` — optional; when present the comment becomes a
+`content` is required and limited to 2000 UTF-16 code units. The optional `format`
+accepts `plain` (default) or `markdown-v1`. Markdown stores source with LF line endings,
+including indentation. Plain text retains its legacy trimming behavior. Unknown formats
+return 400. A new comment starts at `revision: 0`. The optional `replyTo` creates a
 **reply** quoting the target. `type` is `"comment"` (a user comment or another reply in the same
 branch) or `"subtask"` (a subtask of this task). The target is validated **server-side** and the
 quote snapshot (author + preview) is captured there — preview text from the client is never
@@ -1604,9 +1654,19 @@ An unavailable required Todo validation returns `503`.
 
 ### `PUT /collaboration/api/v1/comments/{taskId}/{commentId}`
 
-Edit a regular user comment. Only the author may edit it. Body: `{ "content": "Updated text" }` —
-required, max 2000 characters. Success `200`: updated `CommentDto` (author name/avatar resolved
-live). Errors: `400` validation; `403` not author, system comment or revoked branch access; `404` comment missing, wrong task scope, or missing task. Cross-branch ids use the same `404` as absent ids. The PUT response retains the stored reply preview/deleted flag; GET refreshes a comment-target quote from its live target.
+Only the author may edit a regular comment. Send the original format and latest revision
+with the replacement source.
+
+```json
+{ "content": "**Updated** text", "format": "markdown-v1", "expectedRevision": 0 }
+```
+
+Plain comments still accept `{ "content": "Updated text" }`. The format is immutable.
+An edit returns `200` with the updated `CommentDto`, incremented revision and the same
+live quote rules as GET. A stale revision, format change or missing Markdown revision
+returns `409 COMMENT_REVISION_CONFLICT`. Concurrent database writes may also return
+`409`. Reload before retrying. Validation errors return `400`, missing or cross-branch
+targets return `404`, and unauthorized edits return `403`.
 
 ### `DELETE /collaboration/api/v1/comments/{taskId}/{commentId}`
 
@@ -1853,3 +1913,129 @@ snapshot creation/backfill and list/share validation call it without the friend-
 Malformed IDs or dates fail the entire lookup. A failed lookup cannot create an empty
 stored snapshot. A temporary owner-only audience for notifications leaves stored shares intact.
 The snapshot stamp is persisted internally, not supplied by the HTTP client.
+
+Auth advertises `supports_access_epochs` and returns each accepted relationship's
+`access_epoch` (empty only for pre-migration friendships). Todo requests
+`check_access_epoch=true` on `AreFriends` and passes the stored grant's
+`expected_access_epoch`, including the empty legacy value. Auth must acknowledge
+`access_epoch_checked=true`. Missing capability flags or malformed epoch values fail
+the lookup. Internal epochs are absent from browser DTOs.
+
+## Personal task statistics and focus
+
+Both resources require a signed-in user and return private, non-cacheable data.
+`X-Time-Zone` accepts a single supported time-zone ID (default `UTC`). Use the same
+zone across a summary and its pages. Dates are local calendar labels in
+`YYYY-MM-DD` form. Instants are UTC.
+
+### Statistics
+
+`GET /todos/api/v1/todos/statistics?days=7` accepts 7 (default) or 28 completed
+calendar days. The result includes `metricVersion=owner-stock.v2`,
+`basis=currentState`, `coverage=snapshot`, `scope=ownedVisibleRoots`,
+`asOfUtc`, `timeZone`, `from`, `untilExclusive` (today), `snapshot`,
+`open.{overdue,today,later,undated}`, `closedInWindow`, `closedToday`,
+`closedWithoutTime` and `days[]` with `date` and `closed`.
+Today has its own counter. A missing completion instant never enters a dated bucket.
+
+The `deadlines` object partitions the same rows. The sum of `closedEarly`, `closedOnDay`,
+`closedLate` and `closedUndated` equals `closedInWindow`. Compare the local completion
+day with the current end of the due range. `overdueRecent` (1–6 days) and
+`overdueOlder` (7 days or more) sum to `open.overdue`. `upcoming` always contains
+seven ordered `{date, due}` rows starting tomorrow. Their sum plus `beyondWeek`
+equals `open.later`. The client checks all three sums before showing these panels.
+
+`GET /todos/api/v1/todos/statistics/items?days=7&bucket=closedWindow&limit=20`
+requires `X-Statistics-Snapshot` from the summary. Pass the previous
+`nextCursor` in `X-Statistics-Cursor` for subsequent pages. Limit is 1–50, default
+20. The response includes `snapshot`, `bucket`, nullable `date` and `weekIndex`,
+`total`, `items[]` with `id`, `displayTitle`, nullable `dueDay` and `completedAt`,
+and nullable `nextCursor`.
+
+| Bucket | Extra parameters |
+| --- | --- |
+| `overdue`, `today`, `later`, `undated`, `closedWithoutTime` | None |
+| `closedDay` | Required `date` in the window or today |
+| `closedEarly`, `closedOnDay`, `closedLate`, `closedUndated` | None. Only completed days in the selected window count |
+| `overdueRecent`, `overdueOlder`, `beyondWeek` | None |
+| `dueDay` | Required `date` from tomorrow to seven days from today, inclusive |
+| `closedWindow` | Optional `weekIndex=0..3` only with 28 days, consecutive seven-day blocks from oldest to newest |
+
+Each page rechecks the authorized projection against the summary digest. The protected
+snapshot is bound to the owner, login, zone and period. It expires at the earlier of
+five minutes and the next local day. A cursor additionally binds the selection and
+page size. On `409 STATISTICS_SNAPSHOT_STALE`, discard all pages and reload the summary.
+Inconsistent task dates or statuses fail the report instead of producing partial counts.
+
+### Focus
+
+`GET /todos/api/v1/todos/focus?days=7` accepts 1, 7 (default) or 28 days **including**
+today. The result includes `revision`, `asOfUtc`, `timeZone`, `from`,
+`untilExclusive` (tomorrow), nullable `active`, `sessions[]`, `hasMore`,
+`days[]` with `date` and `seconds`, `totalSeconds` and nullable `plan`.
+A session has `id`, `taskId`, `displayTitle`, `status` (`running`, `paused`,
+`stopped`), `startedAtUtc`, nullable `runningSinceUtc` and `endedAtUtc`, and
+`seconds` and `canResume`. Resume is available only for a paused session on an
+open eligible task. Stop and switch remain available after completion.
+A plan has `id`, `from`, `untilExclusive`, `timeZone`,
+`items[]` with `taskId`, `displayTitle` and `completed`, plus `completed` and `total`.
+
+`POST /todos/api/v1/todos/focus/commands` requires `commandId` (a fresh UUID),
+`expectedRevision` from the report and `action`. Only these additions are allowed.
+
+| Action | Required fields |
+| --- | --- |
+| `start` | `taskId` |
+| `pause`, `resume`, `stop`, `delete` | `sessionId` |
+| `switch` | Current `sessionId` and a different `taskId` |
+| `plan` | `taskIds` with 1–50 distinct open root task IDs. Send `expectedWeekStart` with the local Monday as `YYYY-MM-DD` on new clients |
+| `deletePlan` | None |
+
+Only `plan` accepts `expectedWeekStart`. Keep it unchanged on retries. An accepted
+command can be replayed after midnight. An unreceived command for another week
+returns 409. This prevents a Sunday draft from silently becoming Monday's plan.
+
+The acknowledgement contains `revision` and `replayed`. Reload the report after
+acceptance. Retry an uncertain command with the same UUID and parameters. Replays
+require continued visibility of referenced sessions or plans. Invalid input returns
+400, unavailable items return 404, stale revisions and incompatible transitions return
+409. Refresh before making a new decision.
+
+## Direct chats
+
+Gateway path `/messaging/api/v1/chats` requires authentication. The endpoints below
+are relative to this path. Both list and history accept `limit=1..50`, default 30.
+
+| Method and suffix | Result |
+| --- | --- |
+| `GET` with optional `cursor` | `items[]` with `friendId`, `lastSeq`, `lastAtUtc`, `unread` count and a top-level nullable `nextCursor` |
+| `GET /{friendId}/context` | `{context}` for sending a card without loading message history |
+| `GET /{friendId}` | `{items,hasMore,lastSeq,readThroughSeq,context}` |
+| `POST /{friendId}` | Send `{commandId,body,replyToSeq?,taskId?}` to receive `{id,seq,replayed}` |
+| `POST /{friendId}/read` | Send `{throughSeq}` to receive the monotonic `{readThroughSeq}` |
+| `DELETE /{friendId}/{seq}` | 204 for an own message. Other people's messages return 404 |
+
+Supply the opaque `context` in **X-Chat-Context** for every POST or DELETE and for
+history requests using any of `beforeSeq`, `afterSeq` or `threadSeq`. Reuse it for
+refreshes while a conversation is open. It binds the viewer, peer and current
+friendship epoch. A missing required context or unreadable or outdated binding returns
+409. Drop cached pages, clear the prior selection and reopen the conversation before
+confirming a new action. The index cursor binds the user and page size for ten minutes.
+Neither value grants access. Replicas of a service need a shared, persistent ASP.NET
+Data Protection key ring and application identity for their protected values.
+
+History items contain `id`, `seq`, `senderId`, `body`, `createdAtUtc`,
+nullable `replyToSeq`, `rootSeq`, `kind` (`text` or `task`), nullable
+`task` with `id` and `displayTitle`, and `deleted`. History starts at the latest
+page and returns each page in ascending sequence order. `beforeSeq` and `afterSeq`
+are exclusive and mutually exclusive. `afterSeq=0` starts with the oldest message.
+`threadSeq` selects the entire thread of any member message. Sequence numbers are
+positive integers up to 9,007,199,254,740,991. Empty history and unread positions
+start at zero.
+
+Send a fresh UUID per message and at most 2,000 UTF-16 code units of text. A task
+card allows an empty body. Retrying the identical command reuses the saved receipt.
+A conflicting reuse returns 409. Replies require an existing, undeleted message.
+A missing friendship or inaccessible target returns 404. Verification failures,
+including missing Auth epoch support, return 503. On an uncertain send, retain the
+original command ID and conversation context.

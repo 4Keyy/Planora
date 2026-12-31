@@ -10,6 +10,9 @@ namespace Planora.Auth.Domain.Entities
         public FriendshipStatus Status { get; private set; }
         public DateTime? RequestedAt { get; private set; }
         public DateTime? AcceptedAt { get; private set; }
+        // Existing relationships remain in the legacy (null) cohort. A new acceptance
+        // never inherits the grant identity of a previous, possibly purged relationship.
+        public Guid? AccessEpoch { get; private set; }
         public DateTime? RejectedAt { get; private set; }
 
         // Navigation properties
@@ -48,6 +51,7 @@ namespace Planora.Auth.Domain.Entities
                 throw new AuthDomainException("Only the addressee can accept the request");
 
             Status = FriendshipStatus.Accepted;
+            AccessEpoch = Id;
             AcceptedAt = DateTime.UtcNow;
             MarkAsModified(acceptedBy);
         }
@@ -90,6 +94,12 @@ namespace Planora.Auth.Domain.Entities
         }
 
         public bool IsActive => Status == FriendshipStatus.Accepted;
+
+        // Historical reciprocal duplicates must collapse identically in both directions.
+        public static Guid? CurrentAccessEpoch(IEnumerable<Friendship> accepted) =>
+            accepted.OrderByDescending(row => row.AccessEpoch.HasValue)
+                .ThenByDescending(row => row.CreatedAt)
+                .ThenBy(row => row.Id).First().AccessEpoch;
     }
 }
 

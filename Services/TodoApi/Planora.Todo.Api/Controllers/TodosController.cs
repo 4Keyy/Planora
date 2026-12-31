@@ -1,4 +1,5 @@
 using Planora.BuildingBlocks.Application.Pagination;
+using Planora.BuildingBlocks.Domain;
 using Planora.BuildingBlocks.Infrastructure.Extensions;
 using Planora.Todo.Application.DTOs;
 using Planora.Todo.Application.Features.Todos.Commands.CreateTodo;
@@ -211,6 +212,7 @@ namespace Planora.Todo.Api.Controllers
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status409Conflict)]
         public async Task<ActionResult<TodoItemDto>> UpdateTodo(
             [FromRoute] Guid id,
             [FromBody] UpdateTodoCommand command,
@@ -218,7 +220,9 @@ namespace Planora.Todo.Api.Controllers
         {
             var updateCommand = command with { TodoId = id };
             var result = await _mediator.Send(updateCommand, cancellationToken);
-            
+
+            if (result.Error?.Type == ErrorType.Conflict)
+                return Conflict(result.Error);
             if (result.IsFailure)
                 return BadRequest(result.Error);
 

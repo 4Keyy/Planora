@@ -31,12 +31,13 @@ namespace Planora.Collaboration.Application.DTOs
         string? ReplyToAuthorName = null,
         string? ReplyToAuthorAvatarUrl = null,
         // One-line excerpt of the quoted comment/subtask. For comment targets this is
-        // refreshed from the live target on read (so edits propagate); the stored snapshot
-        // only backs deleted targets.
+        // refreshed on read. Deleted targets and raw Markdown do not expose an excerpt.
         string? ReplyToPreview = null,
         // True when the quoted target no longer exists — the UI renders a "deleted" quote.
         bool ReplyToDeleted = false,
         // Nullable on legacy activity and non-subtask entries; display text is not an identity.
-        Guid? SourceSubtaskId = null
+        Guid? SourceSubtaskId = null,
+        string Format = "plain",
+        int Revision = 0
     );
 }

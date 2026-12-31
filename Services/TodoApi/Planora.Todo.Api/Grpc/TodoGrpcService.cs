@@ -15,19 +15,22 @@ using ValidationException = Planora.BuildingBlocks.Application.Validation.Valida
 
 namespace Planora.Todo.Api.Grpc;
 
-public class TodoGrpcService : TodoService.TodoServiceBase
+public partial class TodoGrpcService : TodoService.TodoServiceBase
 {
     private readonly IMediator _mediator;
     private readonly ITodoRepository _todoRepository;
     private readonly IFriendshipService _friendshipService;
     private readonly ILogger<TodoGrpcService> _logger;
+    private readonly IChatTaskCards? _chatTaskCards;
 
     public TodoGrpcService(
         IMediator mediator,
         ITodoRepository todoRepository,
         IFriendshipService friendshipService,
-        ILogger<TodoGrpcService> logger)
+        ILogger<TodoGrpcService> logger,
+        IChatTaskCards? chatTaskCards = null)
     {
+        _chatTaskCards = chatTaskCards;
         _mediator = mediator;
         _todoRepository = todoRepository;
         _friendshipService = friendshipService;

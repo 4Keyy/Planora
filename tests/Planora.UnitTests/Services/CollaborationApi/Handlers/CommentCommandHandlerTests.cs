@@ -23,6 +23,78 @@ public sealed class CommentCommandHandlerTests
     // ─── AddComment ─────────────────────────────────────────────────────────────
 
     [Fact]
+    public async Task Markdown_RepliesPreserveSourceWithoutCopyingQuotedUrlsIntoSnapshots()
+    {
+        var fixture = new Fixture();
+        fixture.GrantAccess(fixture.UserId);
+        var quoted = Comment.Create(fixture.TaskId, Guid.NewGuid(), "Ada", "[Guide](https://example.org/doc?q=private)", Comment.MarkdownV1);
+        fixture.Comments.Setup(x => x.GetByIdAsync(quoted.Id, It.IsAny<CancellationToken>())).ReturnsAsync(quoted);
+        var result = await fixture.AddHandler().Handle(
+            new AddCommentCommand(fixture.TaskId, "    example  \r\nnext", "comment", quoted.Id, Comment.MarkdownV1),
+            CancellationToken.None);
+        Assert.True(result.IsSuccess);
+        Assert.Equal("    example  \nnext", result.Value!.Content);
+        Assert.Equal(Comment.MarkdownV1, result.Value.Format);
+        Assert.Equal(0, result.Value.Revision);
+        Assert.Null(result.Value.ReplyToPreview);
+        Assert.False(result.Value.ReplyToDeleted);
+    }
+
+    [Fact]
+    public async Task Markdown_RejectsLegacyDowngradeAndStaleRevisionsBeforeWriting()
+    {
+        var fixture = new Fixture();
+        fixture.GrantAccess(fixture.UserId);
+        var row = Comment.Create(fixture.TaskId, fixture.UserId, "Me", "**text**", Comment.MarkdownV1);
+        fixture.Comments.Setup(x => x.GetByIdAsync(row.Id, It.IsAny<CancellationToken>())).ReturnsAsync(row);
+        var handler = fixture.UpdateHandler();
+        var legacy = new UpdateCommentCommand(fixture.TaskId, row.Id, "changed");
+        var current = legacy with { Content = "    code  ", Format = Comment.MarkdownV1, ExpectedRevision = 0 };
+        foreach (var request in new[] { legacy, current with { Format = Comment.Plain }, current with { ExpectedRevision = null } })
+            Assert.Equal("COMMENT_REVISION_CONFLICT", (await handler.Handle(request, default)).Error!.Code);
+        Assert.Empty(fixture.OutboxMessages);
+        var result = await handler.Handle(current, default);
+        Assert.Equal(1, result.Value!.Revision);
+        Assert.Equal(Comment.MarkdownV1, result.Value.Format);
+        Assert.Equal("    code  ", result.Value.Content);
+        var stale = await handler.Handle(current with { Content = "stale" }, default);
+        Assert.Equal("COMMENT_REVISION_CONFLICT", stale.Error!.Code);
+        Assert.Equal("    code  ", row.Content);
+        Assert.Single(fixture.OutboxMessages);
+    }
+
+    [Fact]
+    public void CommentValidators_CheckFormatAndLengthAfterNewlineNormalization()
+    {
+        var text = new string('a', 1999) + "\r\n";
+        var add = new AddCommentCommand(Guid.NewGuid(), text, Format: Comment.MarkdownV1);
+        var edit = new UpdateCommentCommand(add.TaskId, Guid.NewGuid(), text, Comment.MarkdownV1, 0);
+        var createValidator = new AddCommentCommandValidator();
+        var editValidator = new UpdateCommentCommandValidator();
+        Assert.True(createValidator.Validate(add).IsValid);
+        Assert.True(editValidator.Validate(edit).IsValid);
+        Assert.False(createValidator.Validate(add with { Format = "unsupported" }).IsValid);
+        Assert.False(editValidator.Validate(edit with { Content = text + "x" }).IsValid);
+        Assert.False(editValidator.Validate(edit with { ExpectedRevision = -1 }).IsValid);
+    }
+
+    [Fact]
+    public async Task EditReplyToDeletedTarget_DoesNotReturnTheStoredPreview()
+    {
+        var fixture = new Fixture();
+        fixture.GrantAccess(fixture.UserId);
+        var reply = Comment.CreateReply(
+            fixture.TaskId, fixture.UserId, "Me", "reply",
+            Planora.Collaboration.Domain.Enums.ReplyTargetType.Comment,
+            Guid.NewGuid(), Guid.NewGuid(), "Ada", "stale snapshot");
+        fixture.Comments.Setup(x => x.GetByIdAsync(reply.Id, It.IsAny<CancellationToken>())).ReturnsAsync(reply);
+        var result = await fixture.UpdateHandler().Handle(
+            new UpdateCommentCommand(fixture.TaskId, reply.Id, "edited"), default);
+        Assert.True(result.Value!.ReplyToDeleted);
+        Assert.Null(result.Value.ReplyToPreview);
+    }
+
+    [Fact]
     [Trait("TestType", "Functional")]
     public async Task AddComment_WithAccess_PersistsAndFansOutNotifications()
     {
@@ -463,10 +535,12 @@ public sealed class CommentCommandHandlerTests
         var fixture = new Fixture();
         fixture.GrantAccess(fixture.UserId);
         var quotedAuthor = Guid.NewGuid();
+        var target = Comment.Create(fixture.TaskId, quotedAuthor, "Anna M", "Original text");
+        fixture.Comments.Setup(x => x.GetByIdAsync(target.Id, It.IsAny<CancellationToken>())).ReturnsAsync(target);
         var reply = Comment.CreateReply(
             fixture.TaskId, fixture.UserId, "Me", "old reply",
             Planora.Collaboration.Domain.Enums.ReplyTargetType.Comment,
-            Guid.NewGuid(), quotedAuthor, "Anna M", "Original text");
+            target.Id, quotedAuthor, "Anna M", "Earlier text");
         fixture.Comments.Setup(x => x.GetByIdAsync(reply.Id, It.IsAny<CancellationToken>())).ReturnsAsync(reply);
 
         var result = await fixture.UpdateHandler().Handle(

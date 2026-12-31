@@ -53,14 +53,12 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetCategoryTaskCounts
             if (userId == Guid.Empty)
                 throw new UnauthorizedAccessException("User context is not available");
 
-            var friendIds = AllFriendsSnapshotAudience
-                .Current(await _friendshipService.GetFriendshipsAsync(userId, cancellationToken))
-                .ToList();
+            var friendships = await _friendshipService.GetFriendshipsAsync(userId, cancellationToken);
             var viewerCategories = await _viewerPreferenceRepository.GetViewerCategoryAssignmentsAsync(userId, cancellationToken);
             var viewerCompletedIds = await _viewerPreferenceRepository.GetCompletedTodoIdsByViewerAsync(userId, cancellationToken);
 
             var keys = await _repository.GetCategoryKeysAsync(
-                BuildPredicate(userId, friendIds, viewerCategories.Keys.ToList(), viewerCompletedIds),
+                BuildPredicate(userId, friendships, viewerCategories.Keys.ToList(), viewerCompletedIds),
                 cancellationToken);
 
             var counts = new Dictionary<Guid, int>();
@@ -87,7 +85,7 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetCategoryTaskCounts
         /// <summary>The active list's predicate, narrowed to tasks that sit in some category.</summary>
         private static Expression<Func<TodoItem, bool>> BuildPredicate(
             Guid userId,
-            List<Guid> friendIds,
+            IReadOnlyList<FriendshipInfo> friendships,
             List<Guid> viewerCategorizedIds,
             List<Guid> viewerCompletedIds)
         {
@@ -98,7 +96,7 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetCategoryTaskCounts
                 ((x.UserId == userId && x.CategoryId != null) ||
                  (x.UserId != userId && viewerCategorizedIds.Contains(x.Id)));
 
-            return TodoAccessPolicy.And(open, TodoAccessPolicy.VisibleTo(userId, friendIds));
+            return TodoAccessPolicy.And(open, TodoAccessPolicy.VisibleToFriends(userId, friendships));
         }
     }
 }

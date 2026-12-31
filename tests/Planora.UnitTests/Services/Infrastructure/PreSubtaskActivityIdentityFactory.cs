@@ -47,6 +47,8 @@ public sealed class PreSubtaskActivityIdentityModelCustomizer(ModelCustomizerDep
         comment.Ignore(value => value.SourceSubtaskId);
         comment.Ignore(value => value.SystemActorId);
         comment.Ignore(value => value.SystemActorNameLength);
+        comment.Ignore(value => value.Format);
+        comment.Ignore(value => value.Revision);
     }
 }
 

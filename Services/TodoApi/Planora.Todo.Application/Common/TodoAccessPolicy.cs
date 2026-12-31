@@ -16,14 +16,35 @@ public static class TodoAccessPolicy
         HasDynamicAudience(todo) || todo.SharedWith.Any(share => share.SharedWithUserId == viewerId);
 
     public static async Task<bool> CanAccessAsync(TodoItem todo, Guid viewerId,
-        IFriendshipService friendshipService, CancellationToken cancellationToken) =>
-        todo.UserId == viewerId || (HasFriendVisibility(todo, viewerId) &&
-            await friendshipService.AreFriendsAsync(viewerId, todo.UserId, cancellationToken));
+        IFriendshipService friendshipService, CancellationToken cancellationToken)
+    {
+        if (todo.UserId == viewerId) return true;
+        var share = todo.SharedWith.FirstOrDefault(entry => entry.SharedWithUserId == viewerId);
+        if (share is null && !HasDynamicAudience(todo)) return false;
+        return share?.FriendshipEpoch is Guid epoch
+            ? await friendshipService.AreFriendsInEpochAsync(viewerId, todo.UserId, epoch, cancellationToken)
+            : await friendshipService.AreFriendsAsync(viewerId, todo.UserId, cancellationToken);
+    }
 
     public static Expression<Func<TodoItem, bool>> VisibleTo(Guid viewerId, IReadOnlyCollection<Guid> currentFriendIds) =>
         todo => todo.UserId == viewerId || (currentFriendIds.Contains(todo.UserId) &&
-            (todo.SharedWith.Any(share => share.SharedWithUserId == viewerId) ||
+            (todo.SharedWith.Any(share => share.SharedWithUserId == viewerId && share.FriendshipEpoch == null) ||
              (todo.IsPublic && todo.AllFriendsSnapshotAt == null)));
+
+    public static Expression<Func<TodoItem, bool>> VisibleToFriends(Guid viewerId, IReadOnlyList<FriendshipInfo> friends)
+    {
+        var legacyOwners = friends.Where(friend => friend.AccessEpoch == null).Select(friend => friend.FriendId).ToArray();
+        // Keep the owner and epoch paired. Independent IN clauses could authorize a
+        // share with another user's epoch. Npgsql translates the array to a single ANY.
+        var grants = friends.Where(friend => friend.AccessEpoch.HasValue)
+            .Select(friend => $"{friend.FriendId}:{friend.AccessEpoch}").ToArray();
+        if (grants.Length == 0) return VisibleTo(viewerId, legacyOwners);
+        return todo => todo.UserId == viewerId ||
+            (legacyOwners.Contains(todo.UserId) && todo.IsPublic && todo.AllFriendsSnapshotAt == null) ||
+            todo.SharedWith.Any(share => share.SharedWithUserId == viewerId &&
+                ((share.FriendshipEpoch == null && legacyOwners.Contains(todo.UserId)) ||
+                (share.FriendshipEpoch.HasValue && grants.Contains(todo.UserId.ToString() + ":" + share.FriendshipEpoch.Value.ToString()))));
+    }
 
     // Inline parameters instead of Expression.Invoke, so EF translates the composed predicate.
     public static Expression<Func<TodoItem, bool>> And(Expression<Func<TodoItem, bool>> left,

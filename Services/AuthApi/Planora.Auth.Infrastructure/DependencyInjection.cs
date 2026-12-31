@@ -94,6 +94,9 @@ public static class DependencyInjection
         services.AddScoped<IAuthUnitOfWork, AuthUnitOfWork>();
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IFriendshipRepository, FriendshipRepository>();
+        services.AddSingleton<IFriendCodeRenderer, FriendCodeRenderer>();
+        services.AddScoped<IFriendCodeService, FriendCodeService>();
+        services.AddScoped<IContactBlockService, ContactBlockService>();
         services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
         services.AddScoped<ILoginHistoryRepository, LoginHistoryRepository>();
         services.AddScoped<IPasswordHistoryRepository, PasswordHistoryRepository>();

@@ -1,6 +1,7 @@
 using Planora.BuildingBlocks.Application.Messaging;
 using Planora.BuildingBlocks.Application.Messaging.Events;
 using Planora.Todo.Domain.Repositories;
+using Planora.Todo.Application.Features.Focus;
 
 namespace Planora.Todo.Application.Features.IntegrationEvents
 {
@@ -13,12 +14,15 @@ namespace Planora.Todo.Application.Features.IntegrationEvents
         private readonly ITodoRepository _todoRepository;
         private readonly IUnitOfWork _unitOfWork;
         private readonly ILogger<UserDeletedEventConsumer> _logger;
+        private readonly IFocusLifecycle? _focus;
 
         public UserDeletedEventConsumer(
             ITodoRepository todoRepository,
             IUnitOfWork unitOfWork,
-            ILogger<UserDeletedEventConsumer> logger)
+            ILogger<UserDeletedEventConsumer> logger,
+            IFocusLifecycle? focus = null)
         {
+            _focus = focus;
             _todoRepository = todoRepository;
             _unitOfWork = unitOfWork;
             _logger = logger;
@@ -39,7 +43,7 @@ namespace Planora.Todo.Application.Features.IntegrationEvents
                 var leftOnOthers = await _todoRepository.RemoveUserFromOthersTodosAsync(
                     @event.UserId, cancellationToken);
 
-                if (affected == 0 && leftOnOthers == 0)
+                if (affected == 0 && leftOnOthers == 0 && _focus == null)
                 {
                     _logger.LogInformation(
                         "No todos found for deleted user {UserId} — nothing to clean up",
@@ -47,7 +51,10 @@ namespace Planora.Todo.Application.Features.IntegrationEvents
                     return;
                 }
 
-                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                if (_focus != null)
+                    await _focus.SaveDeletedOwnerAsync(@event.UserId, cancellationToken);
+                else
+                    await _unitOfWork.SaveChangesAsync(cancellationToken);
 
                 _logger.LogInformation(
                     "Soft-deleted {Count} todos and removed {Left} share/worker/preference rows for deleted user {UserId}",

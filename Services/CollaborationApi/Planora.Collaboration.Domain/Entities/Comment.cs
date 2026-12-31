@@ -21,6 +21,17 @@ namespace Planora.Collaboration.Domain.Entities
         /// meaningful quote line, short enough to keep timeline pages lean.
         /// </summary>
         public const int ReplyPreviewMaxLength = 300;
+        public const string MarkdownV1 = "markdown-v1";
+        public const string Plain = "plain";
+
+        // Historical rows have a null format. Only explicit Markdown opts into parsing.
+        public string? Format { get; private set; }
+        public int Revision { get; private set; }
+
+        public static string NormalizeLineEndings(string content) => content.Replace("\r\n", "\n").Replace('\r', '\n');
+
+        // Raw Markdown can contain destinations and private query parameters.
+        public string? GetQuotePreview() => Format is null or Plain ? TruncatePreview(Content) : null;
 
         public Guid TaskId { get; private set; }
         public Guid AuthorId { get; private set; }
@@ -64,7 +75,8 @@ namespace Planora.Collaboration.Domain.Entities
             Guid taskId,
             Guid authorId,
             string authorName,
-            string content)
+            string content,
+            string? format = null)
         {
             if (taskId == Guid.Empty)
                 throw new InvalidValueObjectException(nameof(Comment), "TaskId cannot be empty");
@@ -74,6 +86,10 @@ namespace Planora.Collaboration.Domain.Entities
                 throw new InvalidValueObjectException(nameof(Comment), "AuthorName cannot be empty");
             if (string.IsNullOrWhiteSpace(content))
                 throw new InvalidValueObjectException(nameof(Comment), "Content cannot be empty");
+            if (format is not (null or Plain or MarkdownV1))
+                throw new InvalidValueObjectException(nameof(Comment), "Unsupported comment format");
+            if (format == MarkdownV1)
+                content = NormalizeLineEndings(content);
             if (content.Length > 2000)
                 throw new InvalidValueObjectException(nameof(Comment), "Content cannot exceed 2000 characters");
 
@@ -82,7 +98,8 @@ namespace Planora.Collaboration.Domain.Entities
                 TaskId = taskId,
                 AuthorId = authorId,
                 AuthorName = authorName.Trim(),
-                Content = content.Trim(),
+                Content = format == MarkdownV1 ? content : content.Trim(),
+                Format = format,
                 IsSystemComment = false,
             };
             comment.AddDomainEvent(new CommentAddedDomainEvent(comment.Id, taskId, authorId));
@@ -105,14 +122,15 @@ namespace Planora.Collaboration.Domain.Entities
             Guid replyToId,
             Guid replyToAuthorId,
             string? replyToAuthorName,
-            string? replyToPreview)
+            string? replyToPreview,
+            string? format = null)
         {
             if (replyToId == Guid.Empty)
                 throw new InvalidValueObjectException(nameof(Comment), "ReplyToId cannot be empty");
             if (!Enum.IsDefined(replyToType))
                 throw new InvalidValueObjectException(nameof(Comment), "ReplyToType is not a valid target type");
 
-            var comment = Create(taskId, authorId, authorName, content);
+            var comment = Create(taskId, authorId, authorName, content, format);
             comment.ReplyToType = replyToType;
             comment.ReplyToId = replyToId;
             comment.ReplyToAuthorId = replyToAuthorId == Guid.Empty ? null : replyToAuthorId;
@@ -235,10 +253,13 @@ namespace Planora.Collaboration.Domain.Entities
                 throw new ForbiddenException("Only the author can edit this comment");
             if (string.IsNullOrWhiteSpace(content))
                 throw new InvalidValueObjectException(nameof(Comment), "Content cannot be empty");
+            if (Format == MarkdownV1)
+                content = NormalizeLineEndings(content);
             if (content.Length > 2000)
                 throw new InvalidValueObjectException(nameof(Comment), "Content cannot exceed 2000 characters");
 
-            Content = content.Trim();
+            Content = Format == MarkdownV1 ? content : content.Trim();
+            Revision++;
             MarkAsModified(editorUserId);
         }
     }

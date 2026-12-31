@@ -10,6 +10,7 @@ public sealed class HttpLoggingQueryRedactionTests
 
     [Theory]
     [InlineData("%74oken", "token")]
+    [InlineData("%43ursor", "cursor")]
     [InlineData("access%5Ftoken", "access_token")]
     [InlineData("%41CCESS_TOKEN", "access_token")]
     [InlineData("refresh%5ftoken", "refresh_token")]

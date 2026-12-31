@@ -90,8 +90,8 @@ entry already cached in another process.
 - Live `AreFriendsAsync` checks gate normal non-owner task detail, completion and branch
   access. The 30-second friend-ID list is also used by feed selection and share validation;
   a friendship change can therefore take up to that TTL to affect those list-based paths.
-  Friendship-removal events independently remove stale explicit shares; they do not remove
-  worker rows in that consumer. The public join path and subtask-creator mutation path have
+  Friendship-removal events independently remove stale shares and worker rows for
+  the ended friendship. The public join path and subtask-creator mutation path have
   documented authorization exceptions in [auth-security.md](auth-security.md). A cache is
   not a replacement for the live authorization check.
 - Collaboration profile staleness is bounded at 60 seconds. Missing users and failures are

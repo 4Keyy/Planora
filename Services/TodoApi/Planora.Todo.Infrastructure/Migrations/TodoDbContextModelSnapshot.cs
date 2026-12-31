@@ -90,6 +90,175 @@ namespace Planora.Todo.Infrastructure.Migrations
                     b.ToTable("OutboxMessages", "todo");
                 });
 
+            modelBuilder.Entity("Planora.Todo.Domain.Entities.ErasedFocusOwner", b =>
+                {
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("OwnerId");
+
+                    b.ToTable("erased_focus_owners", "todo");
+                });
+
+            modelBuilder.Entity("Planora.Todo.Domain.Entities.FocusInterval", b =>
+                {
+                    b.Property<Guid>("SessionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("StartedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("EndedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("SessionId", "StartedAtUtc");
+
+                    b.ToTable("focus_intervals", "todo", t =>
+                        {
+                            t.HasCheckConstraint("ck_focus_interval_order", "\"EndedAtUtc\" > \"StartedAtUtc\"");
+                        });
+                });
+
+            modelBuilder.Entity("Planora.Todo.Domain.Entities.FocusJournal", b =>
+                {
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("LastCommandUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("OwnerId");
+
+                    b.ToTable("focus_journals", "todo");
+                });
+
+            modelBuilder.Entity("Planora.Todo.Domain.Entities.FocusPlan", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("From")
+                        .HasColumnType("date");
+
+                    b.Property<int>("OriginalCount")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TimeZone")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerId")
+                        .IsUnique();
+
+                    b.ToTable("focus_plans", "todo");
+                });
+
+            modelBuilder.Entity("Planora.Todo.Domain.Entities.FocusPlanItem", b =>
+                {
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TaskId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("PlanId", "TaskId");
+
+                    b.HasIndex("TaskId");
+
+                    b.ToTable("focus_plan_items", "todo");
+                });
+
+            modelBuilder.Entity("Planora.Todo.Domain.Entities.FocusReceipt", b =>
+                {
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CommandId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("AcceptedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Fingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid?>("PlanId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("PreviousSessionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid?>("SessionId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("OwnerId", "CommandId");
+
+                    b.HasIndex("PlanId");
+
+                    b.HasIndex("PreviousSessionId");
+
+                    b.HasIndex("SessionId");
+
+                    b.HasIndex("OwnerId", "AcceptedAtUtc");
+
+                    b.ToTable("focus_receipts", "todo");
+                });
+
+            modelBuilder.Entity("Planora.Todo.Domain.Entities.FocusSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("EndedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("OpenOwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("RunningSinceUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("StartedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("TaskId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OpenOwnerId")
+                        .IsUnique();
+
+                    b.HasIndex("TaskId");
+
+                    b.HasIndex("OwnerId", "EndedAtUtc");
+
+                    b.ToTable("focus_sessions", "todo", t =>
+                        {
+                            t.HasCheckConstraint("ck_focus_session_state", "((\"EndedAtUtc\" IS NULL) AND (\"OpenOwnerId\" IS NOT NULL) AND (\"OpenOwnerId\" = \"OwnerId\")\n    AND ((\"RunningSinceUtc\" IS NULL) OR (\"RunningSinceUtc\" >= \"StartedAtUtc\")))\nOR ((\"EndedAtUtc\" IS NOT NULL) AND (\"EndedAtUtc\" >= \"StartedAtUtc\")\n    AND (\"OpenOwnerId\" IS NULL) AND (\"RunningSinceUtc\" IS NULL))");
+                        });
+                });
+
             modelBuilder.Entity("Planora.Todo.Domain.Entities.TodoItem", b =>
                 {
                     b.Property<Guid>("Id")
@@ -227,6 +396,9 @@ namespace Planora.Todo.Infrastructure.Migrations
                     b.Property<Guid>("SharedWithUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("FriendshipEpoch")
+                        .HasColumnType("uuid");
+
                     b.HasKey("TodoItemId", "SharedWithUserId");
 
                     b.HasIndex("SharedWithUserId");
@@ -240,6 +412,9 @@ namespace Planora.Todo.Infrastructure.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("FriendshipEpoch")
                         .HasColumnType("uuid");
 
                     b.Property<DateTime>("JoinedAt")
@@ -285,6 +460,78 @@ namespace Planora.Todo.Infrastructure.Migrations
                     b.HasIndex("TodoItemId", "ViewerId");
 
                     b.ToTable("user_todo_view_preferences", "todo");
+                });
+
+            modelBuilder.Entity("Planora.Todo.Domain.Entities.FocusInterval", b =>
+                {
+                    b.HasOne("Planora.Todo.Domain.Entities.FocusSession", null)
+                        .WithMany()
+                        .HasForeignKey("SessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Planora.Todo.Domain.Entities.FocusPlan", b =>
+                {
+                    b.HasOne("Planora.Todo.Domain.Entities.FocusJournal", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Planora.Todo.Domain.Entities.FocusPlanItem", b =>
+                {
+                    b.HasOne("Planora.Todo.Domain.Entities.FocusPlan", null)
+                        .WithMany()
+                        .HasForeignKey("PlanId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Planora.Todo.Domain.Entities.TodoItem", null)
+                        .WithMany()
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Planora.Todo.Domain.Entities.FocusReceipt", b =>
+                {
+                    b.HasOne("Planora.Todo.Domain.Entities.FocusJournal", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Planora.Todo.Domain.Entities.FocusPlan", null)
+                        .WithMany()
+                        .HasForeignKey("PlanId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Planora.Todo.Domain.Entities.FocusSession", null)
+                        .WithMany()
+                        .HasForeignKey("PreviousSessionId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Planora.Todo.Domain.Entities.FocusSession", null)
+                        .WithMany()
+                        .HasForeignKey("SessionId")
+                        .OnDelete(DeleteBehavior.Cascade);
+                });
+
+            modelBuilder.Entity("Planora.Todo.Domain.Entities.FocusSession", b =>
+                {
+                    b.HasOne("Planora.Todo.Domain.Entities.FocusJournal", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Planora.Todo.Domain.Entities.TodoItem", null)
+                        .WithMany()
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Planora.Todo.Domain.Entities.TodoItem", b =>

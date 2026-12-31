@@ -42,6 +42,10 @@ namespace Planora.Auth.Application.Features.Friendships.Commands.AcceptFriendReq
                 if (friendship.AddresseeId != userId)
                     return Result.Failure("FORBIDDEN", "Only the addressee can accept the request");
 
+                // A concurrent block also closes this pending row under a write lock.
+                // A late accept with the old xmin must lose that race.
+                if (await _friendshipRepository.IsContactBlockedAsync(friendship.RequesterId, userId, cancellationToken))
+                    return Result.Failure("FRIENDSHIP_NOT_FOUND", "Friendship request not found");
                 friendship.Accept(userId);
                 _friendshipRepository.Update(friendship);
                 await _dbContext.SaveChangesAsync(cancellationToken);

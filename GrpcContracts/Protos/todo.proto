@@ -14,6 +14,8 @@ service TodoService {
   // ownership / sharing / public + friendship rules so the Collaboration service
   // never has to read Todo's database or know about the sharing model.
   rpc CheckTaskCommentAccess (CheckTaskCommentAccessRequest) returns (CheckTaskCommentAccessResponse);
+  // Resolve only existing, mutually visible roots. Does not grant access or reveal participants.
+  rpc ResolveChatTaskCards (ResolveChatTaskCardsRequest) returns (ResolveChatTaskCardsResponse);
   // Validates a subtask as a reply target within a task's branch and returns the
   // snapshot data Collaboration stores on the reply (title preview + author).
   // Collaboration never reads Todo's database (INV-OWN-1), so the parent/child
@@ -31,6 +33,22 @@ message GetSubtaskBriefResponse {
   bool exists = 1;
   string title = 2;      // current subtask title (preview snapshot source)
   string author_id = 3;  // subtask creator — resolved live for the quote header
+}
+
+message ResolveChatTaskCardsRequest {
+  string owner_id = 1;
+  string friend_id = 2;
+  string access_epoch = 3;
+  repeated string task_ids = 4;
+}
+
+message ChatTaskCardModel {
+  string task_id = 1;
+  string display_title = 2;
+}
+
+message ResolveChatTaskCardsResponse {
+  repeated ChatTaskCardModel cards = 1;
 }
 
 message CheckTaskCommentAccessRequest {

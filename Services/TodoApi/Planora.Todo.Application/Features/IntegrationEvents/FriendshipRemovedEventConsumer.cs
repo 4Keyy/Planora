@@ -39,6 +39,7 @@ namespace Planora.Todo.Application.Features.IntegrationEvents
                 var todos = await _todoRepository.StageRevokeFriendshipAccessAsync(
                     @event.UserId,
                     @event.FriendId,
+                    @event.AccessEpoch,
                     cancellationToken);
 
                 // Only legacy public roots need the dynamic feed audience. Resolve each owner once.

@@ -20,6 +20,43 @@ namespace Planora.UnitTests.Services.CollaborationApi.Queries;
 public sealed class CommentActivityIdentityQueryTests
 {
     [Fact]
+    public async Task GetComments_PreservesMarkdownVersionAndRedactsDeletedAndFormattedQuotes()
+    {
+        var task = Guid.NewGuid();
+        var viewer = Guid.NewGuid();
+        var source = Comment.Create(task, viewer, "Alice", "before", Comment.MarkdownV1);
+        source.UpdateContent("    https://example.org  ", viewer);
+        Comment Reply(Guid target) => Comment.CreateReply(task, viewer, "Alice", "reply",
+            ReplyTargetType.Comment, target, viewer, "Alice", "private old snapshot");
+        var liveReply = Reply(source.Id);
+        var deletedReply = Reply(Guid.NewGuid());
+        var comments = new Mock<ICommentRepository>();
+        comments.Setup(repo => repo.GetSliceByTaskIdAsync(task, 0, 50, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((new[] { source, liveReply, deletedReply }, 3));
+        comments.Setup(repo => repo.GetLiveByIdsAsync(task, It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, Comment> { [source.Id] = source });
+        var current = new Mock<ICurrentUserContext>();
+        current.SetupGet(context => context.UserId).Returns(viewer);
+        var access = new Mock<ITaskAccessService>();
+        access.Setup(service => service.CheckCommentAccessAsync(task, viewer, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TaskAccessResult(true, true, viewer, [viewer], string.Empty, DateTime.UtcNow));
+        var users = new Mock<IUserService>();
+        users.Setup(service => service.GetUserProfilesAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, UserProfile>());
+        var handler = new GetCommentsQueryHandler(comments.Object, current.Object, access.Object, users.Object);
+        var result = await handler.Handle(new GetCommentsQuery(task), default);
+        var rows = result.Value!.Items.ToDictionary(row => row.Id);
+        Assert.Equal(Comment.MarkdownV1, rows[source.Id].Format);
+        Assert.Equal(1, rows[source.Id].Revision);
+        Assert.Equal("    https://example.org  ", rows[source.Id].Content);
+        Assert.Equal(Comment.Plain, rows[liveReply.Id].Format);
+        Assert.Null(rows[liveReply.Id].ReplyToPreview);
+        Assert.False(rows[liveReply.Id].ReplyToDeleted);
+        Assert.Null(rows[deletedReply.Id].ReplyToPreview);
+        Assert.True(rows[deletedReply.Id].ReplyToDeleted);
+    }
+
+    [Fact]
     public async Task GetComments_ProjectsSourceIdentityWithoutChangingTextOrLegacyRows()
     {
         var task = Guid.NewGuid();

@@ -6,6 +6,7 @@ using Planora.BuildingBlocks.Infrastructure.Grpc;
 using Planora.BuildingBlocks.Infrastructure.Persistence;
 using Planora.GrpcContracts;
 using Planora.Messaging.Application.Services;
+using Planora.Messaging.Application.Features.Chats;
 using Planora.Messaging.Domain;
 using Planora.Messaging.Infrastructure.Persistence;
 using Planora.Messaging.Infrastructure.Services;
@@ -57,11 +58,22 @@ namespace Planora.Messaging.Infrastructure
             services.AddSingleton<ServiceKeyClientInterceptor>();
             var authGrpcUrl = configuration["GrpcServices:AuthApi"]
                 ?? configuration["Services:Auth:Url"]
-                ?? "http://localhost:5030";
+                ?? "http://localhost:5031";
             services.AddGrpcClient<AuthService.AuthServiceClient>(options =>
                     options.Address = new Uri(authGrpcUrl))
                 .AddInterceptor<ServiceKeyClientInterceptor>();
             services.AddScoped<IFriendshipService, FriendshipGrpcService>();
+            var todoGrpcUrl = configuration["GrpcServices:TodoApi"]
+                ?? configuration["Services:Todo:Url"]
+                ?? "http://localhost:5101";
+            services.AddGrpcClient<TodoService.TodoServiceClient>(options =>
+                    options.Address = new Uri(todoGrpcUrl))
+                .AddInterceptor<ServiceKeyClientInterceptor>();
+            services.AddDataProtection();
+            services.AddSingleton(TimeProvider.System);
+            services.AddScoped<IDirectChatAccess, DirectChatAccess>();
+            services.AddScoped<IDirectChatStore, DirectChatStore>();
+            services.AddScoped<ChatUserDeletedConsumer>();
 
             services.AddHealthChecks()
                 .AddDbContextCheck<MessagingDbContext>(

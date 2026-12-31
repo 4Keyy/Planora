@@ -92,17 +92,23 @@ message FriendshipSummary {
   string friend_id = 1;
   // Absent for legacy accepted friendships whose acceptance time was not recorded.
   google.protobuf.Timestamp accepted_at = 2;
+  // Absent only for accepted relationships established before versioned grants.
+  string access_epoch = 3;
 }
 
 message GetFriendshipsResponse {
   repeated FriendshipSummary friendships = 1;
+  bool supports_access_epochs = 2;
 }
 
 message AreFriendsRequest {
   string user_id_1 = 1;
   string user_id_2 = 2;
+  bool check_access_epoch = 3;
+  string expected_access_epoch = 4;
 }
 
 message AreFriendsResponse {
   bool are_friends = 1;
+  bool access_epoch_checked = 2;
 }

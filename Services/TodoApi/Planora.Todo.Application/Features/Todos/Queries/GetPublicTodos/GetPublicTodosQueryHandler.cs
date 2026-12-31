@@ -44,7 +44,8 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetPublicTodos
             try
             {
                 // Get friend IDs
-                var friendIds = AllFriendsSnapshotAudience.Current(await _friendshipService.GetFriendshipsAsync(userId, cancellationToken));
+                var friendships = await _friendshipService.GetFriendshipsAsync(userId, cancellationToken);
+                var friendIds = AllFriendsSnapshotAudience.Current(friendships);
                 var friendIdsList = friendIds.ToList();
 
                 // Count only — the friend-id list itself is PII and must not be dumped on this read hot path.
@@ -69,7 +70,7 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetPublicTodos
                         TodoAccessPolicy.And(t => t.UserId == request.FriendId &&
                              t.ParentTodoId == null &&
                              !t.IsDeleted &&
-                             !hiddenTodoIds.Contains(t.Id), TodoAccessPolicy.VisibleTo(userId, friendIdsList)),
+                             !hiddenTodoIds.Contains(t.Id), TodoAccessPolicy.VisibleToFriends(userId, friendships)),
                         false,
                         request.PageNumber,
                         request.PageSize,
@@ -96,7 +97,7 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetPublicTodos
                     t.ParentTodoId == null &&
                     !t.IsDeleted &&
                     !hiddenTodoIds.Contains(t.Id));
-                predicate = TodoAccessPolicy.And(predicate, TodoAccessPolicy.VisibleTo(userId, friendIdsList));
+                predicate = TodoAccessPolicy.And(predicate, TodoAccessPolicy.VisibleToFriends(userId, friendships));
 
                 var (items, totalCount) = await _repository.FindPageWithIncludesAsync(
                     predicate,

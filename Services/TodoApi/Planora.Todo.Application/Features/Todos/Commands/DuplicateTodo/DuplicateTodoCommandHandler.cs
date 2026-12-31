@@ -96,17 +96,20 @@ namespace Planora.Todo.Application.Features.Todos.Commands.DuplicateTodo
                 .Distinct()
                 .ToList();
             DateTime? snapshotAt = null;
+            IReadOnlyList<FriendshipInfo> friendships = [];
             if (source.IsPublic)
             {
-                var friendships = await _friendshipService.GetFriendshipsAsync(userId, cancellationToken);
+                friendships = await _friendshipService.GetFriendshipsAsync(userId, cancellationToken);
                 sharedWith = AllFriendsSnapshotAudience.Current(friendships).ToList();
                 snapshotAt = DateTime.UtcNow;
             }
             else if (sharedWith.Count > 0)
             {
-                var friendIds = AllFriendsSnapshotAudience.Current(await _friendshipService.GetFriendshipsAsync(userId, cancellationToken));
-                var allowed = new HashSet<Guid>(friendIds);
-                sharedWith = sharedWith.Where(allowed.Contains).ToList();
+                friendships = await _friendshipService.GetFriendshipsAsync(userId, cancellationToken);
+                var allowed = AllFriendsSnapshotAudience.Epochs(friendships);
+                var previous = source.SharedWith.ToDictionary(s => s.SharedWithUserId, s => s.FriendshipEpoch);
+                sharedWith = sharedWith.Where(id => allowed.TryGetValue(id, out var epoch) &&
+                    (!isOwner || previous[id] == epoch)).ToList();
             }
 
             if (!source.IsPublic && DirectSharingLimit.IsExceeded(sharedWith))
@@ -115,6 +118,11 @@ namespace Planora.Todo.Application.Features.Todos.Commands.DuplicateTodo
             // Fresh task: copies the "what" (title/description/priority/category/visibility/audience/
             // required workers) but NOT the dates — the copy starts with a clean schedule and as an
             // active (not completed) task.
+            // A private task can have a planned capacity before anyone is invited.
+            // A direct audience may have shrunk either here or in the revocation consumer.
+            var copyCapacity = source.IsPublic ? null : source.RequiredWorkers;
+            if (source.SharedWith.Count > 0 && copyCapacity is int capacity)
+                copyCapacity = sharedWith.Count == 0 ? null : Math.Min(capacity, sharedWith.Count + 1);
             var copy = TodoItem.Create(
                 userId,
                 source.Title,
@@ -125,8 +133,9 @@ namespace Planora.Todo.Application.Features.Todos.Commands.DuplicateTodo
                 source.Priority,
                 source.IsPublic,
                 sharedWith,
-                source.IsPublic ? null : source.RequiredWorkers,
+                copyCapacity,
                 allFriendsSnapshotAt: snapshotAt);
+            copy.BindFriendshipEpochs(AllFriendsSnapshotAudience.Epochs(friendships));
 
             // Tags are part of the "what" — carry them over.
             foreach (var tag in source.Tags)

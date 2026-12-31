@@ -89,13 +89,30 @@ sets neither `ConnectionStrings__Redis` nor `RabbitMq__*` on it.
 
 | Service | Owns | Does not own |
 |---|---|---|
-| Auth | users, roles, user roles, refresh tokens, login history, password history, friendships, audit logs, auth outbox/inbox | todos, categories, messages |
-| Todo | todo items, tags, todo shares, viewer preferences, task-lifecycle outbox | user profiles, category definitions, friendship source of truth, comment timeline |
+| Auth | users, roles, user roles, refresh tokens, login history, password history, friendships, friend codes, audit logs, auth outbox/inbox | todos, categories, messages |
+| Todo | todo items, tags, todo shares, viewer preferences, task statistics, personal focus journals and weekly plans, task-lifecycle outbox | user profiles, category definitions, friendship source of truth, comment timeline |
 | Category | categories | todo assignments beyond category id references |
-| Messaging | messages and messaging outbox/inbox | friendship ownership |
+| Messaging | messages, direct chats, threads, read positions and messaging outbox/inbox | friendship ownership, task titles and task access |
 | Collaboration | stored user/system/reply comments, synthesized task description, notification/sync outbox and active inbox | task aggregate, task access rules (delegated to Todo via gRPC), friendship source of truth |
 | Realtime | SignalR connections, notification fan-out, Redis backplane, conditional durable notification read-model (`planora_realtime`) | task/comment aggregates; sync signals carry IDs/actions, while notification payloads carry title/message previews |
 | Gateway | public route mapping and ingress concerns | domain rules |
+
+### Task statistics and access boundaries
+
+Todo computes the current archive on demand over the same ownership and
+visibility rules as the task list. This keeps reopening, hiding and deletion
+visible on the next read. An opaque, account-bound snapshot ties details to
+that report. A changed set requires a new read. No historical completion
+events are reconstructed from the current task row. Product telemetry in
+Auth is independent and never supplies counts to the dashboard.
+
+Focus records explicit timer actions and a user-selected weekly plan in Todo.
+Messaging holds references to task IDs. Todo checks access when resolving
+those references. A conversation belongs to a particular friendship.
+An invitation in a chat cannot grant access to an existing task. Messaging
+uses the `ResolveChatTaskCards` RPC in Todo to resolve eligible cards.
+The `messaging.user-deleted` subscription handles account erasure for
+direct conversations. Keep the subscription active during schema rollouts.
 
 ## Backend Layering
 

@@ -37,9 +37,8 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetFriendAffinity
             if (userId == Guid.Empty)
                 throw new UnauthorizedAccessException("User context is not available");
 
-            var friendIds = AllFriendsSnapshotAudience
-                .Current(await _friendshipService.GetFriendshipsAsync(userId, cancellationToken))
-                .ToList();
+            var friendships = await _friendshipService.GetFriendshipsAsync(userId, cancellationToken);
+            var friendIds = AllFriendsSnapshotAudience.Current(friendships).ToList();
             if (friendIds.Count == 0)
                 return [];
 
@@ -47,7 +46,9 @@ namespace Planora.Todo.Application.Features.Todos.Queries.GetFriendAffinity
             var keys = await _repository.GetFriendShareKeysAsync(
                 BuildPredicate(userId, friendIds), userId, friendIds, cancellationToken);
 
+            var grants = friendships.Select(friend => (friend.FriendId, friend.AccessEpoch)).ToHashSet();
             var affinity = keys
+                .Where(key => grants.Contains((key.OwnerId == userId ? key.SharedWithUserId : key.OwnerId, key.FriendshipEpoch)))
                 .GroupBy(key => key.OwnerId == userId ? key.SharedWithUserId : key.OwnerId)
                 .Select(group => new FriendAffinityDto
                 {

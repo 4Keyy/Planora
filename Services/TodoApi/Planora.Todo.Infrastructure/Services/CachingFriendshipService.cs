@@ -62,6 +62,9 @@ namespace Planora.Todo.Infrastructure.Services
         public Task<bool> AreFriendsAsync(Guid userId1, Guid userId2, CancellationToken cancellationToken = default)
             => _inner.AreFriendsAsync(userId1, userId2, cancellationToken);
 
+        public Task<bool> AreFriendsInEpochAsync(Guid userId1, Guid userId2, Guid expectedEpoch, CancellationToken cancellationToken = default)
+            => _inner.AreFriendsInEpochAsync(userId1, userId2, expectedEpoch, cancellationToken);
+
         /// <summary>A materialized audience must use a fresh Auth snapshot, never the friend-id cache.</summary>
         public Task<IReadOnlyList<FriendshipInfo>> GetFriendshipsAsync(
             Guid userId, CancellationToken cancellationToken = default)
