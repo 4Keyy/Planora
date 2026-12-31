@@ -109,15 +109,15 @@ describe("reading the ring", () => {
 describe("one card, five moves", () => {
   const card = () => document.querySelector("[data-task-card]") as HTMLElement
 
-  it("frames a shared card in blue, and red outranks it", async () => {
+  it("frames a shared card in graphite, and red outranks it", async () => {
     const user = userEvent.setup()
     render(<CardMoves />)
     const share = screen.getByRole("button", { name: /^Share/ })
     await user.click(share)
     expect(share).toHaveAttribute("aria-pressed", "true")
     expect(card().className).toContain("border-accent")
-    expect(document.querySelector('p[aria-live="polite"]')?.textContent).toMatch(/^Shared with Victoria and Tom:/)
-    expect(screen.getByText(/a blue frame, the ring opens for two/)).toBeInTheDocument()
+    expect(document.querySelector('p[aria-live="polite"]')?.textContent).toMatch(/^Shared with Victoria and Tom\./)
+    expect(screen.getByText(/A graphite frame marks the shared task/)).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "Urgency: Calm. Press for the next one." }))
     expect(screen.getByRole("button", { name: "Urgency: Urgent. Press for the next one." })).toBeInTheDocument()
@@ -135,12 +135,13 @@ describe("one card, five moves", () => {
     expect(screen.getByText("Oct 1")).toBeInTheDocument()
   })
 
-  it("gives the card its category's colour to glow in", async () => {
+  it("keeps the card shadow neutral when a category is added", async () => {
     const user = userEvent.setup()
     render(<CardMoves />)
     await user.click(screen.getByRole("button", { name: "Category: None. Press for the next one." }))
     expect(screen.getByRole("button", { name: "Category: Home. Press for the next one." })).toBeInTheDocument()
-    expect(card().style.getPropertyValue("--card-glow")).not.toBe("")
+    expect(card().style.getPropertyValue("--card-glow")).toBe("")
+    expect(card().className).toContain("group-hover/card:shadow-lg")
   })
 
   it("finishes the card through its own circle", async () => {

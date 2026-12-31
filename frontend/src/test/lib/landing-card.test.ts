@@ -91,18 +91,18 @@ describe("explainMove", () => {
     expect(explainMove(null, INITIAL_CARD)).toContain("Five moves")
   })
 
-  it("names the category and its glow, and the plain card without one", () => {
+  it("names the category and its icon, and the plain card without one", () => {
     expect(explainMove("category", { ...INITIAL_CARD, category: "home" })).toContain("Home")
     expect(explainMove("category", INITIAL_CARD)).toContain("grey shadow")
   })
 
-  it("says what sharing draws: the blue frame and the ring", () => {
-    expect(explainMove("share", { ...INITIAL_CARD, shared: true })).toContain("blue frame")
+  it("says what sharing draws: the graphite frame and the ring", () => {
+    expect(explainMove("share", { ...INITIAL_CARD, shared: true })).toContain("graphite frame")
     expect(explainMove("share", INITIAL_CARD)).toContain("Private again")
   })
 
-  it("says red outranks blue, and says late when it is late", () => {
-    expect(explainMove("urgency", { ...INITIAL_CARD, urgency: "urgent" })).toContain("outranks blue")
+  it("says red takes priority, and says late when it is late", () => {
+    expect(explainMove("urgency", { ...INITIAL_CARD, urgency: "urgent" })).toContain("red frame takes priority")
     expect(explainMove("urgency", { ...INITIAL_CARD, urgency: "overdue" })).toContain("late")
   })
 
@@ -110,7 +110,7 @@ describe("explainMove", () => {
     expect(explainMove("work", { ...INITIAL_CARD, working: true })).toContain("still dot")
     const shared = explainMove("work", { ...INITIAL_CARD, working: true, shared: true, category: "home" })
     expect(shared).toContain("category's colour")
-    expect(shared).toContain("blue chip")
+    expect(shared).toContain("worker count")
   })
 
   it("describes finishing and bringing it back", () => {

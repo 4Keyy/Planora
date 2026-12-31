@@ -36,19 +36,18 @@ import { cn } from "@/lib/utils"
  * things users actually run into on their tasks:
  *
  * 1. **Category** cycles Home → Work → Travel → none. The card takes the category's chip and
- *    its big watermark icon, its hover shadow glows in the category's colour, and the stage
- *    behind it picks the colour up too.
- * 2. **Share** frames the card in blue, opens the ring for two and adds the workers chip.
+ *    its big watermark icon.
+ * 2. **Share** frames the card in graphite, opens the ring for two and adds the workers chip.
  * 3. **Urgency** cycles urgent → overdue → calm: the full priority bar and the red frame, then
- *    a date two days gone and "Overdue". Red outranks blue.
+ *    a date two days gone and "Overdue". Red takes priority.
  * 4. **Take it** puts you on it: the check turns the category's colour, and on a shared task
- *    the chip turns blue and counts you in.
+ *    the chip counts you in.
  * 5. **Finish** presses the card's own circle, so it is the product's completion that runs —
  *    the burst, the sweep, the drawn check — and the card steps back onto grey.
  *
  * The card stays live under all of it: its eye folds it to one line and a press opens it
  * again, its right edge deletes it (and "Make another" brings it back), and hovering shows
- * the lift and the glow. It replaced a builder with a title field and some twenty buttons,
+ * the lift and the shadow. It replaced a builder with a title field and some twenty buttons,
  * which asked the visitor to make a task when the point was to see what a card says.
  *
  * Rules kept: the block is pure local state (no `api`, no global stores, no realtime); the
@@ -196,22 +195,6 @@ export function CardMoves() {
           "bg-[radial-gradient(var(--pl-ink-faint)_1px,transparent_1px)] [background-size:16px_16px]"
         )}
       >
-        {/* The category's colour, behind the card: the stage takes it up as the card does. */}
-        <AnimatePresence initial={false}>
-          {category.color && !state.done ? (
-            <motion.span
-              key={category.id}
-              aria-hidden="true"
-              className="pointer-events-none absolute left-1/2 top-1/2 h-72 w-[36rem] max-w-full -translate-x-1/2 -translate-y-1/2 rounded-full blur-3xl"
-              style={{ backgroundColor: category.color }}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 0.16 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: reduce ? 0 : DURATION_UI * 2, ease: EASE_OUT_EXPO }}
-            />
-          ) : null}
-        </AnimatePresence>
-
         {/* Reserved at the card's tallest state (shared, taken, overdue, with its note). */}
         <div className="relative mx-auto flex min-h-60 max-w-md flex-col justify-center">
           <AnimatePresence mode="wait" initial={false}>

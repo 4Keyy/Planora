@@ -116,6 +116,7 @@ function createDraft(todo: Todo) {
   const session = sessionSignal()
   let tail = closing.get(session)?.get(id)
   let baseline: UpdateTodoPayload | undefined = tail ? todoToOwnerPayload(todo) : undefined
+  let audience: UpdateTodoPayload = todoToOwnerPayload(todo)
   let noteEdited = false
 
   const enqueue = (save: () => Promise<void>) => {
@@ -146,13 +147,27 @@ function createDraft(todo: Todo) {
     write(save: TodoEditorProps["onSave"], payload: UpdateTodoPayload, note = false) {
       if (note) noteEdited = true
       return enqueue(async () => {
-        if (baseline) {
-          const fields = reopenedFields(baseline, payload, note)
-          if (Object.keys(fields).length) await save(fields)
-          baseline = payload
+        const fields = baseline ? reopenedFields(baseline, payload, note)
+          : !note && noteEdited ? { ...payload, description: undefined } : { ...payload }
+        // Never replay yesterday's share list while changing an unrelated field.
+        // Only a successful explicit edit advances the expected audience.
+        const prior = new Set(audience.sharedWithUserIds)
+        const next = new Set(payload.sharedWithUserIds)
+        if (audience.isPublic === payload.isPublic && prior.size === next.size && [...prior].every(id => next.has(id))
+          && audience.requiredWorkers === payload.requiredWorkers && audience.clearRequiredWorkers === payload.clearRequiredWorkers) {
+          delete fields.sharedWithUserIds
+          delete fields.isPublic
+          delete fields.requiredWorkers
+          delete fields.clearRequiredWorkers
         } else {
-          await save(!note && noteEdited ? { ...payload, description: undefined } : payload)
+          // A frozen public circle has no direct-share baseline. The server
+          // still needs confirmation when switching to newly added contacts.
+          fields.expectedSharedWithUserIds = [...prior]
+          fields.expectedIsPublic = Boolean(audience.isPublic)
         }
+        if (Object.keys(fields).length) await save(fields)
+        audience = payload
+        if (baseline) baseline = payload
       })
     },
   }

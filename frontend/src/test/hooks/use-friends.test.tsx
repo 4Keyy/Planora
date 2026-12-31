@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react"
 import { AxiosError, AxiosHeaders } from "axios"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { useFriends, invalidateFriends, getCachedFriends } from "@/hooks/use-friends"
+import { useFriendList, useFriends, invalidateFriends, getCachedFriends } from "@/hooks/use-friends"
 import { readProfileConnections } from "@/app/(app)/profile/read-connections"
 import { useAuthStore } from "@/store/auth"
 import { advanceSessionEpoch } from "@/lib/session-epoch"
@@ -53,6 +53,24 @@ describe("useFriends", () => {
     expect(vi.getTimerCount()).toBe(0)
     await expect(next).resolves.toEqual([friend("new")])
     await expect(first).resolves.toEqual([])
+  })
+
+  it("refreshes manually before TTL, shares that read, and still caches on mount", async () => {
+    const next = Promise.withResolvers<{ data: PagedResult<FriendDto> }>()
+    const get = vi.spyOn(api, "get").mockResolvedValueOnce({ data: page([]) }).mockReturnValueOnce(next.promise)
+    await getCachedFriends()
+    const first = renderHook(() => useFriendList(true))
+    const second = renderHook(() => useFriendList(true))
+    expect(get).toHaveBeenCalledOnce()
+    act(() => {
+      first.result.current.retryFriends()
+      second.result.current.retryFriends()
+    })
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(first.result.current.friendStatus).toBe("loading")
+    await act(async () => next.resolve({ data: page([friend("new")]) }))
+    await waitFor(() => expect(second.result.current.friends).toEqual([friend("new")]))
+    expect(first.result.current.friends).toEqual(second.result.current.friends)
   })
 
   it("does not load when disabled", () => {

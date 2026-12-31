@@ -72,7 +72,7 @@ describe("the new-category sheet", () => {
     expect(screen.getByRole("button", { name: "Create category" })).toBeEnabled()
     fireEvent.keyDown(name, { key: "Enter" })
     await waitFor(() => expect(onClose).toHaveBeenCalled())
-    expect(onSave).toHaveBeenCalledWith({ name: "Garden", description: "Beds", color: "#0ea5e9", icon: null })
+    expect(onSave).toHaveBeenCalledWith({ name: "Garden", description: "Beds", color: "#262626", icon: null })
   })
 
   it("keeps the draft and says so when creating fails", async () => {

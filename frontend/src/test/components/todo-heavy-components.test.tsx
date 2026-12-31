@@ -193,7 +193,7 @@ describe("TodoCard", () => {
     expect(container.querySelector(".lucide-share2")).toBeNull()
 
     // Overdue outranks everything else: this task is shared (which would be the accent
-    // blue frame) and overdue, and the frame is alert. Work in progress is never the frame.
+    // graphite frame) and overdue, and the frame is alert. Work in progress is never the frame.
     const card = container.querySelector(".border-alert")
     expect(card).not.toBeNull()
     expect(card).not.toHaveClass("border-accent")
@@ -787,7 +787,7 @@ describe("CreateTodoPanel", () => {
     vi.mocked(api.post).mockResolvedValueOnce({
       data: {
         success: true,
-        data: { id: "cat-new", name: "Inbox", color: "#0ea5e9", icon: "Briefcase" },
+        data: { id: "cat-new", name: "Inbox", color: "#262626", icon: "Briefcase" },
       },
     })
 
@@ -815,7 +815,7 @@ describe("CreateTodoPanel", () => {
     await waitFor(() => expect(onCreateCategory).toHaveBeenCalledOnce())
     expect(api.post).toHaveBeenCalledWith("/categories/api/v1/categories", {
       name: "Inbox",
-      color: "#0ea5e9",
+      color: "#262626",
       icon: null,
       displayOrder: 0,
     })
@@ -1095,13 +1095,8 @@ describe("EditTodoModal", () => {
       dueDateStart: null,
       clearDueDate: false,
       categoryId: "cat-1",
-      // The fixture is shared with all friends (`isPublic: true`), and renaming it must not
-      // change who can see it. This assertion used to pin `isPublic: false` with a capacity
-      // of one — the editor quietly taking a task away from every friend on any edit.
-      isPublic: true,
-      sharedWithUserIds: [],
-      requiredWorkers: null,
-      clearRequiredWorkers: true,
+      // The original circle and capacity may have changed on another device.
+      // A rename must leave the entire audience untouched.
     })
 
     // Autosave keeps the modal open; closing is a separate, explicit action
@@ -1260,12 +1255,10 @@ describe("EditTodoModal", () => {
       dueDateStart: null,
       clearDueDate: true,
       categoryId: "cat-new",
-      isPublic: false,
-      sharedWithUserIds: [],
-      requiredWorkers: null,
-      clearRequiredWorkers: true,
     })
     const sent = JSON.parse(JSON.stringify(onSave.mock.lastCall?.[0]))
+    expect(sent).not.toHaveProperty("sharedWithUserIds")
+    expect(sent).not.toHaveProperty("isPublic")
     expect(sent.categoryId).toBe("cat-new")
     if (expectedPriority === undefined) expect(sent).not.toHaveProperty("priority")
     else expect(sent.priority).toBe(expectedPriority)

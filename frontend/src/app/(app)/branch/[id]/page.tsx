@@ -14,6 +14,7 @@ import { TodoEditor } from "@/components/todos/edit-todo-modal"
 import { Enter, SkeletonSwap } from "@/components/animated/entrance"
 import { MissingTaskScene } from "@/components/errors/scenes"
 import { StatusPanel } from "@/components/ui/status-panel"
+import { ShareTask } from "../../chats/share-task"
 
 /**
  * Standalone branch page — the same full task editor the modal shows (title, the inline meta strip
@@ -200,6 +201,7 @@ function BranchSession({ todoId, viewerId }: { todoId?: string; viewerId?: strin
       )}
       {readState !== "missing" && todo && (
         <BranchCard>
+          {owner && viewerId && readState === "ready" && <ShareTask task={todo} viewer={viewerId} />}
           <TodoEditor
             variant="page"
             todo={todo}

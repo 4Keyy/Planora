@@ -80,7 +80,7 @@ function task(partial: Partial<Todo> & Pick<Todo, "id" | "title">): Todo {
 function seed(): DemoState {
   return {
     categories: [
-      { id: "dc-1", name: "Travel", color: "#0369a1", icon: "Plane", displayOrder: 0 },
+      { id: "dc-1", name: "Travel", color: "#525252", icon: "Plane", displayOrder: 0 },
       { id: "dc-2", name: "Home", color: "#15803d", icon: "Home", displayOrder: 1 },
       { id: "dc-3", name: "Money", color: "#a16207", icon: "ShoppingCart", displayOrder: 2 },
     ].map(category => ({
@@ -224,7 +224,7 @@ function replyQuote(todoId: string, type: ReplyTargetType, id: string) {
   return {
     replyToAuthorId: comment.authorId,
     replyToAuthorName: comment.authorName,
-    replyToPreview: quotePreview(comment.content),
+    replyToPreview: comment.format === "markdown-v1" ? null : quotePreview(comment.content),
   }
 }
 
@@ -267,13 +267,15 @@ export const demo = {
     const stored = rows.map(row => {
       if (!row.replyToType || !row.replyToId) return row
       if (row.replyToType === "subtask") {
-        return { ...row, replyToDeleted: !subtaskIds.has(row.replyToId) }
+        return subtaskIds.has(row.replyToId)
+          ? { ...row, replyToDeleted: false }
+          : { ...row, replyToPreview: null, replyToDeleted: true }
       }
-      // Comment quotes track edits, but deletion falls back to the original snapshot.
+      // Only a live plain-text target may supply a preview.
       const live = byId.get(row.replyToId)
       return live
-        ? { ...row, replyToPreview: quotePreview(live.content), replyToDeleted: false }
-        : { ...row, replyToDeleted: true }
+        ? { ...row, replyToPreview: live.format === "markdown-v1" ? null : quotePreview(live.content), replyToDeleted: false }
+        : { ...row, replyToPreview: null, replyToDeleted: true }
     })
     if (!parent?.description) return stored
     const genesis: TodoComment = {
@@ -292,7 +294,10 @@ export const demo = {
 
   subtasks: (parentId: string) => state.subtasks[parentId] ?? [],
 
-  addComment: (todoId: string, content: string, replyTo?: { type: ReplyTargetType; id: string }) => {
+  addComment: (
+    todoId: string, content: string, replyTo?: { type: ReplyTargetType; id: string },
+    format: NonNullable<TodoComment["format"]> = "plain",
+  ) => {
     const quote = replyTo && replyQuote(todoId, replyTo.type, replyTo.id)
     if (replyTo && !quote) return null
     const created: TodoComment = {
@@ -301,6 +306,8 @@ export const demo = {
       authorId: DEMO_USER.userId,
       authorName: "You",
       content,
+      format,
+      revision: 0,
       createdAt: nextStamp(),
       isOwn: true,
       isEdited: false,
@@ -314,7 +321,7 @@ export const demo = {
     const list = state.comments[todoId] ?? []
     const idx = list.findIndex((c) => c.id === commentId)
     if (idx === -1) return null
-    const next = { ...list[idx], content, isEdited: true, updatedAt: nextStamp() }
+    const next = { ...list[idx], content, isEdited: true, revision: (list[idx].revision ?? 0) + 1, updatedAt: nextStamp() }
     state.comments[todoId] = [...list.slice(0, idx), next, ...list.slice(idx + 1)]
     return next
   },

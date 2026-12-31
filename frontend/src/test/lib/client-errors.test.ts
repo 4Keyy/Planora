@@ -36,6 +36,28 @@ afterEach(() => {
 })
 
 describe("client error reports", () => {
+  it("reports branch and conversation failures without task, recipient or context identifiers", async () => {
+    const { reportClientError, reportContractMismatch } = await load()
+    const task = "61f98219-2ceb-4bae-a0e2-59e153ace2b2"
+    const friend = "d17cd59f-c72d-4d18-8633-d59b6148cd7e"
+    window.history.pushState({}, "", "/branch/" + task + "?token=private")
+    reportContractMismatch("GET /todos/api/v1/todos/{id}", ["title missing"])
+    reportClientError(Object.assign(new Error("Failed in /branch/" + task + " X-Chat-Context: private-context"), {
+      isAxiosError: true, config: { method: "post", url: "/messaging/api/v1/chats/" + friend + "?cursor=private" },
+      response: { status: 409 },
+    }), "error")
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    for (const r of reports()) {
+      expect(r.body.route).toBe("/branch/{id}")
+      expect(r.init?.referrerPolicy).toBe("no-referrer")
+      const body = JSON.stringify(r.body)
+      expect(body).not.toContain(task)
+      expect(body).not.toContain(friend)
+      expect(body).not.toContain("private")
+    }
+    expect(reports()[1].body.message).toContain("POST /messaging/api/v1/chats/{id} 409")
+  })
+
   it("handles unreadable rejection reasons and still reports the next failure", async () => {
     const { reportClientError } = await load()
     const reason = Object.assign(Object.create(null), { field: "not for logging" })
@@ -103,6 +125,15 @@ describe("client error reports", () => {
     const sent = String(vi.mocked(fetch).mock.calls[0][1]?.body)
     expect(sent).not.toContain("abc")
     expect(reports()[0].body.message).toBe("Request failed with status code 500 Bearer [redacted] [PUT /todos/api/v1/todos/1 500]")
+  })
+
+  it("strips friend code fragments and serialized snapshot headers from a reported error", async () => {
+    const { reportClientError } = await load()
+    reportClientError(new Error('Failed https://example.test/connect#sample-secret {"X-Statistics-Snapshot":"sample-proof"}'), "error")
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const body = JSON.stringify(reports()[0].body)
+    expect(body).not.toContain("sample-secret")
+    expect(body).not.toContain("sample-proof")
   })
 
   it("sends the same failure once and at most ten reports a page load", async () => {

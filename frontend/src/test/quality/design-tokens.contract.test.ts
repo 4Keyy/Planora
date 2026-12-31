@@ -142,6 +142,16 @@ describe("rule 3 — four font weights, and four loaded faces", () => {
 })
 
 describe("rule 4 — one focus indicator, clearing 2.4.11", () => {
+  it("keeps interactive ink and selected surfaces neutral with readable foregrounds", () => {
+    const { accent, accentSurface, accentInk, paper, focus } = tokens.color
+    for (const colour of [accent, accentSurface, accentInk, focus]) {
+      expect(new Set(colour.slice(1).match(/../g)).size).toBe(1)
+    }
+    expect(ratio(accent, paper)).toBeGreaterThanOrEqual(4.5)
+    expect(ratio(accent, accentSurface)).toBeGreaterThanOrEqual(4.5)
+    expect(ratio(accent, accentInk)).toBeGreaterThanOrEqual(4.5)
+  })
+
   /** WCAG 2.2 relative luminance. */
   function luminance(hex: string): number {
     const h = hex.replace("#", "")

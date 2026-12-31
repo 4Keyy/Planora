@@ -116,7 +116,7 @@ describe("TodoCard — the frame says who a task concerns", () => {
     expect(withBorder({ isVisuallyUrgent: true }).className).toContain("border-alert")
   })
 
-  it("frames a shared task in the accent blue", () => {
+  it("frames a shared task in graphite", () => {
     const cls = withBorder({ isVisuallyUrgent: false, isPublic: true, hasSharedAudience: true }).className
     expect(cls).toContain("border-accent")
     expect(cls).not.toContain("border-line")
@@ -141,10 +141,10 @@ describe("TodoCard — the frame says who a task concerns", () => {
     expect(cls).not.toContain("border-accent")
   })
 
-  it("glows in the category's colour on hover, and plain grey without one", () => {
+  it("keeps the hover shadow neutral with and without a category", () => {
     const tinted = withBorder({ isVisuallyUrgent: false, categoryColor: "#10b981" })
-    expect(tinted.style.getPropertyValue("--card-glow")).toContain("#10b981")
-    expect(tinted.className).toContain("group-hover/card:shadow-[0_8px_32px_-4px_var(--card-glow)")
+    expect(tinted.style.getPropertyValue("--card-glow")).toBe("")
+    expect(tinted.className).toContain("group-hover/card:shadow-lg")
     const plain = withBorder({ ...PRIVATE, isVisuallyUrgent: false, categoryColor: null })
     expect(plain.style.getPropertyValue("--card-glow")).toBe("")
     expect(plain.className).toContain("group-hover/card:shadow-lg")

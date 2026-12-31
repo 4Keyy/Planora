@@ -221,6 +221,8 @@ describe("Share auto-selects All friends", () => {
     expect(chip).toHaveAttribute("aria-pressed", "false")
     fireEvent.click(chip)
     await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining(directPayload(["friend-1"]))))
+    expect(onSave.mock.lastCall?.[0].expectedSharedWithUserIds).toEqual([])
+    expect(onSave.mock.lastCall?.[0].expectedIsPublic).toBe(true)
   })
 
   it("never substitutes a viewer's contacts for the owner's hidden circle", () => {
@@ -280,10 +282,14 @@ describe("priority in the owner autosave payload", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Share with Grace Friend" }))
     await waitFor(() => expect(onSave).toHaveBeenCalledOnce())
     expect(onSave.mock.calls[0][0].priority).toBeUndefined()
+    expect(onSave.mock.calls[0][0].expectedSharedWithUserIds).toEqual(["friend-1"])
+    expect(onSave.mock.calls[0][0].expectedIsPublic).toBe(false)
     fireEvent.keyDown(window, { key: "Escape" })
     fireEvent.click(screen.getByRole("button", { name: "Unset" }))
     fireEvent.click(await screen.findByRole("button", { name: "Priority Medium" }))
     await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ priority: 3 })))
+    expect(onSave.mock.calls.at(-1)?.[0]).not.toHaveProperty("sharedWithUserIds")
+    expect(onSave.mock.calls.at(-1)?.[0]).not.toHaveProperty("isPublic")
   })
 
   it.each([["1", 1], ["Critical", 5], ["Urgent", 5], ["Medium", 3]] as const)(

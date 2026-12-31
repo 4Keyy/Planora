@@ -10,7 +10,8 @@ import { REVEAL_WAIT_MS } from "@/hooks/use-task-visibility"
 import { getCachedCategories, setCachedCategories } from "@/hooks/use-categories"
 import { advanceSessionEpoch } from "@/lib/session-epoch"
 import type { Category } from "@/types/category"
-import { localDay } from "@/lib/calendar-date"
+import { addDays, localDay, viewerTimeZone } from "@/lib/calendar-date"
+import { getTaskStatistics, type TaskStatistics } from "@/lib/task-statistics-summary"
 import { useAuthStore } from "@/store/auth"
 import { PRIORITY_SETTLE_MS } from "@/hooks/use-priority-writer"
 import { useToastStore } from "@/store/toast"
@@ -22,7 +23,8 @@ import { TodoPriority, TodoStatus, type CreateTodoPayload, type Todo, type Updat
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
 vi.mock("next/navigation", () => ({ useRouter: () => router, usePathname: () => "/dashboard" }))
 vi.mock("next/link", () => ({
-  default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
+  default: ({ href, children, onKeyDown, tabIndex, title }: HTMLAttributes<HTMLAnchorElement> & { href: string }) =>
+    <a href={href} title={title} onKeyDown={onKeyDown} tabIndex={tabIndex}>{children}</a>,
 }))
 
 const live = vi.hoisted(() => ({ feed: undefined as ((signal: { actorId?: string }) => void) | undefined }))
@@ -32,6 +34,7 @@ vi.mock("@/lib/realtime/hooks", () => ({
 }))
 vi.mock("@/lib/friend-names", () => ({ ensureFriendNames: vi.fn().mockResolvedValue(undefined) }))
 vi.mock("@/hooks/use-warm-editor", () => ({ useWarmEditor: vi.fn() }))
+vi.mock("@/lib/task-statistics-summary", () => ({ getTaskStatistics: vi.fn() }))
 
 vi.mock("@/components/ui/masonry-columns", () => ({
   MasonryColumns: <T,>({ items, renderItem, getKey }: { items: T[]; renderItem: (item: T) => ReactNode; getKey: (item: T) => string }) => (
@@ -165,6 +168,7 @@ function deferPage(queue = answers) {
 
 beforeEach(() => {
   resetCategoriesCache()
+  vi.mocked(getTaskStatistics).mockReset().mockRejectedValue({ isAxiosError: true, response: { status: 404 } })
   active = []
   completed = []
   failActive = false
@@ -439,19 +443,21 @@ describe("Dashboard", () => {
     expect(await screen.findByRole("dialog", { name: "Editing Write the report" })).toBeInTheDocument()
   })
 
-  it("reads the page again when a friend changes a task, not when the viewer did", async () => {
+  it("coalesces updates from the same account on another device and refreshes again for a friend", async () => {
     active = [task()]
     render(<DashboardPage />)
     await screen.findByRole("article", { name: "Write the report" })
     const reads = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === "/todos/api/v1/todos").length
     const before = reads()
 
-    act(() => live.feed!({ actorId: ME }))
-    await new Promise((resolve) => setTimeout(resolve, 450))
-    expect(reads()).toBe(before)
+    act(() => {
+      live.feed!({ actorId: ME })
+      live.feed!({ actorId: ME })
+    })
+    await waitFor(() => expect(reads()).toBe(before + 2))
 
     act(() => live.feed!({ actorId: FRIEND }))
-    await waitFor(() => expect(reads()).toBe(before + 2))
+    await waitFor(() => expect(reads()).toBe(before + 4))
   })
 
   it("takes its own task into work through its status, and a friend's as a worker", async () => {
@@ -970,6 +976,108 @@ describe("Dashboard", () => {
       expect(within(label.parentElement!).getByText(String(n), { selector: ".sr-only" })).toBeInTheDocument()
     }
 
+    const report = (): TaskStatistics => ({
+      metricVersion: "owner-stock.v2", scope: "ownedVisibleRoots", basis: "currentState", coverage: "snapshot",
+      timeZone: viewerTimeZone()!, asOfUtc: new Date().toISOString(), from: addDays(localDay(), -7), untilExclusive: localDay(),
+      closedInWindow: 16, closedToday: 2, closedWithoutTime: 3, open: { overdue: 4, today: 1, later: 2, undated: 0 },
+      days: [3, 2, 1, 5, 3, 0, 2].map((closed, i) => ({ date: addDays(localDay(), i - 7), closed })),
+      snapshot: "private-version",
+    })
+
+    it("keeps all active tasks separate from the owner's seven full days and four due filters", async () => {
+      active = Array.from({ length: 13 }, (_, i) => task({ id: String(i) }))
+      vi.mocked(getTaskStatistics).mockResolvedValue(report())
+      await mount()
+      expect(getTaskStatistics).toHaveBeenCalledWith(7, expect.any(AbortSignal))
+      expect(weekReads).toHaveLength(0)
+      expect(screen.getByRole("heading", { name: /You own 7 open tasks/ })).toBeInTheDocument()
+      expect(screen.getByRole("heading", { name: /Active tasks/ })).toHaveTextContent(/Active tasks\s*13/)
+      expect(screen.getByText("Including shared tasks")).toBeInTheDocument()
+      expect(screen.getByText("My visible top-level tasks")).toBeInTheDocument()
+      expect(screen.getByText(/^16 still closed from the previous seven full days/)).toBeInTheDocument()
+      expect(screen.getByText("Today 2")).toBeInTheDocument()
+      expect(screen.getByText("No date 3")).toBeInTheDocument()
+      for (const [bucket, n] of Object.entries(report().open)) {
+        expect(document.querySelector(`a[href="/insights?bucket=${bucket}"]`)).toHaveTextContent(String(n))
+      }
+      expect(screen.getByRole("link", { name: /Insights/ })).toHaveAttribute("href", "/insights")
+      const dates = screen.getByRole("group", { name: "Closed tasks by date" }).querySelectorAll("a")
+      expect(dates).toHaveLength(7)
+      expect(dates[0]).toHaveAttribute("href", "/insights?bucket=closedDay&date=" + report().days[0].date)
+      fireEvent.keyDown(dates[6], { key: "Home" })
+      expect(dates[0]).toHaveFocus()
+      fireEvent.keyDown(dates[0], { key: "ArrowLeft" })
+      expect(dates[6]).toHaveFocus()
+      expect(screen.getByRole("link", { name: "Focus" })).toHaveAttribute("href", "/focus")
+      expect(document.body.innerHTML).not.toContain("private-version")
+    })
+
+    it("never swaps in an all-tasks headline while waiting for the owner's summary", async () => {
+      active = Array.from({ length: 13 }, (_, i) => task({ id: String(i) }))
+      const request = Promise.withResolvers<TaskStatistics>()
+      vi.mocked(getTaskStatistics).mockReturnValueOnce(request.promise)
+      await mount()
+      expect(screen.getByRole("heading", { name: /Loading open tasks/ })).toBeInTheDocument()
+      expect(screen.queryByRole("heading", { name: /You have 13/ })).toBeNull()
+      await act(async () => request.resolve(report()))
+      expect(screen.getByRole("heading", { name: /You own 7 open tasks/ })).toBeInTheDocument()
+    })
+
+    it.each([401, 403, 429, 503])("does not fall back to a different metric on HTTP %i", async status => {
+      vi.mocked(getTaskStatistics).mockRejectedValueOnce({ isAxiosError: true, response: { status } })
+      await mount()
+      expect(weekReads).toHaveLength(0)
+      expect(screen.getByRole("button", { name: "Retry weekly stats" })).toBeInTheDocument()
+      expect(useAuthStore.getState().isAuthenticated).toBe(true)
+    })
+
+    it("ignores an aggregate from the previous session even when the response arrives late", async () => {
+      const request = Promise.withResolvers<TaskStatistics>()
+      vi.mocked(getTaskStatistics).mockReturnValueOnce(request.promise)
+      await mount()
+      const signal = vi.mocked(getTaskStatistics).mock.calls[0][1]
+      await act(async () => {
+        advanceSessionEpoch()
+        useAuthStore.setState({ user: { ...useAuthStore.getState().user!, userId: FRIEND } })
+      })
+      expect(signal.aborted).toBe(true)
+      await act(async () => request.resolve(report()))
+      weeklyTotal(0)
+      expect(screen.queryByText("Today 2")).toBeNull()
+    })
+
+    it.each([
+      ["unparseable", "not-a-date"],
+      ["missing", null],
+      ["no time zone", "2026-03-03T10:00:00"],
+      ["impossible date", "2026-02-31T12:00:00Z"],
+      ["previous week", "2026-02-22T12:00:00Z"],
+      ["future day", "2026-03-12T12:00:00Z"],
+    ])("keeps a verified total but withholds all bars for this timestamp: %s", async (_, completedAt) => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      try {
+        vi.setSystemTime(new Date(2026, 2, 5, 12))
+        const request = deferPage(weekAnswers)
+        const rows = Array.from({ length: 14 }, (_, i) => done(String(i)))
+        rows[0] = { ...rows[0], completedAt }
+        await mount()
+        await act(async () => request.show(rows))
+        weeklyTotal(14)
+        expect(screen.queryByText(/completed in the last seven days/)).toBeNull()
+        expect(screen.getByText("Daily breakdown unavailable")).toBeInTheDocument()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("does not present a ratio of closed and open tasks as progress", async () => {
+      active = [task()]
+      completed = [done()]
+      await mount()
+      weeklyTotal(1)
+      expect(screen.queryByText("50", { selector: ".sr-only" })).toBeNull()
+    })
+
     it.each([false, true])("updates the count and bars on confirmed completion, viewer: %s", async viewer => {
       active = [task({ userId: viewer ? FRIEND : ME, isPublic: viewer })]
       const save = () => {
@@ -993,11 +1101,11 @@ describe("Dashboard", () => {
     })
 
     it("uses seven local calendar dates including both edges, not the preceding 168 hours", async () => {
-      vi.useFakeTimers({ toFake: ["Date"] })
+      vi.useFakeTimers()
       try {
-        vi.setSystemTime(new Date(2026, 2, 11, 12))
         const from = new Date(2026, 2, 5)
         const to = new Date(2026, 2, 11, 23, 59, 59, 999)
+        vi.setSystemTime(to)
         completed = [done("today", to), done("first", from), done("prior", new Date(+from - 1))]
         await mount()
         expect(weekReads[0]).toMatchObject({ completedFrom: from.toISOString(), completedTo: to.toISOString(), includeSubtasks: true })
@@ -1008,21 +1116,58 @@ describe("Dashboard", () => {
       }
     })
 
-    it("counts the 101st completion and includes it in the bars", async () => {
-      completed = Array.from({ length: 101 }, (_, i) => done(String(i)))
+    it.each([101, 199, 200])("counts %i completions in exactly two reads", async n => {
+      completed = Array.from({ length: n }, (_, i) => done(String(i)))
       await mount()
-      weeklyTotal(101)
-      expect(screen.getByText(/^101 completed in the last seven days/)).toBeInTheDocument()
+      weeklyTotal(n)
+      expect(screen.getByText(new RegExp(`^${n} completed in the last seven days`))).toBeInTheDocument()
       expect(weekReads.map(r => [r.pageNumber, r.pageSize])).toEqual([[1, 100], [2, 100]])
     })
 
-    it("bounds reads for a large week and never represents a partial chart as complete", async () => {
-      completed = Array.from({ length: 501 }, (_, i) => done(String(i)))
+    it.each([201, 501])("does not fetch an incomplete chart for %i completions", async n => {
+      completed = Array.from({ length: n }, (_, i) => done(String(i)))
       await mount()
-      weeklyTotal(501)
+      weeklyTotal(n)
       expect(weekReads).toHaveLength(1)
       expect(screen.queryByText(/completed in the last seven days/)).toBeNull()
       expect(screen.getByText("Daily breakdown unavailable")).toBeInTheDocument()
+    })
+
+    it.each([-1, 2.5, Number.NaN])("rejects an invalid weekly total of %s", async total => {
+      const request = deferPage(weekAnswers)
+      await mount()
+      await act(async () => request.show([], total))
+      expect(screen.getByRole("button", { name: "Retry weekly stats" })).toBeInTheDocument()
+      expect(screen.queryByText("completed")).toBeNull()
+    })
+
+    it("keeps the first page total but rejects a duplicate on the second page", async () => {
+      const first = deferPage(weekAnswers)
+      const second = deferPage(weekAnswers)
+      await mount()
+      await act(async () => first.show(Array.from({ length: 100 }, (_, i) => done(String(i))), 101))
+      await act(async () => second.show([done("0")], 101))
+      weeklyTotal(101)
+      expect(screen.getByText("Daily breakdown unavailable")).toBeInTheDocument()
+    })
+
+    it("drops the old response and requests a fresh week after local midnight", async () => {
+      vi.useFakeTimers()
+      try {
+        vi.setSystemTime(new Date(2026, 2, 11, 23, 59, 59))
+        const old = deferPage(weekAnswers)
+        const initial = [done()]
+        await mount()
+        await act(() => vi.advanceTimersByTimeAsync(1_000))
+        await act(async () => old.show(initial))
+        expect(weekReads.map(r => r.completedFrom)).toEqual([
+          new Date(2026, 2, 5).toISOString(),
+          new Date(2026, 2, 6).toISOString(),
+        ])
+        weeklyTotal(0)
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it("shows a retry instead of a zero when the week cannot load", async () => {
@@ -1062,7 +1207,7 @@ describe("Dashboard", () => {
       expect(screen.getByText(/^1 completed in the last seven days/)).toBeInTheDocument()
     })
 
-    it("does not put a completed task back into the ring denominator on a stale active refresh", async () => {
+    it("keeps the active total separate on a stale active refresh", async () => {
       active = [task()]
       await mount()
       const read = deferPage()
@@ -1076,7 +1221,7 @@ describe("Dashboard", () => {
       weeklyTotal(1)
       expect(screen.queryByRole("article")).toBeNull()
       expect(screen.getByRole("heading", { name: /You have 0 open tasks/ })).toBeInTheDocument()
-      expect(screen.getByText("100", { selector: ".sr-only" })).toBeInTheDocument()
+      expect(screen.queryByText("100", { selector: ".sr-only" })).toBeNull()
     })
 
     it.each([false, true])("a slow initial week cannot overwrite a refreshed week, failure: %s", async fail => {

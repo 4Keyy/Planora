@@ -22,21 +22,6 @@ import { inScope, type PaletteItem, type Scope } from "./sections"
 
 const FACT_LABEL = "text-caption font-semibold uppercase tracking-wider text-ink-subtle"
 
-/**
- * The category's colour, glowing behind the corner of the preview — the same glow
- * a task card takes on hover. One element that stays mounted while the highlight
- * moves from task to task, so the colour cross-fades instead of flashing.
- */
-function Glow({ color }: { color: string | null }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="pointer-events-none absolute -right-14 -top-16 h-44 w-44 rounded-full opacity-70 blur-3xl transition-colors duration-slow"
-      style={{ backgroundColor: color ? `color-mix(in srgb, ${color} 40%, transparent)` : "transparent" }}
-    />
-  )
-}
-
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[4.5rem_1fr] items-baseline gap-2">
@@ -72,7 +57,6 @@ const TaskPreview = memo(function TaskPreview({ task, now, names }: { task: Pale
   const workers = task.workers.map((w) => w.name).filter(Boolean)
   return (
     <div className="relative flex flex-auto flex-col">
-      <Glow color={task.completed ? null : task.categoryColor} />
       <div className="relative flex min-w-0 items-center gap-2">
         <TaskGlyph task={task} className="h-7 w-7" />
         <span className="truncate text-caption font-semibold text-ink-muted">{task.categoryName ?? "No category"}</span>
@@ -191,7 +175,6 @@ function ScopePreview({ scope, description, email, tasks, now, openNotice }: {
   const open = tasks.filter((t) => !t.completed && inScope(t, scope, now)).sort(byUrgency)
   return (
     <div className="relative flex flex-auto flex-col">
-      <Glow color={scope.kind === "category" ? scope.color : null} />
       <div className="relative">
         <ScopeGlyph scope={scope} email={email} />
       </div>

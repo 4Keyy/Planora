@@ -164,6 +164,8 @@ export type TodoComment = {
   authorName: string
   authorAvatarUrl?: string | null
   content: string
+  format?: "plain" | "markdown-v1" | null
+  revision?: number
   createdAt: string
   updatedAt?: string | null
   isOwn: boolean
@@ -213,6 +215,9 @@ export type UpdateTodoPayload = {
   priority?: number
   isPublic?: boolean
   sharedWithUserIds?: string[]
+  /** Previously acknowledged direct audience, checked when access changes. */
+  expectedSharedWithUserIds?: string[]
+  expectedIsPublic?: boolean
   status?: "todo" | "inprogress" | "done"
   requiredWorkers?: number | null
   clearRequiredWorkers?: boolean

@@ -168,7 +168,7 @@ describe("demo task category metadata", () => {
       userId: DEMO_FRIENDS[0].id,
       hidden: true,
       authorCategoryName: "Travel",
-      authorCategoryColor: "#0369a1",
+      authorCategoryColor: "#525252",
       authorCategoryIcon: "Plane",
     })
     const hidden = (await call("/dt-1")).data as Todo

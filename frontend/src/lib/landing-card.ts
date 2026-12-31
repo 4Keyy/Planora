@@ -119,22 +119,22 @@ export function explainMove(move: Move | null, state: CardState): string {
       return "Five moves, one card. Each one is something you'll meet on real tasks."
     case "category":
       return category.name
-        ? `${category.name}: the card wears the category. Hover it, and its shadow glows in that colour.`
+        ? `${category.name} adds its label and icon to the card.`
         : "No category: the card goes back to plain paper and a grey shadow."
     case "share":
       return state.shared
-        ? "Shared with Victoria and Tom: a blue frame, the ring opens for two, and the chip counts who's on it."
+        ? "Shared with Victoria and Tom. A graphite frame marks the shared task. The ring opens for two."
         : "Private again: the frame goes back to grey, and only you can see it."
     case "urgency":
       return state.urgency === "urgent"
-        ? "Urgent: a full priority bar and the red frame, the one red in the app. It outranks blue."
+        ? "Urgent tasks get a full priority bar. The red frame takes priority over sharing."
         : state.urgency === "overdue"
           ? "Two days late: the red frame stays, and the date says so in red."
           : "Calm again: priority three of five, no date, no red."
     case "work": {
       if (!state.working) return "You stepped off it. The check is a plain ring again."
       const check = category.color ? "the check turns the category's colour" : "the check holds a still dot"
-      return state.shared ? `You took it: ${check}, and the blue chip counts you in.` : `You took it: ${check}.`
+      return state.shared ? `You took it: ${check}, and the worker count counts you in.` : `You took it: ${check}.`
     }
     case "finish":
       return state.done

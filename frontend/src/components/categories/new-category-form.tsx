@@ -101,8 +101,7 @@ export function NewCategoryForm({
     <div ref={rootRef} inert={!interactive} tabIndex={-1} role="group" aria-labelledby={titleId} className="outline-none">
       {/* ── The hero, in the category's colour ── */}
       <div
-        className="relative isolate overflow-hidden border-b border-line px-3.5 pb-4 pt-3 transition-[background-color] duration-slow ease-emphasized"
-        style={{ backgroundColor: tint(9) }}
+        className="relative isolate overflow-hidden border-b border-line bg-paper-sunken px-3.5 pb-4 pt-3"
       >
         <div aria-hidden="true" className="pointer-events-none absolute -bottom-6 -right-5 -z-10 opacity-[0.07]">
           <SwapIcon icon={Icon} id={icon ?? "Folder"} reduce={reduce} className="h-24 w-24" strokeWidth={1} style={{ color }} />
@@ -141,7 +140,7 @@ export function NewCategoryForm({
               value={name}
               maxLength={NAME_MAX}
               autoComplete="off"
-              placeholder="Name your category"
+              placeholder="Category name"
               aria-label="Category name"
               aria-invalid={error ? true : undefined}
               onChange={(event) => {

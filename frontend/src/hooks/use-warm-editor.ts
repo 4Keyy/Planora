@@ -12,7 +12,7 @@ import { loadEditor } from "@/components/todos/edit-todo-modal/lazy"
  * stale after a second (`lib/shared-origin.ts`), so a slow chunk silently cost the first open of a
  * session its transition. A press warms it too, because a press is ~100ms ahead of its click.
  */
-export function useWarmEditor(): void {
+export function useWarmEditor(load: () => Promise<unknown> = loadEditor): void {
   useEffect(() => {
     let warmed = false
     const idle = typeof window.requestIdleCallback === "function"
@@ -25,12 +25,12 @@ export function useWarmEditor(): void {
       if (warmed) return
       warmed = true
       stop()
-      void loadEditor().catch(() => {
+      void load().catch(() => {
         // Offline or a deploy in between: the open fetches it again, as it always did.
       })
     }
     const handle = idle ? window.requestIdleCallback(warm, { timeout: 2000 }) : window.setTimeout(warm, 1200)
     window.addEventListener("pointerdown", warm, { capture: true, passive: true })
     return stop
-  }, [])
+  }, [load])
 }

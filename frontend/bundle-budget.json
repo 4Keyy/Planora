@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "totalGzipKB": 848.41,
+  "totalGzipKB": 1016.69,
   "routes": {
     "/": 214.89,
     "/_global-error": 134.42,
@@ -13,7 +13,11 @@
     "/auth/verify-email": 153.11,
     "/branch/[id]": 223.26,
     "/categories": 182.6,
+    "/chats": 169.44,
+    "/connect": 153.10,
     "/dashboard": 204.65,
+    "/focus": 167.08,
+    "/insights": 164.18,
     "/manifest.webmanifest": 0,
     "/profile": 198.83,
     "/tasks": 206.9,

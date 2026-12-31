@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react"
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { AnimatePresence, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import {
@@ -444,7 +444,7 @@ function TodoCardComponent({
    * - **`alert`: this needs answering today.** Urgent, due today or overdue. It outranks
    *   everything else, because it is the one fact that asks for action now.
    * - **`accent`: other people can see this.** Any task shared with a friend, or with all
-   *   of them, is framed in the product's blue, so a list reads at a glance as "mine" and
+   *   of them, is framed in the product's graphite, so a list reads at a glance as "mine" and
    *   "ours". The ring beside the title says how many; the frame says that it is shared at
    *   all, from across the room.
    * - **`line`** for a private task.
@@ -452,25 +452,11 @@ function TodoCardComponent({
    * The frame used to be alert-or-nothing: shared tasks and private ones were drawn
    * identically, and the difference that is the whole point of the product lived only in a
    * 14px mark. Before that it had gone too far the other way — accent for "in progress" and
-   * for "shared" alike, and an indigo no token defined for both — so this keeps exactly one
+   * for "shared" alike, and the same colour for both — so this keeps exactly one
    * meaning per colour: work in progress is the check and the workers chip, never the frame.
-   * The keyboard cursor and a selection are outlines offset outside the card, so they never
-   * sit on the frame itself.
+   * The outer cursor and the inset selection can both be visible on one card.
    */
   const borderColor = isUrgentOrOverdue ? "border-alert" : isShared ? "border-accent" : "border-line"
-
-  /**
-   * The hover shadow takes the task's colour: the category's when it has one, the accent
-   * while you are working on it, alert when it is urgent — and a plain grey otherwise. It
-   * is the category colour at 20%, in the two-layer shadow the card always used, carried by
-   * a custom property so the hover itself stays a class and CSS owns the transition.
-   */
-  const glowColor = isWorkingOnThis
-    ? "var(--pl-accent)"
-    : todo.categoryColor?.trim() || (isUrgentOrOverdue ? "var(--pl-alert)" : null)
-  const glowStyle = glowColor
-    ? ({ "--card-glow": `color-mix(in srgb, ${glowColor} 20%, transparent)` } as CSSProperties)
-    : undefined
 
   const completionOverlayColor = isJoining
     ? "bg-accent/10"
@@ -573,7 +559,7 @@ function TodoCardComponent({
           onEdit()
         }}
         className={cn(
-          "relative group/card",
+          "relative group/card rounded-lg scroll-mt-[var(--bar-clearance)] scroll-mb-[max(6rem,var(--pl-dock-clearance,0px))]",
           isVisibilityPending || isCompletionPending ? "cursor-wait" : "cursor-pointer",
           !isCompleted && "z-10",
           /*
@@ -593,7 +579,7 @@ function TodoCardComponent({
            * draws an outline around it.
            */
           "[&[data-active]]:outline [&[data-active]]:outline-2 [&[data-active]]:outline-offset-2 [&[data-active]]:outline-ink",
-          "[&[data-selected]]:outline [&[data-selected]]:outline-2 [&[data-selected]]:outline-offset-2 [&[data-selected]]:outline-accent",
+          "[&[data-selected]]:after:absolute [&[data-selected]]:after:inset-1 [&[data-selected]]:after:rounded-md [&[data-selected]]:after:border-2 [&[data-selected]]:after:border-accent [&[data-selected]]:after:pointer-events-none [&[data-selected]]:after:z-20",
         )}
       >
       {/* Unread notification plate — top-right, above the card surface (the Card clips its own
@@ -612,30 +598,16 @@ function TodoCardComponent({
           />
         )}
       </AnimatePresence>
-      {/*
-        An opaque paper surface with a one-pixel frame, and a shadow that deepens on hover
-        in the task's own colour. The card used to be transparent — the page's gradient
-        showed through every task — with a `backdrop-blur` switched on under the pointer,
-        which re-rasterised the card on every hover; the glow was computed in JavaScript from
-        a hover state. Now it is a class and a custom property, and CSS runs the transition.
-      */}
       <Card
         ref={cardRef}
         data-task-card=""
-        style={isCompleted ? undefined : glowStyle}
         className={cn(
           "group relative overflow-hidden bg-paper transition-[box-shadow,border-color,opacity] duration-base ease-emphasized",
           // A finished task steps back by surface, not by opacity: dimming the whole card to
           // 60% took its struck title down to about 2.3:1, below the floor for text.
           isCompleted
             ? "border-line bg-paper-sunken"
-            : cn(
-                borderColor,
-                "shadow-sm",
-                glowStyle
-                  ? "group-hover/card:shadow-[0_8px_32px_-4px_var(--card-glow),0_4px_16px_-2px_var(--card-glow)]"
-                  : "group-hover/card:shadow-lg"
-              ),
+            : cn(borderColor, "shadow-sm group-hover/card:shadow-lg"),
           isInfoDense && "task-card--dense"
         )}
       >

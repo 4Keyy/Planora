@@ -1,9 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { api, addComment, fetchComments } from "@/lib/api"
+import { api, addComment, fetchComments, updateComment } from "@/lib/api"
 
 describe("comment API helpers (branch replies)", () => {
   afterEach(() => {
     vi.restoreAllMocks()
+  })
+
+  it("preserves Markdown whitespace, reply identity and revision on the wire", async () => {
+    const content = "    example\n\n**Done**  \nNext"
+    const replyTo = { type: "comment", id: "c1" } as const
+    const post = vi.spyOn(api, "post").mockResolvedValue({ data: { id: "c2" } })
+    const put = vi.spyOn(api, "put").mockResolvedValue({ data: { id: "c2" } })
+    await addComment("t1", content, replyTo, "markdown-v1")
+    await updateComment("t1", "c2", content, { format: "markdown-v1", expectedRevision: 0 })
+    expect(post).toHaveBeenCalledWith("/collaboration/api/v1/comments/t1", {
+      content, replyTo, format: "markdown-v1",
+    })
+    expect(put).toHaveBeenCalledWith("/collaboration/api/v1/comments/t1/c2", {
+      content, format: "markdown-v1", expectedRevision: 0,
+    })
   })
 
   it("addComment POSTs a plain message without a replyTo block", async () => {

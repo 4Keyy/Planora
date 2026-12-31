@@ -245,24 +245,34 @@ export const demoAdapter: AxiosAdapter = async (config: InternalAxiosRequestConf
 
     if (method === "POST") {
       const content = String(body.content ?? "")
+      if (body.format != null && body.format !== "plain" && body.format !== "markdown-v1") {
+        return respond(config, { error: { code: "INVALID_FORMAT" } }, 400)
+      }
+      const format = body.format === "markdown-v1" ? "markdown-v1" : "plain"
       // The product sends a nested reference. Older demo callers used flat fields.
       const target = body.replyTo ?? { type: body.replyToType, id: body.replyToId }
       if (body.replyTo == null && body.replyToType == null && body.replyToId == null) {
-        return respond(config, demo.addComment(todoId, content))
+        return respond(config, demo.addComment(todoId, content, undefined, format))
       }
       if (typeof target !== "object" || !("type" in target) || !("id" in target)
         || (target.type !== "comment" && target.type !== "subtask")
         || typeof target.id !== "string" || !target.id) {
         return respond(config, { error: { code: "INVALID_REPLY" } }, 400)
       }
-      const created = demo.addComment(todoId, content, { type: target.type, id: target.id })
+      const created = demo.addComment(todoId, content, { type: target.type, id: target.id }, format)
       return created ? respond(config, created) : respond(config, {
         error: { code: "NOT_FOUND", message: "The item you replied to is no longer available." },
       }, 404)
     }
     if (method === "PUT" && commentId && commentId !== todoId) {
+      const current = demo.comments(todoId).find(c => c.id === commentId)
+      if (current && ((body.format != null && body.format !== (current.format ?? "plain"))
+        || ((body.expectedRevision != null || current.format === "markdown-v1")
+          && body.expectedRevision !== (current.revision ?? 0)))) {
+        return respond(config, { error: { code: "COMMENT_CONFLICT" } }, 409)
+      }
       const updated = demo.updateComment(todoId, commentId, String(body.content ?? ""))
-      return respond(config, updated ?? {}, updated ? OK : 404)
+      return respond(config, updated ? demo.comments(todoId).find(c => c.id === commentId) : {}, updated ? OK : 404)
     }
     if (method === "DELETE" && commentId && commentId !== todoId) {
       demo.deleteComment(todoId, commentId)

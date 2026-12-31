@@ -633,6 +633,22 @@ page reports and exceeded limits exit 1.
 CI runs the check after the frontend build with `continue-on-error: true` during this
 initial advisory stage. Refresh budgets only after reviewing an intentional size change.
 
+The four new routes have separate first-load budgets. Their production baselines
+are 161.36 KB for `/chats`, 145.80 KB for `/connect`, 159.12 KB for `/focus`
+and 156.36 KB for `/insights`. The unique static total went from 821.10 KB to
+968.27 KB with those routes, Markdown rendering and the shared navigation changes.
+The new total limit of 1,016.69 KB includes the usual 5% allowance. Keep all
+existing route limits unchanged. The category editor loads separately and warms
+on idle or first press. Verify that a cold open, Escape, and a keyboard reopen
+work even if the chunk has not yet arrived when the first action is taken.
+
+When checking reports, compare the summary, each selected list and its date
+boundaries against the same snapshot. Include a local midnight, a zone change,
+a delayed second page during refresh and a stale cursor. For conversations,
+exercise a delayed send after deletion, a new edit while saving, a background
+friend-list refresh and a revoked friendship. For Focus, verify that a plan
+draft survives a failed page load and requires confirmation for a new week.
+
 ## Performance / Load (k6)
 
 Three scripts in [`perf/k6/`](../perf/k6/) share the CSRF, registration and

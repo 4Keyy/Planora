@@ -5,7 +5,7 @@ import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { AnimatePresence, LayoutGroup, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
-import { ChevronDown, LogOut, Search, User } from "lucide-react"
+import { ChartColumn, ChevronDown, LogOut, MessagesSquare, Search, Timer, User } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Avatar } from "@/components/ui/avatar"
 import { Wordmark } from "@/components/ui/wordmark"
@@ -74,6 +74,12 @@ const HOVER_DROP = {
 
 /** How long the pointer rests on the mark or the tabs before a condensed droplet opens. */
 const HOVER_DWELL_MS = 160
+
+const WORKSPACE_LINKS = [
+  { href: "/insights", label: "Insights", icon: ChartColumn },
+  { href: "/focus", label: "Focus", icon: Timer },
+  { href: "/chats", label: "Chats", icon: MessagesSquare },
+] as const
 
 const NAV_TABS = [
   { label: "Dashboard", href: "/dashboard" },
@@ -206,6 +212,13 @@ export function Navbar() {
     size: 36,
   }
   const activeTab = NAV_TABS.find(({ href }) => pathname === href || pathname.startsWith(`${href}/`))
+  const workspaceLinks = (mobile: boolean) => WORKSPACE_LINKS.map(({ href, label, icon: Icon }) => (
+    <Link key={href} href={href} prefetch={false} onClick={() => setOpen(null)}
+      aria-current={pathname === href ? "page" : undefined}
+      className={cn(MENU_ITEM, mobile && "h-12 rounded-xl px-4", pathname === href && "bg-paper-sunken font-semibold text-accent")}>
+      <Icon className="h-4 w-4" aria-hidden />{label}
+    </Link>
+  ))
 
   const goToProfile = () => {
     setOpen(null)
@@ -241,7 +254,12 @@ export function Navbar() {
   const morph = reduce ? { duration: 0 } : SPRING_STANDARD
 
   const onBlur = (e: FocusEvent<HTMLElement>) => {
-    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false)
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setFocused(false)
+      // On Safari a pointer press can blur a button without focusing another.
+      // Let the outside-pointer listener handle that case without swallowing a click.
+      if (e.relatedTarget && (menuOpen || sheetOpen)) setOpen(null)
+    }
   }
 
 
@@ -252,6 +270,7 @@ export function Navbar() {
         <div
           aria-hidden="true"
           data-state={sheet.presenceProps["data-state"]}
+          inert={!sheetOpen}
           onClick={() => setOpen(null)}
           className="backdrop-surface fixed inset-0 z-sticky bg-ink/20 backdrop-blur-sm sm:hidden"
         />
@@ -466,10 +485,11 @@ export function Navbar() {
               {menu.mounted ? (
                 <div
                   {...menu.presenceProps}
+                  inert={!menuOpen}
                   id="navbar-account"
                   aria-label="Account"
                   data-cascade
-                  className={cn(POPOVER_SURFACE, "dropdown-surface absolute right-0 top-full z-dropdown mt-3.5 w-64 origin-top-right rounded-xl p-1.5")}
+                  className={cn(POPOVER_SURFACE, "dropdown-surface absolute right-0 top-full z-dropdown mt-3.5 max-h-[calc(100dvh-var(--bar-clearance)-2rem)] w-64 origin-top-right overflow-y-auto overscroll-contain rounded-xl p-1.5")}
                 >
                   <div className="flex items-center gap-3 px-3 pb-2.5 pt-2">
                     <Avatar {...avatar} />
@@ -478,6 +498,8 @@ export function Navbar() {
                       <p className="mt-0.5 truncate text-caption text-ink-muted">{user?.email}</p>
                     </div>
                   </div>
+                  <div className="my-1 h-px bg-line" aria-hidden="true" />
+                  {workspaceLinks(false)}
                   <div className="my-1 h-px bg-line" aria-hidden="true" />
                   <button type="button" disabled={!ready} onClick={goToProfile} className={MENU_ITEM}>
                     <User className="h-4 w-4" aria-hidden="true" />
@@ -520,11 +542,12 @@ export function Navbar() {
               id="navbar-sheet"
               data-testid="navbar-mobile"
               {...sheet.presenceProps}
+              inert={!sheetOpen}
               // The phone menu drips out of the droplet: the shared unfold, from narrower and
               // much shorter, so it reads as growing down out of the capsule.
               className={cn(
                 POPOVER_SURFACE,
-                "dropdown-surface absolute inset-x-0 top-full mt-2 origin-top rounded-xl p-2 [--dropdown-scale-x:0.86] [--dropdown-scale-y:0.6] [--dropdown-shift:-12px] sm:hidden",
+                "dropdown-surface absolute inset-x-0 top-full mt-2 max-h-[calc(100dvh-var(--bar-clearance)-2rem)] origin-top overflow-y-auto overscroll-contain rounded-xl p-2 [--dropdown-scale-x:0.86] [--dropdown-scale-y:0.6] [--dropdown-shift:-12px] sm:hidden",
               )}
             >
               <nav aria-label="Main" data-cascade className="space-y-1">
@@ -549,6 +572,9 @@ export function Navbar() {
                 })}
               </nav>
 
+              <nav aria-label="Workspace" className="mt-2 border-t border-line pt-2">
+                {workspaceLinks(true)}
+              </nav>
               <div className="mt-2 border-t border-line pt-2">
                 <div className="flex items-center gap-3 px-4 py-2">
                   <Avatar {...avatar} />

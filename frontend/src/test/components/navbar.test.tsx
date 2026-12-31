@@ -168,6 +168,17 @@ describe("Navbar", () => {
     expect(routerMocks.push).toHaveBeenCalledOnce()
   })
 
+  it("closes the account menu when keyboard focus reaches the next page control", async () => {
+    const user = userEvent.setup()
+    render(<><Navbar /><button>Next section</button></>)
+    const trigger = await screen.findByRole("button", { name: /Ada Lovelace/i })
+    await user.click(trigger)
+    act(() => screen.getByRole("button", { name: "Sign out" }).focus())
+    act(() => screen.getByRole("button", { name: "Next section" }).focus())
+    expect(trigger).toHaveAttribute("aria-expanded", "false")
+    expect(screen.getByRole("button", { name: "Next section" })).toHaveFocus()
+  })
+
   it("closes the account menu on an outside click, and on Escape with focus returned", async () => {
     const user = userEvent.setup()
     render(<Navbar />)

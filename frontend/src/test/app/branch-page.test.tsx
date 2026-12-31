@@ -6,6 +6,7 @@ import { api, duplicateTodo, fetchTaskById, joinTodo, leaveTodo, setViewerPrefer
 import { useAuthStore } from "@/store/auth"
 import { resetCategoriesCache } from "@/hooks/use-categories"
 import { useToastStore } from "@/store/toast"
+import { sendMessage } from "@/lib/chats"
 import { TodoPriority, TodoStatus, type Todo, type UpdateTodoPayload } from "@/types/todo"
 
 // `/branch/{id}` owns the task and wires each editor action to the API. The editor is a stand-in
@@ -57,6 +58,18 @@ vi.mock("@/lib/api", () => ({
 }))
 
 const ME = "user-me"
+const CHAT_TASK = "61f98219-2ceb-4bae-a0e2-59e153ace2b2"
+const CONTACT = "d17cd59f-c72d-4d18-8633-d59b6148cd7e"
+vi.mock("@/lib/chats", async original => ({
+  ...await original<typeof import("@/lib/chats")>(), sendMessage: vi.fn(),
+  getChatContext: vi.fn().mockResolvedValue("frozen-friendship"),
+}))
+vi.mock("@/hooks/use-friends", () => ({
+  useFriendList: () => ({ friends: [
+    { id: "c78b6875-e783-4434-b8c7-627aa3d1fcaf", firstName: "Later", lastName: "Contact" },
+    { id: CONTACT, firstName: "Jo", lastName: "Smith" },
+  ], friendStatus: "ready", retryFriends: vi.fn() }),
+}))
 
 const task = (overrides: Partial<Todo> = {}): Todo => ({
   id: "t-1",
@@ -85,6 +98,7 @@ const task = (overrides: Partial<Todo> = {}): Todo => ({
 const friendsTask = (overrides: Partial<Todo> = {}) => task({ userId: "user-friend", isPublic: true, ...overrides })
 
 beforeEach(() => {
+  vi.mocked(sendMessage).mockReset().mockResolvedValue({ id: CHAT_TASK, seq: 2, replayed: false })
   router.push.mockReset()
   editor.props = undefined
   useToastStore.setState({ toasts: [] })
@@ -103,6 +117,41 @@ const toastTitles = () => useToastStore.getState().toasts.map((t) => t.title)
 const opened = () => screen.findByRole("region", { name: /^Editing / })
 
 describe("Branch page", () => {
+  it("only sends a link to an existing recipient after confirmation", async () => {
+    const user = userEvent.setup()
+    vi.mocked(fetchTaskById).mockResolvedValue(task({ id: CHAT_TASK, isPublic: true, sharedWithUserIds: [CONTACT] }))
+    render(<BranchPage />)
+    await user.click(await screen.findByRole("button", { name: "Share in chat" }))
+    expect(screen.queryByText("Later Contact")).toBeNull()
+    await user.click(await screen.findByRole("radio", { name: "Jo Smith" }))
+    expect(sendMessage).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: "Send task link" }))
+    expect(await screen.findByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/chats?friendId=" + CONTACT)
+    expect(sendMessage).toHaveBeenCalledWith(CONTACT,
+      { taskId: CHAT_TASK, body: "", commandId: expect.any(String) }, expect.any(AbortSignal), "frozen-friendship")
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
+  it("refuses a stale recipient even when the all-friends flag is still true", async () => {
+    const user = userEvent.setup()
+    vi.mocked(fetchTaskById).mockResolvedValueOnce(task({ id: CHAT_TASK, isPublic: true, sharedWithUserIds: [CONTACT] }))
+      .mockResolvedValueOnce(task({ id: CHAT_TASK, isPublic: true, sharedWithUserIds: [] }))
+    render(<BranchPage />)
+    await user.click(await screen.findByRole("button", { name: "Share in chat" }))
+    await user.click(await screen.findByRole("radio", { name: "Jo Smith" }))
+    await user.click(screen.getByRole("button", { name: "Send task link" }))
+    expect(await screen.findByText(/Can’t send this task link/)).toBeInTheDocument()
+    expect(sendMessage).not.toHaveBeenCalled()
+  })
+
+  it.each([{ hidden: true }, { parentTodoId: "root" }, { isCompleted: true }, { userId: CONTACT }])(
+    "does not offer sharing for an ineligible branch %o", async override => {
+      vi.mocked(fetchTaskById).mockResolvedValue(task({ id: CHAT_TASK, sharedWithUserIds: [CONTACT], ...override }))
+      render(<BranchPage />)
+      await opened()
+      expect(screen.queryByRole("button", { name: "Share in chat" })).toBeNull()
+    })
+
   it("opens the task in the editor with the categories", async () => {
     render(<BranchPage />)
 

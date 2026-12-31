@@ -16,7 +16,8 @@ import { StatusPanel } from "@/components/ui/status-panel"
 import { PageHeader } from "@/components/layout/page-header"
 import { CategoryCard } from "@/components/categories/category-card"
 import { CategoryCardSkeleton } from "@/components/categories/category-card-skeleton"
-import { CategoryDialog, type CategoryFormData } from "@/components/categories/category-dialog"
+import type { CategoryFormData } from "@/components/categories/category-dialog"
+import { useWarmEditor } from "@/hooks/use-warm-editor"
 import { Enter, SkeletonSwap } from "@/components/animated/entrance"
 import { forgetOrigin, rememberOrigin } from "@/lib/shared-origin"
 import { canHandleCreateShortcut } from "@/lib/create-task-request"
@@ -31,6 +32,15 @@ const CATEGORIES_AT = {
   header: 0,
   cards: 230,
 } as const
+
+// Keep the full editor and task picker out of the grid's first render. The import
+// is shared by idle warm-up and both dialogs, so a warm open has no suspense delay.
+type SheetModule = typeof import("@/components/categories/category-dialog")
+let sheetModule: SheetModule | undefined
+const loadSheet = () => import("@/components/categories/category-dialog").then(mod => {
+  sheetModule = mod
+  return mod
+})
 
 export default function CategoriesPage() {
   const viewerId = useAuthStore(s => s.user?.userId ?? null)
@@ -57,6 +67,33 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [editingCategory, setEditingCategory] = useState<Category | null>(null)
   const [deletingCategory, setDeletingCategory] = useState<Category | null>(null)
+  useWarmEditor(loadSheet)
+  const [editor, setEditor] = useState<SheetModule>()
+  const CategoryDialog = (editor ?? sheetModule)?.CategoryDialog
+  const opening = !CategoryDialog && (isCreateOpen || !!editingCategory)
+  useEffect(() => {
+    if (!opening) return
+    let active = true
+    const cancel = () => {
+      active = false
+      setIsCreateOpen(false)
+      setEditingCategory(null)
+      forgetOrigin()
+    }
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") cancel() }
+    window.addEventListener("keydown", escape)
+    void loadSheet().then(mod => {
+      if (active && !session.aborted) setEditor(mod)
+    }, () => {
+      if (!active || session.aborted) return
+      cancel()
+      addToast({ type: "error", title: "Couldn't open the category. Try again." })
+    })
+    return () => {
+      active = false
+      window.removeEventListener("keydown", escape)
+    }
+  }, [opening, session, addToast])
   // A queued autosave can outlive both its editor and the DELETE response.
   const deletions = useRef(new Map<string, "pending" | "deleted">())
   const hasLoadedGrid = useRef(false)
@@ -300,6 +337,8 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
       </SkeletonSwap>
 
       {/* The two sheets: one for a new category, one for an existing one. */}
+      {opening && <p role="status" className="sr-only">Opening category…</p>}
+      {CategoryDialog && <>
       <CategoryDialog
         mode="create"
         open={isCreateOpen}
@@ -323,6 +362,8 @@ function CategoriesWorkspace({ viewerId }: { viewerId: string | null }) {
           })
         }
       />
+
+      </>}
 
       {/* Delete confirmation */}
       <ConfirmDialog

@@ -10,7 +10,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type RefObject,
@@ -85,8 +84,7 @@ import {
  * - **Nothing is a dead end.** A query that matches nothing offers to become a
  *   task — the New task panel opens with the text already typed.
  * - **The highlighted row explains itself.** On a desktop the column beside the
- *   results shows the task — deadline, priority, people, steps — glowing in its
- *   category's colour, so the right one of three similar titles is picked first time.
+ *   results shows the task — deadline, priority, people, steps — so the right one of three similar titles is picked first time.
  *
  * Accessibility follows the ARIA combobox-with-listbox pattern: the input keeps
  * focus and owns `aria-activedescendant`, so the arrows move the highlight while a
@@ -295,8 +293,7 @@ const keepFocus = (event: ReactMouseEvent) => event.preventDefault()
 /**
  * One result. The highlight is a single drop shared between rows (`layoutId`), so
  * moving the selection slides it rather than switching it — the same liquid the
- * app bar's tabs are made of. On a task it glows in the task's category colour,
- * the way a task card does under the pointer. Rows follow the pointer on
+ * app bar's tabs are made of. Rows follow the pointer on
  * `pointermove`, not `pointerenter`: a list scrolled by the keyboard slides rows
  * under a resting pointer, and those must not steal the highlight.
  *
@@ -306,10 +303,6 @@ const keepFocus = (event: ReactMouseEvent) => event.preventDefault()
  */
 const Option = memo(function Option({ item, index, id, active, revealed, now, names, hideCategory, onPoint, onRun, openNotice }: OptionProps) {
   const reduce = useReducedMotion() ?? false
-  const veiled = Boolean(item.task?.hidden)
-  // A veiled row does not glow in its category's colour either: the colour is the task's.
-  const color = item.task && !item.task.completed && (!veiled || revealed) ? item.task.categoryColor : null
-  const glow = color ? ({ "--row-glow": `color-mix(in srgb, ${color} 34%, transparent)` } as CSSProperties) : undefined
   const opensElsewhere = item.action.type === "open-task" || item.action.type === "navigate"
 
   return (
@@ -343,9 +336,8 @@ const Option = memo(function Option({ item, index, id, active, revealed, now, na
           <motion.span
             layoutId="palette-active"
             aria-hidden="true"
-            style={glow}
             transition={reduce ? { duration: 0 } : SPRING_STANDARD}
-            className="absolute inset-0 rounded-md bg-ink/5 shadow-[0_8px_20px_-10px_var(--row-glow,transparent)]"
+            className="absolute inset-0 rounded-md bg-ink/5 shadow-sm"
           />
         ) : null}
       />

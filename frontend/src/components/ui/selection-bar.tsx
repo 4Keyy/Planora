@@ -88,19 +88,19 @@ export function SelectionBar({ count, actions, onClear, noun = "task", className
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-line bg-paper px-2 py-2 shadow-xl"
+            className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-xl border border-line bg-paper p-1 shadow-xl sm:rounded-full sm:p-2"
           >
             {/*
              * The count lives outside the announcement. The live region says a
              * selection exists; how many is read from here when the user arrives,
              * not shouted on every `x`.
              */}
-            <span aria-hidden="true" className="flex items-center gap-1.5 px-3 text-body-sm font-semibold text-ink">
+            <span aria-hidden="true" className="flex items-center gap-1 px-1 text-body-sm font-semibold text-ink sm:gap-1.5 sm:px-3">
               <NumberRoll value={count} />
               <span className="font-medium text-ink-subtle">{count === 1 ? noun : `${noun}s`}</span>
             </span>
 
-            <span className="h-6 w-px flex-shrink-0 bg-line" aria-hidden="true" />
+            <span className="hidden h-6 w-px flex-shrink-0 bg-line sm:block" aria-hidden="true" />
 
             {ordered.map((action) => {
               const Icon = action.icon
@@ -120,20 +120,20 @@ export function SelectionBar({ count, actions, onClear, noun = "task", className
                    */
                   aria-label={`${action.label} ${eligible} ${eligible === 1 ? noun : `${noun}s`}`}
                   className={cn(
-                    "inline-flex min-h-touch flex-shrink-0 items-center gap-2 rounded-full px-3.5 text-body-sm font-semibold",
+                    "inline-flex min-h-touch min-w-touch items-center justify-center gap-2 rounded-full px-1.5 text-body-sm font-semibold sm:px-3.5",
                     "transition-colors duration-fast disabled:cursor-wait disabled:opacity-60",
                     action.destructive
                       ? "text-alert hover:bg-alert-surface"
                       : "text-ink-muted hover:bg-paper-sunken hover:text-ink",
                   )}
                 >
-                  {Icon && <Icon className="h-4 w-4 flex-shrink-0" aria-hidden="true" />}
+                  {Icon && <Icon className="hidden h-4 w-4 flex-shrink-0 sm:block" aria-hidden="true" />}
                   <span>{action.label}{eligible === count ? "" : ` ${eligible}`}</span>
                 </button>
               )
             })}
 
-            <span className="h-6 w-px flex-shrink-0 bg-line" aria-hidden="true" />
+            <span className="hidden h-6 w-px flex-shrink-0 bg-line sm:block" aria-hidden="true" />
 
             <button
               type="button"

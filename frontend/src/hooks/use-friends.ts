@@ -89,11 +89,15 @@ async function fetchAllFriends(signal: AbortSignal): Promise<FriendDto[]> {
 
 /** One paging loop for every picker and name resolver in this session. */
 export function getCachedFriends(): Promise<FriendDto[]> {
+  return readFriends(false)
+}
+
+function readFriends(force: boolean): Promise<FriendDto[]> {
   const userId = viewerId()
   if (!userId) return Promise.resolve(EMPTY)
   const { generation, friends, at, friendStatus } = entry
   const isCurrent = () => entry.generation === generation && viewerId() === userId
-  if (friendStatus === "ready" && Date.now() - at < TTL_MS) {
+  if (!force && friendStatus === "ready" && Date.now() - at < TTL_MS) {
     return Promise.resolve().then(() => isCurrent() ? friends : EMPTY)
   }
   if (inflight) return inflight.promise
@@ -125,15 +129,16 @@ export function invalidateFriends(): void {
   publish({ ...initial, generation: entry.generation + 1 })
 }
 
+// A user's explicit refresh bypasses only the TTL, never the active request or retry limits.
 function retryFriends() {
-  void getCachedFriends().catch(() => undefined)
+  void readFriends(true).catch(() => undefined)
 }
 
 export function useFriendList(enabled: boolean): FriendList {
   const userId = useAuthStore(selectViewer)
   const current = useSyncExternalStore(subscribe, enabled && userId ? snapshot : serverSnapshot, serverSnapshot)
   useEffect(() => {
-    if (enabled && userId) retryFriends()
+    if (enabled && userId) void getCachedFriends().catch(() => undefined)
   }, [enabled, userId, current.generation])
 
   const { friends, friendStatus } = current

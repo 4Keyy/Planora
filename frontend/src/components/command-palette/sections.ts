@@ -1,11 +1,15 @@
 import { EMPTY_GUID, sameUserId } from "@/types/todo"
 import {
+  ChartColumn,
   CheckCircle2,
   FolderOpen,
   Keyboard,
   LayoutDashboard,
   ListTodo,
+  MessagesSquare,
   Plus,
+  QrCode,
+  Timer,
   User,
   type LucideIcon,
 } from "lucide-react"
@@ -118,6 +122,10 @@ export const SCREENS: StaticEntry[] = [
   { id: "completed", label: "Completed tasks", hint: "The archive", icon: CheckCircle2, action: { type: "navigate", href: "/tasks/completed", screen: "completed" } },
   { id: "categories", label: "Categories", hint: "Colours and icons for your tasks", icon: FolderOpen, action: { type: "navigate", href: "/categories", screen: "categories" } },
   { id: "profile", label: "Profile", hint: "Account, security, friends", icon: User, action: { type: "navigate", href: "/profile", screen: "profile" } },
+  { id: "insights", label: "Insights", hint: "Your task statistics and deadlines", icon: ChartColumn, action: { type: "navigate", href: "/insights", screen: "insights" } },
+  { id: "focus", label: "Focus", hint: "Task timer and weekly plan", icon: Timer, action: { type: "navigate", href: "/focus", screen: "focus" } },
+  { id: "chats", label: "Chats", hint: "Messages and task discussions", icon: MessagesSquare, action: { type: "navigate", href: "/chats", screen: "chats" } },
+  { id: "connect", label: "Friend code", hint: "Show my QR code", icon: QrCode, action: { type: "navigate", href: "/connect", screen: "connect" } },
 ]
 
 export const ACTIONS: StaticEntry[] = [

@@ -25,8 +25,8 @@
 // ─── Colour ─────────────────────────────────────────────────────────────────
 
 /**
- * Ink on paper. The product has one saturated colour (`alert`) and one accent;
- * everything else is a neutral. Restraint is the design, not a limitation.
+ * Ink on paper. Navigation, links and selection use graphite. Semantic states
+ * and colours explicitly chosen for category data have independent roles.
  */
 const color = {
   /** Primary text. 17.93:1 */
@@ -59,16 +59,15 @@ const color = {
   paperRaised: "#ffffff",
 
   /**
-   * The single accent. Links, active tab, selection.
-   * 5.93:1 — the previous #0ea5e9 measured 2.77:1 and could not carry text.
+   * Interactive graphite, with a neutral surface for selected rows.
+   * Links also get an underline or directional glyph.
    */
-  accent: "#0369a1",
-  accentSurface: "#e0f2fe",
+  accent: "#262626",
+  accentSurface: "#ededed",
   accentInk: "#ffffff",
 
   /**
-   * The only saturated colour in the product, and it means exactly one thing:
-   * something is overdue, or a destructive action is being confirmed. 6.47:1
+   * Overdue items, failures and destructive confirmations. 6.47:1
    */
   alert: "#b91c1c",
   alertSurface: "#fef2f2",

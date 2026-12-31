@@ -41,6 +41,7 @@ Use `npm ci` in an isolated checkout to reproduce the locked versions.
 - [10. Performance](#10-performance)
 - [11. Local development](#11-local-development)
 - [12. The checklist before a frontend commit](#12-the-checklist-before-a-frontend-commit)
+- [13. Personal reports, focus and chats](#13-personal-reports-focus-and-chats)
 - [See also](#see-also)
 <!-- contents:end -->
 
@@ -136,6 +137,10 @@ from a stale count of `"use client"` directives.
 | `/auth/forgot-password`, `/auth/forgot-password/sent` | Reset-link request, masked address and resend cooldown |
 | `/auth/reset-password`, `/auth/verify-email` | Token-driven recovery and verification |
 | `/dashboard` | Active-task overview, statistics and the New task panel |
+| `/insights` | Personal task totals and the tasks behind each day, week or due-date bucket |
+| `/focus` | Private session timer, recorded time and weekly plan |
+| `/chats`, `/chats?friendId=…` | Friends, unread counts, direct messages and reply threads |
+| `/connect` | One-time friend code creation, revocation and scan confirmation. The page consumes the fragment in memory before rendering the authenticated shell. |
 | `/tasks` | Active feed, category filters, completed preview, keyboard selection and editor |
 | `/tasks/completed` | Paginated archive with local-day completion-window filters |
 | `/categories` | Category creation, edit/autosave and deletion |
@@ -149,9 +154,9 @@ The phone menu and notification bell stay disabled until the navbar has hydrated
 Both can open while session restoration runs. An open bell loads the list when
 the user is verified. Profile and sign-out actions also wait for verification.
 
-The dashboard waits for a successful active-task read before showing zero counts
-or automatically opening the first task panel. A failed read leaves the counters
-unavailable and the weekly summary independent. On the profile page, the email
+The dashboard waits for a successful active-task read before displaying a zero
+in the active list or automatically opening the first task panel. The personal
+summary loads independently. On the profile page, the email
 verification status and security score each need their own data. A confirmed
 address change still offers a verification retry if reloading the profile fails.
 
@@ -346,7 +351,9 @@ mounted once in the root layout, reports uncaught errors and unhandled rejection
 (every route and segment error screen, with the digest it shows) and the root `ErrorBoundary`
 report the crashes they catch. A report is `describeError`'s name, message and stack, a failed
 request's method, path and status, the digest, and the page's path without its query, sent to
-`POST /auth/api/v1/client-errors` (`docs/API.md`). The `keepalive` request omits the bearer token,
+`POST /auth/api/v1/client-errors` (`docs/API.md`). The reporter replaces UUIDs with
+`{id}`, groups task pages under `/branch/{id}` and redacts chat and statistics context
+headers in diagnostic text. The `keepalive` request omits the bearer token and referrer,
 allows cookies for CSRF and carries a fresh `traceparent`. The client sends each failure once
 and limits reports to ten per page load.
 "Script error." from another origin and the ResizeObserver loop notice are ignored; the demo
@@ -1031,6 +1038,96 @@ Two traps this machine has hit before, recorded in
    including keyboard, reduced-motion and relevant error states.
 8. Docs updated — this page, [`design-system.md`](design-system.md), or
    [`features.md`](features.md), whichever the change touched.
+
+---
+
+## 13. Personal reports, focus and chats
+
+**Dashboard.** The personal headline adds the four open buckets returned by
+`getTaskStatistics(7)`. They cover the viewer’s visible top-level tasks.
+The list below also includes shared work and has its own count. Each bucket
+links to the matching selection in `/insights`. The seven bars count tasks
+still closed from the previous seven complete local dates. Today and closed
+tasks without a timestamp have separate labels. Reopening or hiding a task
+can change these counts.
+
+An older gateway can return 404 or 405 for statistics. Only then does
+`dashboard/use-dashboard-week.ts` read the legacy seven-day window including
+today and subtasks. Its three shortcuts describe the current page and open
+the task list. The legacy chart requires up to two complete pages of 100
+rows each, distinct IDs and valid timestamps in the same window. When the
+breakdown cannot be verified, a verified total can still stand alone.
+Other summary failures offer a retry. The weekly panel reserves space for
+loading, results and failure without a percentage ring.
+
+**Focus.** `lib/focus.ts` reads a 1-, 7- or 28-day report through today.
+The active clock uses the server’s session duration plus monotonic time
+since the read. The report stays labelled with its snapshot time. Whole
+sessions can start before the report period. Daily totals use the clipped
+intervals and expose fractional seconds in the breakdown.
+
+The timer and weekly plan picker request open tasks from the same
+owner-scoped statistics pages. An expired selection requires a new snapshot.
+The Monday-to-Sunday plan retains its original members and zone, with
+current completion status. The picker warns before replacing a hidden or
+expired plan. Deleting a plan or session requires confirmation and leaves
+the tasks intact. Commands carry a revision and a unique request ID. A lost
+response offers a retry with the same body and zone. After a successful
+change the client reads the journal again and signals other open journal
+tabs to refresh without sending task details.
+
+**Chats.** The directory combines the friend list with paginated activity.
+Opening a conversation reads up to 30 messages. Earlier and later pages
+use sequence numbers. A thread filters on the root sequence and replies
+reference their parent by sequence. Marking a conversation read is explicit
+and unavailable while viewing a single thread. Visible conversations refresh
+every 30 seconds and on return to the tab.
+
+The composer and message list reuse the comment Markdown profile and its
+2,000 UTF-16 code unit limit. A task attachment sends only its ID alongside
+the user’s text. It never grants access or assigns work. The server checks
+current visibility for both participants. An unavailable card has no link
+or title. Deleting one's own message leaves a placeholder for existing
+replies. After an uncertain send the same command can be retried. Drafts
+and command keys remain in memory for the current conversation and sign-in.
+Subsequent reads and all writes carry the current friendship context in
+`X-Chat-Context`. A 409 clears the selection, draft and pending send before
+loading a new conversation. The old command is never replayed into it.
+
+On `/branch/[id]`, **Share in chat** is available to owners of open,
+visible top-level tasks with a stored audience. The recipient picker
+intersects that audience with current friends, including when the original
+choice was All friends. Choosing a recipient requests only the friendship
+context, without reading message history. After explicit confirmation the client rereads
+the task and sends a card with an empty message body. Opening the chat
+is a separate step. **Manage friends** opens `/profile#friends` from
+either the directory or a conversation.
+
+### Keeping a place while data changes
+
+The profile keeps section anchors usable from the keyboard. The friends section
+can search across result pages and filter contacts by state. The chat search
+works within loaded messages. The reply preview leads back to its source.
+Uncertain sends keep their original command ID and friendship context across
+rate limits. A retry with a task card asks for confirmation again.
+
+Comment updates from the same account on another device also count. Deleting a
+comment removes its displayed text and quotations immediately. Reconciliation
+rereads loaded pages and the tail while skipping the gaps. A delete and a new
+comment can otherwise leave the count unchanged while invalidating older pages.
+
+Dashboard coalesces feed updates, including the same account on another device.
+A calendar change refreshes its active page and its weekly report. Insights
+rebuilds expanded selections from the first cursor of each new snapshot and
+keeps the previous depth. A deadline that becomes today's moves to the Today
+selection with a matching URL. Login changes discard the whole workspace.
+
+Focus shows the daily distribution, with dates and exact seconds available
+without relying on colour. The plan picker retains draft IDs in memory while
+the report refreshes and rechecks eligibility. Weekly retries keep the local
+Monday on which the plan was created. Closing a task disables Resume.
+The category grid warms its editor on idle or first press, sharing one import
+across create and edit to avoid loading the task picker on the initial render.
 
 ---
 

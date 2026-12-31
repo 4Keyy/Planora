@@ -5,6 +5,7 @@ import ProfilePage from "@/app/(app)/profile/page"
 import { api } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
+import { invalidateFriends } from "@/hooks/use-friends"
 import type { FriendDto, FriendRequestDto, LoginHistoryPagedDto, SessionDto, UserDto } from "@/types/auth"
 
 // The profile's account and friendship actions, through the real page: each one sends one request
@@ -1072,6 +1073,113 @@ describe("Profile account actions", () => {
 })
 
 describe("Profile friendship actions", () => {
+  it("restores a direct friends link and transfers keyboard focus to the selected section", async () => {
+    const previous = window.location.href
+    try {
+      window.history.replaceState(null, "", "/profile#friends")
+      await renderProfile()
+      expect(screen.getByRole("region", { name: "Friends" })).toHaveFocus()
+      const nav = within(screen.getByRole("navigation", { name: "Profile sections" }))
+      const profile = nav.getByRole("button", { name: /Profile/ })
+      expect(profile).toHaveAttribute("aria-controls", "profile")
+      fireEvent.click(profile)
+      expect(screen.getByRole("region", { name: "Profile" })).toHaveFocus()
+      expect(window.location.hash).toBe("#profile")
+      fireEvent.click(screen.getByRole("button", { name: "Manage friends" }))
+      expect(screen.getByRole("region", { name: "Friends" })).toHaveFocus()
+      expect(window.location.hash).toBe("#friends")
+    } finally {
+      window.history.replaceState(null, "", previous)
+    }
+  })
+
+  it("searches across pages only on demand and keeps the private search off the wire", async () => {
+    invalidateFriends()
+    connections = Array.from({ length: 11 }, (_, i) => ({
+      ...friend, id: String(i), firstName: i === 10 ? "Zoë" : "Grace",
+    }))
+    await renderProfile()
+    const region = within(screen.getByRole("region", { name: "Friends" }))
+    await region.findByText("Page 1 of 2 · 11 friends")
+    const search = region.getByRole("searchbox", { name: "Search friends and requests by name" })
+    expect(screen.getByRole("link", { name: "Open chats" })).toHaveAttribute("href", "/chats")
+    const reads = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === "/friendships")
+    expect(reads()).toHaveLength(1)
+    fireEvent.click(region.getByRole("button", { name: "Incoming 1" }))
+    fireEvent.change(search, { target: { value: "  lovelace  ADA " } })
+    expect(region.getByText("1 match")).toBeInTheDocument()
+    expect(region.getByRole("button", { name: "Accept request from Ada Lovelace" })).toBeVisible()
+    expect(reads()).toHaveLength(1)
+    fireEvent.change(search, { target: { value: "zoe" } })
+    expect(region.getByText("No matching contacts")).toBeVisible()
+    fireEvent.click(region.getByRole("button", { name: "Friends 11" }))
+    expect(await region.findByRole("link", { name: "Message Zoë Hopper" })).toHaveAttribute("href", "/chats?friendId=10")
+    expect(reads()).toHaveLength(2)
+    expect(reads()[1][1]?.params).toEqual({ pageNumber: 1, pageSize: 100 })
+    expect(window.location.href).not.toContain("zoe")
+    fireEvent.keyDown(search, { key: "Escape" })
+    expect(search).toHaveValue("")
+    expect(search).toHaveFocus()
+    expect(region.getByText("Page 1 of 2 · 11 friends")).toBeVisible()
+    expect(region.getByRole("button", { name: "Friends 11" })).toHaveAttribute("aria-pressed", "true")
+    invalidateFriends()
+  })
+
+  it("resets the directory and discards late matches on a viewer change", async () => {
+    invalidateFriends()
+    const pending = Promise.withResolvers<{ data: object }>()
+    const read = vi.mocked(api.get).getMockImplementation()!
+    connections = Array.from({ length: 11 }, (_, index) => ({ ...friend, id: String(index) }))
+    vi.mocked(api.get).mockImplementation(async (url, config) =>
+      url === "/friendships" && (config?.params as { pageSize?: number } | undefined)?.pageSize === 100
+        ? pending.promise : read(url, config))
+    await renderProfile()
+    await screen.findByText("Page 1 of 2 · 11 friends")
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "private" } })
+    expect(screen.getByText("Searching all friends…")).toBeVisible()
+    connections = []
+    profile = { ...me, id: "another", firstName: "Jo" }
+    act(() => useAuthStore.getState().setAuth({ userId: "another", accessToken: "new" }))
+    await waitFor(() => expect(screen.getByLabelText("First name")).toHaveValue("Jo"))
+    await act(async () => pending.resolve({ data: { items: [{ ...friend, firstName: "Private" }], hasNextPage: false } }))
+    expect(screen.getByRole("searchbox")).toHaveValue("")
+    expect(screen.queryByText("Private Hopper")).toBeNull()
+    expect(await screen.findByText("No friends yet")).toBeVisible()
+  })
+
+  it("returns to the preceding page when the last connection on a page is removed", async () => {
+    connections = Array.from({ length: 11 }, (_, i) => ({ ...friend, id: String(i), firstName: `Friend ${i}` }))
+    vi.mocked(api.delete).mockImplementationOnce(async () => { connections.pop(); return { data: {} } })
+    await renderProfile()
+    const region = within(screen.getByRole("region", { name: "Friends" }))
+    await region.findByText("Page 1 of 2 · 11 friends")
+    fireEvent.click(region.getByRole("button", { name: "Next" }))
+    fireEvent.click(await region.findByRole("button", { name: "Remove Friend 10 Hopper" }))
+    expect(await region.findByText("Page 1 of 1 · 10 friends")).toBeVisible()
+    expect(region.queryByText("No friends yet")).toBeNull()
+  })
+
+  it("requires confirmation before blocking a contact and allows an independent unblock", async () => {
+    const read = vi.mocked(api.get).getMockImplementation()!
+    const row = { userId: friend.id, displayName: "Grace Hopper", blockedAt: "2026-03-01T10:00:00Z" }
+    let blocked = false
+    vi.mocked(api.get).mockImplementation(async (url, config) =>
+      url === "/friendships/blocks" ? { data: blocked ? [row] : [] } : read(url, config))
+    vi.mocked(api.put).mockImplementationOnce(async () => { blocked = true; connections = []; return { data: null } })
+    vi.mocked(api.delete).mockImplementationOnce(async () => { blocked = false; return { data: null } })
+    await renderProfile()
+    fireEvent.click(await screen.findByRole("button", { name: "Block Grace Hopper" }))
+    expect(api.put).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole("button", { name: "Block contact" }))
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/friendships/blocks/user-grace"))
+    fireEvent.click(screen.getByRole("button", { name: "Blocked contacts" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Unblock Grace Hopper" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Unblock contact" }))
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith("/friendships/blocks/user-grace"))
+    expect(await screen.findByText("No blocked contacts")).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
   it("distinguishes an unavailable friends list from an empty one and retries without a reload", async () => {
     const read = vi.mocked(api.get).getMockImplementation()!
     let offline = true
@@ -1312,8 +1420,11 @@ describe("Profile friendship actions", () => {
     const pending = Promise.withResolvers<{ data: object }>()
     vi.mocked(api.delete).mockReturnValueOnce(pending.promise)
     await renderProfile()
-    fireEvent.click(await screen.findByRole("button", { name: "Remove Grace Hopper" }))
+    const remove = await screen.findByRole("button", { name: "Remove Grace Hopper" })
+    fireEvent.click(remove)
+    fireEvent.click(remove)
     expect(api.delete).toHaveBeenCalledOnce()
+    expect(screen.getByRole("button", { name: "Block Grace Hopper" })).toBeDisabled()
     profile = { ...me, id: "next", firstName: "Jo" }
     act(() => useAuthStore.getState().setAuth({ userId: "next", accessToken: "new" }))
     await waitFor(() => expect(screen.getByLabelText("First name")).toHaveValue("Jo"))

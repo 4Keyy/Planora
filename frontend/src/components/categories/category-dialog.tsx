@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
 import { AnimatePresence, useReducedMotion } from "framer-motion"
 import { ArrowRight, Folder, Inbox, ListTodo, Plus, RotateCw, Trash2, X } from "lucide-react"
@@ -223,10 +223,9 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
       className="max-w-[54rem]"
       animateFromOrigin
     >
-      {/* ── The hero, in the category's colour ─────────────────────────────── */}
+      {/* ── The category header ─────────────────────────────── */}
       <div
-        className="relative isolate overflow-hidden border-b border-line px-6 pb-7 pt-5 transition-[background-color] duration-slow ease-emphasized sm:px-8"
-        style={{ backgroundColor: tint(9) }}
+        className="relative isolate overflow-hidden border-b border-line bg-paper-sunken px-4 pb-7 pt-5 sm:px-8"
       >
         <div aria-hidden="true" className="pointer-events-none absolute -bottom-10 -right-8 -z-10 opacity-[0.07]">
           <SwapIcon icon={Icon} id={icon ?? "Folder"} reduce={reduce} className="h-48 w-48" strokeWidth={1} style={{ color: accent }} />
@@ -255,11 +254,11 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
           </motion.button>
         </div>
 
-        <div className="mt-4 flex items-start gap-4 sm:gap-5">
+        <div className="mt-4 flex items-start gap-3 sm:gap-5">
           <span
             aria-hidden="true"
             className={cn(
-              "grid h-14 w-14 flex-shrink-0 place-items-center rounded-lg transition-[background-color,border-color] duration-slow ease-emphasized sm:h-16 sm:w-16",
+              "grid h-11 w-11 flex-shrink-0 place-items-center rounded-lg transition-[background-color,border-color] duration-slow ease-emphasized sm:h-16 sm:w-16",
               creating ? "border-2 border-dashed" : "border border-transparent shadow-sm",
             )}
             style={{
@@ -270,7 +269,7 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
             <SwapIcon icon={Icon} id={icon ?? "Folder"} reduce={reduce} className="h-7 w-7" style={{ color: accent }} />
           </span>
 
-          <div className="field-rule min-w-0 flex-1 pl-4 sm:pl-5">
+          <div className="field-rule min-w-0 flex-1 pl-3 sm:pl-5">
             <h2 id={headingId} className="sr-only">
               {creating ? "New category" : `Category ${category?.name ?? ""}`}
             </h2>
@@ -283,7 +282,7 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
               value={name}
               maxLength={NAME_MAX}
               autoComplete="off"
-              placeholder={creating ? "Name your category" : "Category name"}
+              placeholder="Category name"
               onChange={(event) => {
                 setNameEdited(true)
                 setName(event.target.value)
@@ -302,19 +301,21 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
             <label htmlFor={`${headingId}-description`} className="sr-only">
               Description
             </label>
+            <span className="sr-only" id={`${headingId}-optional`}>Optional</span>
             <input
               id={`${headingId}-description`}
               value={description}
               maxLength={DESCRIPTION_MAX}
               autoComplete="off"
-              placeholder="Description (optional)"
+              placeholder="Description"
+              aria-describedby={`${headingId}-optional`}
               onChange={(event) => setDescription(event.target.value)}
               className="field-naked mt-1.5 w-full border-none bg-transparent p-0 text-body text-ink-muted placeholder:text-ink-subtle"
             />
           </div>
         </div>
 
-        <div className="mt-4 min-h-6 pl-[4.5rem] sm:pl-[5.25rem]">
+        <div className="mt-4 min-h-6 pl-14 sm:pl-[5.25rem]">
           <AnimatePresence key={opening} initial={false} mode="wait">
             {error || hint ? (
               <motion.p
@@ -427,7 +428,6 @@ function CardPreview({
       <div
         aria-hidden="true"
         className="relative mt-3 overflow-hidden rounded-lg border border-line bg-paper shadow-sm transition-shadow duration-slow"
-        style={{ boxShadow: `0 8px 32px -4px color-mix(in srgb, ${accent} 20%, transparent), 0 4px 16px -2px color-mix(in srgb, ${accent} 20%, transparent)` }}
       >
         <div className="pointer-events-none absolute -bottom-6 -right-6 opacity-10">
           <Icon className="h-28 w-28 text-ink" strokeWidth={1} />
@@ -480,7 +480,7 @@ const personName = (friend: { firstName?: string | null; lastName?: string | nul
  * The category's tasks, drawn exactly as the search draws a category's scope (Ctrl K, Tab on a
  * category): "Open" by deadline, then "Done" newest first, in the palette's own rows —
  * `RowContent` with its category squircle, title, second line, deadline chip and the
- * one-drop highlight that glides between rows and glows in the category's colour. The reads
+ * one-drop highlight that glides between rows. The reads
  * are the palette's too (`revealHidden=true`): a hidden task arrives whole and is blurred by
  * the palette's veil until it is reached for — pointed at, or moved to with Tab or the arrows.
  */
@@ -786,9 +786,7 @@ function ListNote({ icon: Icon, title, hint, children }: { icon: typeof Inbox; t
 
 /**
  * One task row: the palette's `Option`, as a button. The highlight is one drop shared between
- * rows (`layoutId`) that slides to the row under the pointer or the focus, glowing in the task's
- * category colour the way a task card does; a veiled row does not glow, the colour being the
- * task's. Rows follow the pointer on `pointermove`, so a list scrolling under a resting pointer
+ * rows (`layoutId`) that slides to the row under the pointer or keyboard focus. Rows follow the pointer on `pointermove`, so a list scrolling under a resting pointer
  * does not steal the highlight.
  */
 const TaskOption = memo(function TaskOption({
@@ -820,8 +818,6 @@ const TaskOption = memo(function TaskOption({
     [itemKey, task],
   )
   const veiled = task.hidden
-  const color = !task.completed && (!veiled || revealed) ? task.categoryColor : null
-  const glow = color ? ({ "--row-glow": `color-mix(in srgb, ${color} 34%, transparent)` } as CSSProperties) : undefined
 
   return (
     <div role="listitem">
@@ -850,9 +846,8 @@ const TaskOption = memo(function TaskOption({
                 <motion.span
                   layoutId={layoutId}
                   aria-hidden="true"
-                  style={glow}
                   transition={reduce ? { duration: 0 } : SPRING_STANDARD}
-                  className="absolute inset-0 rounded-md bg-ink/5 shadow-[0_8px_20px_-10px_var(--row-glow,transparent)]"
+                  className="absolute inset-0 rounded-md bg-ink/5 shadow-sm"
                 />
               ) : null
             }

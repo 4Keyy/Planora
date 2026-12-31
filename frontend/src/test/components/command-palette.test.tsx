@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CommandPalette, OPEN_PALETTE_EVENT, preparePalette, requestPalette } from "@/components/command-palette"
-import { rememberRecent } from "@/components/command-palette/recent"
+import { readRecent, rememberRecent } from "@/components/command-palette/recent"
 import { PaletteHost } from "@/components/command-palette/host"
 import { requestPreparation } from "@/components/command-palette/request"
 import { CreateTodoPanel } from "@/components/todos/create-todo-panel"
@@ -659,8 +659,12 @@ describe("CommandPalette — nothing typed", () => {
     await user.type(field(), "insurance")
     await user.keyboard("{Enter}")
     expect(push).toHaveBeenCalledWith("/branch/t2")
+    expect(readRecent(me)[0]).toEqual({ kind: "task", id: "t2" })
     await waitFor(() => expect(dialog()).toBeNull())
-    await user.keyboard("{Control>}k{/Control}")
+    // As on the first opening, flush the shortcut and the resolved reads together.
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: "k", code: "KeyK", ctrlKey: true })
+    })
     await screen.findByRole("dialog", { name: "Command palette" })
     // The rows arrive with the read, rendered as a transition.
     expect(await screen.findByText("Recent")).toBeInTheDocument()

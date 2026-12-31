@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { AlertTriangle, Users } from "lucide-react"
 import { StatRow } from "@/components/ui/stat-row"
 import { WeekBars } from "@/components/ui/week-bars"
+import { legacyWeekChart } from "@/app/(app)/dashboard/legacy-week"
 import { UndoBar, useUndoableAction, UNDO_WINDOW_MS } from "@/components/ui/undo-bar"
 import { Toaster } from "@/components/ui/toast"
 import { useToastStore } from "@/store/toast"
@@ -68,41 +69,39 @@ describe("StatRow", () => {
 // ─── WeekBars ───────────────────────────────────────────────────────────────
 
 describe("WeekBars", () => {
-  const daysAgo = (n: number) => {
-    const d = new Date()
-    d.setDate(d.getDate() - n)
-    d.setHours(12, 0, 0, 0)
-    return d.toISOString()
-  }
+  const chart = (...dates: number[]) => legacyWeekChart(
+    dates.length,
+    dates.map((day, i) => ({ id: String(i), completedAt: `2026-03-${String(day).padStart(2, "0")}T09:00:00Z` })),
+    "2026-03-11", "UTC", Date.parse("2026-03-11T12:00:00Z"),
+  )!
 
   it("summarises the whole week in one sentence for assistive tech", () => {
     // Seven separately-labelled bars would make a screen-reader user tab through a
     // week of numbers to learn what a sighted user takes in at a glance.
-    const { container } = render(<WeekBars completions={[daysAgo(0), daysAgo(0), daysAgo(3)]} />)
+    const { container } = render(<WeekBars chart={chart(11, 11, 8)} />)
     expect(container.querySelector(".sr-only")).toHaveTextContent("3 completed in the last seven days")
   })
 
   it("says so when the week is empty", () => {
-    const { container } = render(<WeekBars completions={[]} />)
+    const { container } = render(<WeekBars chart={chart()} />)
     expect(container.querySelector(".sr-only")).toHaveTextContent("Nothing completed in the last seven days")
   })
 
   it("always draws seven bars, so the week reads as a week", () => {
-    const { container } = render(<WeekBars completions={[daysAgo(1)]} />)
+    const { container } = render(<WeekBars chart={chart(10)} />)
     expect(container.querySelectorAll(".origin-bottom")).toHaveLength(7)
   })
 
-  it("ignores completions older than the window and unparseable dates", () => {
-    const { container } = render(
-      <WeekBars completions={[daysAgo(30), "not-a-date", null, undefined, daysAgo(2)]} />
-    )
-    expect(container.querySelector(".sr-only")).toHaveTextContent("1 completed in the last seven days")
+  it("uses the supplied calendar for weekday labels, titles and the accessible summary", () => {
+    const { container } = render(<WeekBars chart={chart(5, 11, 11)} />)
+    expect(container.querySelector(".sr-only")).toHaveTextContent("Thu 1, Fri 0, Sat 0, Sun 0, Mon 0, Tue 0, Wed 2")
+    expect(container.querySelectorAll("[title]")).toHaveLength(7)
+    expect(container.querySelectorAll<HTMLElement>("[title]")[6].title).toMatch(/Wed.*11.*2/)
   })
 
   it("hides the bars themselves from assistive tech", () => {
-    const { container } = render(<WeekBars completions={[daysAgo(0)]} />)
-    const chart = container.querySelector('[aria-hidden="true"]')
-    expect(chart).toBeInTheDocument()
+    const { container } = render(<WeekBars chart={chart(11)} />)
+    expect(container.querySelector('[aria-hidden="true"]')).toBeInTheDocument()
   })
 })
 

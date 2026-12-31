@@ -1,29 +1,17 @@
 "use client"
 
-import { useMemo } from "react"
+import Link from "next/link"
 import { useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { useEnter, useEnterEach } from "@/components/animated/entrance"
 import { DURATION_SLOW, EASE_OUT_EXPO } from "@/lib/animations"
-import { UI_LOCALE } from "@/lib/datetime"
+import type { WeekChart } from "@/utils/dashboard-week"
 import { cn } from "@/lib/utils"
 
-/**
- * Seven days of completions, as bars.
- *
- * The dashboard's weekly block used to say one number — "3 Completed" — in a space
- * that could hold a week's shape. A single total answers "how many"; the bars
- * answer "when", which is the question a person actually has about their own week:
- * whether they are working steadily or clearing everything on a Sunday night.
- *
- * The bars are built from the real completion timestamps of the tasks already
- * loaded for the ring, so this costs no extra request and cannot disagree with the
- * number beside it.
- */
-
 export interface WeekBarsProps {
-  /** ISO timestamps of things completed. Anything older than seven days is ignored. */
-  completions: (string | null | undefined)[]
+  /** Exactly the week checked by the reader, even if midnight passes before paint. */
+  chart: WeekChart
+  interactive?: boolean
   className?: string
   /** On a page's timeline: when the first bar starts to grow. */
   entranceAt?: number
@@ -31,63 +19,28 @@ export interface WeekBarsProps {
   ready?: boolean
 }
 
-/** Midnight local time, so "today" means the user's today rather than UTC's. */
-function startOfDay(d: Date): Date {
-  const copy = new Date(d)
-  copy.setHours(0, 0, 0, 0)
-  return copy
-}
-
-export function WeekBars({ completions, className, entranceAt = 0, ready = true }: WeekBarsProps) {
+export function WeekBars({ chart, className, entranceAt = 0, ready = true, interactive = false }: WeekBarsProps) {
   const labels = useEnterEach("text", { at: entranceAt })
-
-  const days = useMemo(() => {
-    const today = startOfDay(new Date())
-    // Seven buckets ending today, so the rightmost bar is always "now".
-    const buckets = Array.from({ length: 7 }, (_, i) => {
-      const date = new Date(today)
-      date.setDate(today.getDate() - (6 - i))
-      return { date, count: 0 }
-    })
-
-    for (const iso of completions) {
-      if (!iso) continue
-      const when = new Date(iso)
-      if (Number.isNaN(when.getTime())) continue
-      const day = startOfDay(when)
-      const bucket = buckets.find((b) => b.date.getTime() === day.getTime())
-      if (bucket) bucket.count++
-    }
-    return buckets
-  }, [completions])
-
-  const peak = Math.max(1, ...days.map((d) => d.count))
-  const total = days.reduce((n, d) => n + d.count, 0)
+  const { days } = chart
+  const peak = Math.max(1, ...days.map((d) => d.closed))
 
   return (
-    <div className={cn("flex flex-col gap-1.5", className)}>
+    <div className={cn("relative flex flex-col gap-1.5", className)}>
       {/*
        * One accessible sentence for the whole chart. Seven separately-labelled bars
        * would make a screen-reader user tab through a week of numbers to learn
        * something a sighted user takes in at a glance.
        */}
-      <span className="sr-only">
-        {total === 0
-          ? "Nothing completed in the last seven days."
-          : `${total} completed in the last seven days: ` +
-            days
-              .map((d) => `${d.date.toLocaleDateString(UI_LOCALE, { weekday: "short" })} ${d.count}`)
-              .join(", ")}
-      </span>
+      <span className="sr-only">{chart.description}</span>
 
       <div aria-hidden="true" className="flex items-end gap-1" style={{ height: 34 }}>
         {days.map((d, i) => {
-          const isToday = i === days.length - 1
+          const isLast = i === days.length - 1
           // An empty day still draws a 2px seat, so the week reads as seven days
           // rather than as however many had activity.
-          const height = d.count === 0 ? 2 : Math.max(4, Math.round((d.count / peak) * 34))
+          const height = d.closed === 0 ? 2 : Math.max(4, Math.round((d.closed / peak) * 34))
           return (
-            <span key={d.date.toISOString()} className="flex min-w-0 flex-1 items-end justify-center">
+            <span key={d.date} title={interactive ? undefined : d.title} className="flex h-full min-w-0 flex-1 items-end justify-center">
               {/* Keyed by its height: a bar whose day changes grows again to its new height
                   rather than jumping to it. The week's numbers usually arrive after the bars
                   are drawn, and this way they arrive as growth. */}
@@ -102,7 +55,8 @@ export function WeekBars({ completions, className, entranceAt = 0, ready = true 
                 // activity; seven slim bars read as a week.
                 className={cn(
                   "w-2.5 origin-bottom rounded-full",
-                  d.count === 0 ? "bg-line" : isToday ? "bg-ink" : "bg-ink-subtle",
+                  d.closed === 0 ? "bg-line" : isLast ? "bg-ink" : "bg-ink-subtle",
+                  d.closed > 0 && "forced-colors:border forced-colors:border-current",
                 )}
               />
             </span>
@@ -113,16 +67,36 @@ export function WeekBars({ completions, className, entranceAt = 0, ready = true 
       <div aria-hidden="true" className={cn("flex gap-1", labels.className)} style={labels.style}>
         {days.map((d, i) => (
           <span
-            key={d.date.toISOString()}
+            key={d.date}
             className={cn(
               "flex-1 text-center text-caption font-semibold",
               i === days.length - 1 ? "text-ink" : "text-ink-muted",
             )}
           >
-            {d.date.toLocaleDateString(UI_LOCALE, { weekday: "narrow" })}
+            {d.label}
           </span>
         ))}
       </div>
+      {interactive && (
+        <div className="absolute inset-0 grid grid-cols-7 gap-1" role="group" aria-label="Closed tasks by date">
+          {days.map((d, index) => (
+            <Link key={d.date} href={"/insights?bucket=closedDay&date=" + d.date} prefetch={false}
+              title={d.title} aria-label={d.title + " closed"} tabIndex={index === 6 ? 0 : -1}
+              aria-keyshortcuts="ArrowLeft ArrowRight Home End"
+              onKeyDown={event => {
+                if (event.altKey || event.metaKey || event.ctrlKey) return
+                const next = { ArrowRight: (index + 1) % 7, ArrowLeft: (index + 6) % 7, Home: 0, End: 6 }[event.key]
+                if (next === undefined) return
+                event.preventDefault()
+                event.currentTarget.parentElement?.querySelectorAll("a")[next]?.focus()
+              }}
+              className="group relative rounded-md transition-colors duration-fast hover:bg-accent/10 focus-visible:bg-accent/10">
+              <span aria-hidden data-value={d.closed}
+                className="pointer-events-none absolute bottom-full left-1/2 z-10 -translate-x-1/2 rounded-md bg-ink px-2 py-1 text-caption font-semibold tabular-nums text-paper opacity-0 transition-opacity duration-fast before:content-[attr(data-value)] group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none" />
+            </Link>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

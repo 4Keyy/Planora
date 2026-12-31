@@ -616,10 +616,11 @@ export const addComment = async (
   todoId: string,
   content: string,
   replyTo?: { type: ReplyTargetType; id: string },
+  format?: NonNullable<TodoComment["format"]>,
 ): Promise<TodoComment> => {
   const { data } = await api.post<ApiResponse<TodoComment>>(
     `/collaboration/api/v1/comments/${todoId}`,
-    replyTo ? { content, replyTo } : { content },
+    { content, ...(replyTo && { replyTo }), ...(format && { format }) },
   )
   return parseApiResponse(data)
 }
@@ -628,10 +629,11 @@ export const updateComment = async (
   todoId: string,
   commentId: string,
   content: string,
+  options?: { format: NonNullable<TodoComment["format"]>; expectedRevision: number },
 ): Promise<TodoComment> => {
   const { data } = await api.put<ApiResponse<TodoComment>>(
     `/collaboration/api/v1/comments/${todoId}/${commentId}`,
-    { content },
+    { content, ...options },
   )
   return parseApiResponse(data)
 }

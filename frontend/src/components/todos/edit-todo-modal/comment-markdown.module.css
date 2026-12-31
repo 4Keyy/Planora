@@ -1,0 +1,100 @@
+.body {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--pl-ink);
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  font-weight: 500;
+  letter-spacing: -.005em;
+}
+
+.body :is(p, pre, blockquote, ul, ol, hr, h3, h4, h5, h6, .table) { margin: .55em 0; }
+.body :is(p, pre, blockquote, ul, ol, hr, h3, h4, h5, h6, .table):first-child { margin-top: 0; }
+.body :is(p, pre, blockquote, ul, ol, hr, h3, h4, h5, h6, .table):last-child { margin-bottom: 0; }
+.body :is(h3, h4, h5, h6, strong) { font-weight: 750; }
+.body h3 { font-size: 1.15em; }
+.body h4 { font-size: 1.06em; }
+.body :is(ul, ol) { padding-inline-start: 1.4em; }
+.body ul { list-style-type: disc; }
+.body ol { list-style-type: decimal; }
+.body li > p { margin: .15em 0; }
+.body input[type="checkbox"] { accent-color: var(--pl-accent); margin-right: .25em; }
+.body blockquote { border-inline-start: 3px solid var(--pl-line-strong); padding-inline-start: .8em; color: var(--pl-ink-muted); }
+.body code { padding: .08em .25em; border-radius: 4px; background: var(--pl-gray-100); font: .92em ui-monospace, monospace; }
+.body pre, .table { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; border-radius: 8px; border: 1px solid var(--pl-line); }
+.body pre { padding: 10px 12px; background: var(--pl-paper-sunken); white-space: pre; }
+.body pre code { padding: 0; background: none; }
+.body table { width: 100%; border-collapse: collapse; }
+.body :is(th, td) { padding: 5px 9px; min-width: 6rem; border: 1px solid var(--pl-line); }
+.body th { background: var(--pl-paper-sunken); text-align: left; }
+.body hr { border: 0; border-top: 1px solid var(--pl-line); }
+.body a, .inspect { color: var(--pl-accent); font-weight: 650; text-decoration: underline; text-underline-offset: .17em; }
+.body button { text-align: inherit; overflow-wrap: anywhere; max-width: 100%; }
+.body :is(a, button, pre, .table):focus-visible, .tools button:focus-visible { outline: 2px solid var(--pl-accent); outline-offset: 2px; border-radius: 4px; }
+.address {
+  display: block;
+  background: var(--pl-paper);
+  padding: 9px 12px;
+  margin: 6px 0;
+  border: 1px solid var(--pl-line);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.address [dir="ltr"] { display: block; user-select: all; }
+.address button, .address a { margin-inline-end: 12px; min-height: 32px; font-weight: 650; }
+/* Wrap the link and its address control as a unit. The URL can still break inside
+   the available width without orphaning the icon or clipping a long hostname. */
+.destination { display: inline-flex; align-items: center; vertical-align: middle; max-width: 100%; }
+.destination > a { min-width: 0; overflow-wrap: anywhere; }
+.more { flex: none; min-width: 24px; min-height: 24px; color: var(--pl-ink-muted); border-radius: 8px; }
+.more svg { margin: auto; }
+.tools { container-type: inline-size; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 0 2px 3px; }
+.tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  min-width: 32px;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: var(--pl-ink-muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+.tools button:last-child { margin-inline-start: auto; }
+.tools button:hover:not(:disabled), .more:hover { background: var(--pl-paper-sunken); color: var(--pl-ink); }
+.tools button[aria-pressed="true"] { color: var(--pl-accent); background: var(--pl-accent-surface); }
+.tools button:disabled { opacity: .5; }
+.preview { max-height: min(160px, 22dvh); overflow: auto; padding: 10px 12px; border: 1px solid var(--pl-line); border-radius: 12px; margin-bottom: 6px; }
+.note { color: var(--pl-ink-muted); font-size: 12px; padding: 2px 6px; }
+/* The branch lives inside a fixed-height dialog. Keep the input and send button
+   reachable even when the keyboard, reply chip and a long preview compete. */
+.formatComposer { display: flex; flex-direction: column; min-height: 0; }
+.formatComposer > :not(.formatRegion) { flex-shrink: 0; }
+.formatRegion { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-block: 4px; }
+@media (max-height: 720px) {
+  .formatComposer:has(.preview) { --branch-input-height: 44px; }
+  .formatRegion .preview { max-height: min(88px, 14dvh); }
+}
+@media (pointer: coarse), (max-width: 480px) {
+  .tools button, .more, .inspect, .address button, .address a { min-width: 44px; min-height: 44px; }
+  .address a { display: inline-flex; align-items: center; }
+  .more svg { width: 16px; height: 16px; }
+}
+@container (max-width: 274px) {
+  .tools button { flex-grow: 1; }
+  .tools button:last-child { flex-basis: 100%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tools button { transition: background-color 120ms, color 120ms; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .jumpTarget { outline: 2px solid var(--pl-ink); outline-offset: -2px; }
+}
+/* Keep the placeholder on one line without shrinking entered text on phones. */
+@media (max-width: 360px) {
+  .composer::placeholder { font-size: 12px; }
+}

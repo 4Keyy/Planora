@@ -344,12 +344,13 @@ export function useListNavigation({
    * visible card into view under the pointer that just pressed it makes the page
    * jump away from the hand.
    */
+  const hasSelection = selectedIds.length > 0
   useEffect(() => {
     if (activeId === null || !cursorVisible) return
     const row = rows.current.get(activeId)
     if (!row) return
     row.scrollIntoView({ ...SCROLL_BEHAVIOR, behavior: reduce ? "auto" : SCROLL_BEHAVIOR.behavior })
-  }, [activeId, cursorVisible, reduce])
+  }, [activeId, cursorVisible, reduce, hasSelection])
 
   useEffect(() => {
     /**

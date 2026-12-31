@@ -7,7 +7,7 @@ import { motion } from "@/components/ui/motion"
 import { FIELD_LABEL_CLASS } from "@/components/ui/field-label"
 import { ICON_PICKER_ITEMS } from "@/components/ui/icon-picker"
 import type { ColorPicker } from "@/components/todos/edit-todo-modal/color-picker"
-import { CATEGORY_COLOR_SWATCHES } from "@/components/todos/edit-todo-modal/utils"
+import { CATEGORY_COLOR_SWATCHES, INITIAL_CATEGORY_COLOR } from "@/components/todos/edit-todo-modal/utils"
 import { DURATION_SLOW, DURATION_UI, SPRING_RESPONSIVE, SPRING_STANDARD, TAP_PRESS } from "@/lib/animations"
 import { cn } from "@/lib/utils"
 
@@ -18,8 +18,9 @@ import { cn } from "@/lib/utils"
  * drift apart; `compact` only tightens the spacing.
  */
 
-/** A new category starts on the first swatch: a real colour the API accepts, never a CSS variable. */
-export const DEFAULT_CATEGORY_COLOR = CATEGORY_COLOR_SWATCHES[0]
+/** The API stores a concrete colour. Keep the existing user swatches and their order. */
+export const DEFAULT_CATEGORY_COLOR = INITIAL_CATEGORY_COLOR
+const swatches = [DEFAULT_CATEGORY_COLOR, ...CATEGORY_COLOR_SWATCHES]
 
 export const isHexColor = (value: string | null | undefined): value is string => !!value && /^#[0-9a-f]{6}$/i.test(value)
 
@@ -73,7 +74,7 @@ export function ColourField({
   compact?: boolean
 }) {
   const groupId = useId()
-  const preset = CATEGORY_COLOR_SWATCHES.find((c) => c.toLowerCase() === value?.toLowerCase())
+  const preset = swatches.find((c) => c.toLowerCase() === value?.toLowerCase())
   const custom = !!value && !preset
   const [wheelOpen, setWheelOpen] = useState(false)
   const [Picker, setPicker] = useState<typeof ColorPicker | null>(null)
@@ -94,7 +95,7 @@ export function ColourField({
     <motion.span
       layoutId={`${groupId}-ring`}
       aria-hidden="true"
-      className="absolute -inset-0.5 rounded-full border-2 border-ink"
+      className="absolute inset-0 rounded-full border-2 border-ink"
       transition={reduce ? { duration: 0 } : SPRING_STANDARD}
     />
   )
@@ -102,8 +103,8 @@ export function ColourField({
   return (
     <fieldset>
       <legend className={FIELD_LABEL_CLASS}>Colour</legend>
-      <div role="radiogroup" aria-label="Colour" className={cn("grid grid-cols-7", compact ? "mt-2 gap-1" : "mt-3 gap-2 sm:gap-1.5")}>
-        {CATEGORY_COLOR_SWATCHES.map((swatch) => {
+      <div role="radiogroup" aria-label="Colour" className={cn("grid grid-cols-[repeat(auto-fit,minmax(44px,1fr))] justify-items-center gap-y-1", compact ? "mt-2" : "mt-3")}>
+        {swatches.map((swatch) => {
           const selected = swatch === preset
           return (
             <motion.button
@@ -117,7 +118,7 @@ export function ColourField({
                 onChange(swatch)
                 setWheelOpen(false)
               }}
-              className={cn("relative grid aspect-square place-items-center rounded-full", compact && "touch-target")}
+              className="relative grid h-11 w-11 place-items-center rounded-full"
             >
               {selected && ring}
               <span aria-hidden="true" className="h-[78%] w-[78%] rounded-full shadow-sm" style={{ backgroundColor: swatch }} />
@@ -137,7 +138,7 @@ export function ColourField({
             if (!wheelOpen) setNative(!Picker)
             setWheelOpen((open) => !open)
           }}
-          className={cn("relative grid aspect-square place-items-center rounded-full", compact && "touch-target")}
+          className="relative grid h-11 w-11 place-items-center rounded-full"
         >
           {custom && ring}
           <span
@@ -216,7 +217,7 @@ export function IconField({
       <div
         role="radiogroup"
         aria-label="Icon"
-        className={cn("grid", compact ? "mt-2 grid-cols-9 gap-1" : "mt-3 grid-cols-6 gap-1.5 sm:grid-cols-9 sm:gap-1")}
+        className={cn("grid grid-cols-[repeat(auto-fit,minmax(44px,1fr))] justify-items-center gap-y-1", compact ? "mt-2" : "mt-3")}
       >
         {ICON_PICKER_ITEMS.map((item) => {
           const Glyph = item.icon
@@ -231,8 +232,7 @@ export function IconField({
               whileTap={TAP_PRESS}
               onClick={() => onChange(item.name)}
               className={cn(
-                "touch-target relative grid place-items-center rounded-md transition-colors duration-fast",
-                compact ? "h-8" : "h-11 sm:h-9",
+                "relative grid h-11 w-11 place-items-center rounded-md transition-colors duration-fast",
                 selected ? "text-paper" : "text-ink-muted hover:bg-paper-sunken hover:text-ink",
               )}
             >

@@ -112,16 +112,18 @@ describe("CategoryCard", () => {
     expect(onEdit).not.toHaveBeenCalled()
   })
 
-  it("passes the category colour to the CSS hover glow", () => {
+  it("keeps category colour on the glyph and hover shadow neutral", () => {
     const { container } = renderCard()
     const surface = container.querySelector<HTMLElement>("[data-category-card]")
-    expect(surface?.style.getPropertyValue("--card-glow")).toBe("color-mix(in srgb, #0EA5E9 20%, transparent)")
+    expect(surface?.style.getPropertyValue("--card-glow")).toBe("")
+    expect(surface?.className).toContain("group-hover/card:shadow-lg")
+    expect(surface?.querySelector('svg[style]')).toHaveStyle({ color: "rgb(14, 165, 233)" })
   })
 
   it.each([undefined, null, "", "   "])("uses the accent for a missing colour (%s)", (color) => {
     const { container } = renderCard({ color })
     const surface = container.querySelector<HTMLElement>("[data-category-card]")
-    expect(surface?.style.getPropertyValue("--card-glow")).toBe("color-mix(in srgb, var(--pl-accent) 20%, transparent)")
+    expect(surface?.querySelector('svg[style]')?.getAttribute("style")).toContain("var(--pl-accent)")
   })
 
   it.each([undefined, null, "", "not-an-icon"])("falls back to Folder for %s", (icon) => {

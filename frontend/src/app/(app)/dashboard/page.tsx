@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useState, useCallback, useRef } from "react"
 import { useCollapseScroll } from "@/hooks/use-collapse-scroll"
 import { useRouter } from "next/navigation"
-import { AnimatePresence, useReducedMotion } from "framer-motion"
-import { motion } from "@/components/ui/motion"
+import Link from "next/link"
+import { AnimatePresence } from "framer-motion"
 import { Plus, CheckCircle2, AlertTriangle, CalendarClock, Users, ArrowRight } from "lucide-react"
 import { api, parseApiResponse, type ApiResponse } from "@/lib/api"
 import { readTaskPage } from "@/lib/task-pages"
@@ -34,8 +34,8 @@ import { TASK_GRID_BREAKPOINTS, TASK_GRID_COLUMNS } from "@/lib/task-grid"
 import { CreatePlatePlaceholder } from "@/components/todos/plate-placeholder"
 import { sortTasks, getTaskWeight } from "@/utils/sort-tasks"
 import { putBack } from "@/utils/todo-utils"
-import { addDays, calendarDayOf, localDay } from "@/lib/calendar-date"
-import { buildCompletionWindow } from "@/utils/completion-window"
+import { calendarDayOf, localDay } from "@/lib/calendar-date"
+import { useDashboardWeek } from "./use-dashboard-week"
 import { TodoSkeleton } from "@/components/todos/todo-skeleton"
 import { StatusPanel } from "@/components/ui/status-panel"
 import { Pagination } from "@/components/ui/pagination"
@@ -43,7 +43,6 @@ import { FIELD_LABEL_CLASS } from "@/components/ui/field-label"
 import { NumberRoll } from "@/components/ui/number-roll"
 import { WeekBars } from "@/components/ui/week-bars"
 import { StatRow } from "@/components/ui/stat-row"
-import { DURATION_DELIBERATE, EASE_OUT_EXPO } from "@/lib/animations"
 import { useNewTaskShortcut } from "@/hooks/use-new-task-shortcut"
 import { UndoBar, useUndoableAction } from "@/components/ui/undo-bar"
 import { openSubtaskCountPatch, useListCompletion } from "../tasks/use-list-completion"
@@ -58,9 +57,13 @@ import { rememberOrigin } from "@/lib/shared-origin"
 import { barClearance, holdScroll, isScrollHeld } from "@/lib/scroll-hold"
 import { KeyHintsDock } from "@/components/todos/keyboard-hints"
 
-const STATS_COMPLETED_PREVIEW_SIZE = 100
-const STATS_REQUEST_TIMEOUT_MS = 30000
 const FIRST_RUN_STORAGE_KEY = "planora-first-run"
+const DUE_FILTERS = [
+  { id: "overdue", label: "Overdue" },
+  { id: "today", label: "Due today" },
+  { id: "later", label: "Later" },
+  { id: "undated", label: "No due date" },
+] as const
 /** A hidden card's fold and its glide to the page's end, before the page is read again. */
 const HIDE_SETTLE_MS = 650
 
@@ -73,7 +76,6 @@ const DASH = {
   overview: 0,
   label: 90,
   headline: 150,
-  ring: 190,
   stats: 230,
   weekLabel: 250,
   weekCount: 300,
@@ -85,41 +87,6 @@ const DASH = {
   cards: 360,
   pager: 440,
 } as const
-function ProgressCircle({ value, total }: { value: number; total: number }) {
-  const percentage = total > 0 ? Math.round((value / total) * 100) : 0
-  const reduce = useReducedMotion() ?? false
-  return (
-    <div className="relative h-24 w-24 flex-shrink-0">
-      <svg className="h-full w-full -rotate-90" viewBox="0 0 36 36" aria-hidden="true">
-        {/* The track — the whole of the week, unfilled. */}
-        <circle cx="18" cy="18" r="15.9155" className="stroke-line" strokeWidth="3" fill="none" />
-        {/*
-         * The ring is DRAWN, not revealed: `pathLength` is framer-motion's one
-         * sanctioned non-transform animation, and it lets the arc be expressed as the
-         * fraction it is (0-1). Drawing over `deliberate` (480ms) puts it on the same
-         * beat as the numeral rolling beside it: the two are one statement about the
-         * week. `MotionConfig` does not reach `pathLength`, hence the explicit branch.
-         */}
-        <motion.circle
-          cx="18"
-          cy="18"
-          r="15.9155"
-          className="stroke-ink"
-          strokeWidth="3"
-          strokeLinecap="round"
-          fill="none"
-          initial={reduce ? false : { pathLength: 0 }}
-          animate={{ pathLength: percentage / 100 }}
-          transition={{ duration: reduce ? 0 : DURATION_DELIBERATE, ease: EASE_OUT_EXPO }}
-        />
-      </svg>
-      <span className="absolute inset-0 flex items-center justify-center text-title-sm font-bold tabular-nums text-ink">
-        <NumberRoll value={percentage} />
-        <span className="text-body-sm font-semibold">%</span>
-      </span>
-    </div>
-  )
-}
 
 export default function DashboardPage() {
   const router = useRouter()
@@ -130,9 +97,8 @@ export default function DashboardPage() {
   const user = useAuthStore(s => s.user)
 
   const [todos, setTodos] = useState<Todo[]>([])
-  const [statsTodos, setStatsTodos] = useState<Todo[]>([])
-  // Undefined while loading, null on failure. Only the server can report a real zero.
-  const [weekTotal, setWeekTotal] = useState<number | null>()
+  const { week, refresh: fetchStats, invalidate: invalidateStats, refreshOpen, stamp } = useDashboardWeek()
+  const listCalendar = useRef(stamp)
   /** The first active read settled. Even on failure the status must make its entrance. */
   const [todosLoaded, setTodosLoaded] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -162,7 +128,7 @@ export default function DashboardPage() {
   const firstRunAutoOpenedRef = useRef(false)
   // Friends' names on the page's tasks, read once per friend (`useAuthorNames`).
   const { enrich: enrichTodosWithAuthorNames, nameOf: authorNameOf } = useAuthorNames(user?.userId)
-  const view = useRef({ page: 1, shown: 0, seq: 0, stats: 0, deleting: new Map<string, number>(), signal: undefined as AbortSignal | undefined })
+  const view = useRef({ page: 1, shown: 0, seq: 0, deleting: new Map<string, number>(), signal: undefined as AbortSignal | undefined })
   // Only edits that overlap the current page read need protecting. A later
   // read starts with no overrides, including after a page or session change.
   const pageEdits = useRef<{
@@ -177,11 +143,11 @@ export default function DashboardPage() {
   // read them inside the handlers, guaranteeing those (possibly stale) closures
   // always operate on the current data while staying referentially stable.
   const todosRef = useRef(todos)
-  const statsTodosRef = useRef(statsTodos)
+  const editingRef = useRef(editingTodo)
   todosRef.current = todos
-  statsTodosRef.current = statsTodos
+  editingRef.current = editingTodo
   const findTodo = useCallback((id: string) =>
-    todosRef.current.find(t => t.id === id) ?? statsTodosRef.current.find(t => t.id === id), [])
+    todosRef.current.find(t => t.id === id) ?? (editingRef.current?.id === id ? editingRef.current : undefined), [])
 
   // Smooth scroll to top when create panel collapses
   useCollapseScroll(isCreateOpen)
@@ -190,37 +156,6 @@ export default function DashboardPage() {
 
   // Shared with every screen and read as soon as the session is restored (`use-categories.ts`).
   const { categories, status: categoryStatus, onCategoryCreated } = useCategories(isAuthenticated && hasHydrated && mounted)
-
-  const fetchStats = useCallback(async () => {
-    const state = view.current
-    const { signal } = state
-    if (signal?.aborted) return
-    const seq = ++state.stats
-    const latest = () => seq === state.stats && !signal?.aborted
-    const today = localDay()
-    const range = buildCompletionWindow(addDays(today, -6), today)
-    const pageSize = STATS_COMPLETED_PREVIEW_SIZE
-    const read = (pageNumber: number) => readTaskPage({
-      params: { pageNumber, pageSize, isCompleted: true, includeSubtasks: true, ...range },
-      signal,
-      timeout: STATS_REQUEST_TIMEOUT_MS,
-    }, latest)
-    try {
-      const { data: { items, totalCount } } = await read(1)
-      if (!latest()) return
-      // The count covers the full window. Only draw a chart we can finish in two reads.
-      let rows = items
-      if (totalCount > pageSize && totalCount <= 2 * pageSize) {
-        const second = await read(2).catch(() => null)
-        if (!latest()) return
-        if (second?.data.totalCount === totalCount) rows = items.concat(second.data.items)
-      }
-      setStatsTodos(rows)
-      setWeekTotal(totalCount)
-    } catch {
-      if (latest()) setWeekTotal(null)
-    }
-  }, [])
 
   /*
    * The last request wins: a page asked for after another one is the one shown, however the
@@ -333,10 +268,8 @@ export default function DashboardPage() {
   }, [firstRun, loading, countsKnown, totalCount, isCreateOpen])
 
   // ── Live cross-user sync ──────────────────────────────────────────────────
-  // A friend changed a task we can see. The dashboard is paginated + drives weekly stats, so the
-  // cleanest reconcile is a silent refetch of the current page and the stats set. A short debounce
-  // coalesces bursts (e.g. a friend completing several tasks) into one refresh. Own echoes are
-  // skipped — the local optimistic update already reflected them.
+  // The actor can also be this account on another device. Coalesce bursts,
+  // including local echoes, into one silent refresh of both populations.
   const liveSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const scheduleLiveSync = useCallback(() => {
     if (liveSyncTimerRef.current) clearTimeout(liveSyncTimerRef.current)
@@ -348,13 +281,17 @@ export default function DashboardPage() {
     pageEdits.current?.unavailable.add(id)
     setEditingTodo(null)
     setTodos(prev => prev.filter(t => t.id !== id))
-    setStatsTodos(prev => prev.filter(t => t.id !== id))
+    invalidateStats()
     scheduleLiveSync()
   })
-  useFeedSync(useCallback((signal) => {
-    if (sameUserId(signal.actorId, user?.userId)) return
-    scheduleLiveSync()
-  }, [scheduleLiveSync, user?.userId]))
+  useFeedSync(scheduleLiveSync)
+  useEffect(() => {
+    if (listCalendar.current === stamp) return
+    listCalendar.current = stamp
+    // Both client ordering and the server's page boundaries depend on the local calendar.
+    setTodos(previous => previous.slice())
+    void fetchTodos()
+  }, [stamp, fetchTodos])
   // Signals missed while the socket was down are not replayed: read the page again when it comes
   // back, and every 30 s while it stays down.
   useRealtimeResync(scheduleLiveSync)
@@ -393,10 +330,11 @@ export default function DashboardPage() {
     return () => controller.abort()
   }, [isAuthenticated, hasHydrated, mounted, fetchTodos, fetchStats, clearAuth, router])
 
-  const activeStatsCount = totalCount
-
-  const chartReady = statsTodos.length === weekTotal && statsTodos.every(t => t.completedAt)
-    && new Set(statsTodos.map(t => t.id)).size === weekTotal
+  const archive = week?.archive
+  // The list below also includes shared tasks. Never use that larger count as
+  // a placeholder for the owner's sum while the four buckets are in flight.
+  const activeStatsCount = archive ? DUE_FILTERS.reduce((n, item) => n + archive.open[item.id], 0) : totalCount
+  const headlineKnown = !!archive || (week !== undefined && countsKnown)
 
   // Filter out tasks that are completed by the viewer (for shared/public tasks)
   const activeTodos = useMemo(() => {
@@ -495,9 +433,10 @@ export default function DashboardPage() {
       after: () => {
         deleting.delete(todo.id)
         void fetchTodos()
+        refreshOpen()
       },
     })
-  }, [actions, runUndoable, fetchTodos, pageSize])
+  }, [actions, runUndoable, fetchTodos, refreshOpen, pageSize])
 
   /*
    * What the press sends and says is `useTaskActions`'s; here only where it lands. A completed card
@@ -527,10 +466,10 @@ export default function DashboardPage() {
     findTodo(todoId),
     payload,
     (saved) => {
+      if (calendarDayOf(saved.dueDate) !== calendarDayOf(findTodo(todoId)?.dueDate)) refreshOpen()
       const applyMerge = (t: Todo) =>
         t.id !== todoId ? t : { ...saved, authorName: t.authorName ?? authorNameOf(saved.userId) }
       setTodos(prev => prev.map(applyMerge))
-      setStatsTodos(prev => prev.map(applyMerge))
     },
   )
 
@@ -541,7 +480,6 @@ export default function DashboardPage() {
       const authorName = existing.authorName ?? authorNameOf(fullTask.userId)
       const enriched = authorName ? { ...fullTask, authorName } : fullTask
       setTodos(prev => prev.map(t => t.id === todoId ? { ...t, ...enriched } : t))
-      setStatsTodos(prev => prev.map(t => t.id === todoId ? { ...t, ...enriched } : t))
     },
   ), [findTodo, actions, authorNameOf])
 
@@ -557,7 +495,6 @@ export default function DashboardPage() {
       }
       const upd = (t: Todo) => t.id !== todoId ? t : change(t)
       setTodos(prev => prev.map(upd))
-      setStatsTodos(prev => prev.map(upd))
       setEditingTodo(prev => prev ? upd(prev) : prev)
     },
   ), [actions, findTodo, authorNameOf])
@@ -567,7 +504,6 @@ export default function DashboardPage() {
     (work) => {
       const upd = (t: Todo) => t.id !== todoId ? t : work.patch(t)
       setTodos(prev => prev.map(upd))
-      setStatsTodos(prev => prev.map(upd))
       // Reflect the change in the open branch modal (if any) WITHOUT closing it — leaving work
       // keeps the modal open so the "left the task" event is read in place (BranchFeed polls it in).
       setEditingTodo(prev => prev ? upd(prev) : prev)
@@ -577,9 +513,9 @@ export default function DashboardPage() {
   // The copy arrives with a silent re-read of the page. The editor shows a failure as its own line,
   // which here has always read "duplicate failed" rather than the server's message.
   const handleDuplicate = useCallback((todoId: string) =>
-    actions.duplicate(todoId, () => { void fetchTodos() }).catch(() => {
+    actions.duplicate(todoId, () => { void fetchTodos(); refreshOpen() }).catch(() => {
       throw new Error("duplicate failed")
-    }), [actions, fetchTodos])
+    }), [actions, fetchTodos, refreshOpen])
 
   /*
    * Hiding a card and opening it again (`useTaskVisibility`), as every list does it. Opening
@@ -592,7 +528,6 @@ export default function DashboardPage() {
       pageEdits.current?.visibility.add(id)
       const apply = (prev: Todo[]) => prev.map(t => t.id === id ? change(t) : t)
       setTodos(apply)
-      setStatsTodos(apply)
     },
     viewerId: user?.userId,
     authorName: authorNameOf,
@@ -611,13 +546,14 @@ export default function DashboardPage() {
     const todo = todosRef.current.find(t => t.id === todoId)
     const hiding = !!todo && !todo.hidden
     await toggleVisibility(todoId)
+    if (todo && !view.current.signal?.aborted) refreshOpen()
     if (!hiding || view.current.signal?.aborted) return
     if (hideSettleRef.current) clearTimeout(hideSettleRef.current)
     hideSettleRef.current = setTimeout(() => {
       hideSettleRef.current = null
       void fetchTodos()
     }, HIDE_SETTLE_MS)
-  }, [toggleVisibility, fetchTodos])
+  }, [toggleVisibility, fetchTodos, refreshOpen])
   useEffect(() => () => {
     if (hideSettleRef.current) clearTimeout(hideSettleRef.current)
   }, [])
@@ -640,7 +576,6 @@ export default function DashboardPage() {
       if (priorities) priorities.set(id, { ...priorities.get(id), ...fields })
       const merge = (prev: Todo[]) => prev.map(t => t.id === id ? { ...t, ...fields } : t)
       setTodos(merge)
-      setStatsTodos(merge)
     },
     save: async (id, level) => {
       const res = await api.put<ApiResponse<Todo>>(`/todos/api/v1/todos/${id}`, { priority: level })
@@ -724,19 +659,6 @@ export default function DashboardPage() {
   return (
     <div className="space-y-10">
       {completion.dialog}
-      {/*
-        The week, stated once. It used to be a gradient card with two blurred orbs behind
-        it, a "WORKSPACE OVERVIEW" pill, a hover shadow on the whole card and a second
-        glass card nested inside it for the ring; each piece arrived on its own delay.
-        Now it is one paper card, and the only things that move are the numbers.
-      */}
-      {/*
-        The page arrives top to bottom on one timeline (components/animated/entrance.tsx):
-        the overview card first, as the largest thing on the page, and its contents a beat
-        behind it, label, headline, the stats one by one; the ring and the week on the right;
-        then the heading of the list, the New task plate, and the cards in reading order as
-        soon as they are here. Numbers keep rolling and the ring keeps drawing on their own.
-      */}
       <Enter
         as="section"
         tier="hero"
@@ -745,61 +667,111 @@ export default function DashboardPage() {
         className="rounded-xl border border-line bg-paper p-6 shadow-sm sm:p-8"
       >
         <div className="flex flex-col gap-8 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0">
+          <div className="min-w-0 lg:flex-1">
             <Enter as="p" tier="text" at={DASH.label} className={FIELD_LABEL_CLASS}>Overview</Enter>
             <Enter
               as="h1"
               tier="text"
               at={DASH.headline}
-              ready={todosLoaded}
+              ready={headlineKnown || (todosLoaded && week !== undefined)}
               className="mt-2 text-title font-bold tracking-tight text-ink sm:text-display-sm"
             >
-              {countsKnown ? (
+              {headlineKnown ? (
                 <>
-                  You have{" "}
+                  {archive ? "You own" : "You have"}{" "}
                   <span className="tabular-nums">
                     <NumberRoll value={activeStatsCount} announce />
                   </span>{" "}
                   {activeStatsCount === 1 ? "open task." : "open tasks."}
                 </>
-              ) : loading ? "Loading open tasks…" : "Open task count unavailable"}
+              ) : loading || week === undefined ? "Loading open tasks…" : "Open task count unavailable"}
             </Enter>
-            <p className="mt-4 flex gap-2 text-caption text-ink-muted">
-              <span>On this page</span>·<span>Opens all tasks</span>
-            </p>
-            <StatRow
-              className="mt-2"
-              entranceAt={DASH.stats}
-              ready={todosLoaded}
-              stats={[
-                { id: "overdue", label: "overdue", value: countsKnown ? heroStats.overdue : null, icon: AlertTriangle, tone: "alert", onSelect: () => router.push("/tasks") },
-                { id: "today", label: "due today", value: countsKnown ? heroStats.dueToday : null, icon: CalendarClock, onSelect: () => router.push("/tasks") },
-                { id: "shared", label: "shared", value: countsKnown ? heroStats.shared : null, icon: Users, onSelect: () => router.push("/tasks") },
-              ]}
-            />
+            {week === undefined ? (
+              <>
+                <p className="mt-4 text-caption text-ink-muted" role="status">Checking personal totals…</p>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4" aria-hidden>
+                  {DUE_FILTERS.map(item => <div key={item.id} className="h-11 rounded-md bg-paper-sunken" />)}
+                </div>
+              </>
+            ) : archive ? (
+              <>
+                <p className="mt-4 text-caption text-ink-muted">My visible top-level tasks</p>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
+                  {DUE_FILTERS.map(({ id, label }) => (
+                    <Link
+                      key={id}
+                      href={`/insights?bucket=${id}`}
+                      prefetch={false}
+                      className={cn(
+                        "flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-x-1 rounded-md border px-2 py-1 text-caption font-medium transition-colors duration-fast",
+                        id === "overdue" && archive.open.overdue > 0
+                          ? "border-alert/25 bg-alert-surface text-alert hover:border-alert"
+                          : "border-line text-ink-muted hover:border-line-strong hover:bg-paper-sunken",
+                      )}
+                    >
+                      {label}
+                      <strong className="text-body-sm tabular-nums">{archive.open[id]}</strong>
+                    </Link>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="mt-4 flex flex-wrap gap-x-2 text-caption text-ink-muted">
+                  <span>On this page</span>·<span>Opens all tasks</span>
+                </p>
+                <StatRow
+                  className="mt-2 grid grid-cols-2 sm:flex lg:grid xl:flex [&>button]:min-h-11 [&>button]:gap-1 [&>button]:px-2 max-sm:[&>button>svg]:hidden"
+                  entranceAt={DASH.stats}
+                  ready={todosLoaded}
+                  stats={[
+                    { id: "overdue", label: "overdue", value: countsKnown ? heroStats.overdue : null, icon: AlertTriangle, tone: "alert", onSelect: () => router.push("/tasks") },
+                    { id: "today", label: "due today", value: countsKnown ? heroStats.dueToday : null, icon: CalendarClock, onSelect: () => router.push("/tasks") },
+                    { id: "shared", label: "shared", value: countsKnown ? heroStats.shared : null, icon: Users, onSelect: () => router.push("/tasks") },
+                  ]}
+                />
+              </>
+            )}
           </div>
 
-          <div className="flex items-center gap-6 border-t border-line pt-6 lg:w-96 lg:flex-shrink-0 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
-            {weekTotal != null && countsKnown && (
-              <Enter tier="chip" at={DASH.ring} className="flex-shrink-0">
-                <ProgressCircle value={weekTotal} total={activeStatsCount + weekTotal} />
+          <div className="min-w-0 border-t border-line pt-6 lg:w-96 lg:flex-shrink-0 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
+            <div className="min-h-[7.5rem] min-w-0" aria-busy={week === undefined} data-dashboard-week="">
+              <Enter as="p" tier="text" at={DASH.weekLabel}
+                className={cn(FIELD_LABEL_CLASS, "flex flex-wrap items-center justify-between gap-x-2 gap-y-7")}>
+                {archive ? (
+                  <>
+                    <Link href="/insights" prefetch={false} className="touch-target flex items-center gap-1 text-accent hover:underline">
+                      Insights · 7 full days
+                      <ArrowRight className="hidden h-4 w-4 sm:block" aria-hidden="true" />
+                    </Link>
+                    <Link href="/focus" prefetch={false} className="touch-target text-accent hover:underline">Focus</Link>
+                  </>
+                ) : "Last 7 days"}
               </Enter>
-            )}
-            <div className="min-w-0 flex-1">
-              <Enter as="p" tier="text" at={DASH.weekLabel} className={FIELD_LABEL_CLASS}>Last 7 days</Enter>
-              {weekTotal === null ? (
-                <Button size="sm" variant="ghost" onClick={fetchStats}>Retry weekly stats</Button>
-              ) : weekTotal === undefined ? <div className="h-24" /> : (
+              {week === null ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <p role="status" className="text-body-sm text-ink-muted">Weekly stats unavailable</p>
+                  <Button size="sm" variant="ghost" className="h-auto min-h-11 whitespace-normal" onClick={fetchStats}>Retry weekly stats</Button>
+                </div>
+              ) : week === undefined ? (
+                <p className="mt-2 text-body-sm text-ink-muted">Loading weekly stats…</p>
+              ) : (
                 <>
-                  <Enter as="p" tier="text" at={DASH.weekCount} className="mt-1 flex items-baseline gap-1.5">
+                  <Enter as="p" tier="text" at={DASH.weekCount} className="flex flex-wrap items-baseline gap-x-1.5">
                     <span className="text-title font-bold tabular-nums text-ink">
-                      <NumberRoll value={weekTotal} />
+                      <NumberRoll value={week.total} />
                     </span>
-                    <span className="text-body-sm font-medium text-ink-muted">completed</span>
+                    <span className="text-body-sm font-medium text-ink-muted">{archive ? "still closed" : "completed"}</span>
                   </Enter>
-                  {chartReady ? (
-                    <WeekBars className="mt-3" entranceAt={DASH.week} completions={statsTodos.map(t => t.completedAt)} />
+                  {week.chart ? (
+                    <WeekBars interactive={!!archive} className={archive ? undefined : "mt-3"} entranceAt={DASH.week} chart={week.chart} />
                   ) : <p className="mt-3 text-caption text-ink-muted">Daily breakdown unavailable</p>}
+                  {archive && (
+                    <p className="flex flex-wrap justify-between gap-x-2 text-caption tabular-nums text-ink-muted">
+                      <span>Today {archive.closedToday}</span>
+                      <span>No date {archive.closedWithoutTime}</span>
+                    </p>
+                  )}
                 </>
               )}
             </div>
@@ -807,7 +779,7 @@ export default function DashboardPage() {
         </div>
       </Enter>
 
-      <section ref={listStartRef} aria-labelledby="active-tasks-heading" className="space-y-6">
+      <section ref={listStartRef} aria-labelledby="active-tasks-heading" aria-busy={!todosLoaded} className="space-y-6">
         <div>
           <div className="flex items-center justify-between gap-4">
             <Enter
@@ -836,6 +808,7 @@ export default function DashboardPage() {
               </Button>
             </Enter>
           </div>
+          <p className="text-caption text-ink-muted">Including shared tasks</p>
         </div>
 
         {/* The create panel spans the column. It sat alone in a sidebar a third of the
@@ -987,7 +960,6 @@ export default function DashboardPage() {
             onDescriptionChange={(desc) => {
               const update = (prev: Todo[]) => prev.map(t => t.id === editingTodo.id ? { ...t, description: desc } : t)
               setTodos(update)
-              setStatsTodos(update)
               setEditingTodo(prev => prev?.id === editingTodo.id ? { ...prev, description: desc } : prev)
             }}
             onLeave={editingTodo ? async () => handleLeave(editingTodo.id) : undefined}

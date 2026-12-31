@@ -120,7 +120,7 @@ describe("Category motion parity", () => {
     } else {
       await userEvent.click(screen.getByRole("button", { name: path === "empty state" ? "Create a category" : "New category" }))
     }
-    const dialog = screen.getByRole("dialog", { name: "New category" })
+    const dialog = await screen.findByRole("dialog", { name: "New category" }, { timeout: 10000 })
     expect(dialog.style.animation).toBe("none")
     // No usable origin (the button has no box here, the stale card is not this opening's): it
     // rises from just below at 95% instead of growing out of anything.
@@ -142,7 +142,7 @@ describe("Category motion parity", () => {
     expect(readIcon).toHaveBeenCalled()
     readIcon.mockClear()
     await userEvent.click(trigger)
-    await userEvent.click(await screen.findByRole("button", { name: "Done" }))
+    await userEvent.click(await screen.findByRole("button", { name: "Done" }, { timeout: 10000 }))
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
     expect(readIcon).not.toHaveBeenCalled()
   })

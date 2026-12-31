@@ -1,6 +1,6 @@
 "use client"
 
-import { forwardRef, useId, useRef, useState, type CSSProperties } from "react"
+import { forwardRef, useId, useRef, useState } from "react"
 import { AnimatePresence, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { Folder, ListTodo, Trash2 } from "lucide-react"
@@ -34,9 +34,6 @@ export const CategoryCard = forwardRef<HTMLDivElement, {
   const accentColor = category.color?.trim() || "var(--pl-accent)"
   const description = category.description?.trim()
   const taskCountId = useId()
-  const glowStyle = {
-    "--card-glow": `color-mix(in srgb, ${accentColor} 20%, transparent)`,
-  } as CSSProperties
   const [isDeleteZoneHovered, setIsDeleteZoneHovered] = useState(false)
   const [isDeleteZoneFocused, setIsDeleteZoneFocused] = useState(false)
   // Consume the stagger once. Completing the entrance changes no visible card content.
@@ -80,11 +77,10 @@ export const CategoryCard = forwardRef<HTMLDivElement, {
     >
       {/* Keep the moving layer free of clipping and shadows, as on task cards:
           repainting a rounded shadow on that layer can leave hover artefacts.
-          The static surface clips its contents; CSS owns the coloured glow. */}
+          The static surface clips its contents; CSS owns the neutral hover shadow. */}
       <Card
         data-category-card=""
-        style={glowStyle}
-        className="relative flex w-full overflow-hidden border-line bg-paper shadow-sm transition-[box-shadow,border-color,opacity] duration-base ease-emphasized group-hover/card:shadow-[0_8px_32px_-4px_var(--card-glow),0_4px_16px_-2px_var(--card-glow)]"
+        className="relative flex w-full overflow-hidden border-line bg-paper shadow-sm transition-[box-shadow,border-color,opacity] duration-base ease-emphasized group-hover/card:shadow-lg"
       >
         {/* The control stays focusable while its panel is parked outside the surface.
             A real button provides Enter/Space activation without a second handler. */}

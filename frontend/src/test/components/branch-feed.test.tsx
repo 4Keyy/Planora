@@ -6,6 +6,7 @@ import { useListNavigation } from "@/hooks/use-list-navigation"
 import { advanceSessionEpoch } from "@/lib/session-epoch"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { BranchFeed } from "@/components/todos/edit-todo-modal/branch-feed"
+import { formatDayLabel } from "@/components/todos/edit-todo-modal/utils"
 import { useAuthStore } from "@/store/auth"
 import { useNotificationStore } from "@/store/notifications"
 import { api as http } from "@/lib/api"
@@ -269,7 +270,7 @@ describe("BranchFeed", () => {
     expect(api.addComment).not.toHaveBeenCalled()
     await user.keyboard("{Enter}")
 
-    await waitFor(() => expect(api.addComment).toHaveBeenCalledWith(TODO_ID, "On it\ntoday", undefined))
+    await waitFor(() => expect(api.addComment).toHaveBeenCalledWith(TODO_ID, "On it\ntoday", undefined, "markdown-v1"))
     expect(await screen.findByText(/On it/)).toBeInTheDocument()
     expect(box).toHaveValue("")
   })
@@ -281,6 +282,49 @@ describe("BranchFeed", () => {
     expect(send).toBeDisabled()
     await userEvent.setup().type(screen.getByPlaceholderText(/Write in branch/), "   {Enter}")
     expect(api.addComment).not.toHaveBeenCalled()
+  })
+
+  it("previews Markdown and submits the same source, preserving leading and trailing spaces", async () => {
+    const user = userEvent.setup()
+    const content = "    https://example.org  \n**Ready**  "
+    api.addComment.mockResolvedValue(message({ id: "c-new", content, format: "markdown-v1", revision: 0 }))
+    renderFeed()
+    const input = await screen.findByRole("textbox", { name: "Branch message" })
+    fireEvent.change(input, { target: { value: content } })
+    await user.click(screen.getByRole("button", { name: "Format message" }))
+    await user.click(screen.getByRole("button", { name: "Preview" }))
+    const preview = screen.getByRole("region", { name: "Message preview" })
+    expect(await within(preview).findByText("Ready", { selector: "strong" })).toBeVisible()
+    expect(within(preview).queryByRole("link")).toBeNull()
+    await user.click(screen.getByRole("button", { name: "Send message" }))
+    await waitFor(() => expect(api.addComment).toHaveBeenCalledWith(TODO_ID, content, undefined, "markdown-v1"))
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Message preview" })).toBeNull())
+    expect(await screen.findByText("Ready", { selector: "strong" })).toBeInTheDocument()
+    expect(screen.getByText("https://example.org", { selector: "code" })).toBeInTheDocument()
+  })
+
+  it("keeps historical text literal, applies format-only refreshes and edits the original revision", async () => {
+    const user = hoverUser()
+    const own = message({ content: "**Ready**", authorId: ME, isOwn: true })
+    serve([own])
+    renderFeed()
+    expect(await screen.findByText("**Ready**")).toBeInTheDocument()
+    const formatted = { ...own, format: "markdown-v1" as const, revision: 3 }
+    serve([formatted])
+    await notifyBranch()
+    await user.hover(await screen.findByText("Ready", { selector: "strong" }))
+    await user.click(screen.getByRole("button", { name: "Edit message" }))
+    const input = screen.getByDisplayValue("**Ready**")
+    const edited = "    https://example.org  "
+    api.updateComment.mockResolvedValue({ ...formatted, content: edited, revision: 4 })
+    fireEvent.change(input, { target: { value: edited } })
+    fireEvent.keyDown(input, { key: "Enter" })
+    await waitFor(() => expect(api.updateComment).toHaveBeenCalledWith(TODO_ID, own.id, edited, {
+      format: "markdown-v1", expectedRevision: 3,
+    }))
+    expect(await screen.findByText("https://example.org", { selector: "code" })).toBeVisible()
+    await notifyBranch()
+    expect(screen.getByText("https://example.org", { selector: "code" })).toBeInTheDocument()
   })
 
   it.each(["reply", "subtask"] as const)("does not steal focus back after starting a %s", async mode => {
@@ -327,7 +371,7 @@ describe("BranchFeed", () => {
     await user.hover(screen.getByText("The draft is ready"))
     await user.click(screen.getByRole("button", { name: "Reply" }))
     await user.type(box, "Looks good{Enter}")
-    await waitFor(() => expect(api.addComment).toHaveBeenCalledWith(TODO_ID, "Looks good", { type: "comment", id: "c-1" }))
+    await waitFor(() => expect(api.addComment).toHaveBeenCalledWith(TODO_ID, "Looks good", { type: "comment", id: "c-1" }, "markdown-v1"))
   })
 
   it("edits its own message and marks the row edited", async () => {
@@ -619,7 +663,8 @@ describe("BranchFeed", () => {
     serve([{ ...reply, replyToDeleted: true }, child])
     await notifyBranch()
     expect(await screen.findByText("Deleted")).toBeInTheDocument()
-    expect(screen.getByText("Original venue").closest("button")).toBeDisabled()
+    expect(screen.queryByText("Original venue")).toBeNull()
+    expect(screen.getByText("Subtask deleted").closest("button")).toBeDisabled()
     expectConversationOnce()
   })
 
@@ -1161,6 +1206,190 @@ describe("BranchFeed", () => {
     expect(screen.queryByRole("button", { name: /Load .*messages/ })).toBeNull()
   })
 
+  it("rereads the opened prefix for an edit from another device on the same account", async () => {
+    const first = message({ id: "000", authorId: ME, isOwn: true, format: "markdown-v1", revision: 1, content: "**Before**" })
+    const rows = [first, ...activities(51).slice(1)]
+    servePages(rows)
+    renderFeed()
+    await userEvent.click(await screen.findByRole("button", { name: "Load more messages" }))
+    await screen.findByText("Before", { selector: "strong" })
+    rows[0] = { ...first, content: "**After**", revision: 2 }
+    await notifyBranch("comment.updated", first.id, ME)
+    expect(await screen.findByText("After", { selector: "strong" })).toBeVisible()
+    expect(screen.queryByText("Before")).toBeNull()
+    // The edit can arrive before the last row has finished fading in.
+    await waitFor(() => expect(screen.getByText("Activity 50")).toBeVisible())
+  })
+
+  it("reconciles an equal-count deletion and addition on a missed room event without losing the open pages", async () => {
+    const intervals = vi.spyOn(globalThis, "setInterval")
+    try {
+      const all = activities(52).map((row, i) => ({
+        ...row, createdAt: new Date(Date.parse(row.createdAt) + i).toISOString(),
+      }))
+      const rows = all.slice(0, 51)
+      servePages(rows)
+      renderFeed()
+      await userEvent.click(await screen.findByRole("button", { name: "Load more messages" }))
+      expect(activityTexts()).toHaveLength(51)
+      const day = screen.getByText(formatDayLabel(rows[0].createdAt))
+      rows.splice(0, rows.length, ...all.slice(1))
+      const poll = intervals.mock.calls.find(([, ms]) => ms === 9000)?.[0]
+      if (typeof poll !== "function") throw new Error("Missing branch poll")
+      await act(async () => { poll() })
+      expect(activityTexts()).toEqual(rows.map(row => row.content))
+      expect(screen.getByText(formatDayLabel(rows[0].createdAt))).toBe(day)
+      expect(screen.queryByRole("button", { name: "Load more messages" })).toBeNull()
+    } finally { intervals.mockRestore() }
+  })
+
+  it("redacts a deleted row, its quote and reply chip even if refresh fails and an old request arrives", async () => {
+    const [target, child] = subtaskConversation()
+    const delayed = Promise.withResolvers<{ items: TodoComment[]; totalCount: number }>()
+    serve([target, child], [subtask()])
+    renderFeed()
+    const body = await screen.findByText(target.content, { selector: "p" })
+    fireEvent.mouseEnter(body)
+    fireEvent.click(within(body.parentElement!).getByRole("button", { name: "Reply" }))
+    const composer = screen.getByPlaceholderText(/Write in branch/)
+    fireEvent.change(composer, { target: { value: "Keep my unsent draft" } })
+    expect(screen.getAllByText(target.content).length).toBeGreaterThan(1)
+    api.fetchComments.mockReturnValueOnce(delayed.promise).mockRejectedValueOnce(new Error("Offline"))
+    await notifyBranch()
+    await notifyBranch("comment.deleted", target.id)
+    await waitFor(() => expect(screen.queryByText(target.content)).toBeNull())
+    expect(screen.getByText("Message deleted")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Cancel reply" })).toBeNull()
+    expect(composer).toHaveValue("Keep my unsent draft")
+    await act(async () => delayed.resolve({ items: [target, child], totalCount: 2 }))
+    expect(screen.queryByText(target.content)).toBeNull()
+    expect(screen.getByText("Message deleted")).toBeInTheDocument()
+  })
+
+  it.each(["source", "reply"])("does not restore a deleted %s from a delayed POST when the verification read fails", async deleted => {
+    const target = message({ content: "Private original text", format: "plain" })
+    const posted = message({
+      id: "just-created", content: "Pending response", authorId: ME, isOwn: true,
+      replyToType: "comment", replyToId: target.id, replyToPreview: target.content,
+    })
+    const response = Promise.withResolvers<TodoComment>()
+    serve([target])
+    api.addComment.mockReturnValueOnce(response.promise)
+    renderFeed()
+    await screen.findByText(target.content)
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }))
+    const composer = screen.getByPlaceholderText(/Write in branch/)
+    fireEvent.change(composer, { target: { value: posted.content } })
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }))
+    expect(api.addComment).toHaveBeenCalledTimes(1)
+    api.fetchComments.mockRejectedValue(new Error("Offline"))
+    await notifyBranch("comment.deleted", deleted === "source" ? target.id : posted.id, ME)
+    await act(async () => response.resolve(posted))
+    expect(composer).toHaveValue("")
+    if (deleted === "source") {
+      expect(screen.getByText(posted.content)).toBeInTheDocument()
+      expect(screen.getByText("Message deleted")).toBeInTheDocument()
+      await waitFor(() => expect(screen.queryByText(target.content)).toBeNull())
+    } else {
+      expect(screen.queryByText(posted.content)).toBeNull()
+      await waitFor(() => expect(screen.getAllByText(target.content)).toHaveLength(1))
+    }
+  })
+
+  it("keeps a sparse live page and its edited draft as a new page starts, until a confirmed removal", async () => {
+    const mine = message({ id: "149", isOwn: true, authorId: ME, content: "Message 150" })
+    const rows = [...activities(149), mine]
+    servePages(rows)
+    renderFeed()
+    await screen.findByText("Activity 49")
+    await notifyBranch()
+    const body = await screen.findByText(mine.content)
+    fireEvent.mouseEnter(body)
+    fireEvent.click(screen.getByRole("button", { name: "Edit message" }))
+    fireEvent.change(screen.getByLabelText("Message source"), { target: { value: "Not saved" } })
+    rows.push(message({ id: "150", content: "Message 151" }))
+    await notifyBranch("comment.updated", "002")
+    await notifyBranch("comment.updated", "003")
+    expect(screen.getByText("Message 151")).toBeInTheDocument()
+    expect(screen.getByText("Activity 100")).toBeInTheDocument()
+    expect(screen.getByLabelText("Message source")).toHaveValue("Not saved")
+    expect(api.fetchComments.mock.calls.map(call => call[1])).not.toContain(2)
+    rows.splice(149, 1)
+    api.fetchComments.mockRejectedValue(new Error("Offline"))
+    await notifyBranch("comment.deleted", mine.id, ME)
+    expect(screen.queryByLabelText("Message source")).toBeNull()
+    expect(screen.queryByText(mine.content)).toBeNull()
+  })
+
+  it.each(["same", "other"])("keeps a newer %s message draft when the previous PUT resolves", async next => {
+    const a = message({ id: "a", content: "First", isOwn: true, authorId: ME, revision: 1, format: "plain" })
+    const b = message({ ...a, id: "b", content: "Second" })
+    const response = Promise.withResolvers<TodoComment>()
+    api.updateComment.mockReturnValueOnce(response.promise).mockResolvedValueOnce({ ...a, content: "New draft", revision: 3 })
+    serve([a, b])
+    renderFeed()
+    const edit = (body: HTMLElement) => {
+      fireEvent.mouseEnter(body)
+      fireEvent.click(within(body.parentElement!).getByRole("button", { name: "Edit message" }))
+    }
+    edit(await screen.findByText(a.content))
+    const input = () => screen.getByLabelText("Message source")
+    fireEvent.change(input(), { target: { value: "Saving" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    if (next === "other") edit(screen.getByText(b.content))
+    fireEvent.change(input(), { target: { value: "New draft" } })
+    await act(async () => response.resolve({ ...a, content: "Saving", revision: 2 }))
+    expect(input()).toHaveValue("New draft")
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    expect(api.updateComment).toHaveBeenLastCalledWith(TODO_ID, next === "same" ? a.id : b.id, "New draft", {
+      format: "plain", expectedRevision: next === "same" ? 2 : 1,
+    })
+    await waitFor(() => expect(screen.queryByLabelText("Message source")).toBeNull())
+  })
+
+  it("explains an unloaded quote and focuses the original after the missing page is opened", async () => {
+    const [original, answer] = subtaskConversation()
+    const rows = [...activities(100), answer]
+    rows[50] = original
+    serve([], [subtask()])
+    servePages(rows)
+    renderFeed()
+    await screen.findByText("Activity 49")
+    await notifyBranch()
+    const jump = () => screen.getByRole("button", { name: "Go to the quoted message" })
+    fireEvent.click(jump())
+    expect(screen.getByText(/The original message is not loaded/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Load more messages" }))
+    const body = await screen.findByText(original.content, { selector: "p" })
+    expect(screen.queryByText(/The original message is not loaded/)).toBeNull()
+    fireEvent.click(jump())
+    expect(body.parentElement).toHaveFocus()
+  })
+
+  it("focuses and highlights a quote and the author's note immediately with reduced motion", async () => {
+    const media = window.matchMedia
+    const reduced = { matches: true, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }
+    vi.stubGlobal("matchMedia", (query: string) => query.includes("prefers-reduced-motion")
+      ? reduced : media?.(query) ?? { ...reduced, matches: false })
+    try {
+      const [original, answer] = subtaskConversation()
+      serve([message({ id: "note", isGenesisComment: true, content: "Branch overview" }), original, answer], [subtask()])
+      const view = renderFeed()
+      const row = (await screen.findByText(original.content, { selector: "p" })).parentElement!
+      row.scrollIntoView = vi.fn()
+      fireEvent.click(screen.getByRole("button", { name: "Go to the quoted message" }))
+      expect(row).toHaveFocus()
+      expect(row).toHaveClass("reply-flash")
+      expect(row.scrollIntoView).toHaveBeenCalledWith({ behavior: "instant", block: "center" })
+      const feed = view.container.querySelector<HTMLElement>(".branch-scroll")!
+      feed.scrollTo = vi.fn()
+      fireEvent.scroll(feed, { target: { scrollTop: 160 } })
+      fireEvent.click(screen.getByRole("button", { name: "Scroll up to the author's note" }))
+      expect(feed.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" })
+      expect(document.activeElement).toHaveClass("genesis-highlight")
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it("refreshes a live quote and removes its detached snapshot without an edit to the reply", async () => {
     const reply = message({
       replyToType: "comment", replyToId: "target", replyToAuthorId: "author",
@@ -1190,7 +1419,8 @@ describe("BranchFeed", () => {
     else servePages([...prefix, reply])
     renderFeed()
     if (source === "room") {
-      await screen.findByText("Former quote")
+      await screen.findByText("Message deleted")
+      expect(screen.queryByText("Former quote")).toBeNull()
       api.fetchComments.mockReturnValueOnce(delayed.promise)
       await notifyBranch()
     } else if (source === "page") {
@@ -1204,6 +1434,7 @@ describe("BranchFeed", () => {
     expect(screen.queryByText("Former quote")).toBeNull()
     await act(async () => delayed.resolve({ items: [reply], totalCount }))
     expect(screen.queryByText("Former quote")).toBeNull()
+    expect(screen.queryByText("Message deleted")).toBeNull()
     expect(screen.getByText(reply.content)).toBeInTheDocument()
   })
 
@@ -1399,10 +1630,18 @@ describe("BranchFeed", () => {
     expect(activityTexts()).toEqual(rows.map(row => row.content))
     expect(api.fetchComments.mock.calls.map(call => call[1])).toEqual([1, 2, 2])
     api.fetchComments.mockRejectedValueOnce(new Error("Refresh failed"))
-    await act(async () => view.rerender(<BranchFeed todoId={TODO_ID} isOwner refreshKey={1} />))
-    expect(api.fetchComments).toHaveBeenLastCalledWith(TODO_ID, 1, 50, { silent: true })
-    expect(screen.queryByRole("alert")).toBeNull()
-    expect(activityTexts()).toEqual(rows.map(row => row.content))
+    // Separate the immediate prefix refresh from the scheduled 500 ms tail read.
+    // Rendering 51 rows can take longer than that timer under coverage.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      await act(async () => view.rerender(<BranchFeed todoId={TODO_ID} isOwner refreshKey={1} />))
+      expect(api.fetchComments).toHaveBeenLastCalledWith(TODO_ID, 1, 50, { silent: true })
+      expect(screen.queryByRole("alert")).toBeNull()
+      expect(activityTexts()).toEqual(rows.map(row => row.content))
+      await act(async () => vi.advanceTimersByTimeAsync(500))
+      expect(api.fetchComments).toHaveBeenLastCalledWith(TODO_ID, 2, 50, { silent: true })
+      expect(activityTexts()).toEqual(rows.map(row => row.content))
+    } finally { vi.useRealTimers() }
   })
 
   it("keeps the previous task's late page and room response out of a reused view", async () => {
@@ -1470,9 +1709,9 @@ function activityTexts() {
   return screen.getAllByText(/^Activity \d+$/).map(el => el.textContent)
 }
 
-async function notifyBranch(action = "comment.added") {
+async function notifyBranch(action = "comment.added", entityId = "new", actorId = "another-user") {
   const onChange = vi.mocked(useBranchRoom).mock.calls.at(-1)![1]
   await act(async () => onChange({
-    action, taskId: TODO_ID, entityId: "new", actorId: "another-user", timestamp: "2026-10-26T09:00:00Z",
+    action, taskId: TODO_ID, entityId, actorId, timestamp: "2026-10-26T09:00:00Z",
   }))
 }

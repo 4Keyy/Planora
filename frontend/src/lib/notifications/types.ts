@@ -1,16 +1,7 @@
 /**
- * @colour-data — per-type identity, not theme.
- *
- * Each notification kind carries its own tint the way an app carries its own icon:
- * the hue IS the identifier, which is why these are not drawn from the semantic
- * palette. They tint a 16px glyph and never sit behind text, so an arbitrary hue
- * here can never become a contrast failure.
- */
-/**
- * NOTE: the `tint` values below are DATA, not theme. Each notification kind is
- * distinguishable by its own hue, and a sweep that collapsed them onto the
- * semantic palette erased that distinction — several kinds became the same
- * colour. They are also asserted as hex by notification-types.test.ts.
+ * @colour-data — notification glyph tints. Graphite marks new activity,
+ * green marks completion and amber calls for attention. The label and
+ * icon still identify each kind without relying on colour.
  */
 import {
   MessageCircle,
@@ -66,13 +57,11 @@ export interface NotificationKind {
   composite?: "people-check"
 }
 
-// Semantic, glanceable color system — three families so the hue itself reads the
-// category before the glyph does: blues = communication / new, greens = completion,
-// ambers = needs-your-attention. Keeps the palette vivid but on-brand (Planora is a
-// neutral UI with one functional accent per state), without the old indigo/violet glut.
+// Each communication kind has its own icon, text label and ink value.
+// Completion and attention retain their semantic colours.
 const DEFAULT_KIND: NotificationKind = {
   icon: Bell,
-  tint: "#64748b", // slate — neutral, matches the app's grayscale chrome
+  tint: "#525252",
   label: "Notification",
   isSystem: false,
   motif: "people",
@@ -80,13 +69,13 @@ const DEFAULT_KIND: NotificationKind = {
 
 const KINDS: Record<string, NotificationKind> = {
   [NOTIFICATION_TYPES.CommentAdded]: {
-    icon: MessageCircle, tint: "#3b82f6", label: "New message", isSystem: false, motif: "chat",
+    icon: MessageCircle, tint: "#404040", label: "New message", isSystem: false, motif: "chat",
   },
   [NOTIFICATION_TYPES.CommentReply]: {
-    icon: Reply, tint: "#0ea5e9", label: "Reply to you", isSystem: true, motif: "chat",
+    icon: Reply, tint: "#171717", label: "Reply to you", isSystem: true, motif: "chat",
   },
   [NOTIFICATION_TYPES.SubtaskAdded]: {
-    icon: ListPlus, tint: "#6366f1", label: "New subtask", isSystem: false, motif: "branch",
+    icon: ListPlus, tint: "#737373", label: "New subtask", isSystem: false, motif: "branch",
   },
   [NOTIFICATION_TYPES.SubtaskCompleted]: {
     icon: CheckCheck, tint: "#10b981", label: "Subtask done", isSystem: false, motif: "branch",

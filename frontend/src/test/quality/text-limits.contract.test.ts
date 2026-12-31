@@ -14,7 +14,12 @@ function serverMaxLength(validator: string, property: string): number {
     .split("RuleFor(")
     .find((segment) => new RegExp(`^\\s*\\w+\\s*=>\\s*\\w+\\.${property}\\s*\\)`).test(segment))
   if (!rule) throw new Error(`${validator} has no rule for ${property}`)
-  const match = /\.MaximumLength\((\d+)\)/.exec(rule)
+  // Markdown normalizes CRLF before counting UTF-16 units. Require the exact
+  // shared limit on both branches of the validator, including legacy plain.
+  const normalized = property === "Content"
+    ? /\(request\.Format == Comment\.MarkdownV1 \? Comment\.NormalizeLineEndings\(content\) : content\)\.Length <= (\d+)/.exec(rule)
+    : null
+  const match = normalized ?? /\.MaximumLength\((\d+)\)/.exec(rule)
   if (!match) throw new Error(`${validator}: the ${property} rule sets no MaximumLength`)
   return Number(match[1])
 }

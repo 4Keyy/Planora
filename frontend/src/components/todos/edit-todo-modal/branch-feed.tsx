@@ -33,6 +33,8 @@ import {
   formatTimeHHMM,
 } from "./utils"
 import { COMMENT_MAX, SUBTASK_TITLE_MAX, TASK_DESCRIPTION_MAX } from "@/lib/limits"
+import { CommentFormatting, FormattedMessage } from "./comment-formatting"
+import markdownStyles from "./comment-markdown.module.css"
 
 /** "Ada Lovelace is typing…" — names of others currently typing in this branch. */
 function formatTyping(names: string[]): string {
@@ -223,8 +225,8 @@ interface ReplyDraft {
   preview: string
 }
 
-// Quote accents — violet for quoted messages (matching the branch's indigo accents), amber for
-// quoted subtasks (matching the subtask in-work palette), grey once the target is deleted.
+// Quote accents follow the branch surface, the subtask work state, or the
+// neutral divider for a deleted target.
 const QUOTE_ACCENT_COMMENT = "var(--pl-accent-surface)"
 const QUOTE_ACCENT_SUBTASK = "var(--pl-warn-surface)"
 const QUOTE_ACCENT_DELETED = "var(--pl-line)"
@@ -258,10 +260,11 @@ type FeedItem =
 type ThreadRoot = { kind: "comment" | "subtask"; id: string }
 
 const CompactActions = createContext(false)
-
-// AnimatePresence keeps the previous props during exit. A reply still in the live
-// feed has moved between the rail and a thread and must not also fade out in its old place.
-const LiveMessages = createContext<ReadonlyMap<string, TodoComment>>(new Map())
+const reduceBranchMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true
+// Real 44px columns keep neighbouring hit areas disjoint. Only the inner tiles
+// are painted, preserving the compact appearance without covering the input.
+const COMPOSE_BUTTON = "group/compose grid h-11 w-11 shrink-0 cursor-pointer place-items-center p-0 disabled:cursor-default"
+const COMPOSE_TILE = "pointer-events-none grid h-8 w-8 place-items-center rounded-[10px] transition-colors duration-fast"
 
 // Resolves, for every reply, the root its thread hangs from — by walking the reply chain up until
 // it reaches a top-level message or a subtask. Returns:
@@ -334,6 +337,7 @@ const SUBTASK_ACTIVITY = /^(.*?)\s+(added|completed) a subtask(?::|$)/i
 // Author profiles and quotes are enriched on read, independently of the reply's edit time.
 function sameBranchComment(a: TodoComment, b: TodoComment): boolean {
   return a.content === b.content && a.updatedAt === b.updatedAt && a.isEdited === b.isEdited &&
+    a.format === b.format && a.revision === b.revision &&
     a.authorName === b.authorName && (a.authorAvatarUrl ?? null) === (b.authorAvatarUrl ?? null) &&
     (a.sourceSubtaskId ?? null) === (b.sourceSubtaskId ?? null) &&
     (a.replyToType ?? null) === (b.replyToType ?? null) && (a.replyToId ?? null) === (b.replyToId ?? null) &&
@@ -358,6 +362,14 @@ function compareBranchComments(a: TodoComment, b: TodoComment): number {
   const time = compareBranchTime(a.createdAt, b.createdAt)
   if (time) return time
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
+// Framer applies temporary transforms while neighbouring rows move. Read layout
+// coordinates so the scroll correction uses the settled position of the row.
+function rowTop(row: HTMLElement) {
+  let top = 0
+  for (let node: HTMLElement | null = row; node; node = node.offsetParent as HTMLElement | null) top += node.offsetTop
+  return top
 }
 
 // Builds the rail. Top-level messages, subtask cards and system events sit on the main rail in
@@ -407,11 +419,12 @@ function buildFeed(comments: TodoComment[], subtasks: Todo[]) {
 
   const items: FeedItem[] = []
   let lastDay = ""
-  let sepIdx = 0
   for (const e of evs) {
-    const day = formatDayLabel(e.time)
+    // Keep one separator per local calendar day. Keying by the first message
+    // would leave a duplicate in the exit animation after that message disappears.
+    const day = new Date(e.time).toDateString()
     if (day !== lastDay) {
-      items.push({ type: "separator", label: day, key: `sep-${sepIdx++}-${e.time}` })
+      items.push({ type: "separator", label: formatDayLabel(e.time), key: `sep-${day}` })
       lastDay = day
     }
     if (e.kind === "comment") {
@@ -427,7 +440,7 @@ function buildFeed(comments: TodoComment[], subtasks: Todo[]) {
       items.push({ type: "orphan", comment: e.comment })
     }
   }
-  return { items, byId }
+  return items
 }
 
 export function BranchFeed(props: BranchFeedProps) {
@@ -454,8 +467,13 @@ function BranchTimeline({
   const [subtasks,   setSubtasks]   = useState<Todo[]>([])
   const [newContent, setNewContent] = useState("")
   const [submitting, setSubmitting] = useState(false)
-  const [editingId,  setEditingId]  = useState<string | null>(null)
-  const [editContent,setEditContent]= useState("")
+  const [editor, setEditor] = useState<{ source: TodoComment; content: string; version: number } | null>(null)
+  const editorVersion = useRef(0)
+  const editSource = editor?.source
+  const editingId = editSource?.id ?? null
+  const editContent = editor?.content ?? ""
+  const setEditContent = (content: string) => setEditor(prev => prev && { ...prev, content })
+  const [formatting, setFormatting] = useState(false)
   const [editingGenesis,   setEditingGenesis]   = useState(false)
   const [genesisEditContent, setGenesisEditContent] = useState("")
   const [error, setError] = useState<string | null>(null)
@@ -472,6 +490,7 @@ function BranchTimeline({
   const [replyDraft, setReplyDraft] = useState<ReplyDraft | null>(null)
   // Feed node currently pulsing after a quote-jump ("c-{id}" / "s-{id}").
   const [flashKey, setFlashKey] = useState<string | null>(null)
+  const [unloadedQuote, setUnloadedQuote] = useState<string | null>(null)
   // Whether the "finish a task that still has unfinished subtasks?" confirmation is open.
   const [completeWarnOpen, setCompleteWarnOpen] = useState(false)
 
@@ -550,7 +569,67 @@ function BranchTimeline({
 
   const {
     items: comments, setTimeline, remove, loading, initialReadFailed, pending, hasMore, readLatest, reload, loadMore,
+    invalidateRefresh,
   } = useCommentPages(todoId, true)
+
+  const reading = useRef<{ key: string; top: number; scroll: number } | null>(null)
+  const rememberPosition = useCallback((keep: (key: string) => boolean) => {
+    reading.current = null
+    const feed = feedRef.current
+    if (!feed || feed.scrollTop <= 0 || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 48) return
+    const viewport = feed.getBoundingClientRect()
+    for (const [key, row] of itemNodes.current) {
+      if (!keep(key)) continue
+      const bounds = row.getBoundingClientRect()
+      if (bounds.bottom <= viewport.top || bounds.top >= viewport.bottom) continue
+      reading.current = { key, top: rowTop(row), scroll: feed.scrollTop }
+      break
+    }
+  }, [])
+  const displayed = useRef(comments)
+  useLayoutEffect(() => {
+    displayed.current = comments
+    const anchor = reading.current
+    reading.current = null
+    const feed = feedRef.current
+    if (!anchor || !feed || feed.scrollTop !== anchor.scroll) return
+    const row = itemNodes.current.get(anchor.key)
+    if (row) feed.scrollTop += rowTop(row) - anchor.top
+  }, [comments])
+
+  // A POST can be committed before its response reaches the composer. Retain
+  // only the IDs removed during that one write, never the removed message text.
+  const deletionsDuringPost = useRef<Set<string> | null>(null)
+  const redactMessage = useCallback((id: string) => {
+    deletionsDuringPost.current?.add(id)
+    setEditor(prev => prev?.source.id === id ? null : prev)
+    setReplyDraft(prev => prev?.type === "comment" && prev.id === id ? null : prev)
+    rememberPosition(key => key !== "c-" + id)
+    remove(id)
+    setTimeline(prev => ({
+      ...prev,
+      items: prev.items.map(row => row.replyToType === "comment" && row.replyToId === id
+        ? { ...row, replyToDeleted: true, replyToPreview: null }
+        : row),
+    }))
+  }, [rememberPosition, remove, setTimeline])
+
+  // The composer is independent of the feed. Keep the unsent text, but never
+  // keep displaying a removed or superseded quote in the chip after a refresh.
+  useLayoutEffect(() => {
+    // Missing from a partial list does not mean deleted. A confirmed deletion
+    // event handles the sparse case immediately, even while the read is offline.
+    const complete = !loading && !initialReadFailed && !hasMore
+    if (replyDraft?.type === "comment") {
+      const target = comments.find(c => c.id === replyDraft.id)
+      if (!target && complete) setReplyDraft(null)
+      else {
+        const preview = !target || target.format === "markdown-v1" ? "Reply to message" : target.content
+        if (preview !== replyDraft.preview) setReplyDraft({ ...replyDraft, preview })
+      }
+    }
+    if (complete && editingId && !comments.some(c => c.id === editingId)) setEditor(null)
+  }, [comments, editingId, replyDraft, loading, initialReadFailed, hasMore])
 
   // Fetch the parent's subtasks and merge by id, so server truth flows in (other users' edits,
   // completions, the inherited category) without flickering away an in-flight optimistic change.
@@ -616,17 +695,36 @@ function BranchTimeline({
   // Adds comments the client hasn't seen yet (new messages, the async status system-comment) and
   // refreshes any whose content/edit-time changed — picked up by polling and post-action retries,
   // so other users' activity appears without re-opening the modal.
-  const mergeLatest = useCallback(async () => {
+  const mergeLatest = useCallback(async (reconcile = false) => {
     try {
-      const tail = await readLatest()
-      if (!tail) return
+      const tail = await readLatest(reconcile)
+      if (!tail?.isCurrent()) return
 
       const stickToBottom = isAtBottom()
+      if (!stickToBottom && tail.prefixLength !== undefined &&
+          displayed.current.some((row, i) => row.id !== tail.items[i]?.id || row.content !== tail.items[i]?.content)) {
+        const remaining = new Set(tail.items.map(row => "c-" + row.id))
+        rememberPosition(key => key.startsWith("s-") || remaining.has(key))
+      }
       setTimeline((prev) => {
         const byId = new Map(prev.items.map((c) => [c.id, c]))
+        if (tail.prefixLength !== undefined) {
+          // A complete read of the opened window is authoritative for membership.
+          // Unioning its IDs into the previous list would resurrect deleted rows.
+          const items = tail.items.map(c => {
+            const existing = byId.get(c.id)
+            return existing && ((existing.revision ?? 0) > (c.revision ?? 0) || sameBranchComment(existing, c))
+              ? existing : c
+          })
+          if (items.length === prev.items.length && items.every((c, i) => c === prev.items[i]) &&
+              prev.totalCount === tail.totalCount && prev.prefixLength === tail.prefixLength) return prev
+          if (stickToBottom && items.some(c => !byId.has(c.id))) pinBottomRef.current = true
+          return { ...prev, items, totalCount: tail.totalCount, prefixLength: tail.prefixLength, livePages: tail.livePages }
+        }
         let changed = false
         for (const c of tail.items) {
           const existing = byId.get(c.id)
+          if (existing && (existing.revision ?? 0) > (c.revision ?? 0)) continue
           if (!existing || !sameBranchComment(existing, c)) {
             byId.set(c.id, c); changed = true
           }
@@ -635,12 +733,13 @@ function BranchTimeline({
         // Only re-pin to the bottom when the reader was already there and new content arrived.
         if (stickToBottom) pinBottomRef.current = true
         const merged = Array.from(byId.values()).sort(compareBranchComments)
-        return { ...prev, items: merged, totalCount: tail.totalCount }
+        const livePages = [...new Set([...(prev.livePages ?? []), ...tail.livePages])]
+        return { ...prev, items: merged, totalCount: tail.totalCount, livePages }
       })
     } catch {
       /* silent — polling is best-effort */
     }
-  }, [readLatest, setTimeline])
+  }, [readLatest, rememberPosition, setTimeline])
 
   const reloadMessages = useCallback(() => {
     void reload(() => { pinBottomRef.current = true })
@@ -675,21 +774,31 @@ function BranchTimeline({
   // 9s cadence is a backstop for missed room events, including actions in another tab.
   useEffect(() => {
     if (editingId || editingGenesis) return
-    const id = setInterval(() => { void mergeLatest(); void loadSubtasks() }, BRANCH_POLL_MS)
+    let checking = false
+    const id = setInterval(() => {
+      if (!checking) {
+        checking = true
+        void mergeLatest(true).finally(() => { checking = false })
+      }
+      void loadSubtasks()
+    }, BRANCH_POLL_MS)
     return () => clearInterval(id)
   }, [mergeLatest, loadSubtasks, editingId, editingGenesis])
 
   // ── Live push ──────────────────────────────────────────────────────────────
   // Join this task's branch room. When anyone else adds/edits/deletes a message, changes a subtask,
   // or the task's status changes, pull the delta instantly instead of waiting for the 9s poll above
-  // (which now acts purely as a backstop if the socket is down). Our own echoes are skipped — the
-  // optimistic handlers already applied them.
+  // (which also repairs missed room events). A comment edit or deletion may originate on a
+  // second device signed into the same account. The actor ID cannot distinguish those events.
   useBranchRoom(
     todoId,
     useCallback(
       (payload) => {
-        if (sameUserId(payload.actorId, viewerId)) return
-        void mergeLatest()
+        const removed = payload.action === "comment.deleted"
+        const changed = removed || payload.action === "comment.updated"
+        if (!changed && sameUserId(payload.actorId, viewerId)) return
+        if (removed && payload.entityId) redactMessage(payload.entityId)
+        void mergeLatest(changed)
         // Comments cannot mutate the subtask list. Keep the full refresh for activity,
         // new event types and recovery, including a failed read after a good snapshot.
         const commentOnly = payload.action === "comment.added" ||
@@ -700,7 +809,7 @@ function BranchTimeline({
           void loadSubtasks()
         }
       },
-      [mergeLatest, loadSubtasks, viewerId, editingId, editingGenesis],
+      [mergeLatest, loadSubtasks, viewerId, editingId, editingGenesis, redactMessage],
     ),
   )
 
@@ -715,7 +824,7 @@ function BranchTimeline({
   }
 
   // A reader scrolling up or following a quote takes precedence over late layout.
-  const releasePin = () => { pinBottomRef.current = false }
+  const releasePin = () => { pinBottomRef.current = false; reading.current = null }
 
   // Honour a pending pin-to-bottom request once the new content has laid out. The programmatic
   // scrollTop change fires onScroll, which re-evaluates the condensed-note visibility.
@@ -755,12 +864,18 @@ function BranchTimeline({
     return () => cancelAnimationFrame(id)
   }, [updateGenesisVisibility, loading, comments.length, editingGenesis])
 
-  // Smoothly travel back up the branch to the full note and give it a brief highlight.
+  // Focus the destination before the floating shortcut leaves the screen.
   const scrollToGenesis = useCallback(() => {
     releasePin()
-    feedRef.current?.scrollTo({ top: 0, behavior: "smooth" })
-    setGenesisHighlight(false)
+    const instant = reduceBranchMotion()
+    genesisCardRef.current?.focus({ preventScroll: true })
+    feedRef.current?.scrollTo({ top: 0, behavior: instant ? "instant" : "smooth" })
+    setGenesisHighlight(instant)
     if (highlightTimer.current) clearTimeout(highlightTimer.current)
+    if (instant) {
+      highlightTimer.current = setTimeout(() => setGenesisHighlight(false), 1100)
+      return
+    }
     // Defer the pulse a touch so it lands as the card settles into view.
     highlightTimer.current = setTimeout(() => {
       setGenesisHighlight(true)
@@ -792,17 +907,27 @@ function BranchTimeline({
 
   const cancelReply = useCallback(() => setReplyDraft(null), [])
 
-  // Smooth-scroll the feed to a quoted target and give it a soft pulse once it settles.
+  useLayoutEffect(() => {
+    if (unloadedQuote && itemNodes.current.has(unloadedQuote)) setUnloadedQuote(null)
+  }, [comments, subtasks, unloadedQuote])
+
+  // Loading an earlier page is a separate choice. Never steal focus after a late response.
   const jumpToQuoted = useCallback((type: ReplyTargetType, id: string) => {
     const key = type === "subtask" ? `s-${id}` : `c-${id}`
     const el = itemNodes.current.get(key)
-    if (!el) return // target lives on an unloaded earlier page — quietly do nothing
+    if (!el) {
+      setUnloadedQuote(key)
+      return
+    }
+    setUnloadedQuote(null)
     releasePin()
-    el.scrollIntoView({ behavior: "smooth", block: "center" })
+    const instant = reduceBranchMotion()
+    el.focus({ preventScroll: true })
+    el.scrollIntoView({ behavior: instant ? "instant" : "smooth", block: "center" })
     flashTimers.current.forEach(clearTimeout)
-    setFlashKey(null)
+    setFlashKey(instant ? key : null)
     flashTimers.current = [
-      setTimeout(() => setFlashKey(key), 240),
+      ...(instant ? [] : [setTimeout(() => setFlashKey(key), 240)]),
       setTimeout(() => setFlashKey(null), 1500),
     ]
   }, [])
@@ -948,26 +1073,55 @@ function BranchTimeline({
     }
   }
 
+  const beginMessageEdit = (id: string, value: string) => {
+    // Keep the revision captured at edit start, even if an in-flight poll finishes later.
+    const source = comments.find(comment => comment.id === id)
+    if (source) setEditor({ source, content: value, version: ++editorVersion.current })
+  }
+
   const handleEditSave = async (id: string) => {
-    const content = editContent.trim()
-    if (!content || submitting) return
+    if (!editor || !editSource || editSource.id !== id || !editContent.trim() || submitting) return
+    const markdown = editSource.format === "markdown-v1"
+    const content = markdown ? editContent : editContent.trim()
+    if (markdown && editSource.revision === undefined) {
+      setError("Refresh the discussion before editing this message.")
+      return
+    }
     setSubmitting(true)
     setError(null)
     try {
-      const updated = await updateComment(todoId, id, content)
+      const updated = editSource.revision !== undefined
+        ? await updateComment(todoId, id, content, {
+            format: editSource.format ?? "plain", expectedRevision: editSource.revision,
+          })
+        : await updateComment(todoId, id, content)
+      invalidateRefresh()
       // Patch only what an edit changes — keep the row's existing reply-quote, live author and
       // ordering fields. The server PUT response can omit the reply-target / resolved-author data
       // that fetchComments provides, so a wholesale replace made an edited reply flash as a bare,
       // mis-positioned message until the next poll reconciled it.
       setTimeline(prev => ({
         ...prev,
-        items: prev.items.map(c => c.id === id
-          ? { ...c, content: updated.content ?? content, isEdited: true, updatedAt: updated.updatedAt ?? c.updatedAt }
-          : c),
+        items: prev.items.map(c => c.id === id && (c.revision ?? 0) <= (updated.revision ?? editSource.revision ?? 0)
+          ? {
+              ...c, content: updated.content ?? content, isEdited: true, updatedAt: updated.updatedAt ?? c.updatedAt,
+              format: updated.format ?? c.format, revision: updated.revision ?? c.revision,
+              ...(updated.replyToDeleted ? { replyToDeleted: true, replyToPreview: null } : {}),
+            }
+          : c.replyToType === "comment" && c.replyToId === id ? { ...c, replyToPreview: null } : c),
       }))
-      setEditingId(null)
+      // The reply only acknowledges this exact submission. Preserve typing
+      // during the write and base the next save on the acknowledged revision.
+      setEditor(prev => {
+        if (!prev || prev.version !== editor.version) return prev
+        if (prev.content === editContent) return null
+        return {
+          ...prev,
+          source: { ...prev.source, content: updated.content ?? content, revision: updated.revision ?? prev.source.revision },
+        }
+      })
     } catch (e) {
-      setError(getApiErrorMessage(e))
+      if (editorVersion.current === editor.version) setError(getApiErrorMessage(e))
     } finally {
       setSubmitting(false)
     }
@@ -996,7 +1150,7 @@ function BranchTimeline({
     setError(null)
     try {
       await deleteComment(todoId, id)
-      remove(id)
+      redactMessage(id)
     } catch (e) {
       setError(getApiErrorMessage(e))
     }
@@ -1050,8 +1204,8 @@ function BranchTimeline({
   }
 
   const handleSubmitWithMode = async () => {
-    const content = newContent.trim()
-    if (!content || submitting) return
+    if (!newContent.trim() || submitting || deletionsDuringPost.current) return
+    const content = composeMode === "text" ? newContent : newContent.trim()
     setSubmitting(true)
     setError(null)
     try {
@@ -1082,12 +1236,21 @@ function BranchTimeline({
         )
         setTimeout(scrollToBottom, 60)
       } else {
-        const c = await addComment(
+        const session = sessionSignal()
+        const removed = new Set<string>()
+        deletionsDuringPost.current = removed
+        const posted = await addComment(
           todoId, content,
           replyDraft ? { type: replyDraft.type, id: replyDraft.id } : undefined,
+          "markdown-v1",
         )
+        if (session.aborted) return
+        const c = posted.replyToType === "comment" && posted.replyToId && removed.has(posted.replyToId)
+          ? { ...posted, replyToPreview: null, replyToDeleted: true }
+          : posted
+        invalidateRefresh()
         setTimeline(prev => {
-          if (prev.items.some(item => item.id === c.id)) return prev
+          if (removed.has(c.id) || prev.items.some(item => item.id === c.id)) return prev
           return {
             ...prev,
             items: [...prev.items, c].sort(compareBranchComments),
@@ -1096,17 +1259,19 @@ function BranchTimeline({
         })
         setNewContent("")
         setReplyDraft(null)
+        setFormatting(false)
         setTimeout(scrollToBottom, 40)
       }
       if (composeRef.current) composeRef.current.style.height = "auto"
     } catch (e) {
       setError(getApiErrorMessage(e))
     } finally {
+      deletionsDuringPost.current = null
       setSubmitting(false)
     }
   }
 
-  const { items: feed, byId: liveMessages } = buildFeed(stream, subtasks)
+  const feed = buildFeed(stream, subtasks)
 
   // Renders a root's reply sub-branch, wiring the shared branch handlers. A plain element factory
   // (not an inline component) so the stable top-level ReplyThread keeps its children mounted.
@@ -1122,15 +1287,15 @@ function BranchTimeline({
       submitting={submitting}
       flashKey={flashKey}
       registerNode={registerNode}
-      onEditStart={(id, content) => { setEditingId(id); setEditContent(content) }}
-      onEditCancel={() => setEditingId(null)}
+      onEditStart={beginMessageEdit}
+      onEditCancel={() => setEditor(null)}
       onEditSave={handleEditSave}
       onEditContentChange={setEditContent}
       onDelete={handleDelete}
       onReplyTo={(rc) => startReply({
         type: "comment", id: rc.id,
         authorId: rc.authorId, authorName: rc.authorName,
-        authorAvatarUrl: rc.authorAvatarUrl, preview: rc.content,
+        authorAvatarUrl: rc.authorAvatarUrl, preview: rc.format === "markdown-v1" ? "Reply to message" : rc.content,
       })}
       onQuoteJump={jumpToQuoted}
     />
@@ -1235,7 +1400,8 @@ function BranchTimeline({
       {!loading && genesis && (
         <div
           ref={genesisCardRef}
-          className={genesisHighlight ? "genesis-highlight" : undefined}
+          tabIndex={-1}
+          className={genesisHighlight ? cn("genesis-highlight", markdownStyles.jumpTarget) : undefined}
           style={{
             position: "relative",
             zIndex: 1,
@@ -1410,7 +1576,6 @@ function BranchTimeline({
                 the same unmeasured change the navbar's name once caused. */}
             <LayoutGroup id="branch-feed">
             <CompactActions.Provider value={compactActions}>
-            <LiveMessages.Provider value={liveMessages}>
             <AnimatePresence initial={false}>
               {feed.map((item) => {
                 if (item.type === "separator") {
@@ -1466,15 +1631,15 @@ function BranchTimeline({
                       submitting={submitting}
                       flash={flashKey === `c-${c.id}`}
                       nodeRef={registerNode(`c-${c.id}`)}
-                      onEditStart={(id, content) => { setEditingId(id); setEditContent(content) }}
-                      onEditCancel={() => setEditingId(null)}
+                      onEditStart={beginMessageEdit}
+                      onEditCancel={() => setEditor(null)}
                       onEditSave={handleEditSave}
                       onEditContentChange={setEditContent}
                       onDelete={handleDelete}
                       onReply={() => startReply({
                         type: "comment", id: c.id,
                         authorId: c.authorId, authorName: c.authorName,
-                        authorAvatarUrl: c.authorAvatarUrl, preview: c.content,
+                        authorAvatarUrl: c.authorAvatarUrl, preview: c.format === "markdown-v1" ? "Reply to message" : c.content,
                       })}
                       onQuoteJump={c.replyToType === "subtask" ? undefined : jumpToQuoted}
                     />
@@ -1495,15 +1660,15 @@ function BranchTimeline({
                     submitting={submitting}
                     flash={flashKey === `c-${c.id}`}
                     nodeRef={registerNode(`c-${c.id}`)}
-                    onEditStart={(id, content) => { setEditingId(id); setEditContent(content) }}
-                    onEditCancel={() => setEditingId(null)}
+                    onEditStart={beginMessageEdit}
+                    onEditCancel={() => setEditor(null)}
                     onEditSave={handleEditSave}
                     onEditContentChange={setEditContent}
                     onDelete={handleDelete}
                     onReply={() => startReply({
                       type: "comment", id: c.id,
                       authorId: c.authorId, authorName: c.authorName,
-                      authorAvatarUrl: c.authorAvatarUrl, preview: c.content,
+                      authorAvatarUrl: c.authorAvatarUrl, preview: c.format === "markdown-v1" ? "Reply to message" : c.content,
                     })}
                     onQuoteJump={jumpToQuoted}
                   />,
@@ -1513,7 +1678,6 @@ function BranchTimeline({
                 ]
               })}
             </AnimatePresence>
-            </LiveMessages.Provider>
             </CompactActions.Provider>
             </LayoutGroup>
           </div>
@@ -1538,12 +1702,19 @@ function BranchTimeline({
         </div>
       </div>
 
+      {unloadedQuote && (
+        <p role="status" className="py-1 text-caption font-medium text-ink-muted">
+          {hasMore ? "The original message is not loaded. Choose Load more messages, then try the quote again."
+            : "The original message is unavailable."}
+        </p>
+      )}
       {error && (
         <p style={{ fontSize: 12, color: "var(--pl-alert)", padding: "4px 0" }}>{error}</p>
       )}
 
       {/* ── Compose ── */}
-      <div style={{ position: "relative", marginTop: 8 }}>
+      <div className={formatting && composeMode === "text" ? markdownStyles.formatComposer : undefined}
+        style={{ position: "relative", marginTop: 8 }}>
 
         {/* Reply chip — the quoted target the next message will answer. Animates its height so
             the composer grows/settles smoothly instead of jumping — on a tween: a spring on
@@ -1733,6 +1904,16 @@ function BranchTimeline({
           </AnimatePresence>
         </div>
 
+        {composeMode === "text" && formatting && (
+          <div className={markdownStyles.formatRegion}>
+            <CommentFormatting input={composeRef} source={newContent} disabled={submitting} onChange={value => {
+              setNewContent(value)
+              if (composeRef.current) autoResize(composeRef.current)
+              notifyTyping()
+            }} />
+          </div>
+        )}
+
         {/* Compose box — position:relative anchors the floating menu. The box IS the field:
             while the textarea inside has focus its edge turns ink with a soft halo
             (globals.css `.field-shell`), and the mode change still crossfades its fill. */}
@@ -1741,7 +1922,7 @@ function BranchTimeline({
             "field-shell",
             composeMode !== "text" ? "border-[1.5px] border-accent-surface bg-accent-surface" : "border border-line bg-paper-sunken",
           )}
-          style={{ position: "relative", borderRadius: 14, padding: 4, display: "flex", alignItems: "center", gap: 4 }}
+          style={{ position: "relative", borderRadius: 14, padding: "4px 0", display: "flex", alignItems: "center" }}
         >
 
           {/* Attach menu — absolutely above the compose box (empty/closed on a completed task).
@@ -1932,33 +2113,16 @@ function BranchTimeline({
           {/* + button — direct flex child, no wrapper div */}
           <button
             ref={plusBtnRef}
+            type="button"
             aria-label="Add a subtask or attachment"
             aria-expanded={plusMenuOpen}
-            className="touch-target"
+            className={COMPOSE_BUTTON}
             onClick={() => setPlusMenuOpen((v) => !v)}
-            style={{
-              width: 32, height: 32, borderRadius: 10, border: "none",
-              display: "flex", alignItems: "center", justifyContent: "center",
-              cursor: "pointer", flexShrink: 0,
-              background: plusMenuOpen ? "var(--pl-line)" : "transparent",
-              color: plusMenuOpen ? "var(--pl-ink)" : "var(--pl-ink-subtle)",
-              transition: "background 120ms, color 120ms",
-            }}
-            onMouseEnter={(e) => {
-              if (!plusMenuOpen) {
-                (e.currentTarget as HTMLButtonElement).style.background = "var(--pl-gray-100)"
-                ;(e.currentTarget as HTMLButtonElement).style.color = "var(--pl-ink-muted)"
-              }
-            }}
-            onMouseLeave={(e) => {
-              if (!plusMenuOpen) {
-                (e.currentTarget as HTMLButtonElement).style.background = "transparent"
-                ;(e.currentTarget as HTMLButtonElement).style.color = "var(--pl-ink-subtle)"
-              }
-            }}
             title="Attach"
           >
-            <Plus size={16} strokeWidth={2.2} />
+            <span className={cn(COMPOSE_TILE, plusMenuOpen ? "bg-line text-ink" : "text-ink-subtle group-hover/compose:bg-gray-100 group-hover/compose:text-ink-muted")}>
+              <Plus size={16} strokeWidth={2.2} aria-hidden />
+            </span>
           </button>
 
           <textarea
@@ -1994,31 +2158,33 @@ function BranchTimeline({
                   : COMMENT_MAX
             }
             disabled={submitting}
-            className="field-naked"
+            className={cn("field-naked", markdownStyles.composer)}
             style={{
               flex: 1, background: "transparent", border: "none",
               minWidth: 0, minHeight: 44, padding: compactActions ? "10px 4px" : "11px 10px", fontSize: 14, fontWeight: 500, lineHeight: 1.5,
               fontFamily: "inherit", color: "var(--pl-ink)",
-              resize: "none", maxHeight: 80, overflowY: "auto",
+              resize: "none", maxHeight: "var(--branch-input-height, 80px)", overflowY: "auto",
             }}
           />
+          {composeMode === "text" && (
+            <button type="button" className={COMPOSE_BUTTON}
+              aria-expanded={formatting} aria-label="Format message" title="Format message" disabled={submitting}
+              onClick={() => { setPlusMenuOpen(false); setFormatting(open => !open) }}>
+              <span className={cn(COMPOSE_TILE, "text-sm font-bold", formatting ? "bg-accent-surface text-accent" : "text-ink-muted group-hover/compose:bg-gray-100")}>Aa</span>
+            </button>
+          )}
           <button
+            type="button"
             onClick={handleSubmitWithMode}
-            className="touch-target"
+            className={COMPOSE_BUTTON}
             aria-label={composerText.submit}
             disabled={!newContent.trim() || submitting}
-            style={{
-              width: 32, height: 32, borderRadius: 10, border: "none",
-              display: "flex", alignItems: "center", justifyContent: "center",
-              cursor: newContent.trim() && !submitting ? "pointer" : "default",
-              background: newContent.trim() && !submitting ? composeAccent : "var(--pl-line)",
-              flexShrink: 0,
-              transition: "background 120ms",
-            }}
           >
-            {submitting && composeMode === "subtask"
-              ? <Loader2 size={14} color="var(--pl-paper)" className="animate-spin" />
-              : <Send size={14} color={newContent.trim() && !submitting ? "var(--pl-paper)" : "var(--pl-ink-subtle)"} />}
+            <span className={COMPOSE_TILE} style={{ background: newContent.trim() && !submitting ? composeAccent : "var(--pl-line)" }}>
+              {submitting && composeMode === "subtask"
+                ? <Loader2 size={14} color="var(--pl-paper)" className="animate-spin" />
+                : <Send size={14} color={newContent.trim() && !submitting ? "var(--pl-paper)" : "var(--pl-ink-subtle)"} />}
+            </span>
           </button>
         </div>
       </div>
@@ -2107,6 +2273,8 @@ function MenuActionItem({ icon, iconBg, title, subtitle, pending, disabled, onCl
 
 /* ── Day separator ── */
 function DaySeparator({ label }: { label: string }) {
+  const present = useIsPresent()
+  if (!present) return retiredRow()
   return (
     <motion.div layout="position" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: TWEEN_FAST }} transition={FEED_ROW_TRANSITION} style={{ position: "relative", display: "flex", alignItems: "center", padding: "10px 0 6px", marginLeft: -RAIL_GUTTER, zIndex: 1 }}>
       <span style={{
@@ -2133,9 +2301,15 @@ function DaySeparator({ label }: { label: string }) {
 
 /* ── System event ── */
 const SYSTEM_MARKER = 22
-/** A plain feed row: a short fade-rise in, a fade out, and a critically damped glide when rows around it change. */
+/** Keep the layout node during exit while immediately removing deleted or relocated text. */
+function retiredRow() {
+  return <motion.div layout="position" hidden exit={{ opacity: 0 }} transition={TWEEN_FAST} />
+}
+
 const FEED_ROW_TRANSITION = { ...TWEEN_FAST, layout: SPRING_LAYOUT }
 function SystemEvent({ comment }: { comment: TodoComment }) {
+  const present = useIsPresent()
+  if (!present) return retiredRow()
   const Icon = getSystemEventIcon(comment.content)
   // System comments carry no stored author name (the name is inline in the sentence), so render
   // the sentence as-is and bold the leading name when one is present.
@@ -2421,8 +2595,9 @@ function SubtaskCard({
       // every frame. The feed's LayoutGroup closes the gap with a glide once the exit ends.
       layout="position"
       ref={nodeRef}
+      tabIndex={-1}
       inert={!present}
-      className={flash ? "reply-flash" : undefined}
+      className={flash ? cn("reply-flash", markdownStyles.jumpTarget) : undefined}
       initial={{ opacity: 0, y: 8, scale: 0.98 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, scale: 0.96, transition: TWEEN_FAST }}
@@ -2874,7 +3049,6 @@ function ReplyQuote({
   comment: TodoComment
   onJump?: (type: ReplyTargetType, id: string) => void
 }) {
-  const [hovered, setHovered] = useState(false)
   if (!c.replyToType || !c.replyToId) return null
 
   const isSubtask = c.replyToType === "subtask"
@@ -2886,8 +3060,7 @@ function ReplyQuote({
     <button
       type="button"
       onClick={() => { if (clickable) onJump!(c.replyToType!, c.replyToId!) }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      className="bg-gray-100 enabled:hover:bg-gray-200 enabled:focus-visible:bg-gray-200"
       tabIndex={clickable ? 0 : -1}
       disabled={!clickable}
       aria-label={clickable
@@ -2900,7 +3073,6 @@ function ReplyQuote({
         display: "flex", alignItems: "center", gap: 7,
         width: "100%", boxSizing: "border-box", textAlign: "left",
         marginBottom: 6, padding: "5px 9px 5px 8px",
-        background: clickable && hovered ? "var(--pl-gray-100)" : "var(--pl-gray-100)",
         border: "none",
         borderLeft: `2.5px solid ${accent}`,
         borderRadius: 10,
@@ -2939,9 +3111,9 @@ function ReplyQuote({
         fontStyle: deleted ? "italic" : "normal",
         whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
       }}>
-        {c.replyToPreview || (deleted
+        {deleted
           ? (isSubtask ? "Subtask deleted" : "Message deleted")
-          : "")}
+          : (c.replyToPreview || "Reply to message")}
       </span>
       {deleted && (
         <span style={{
@@ -2991,12 +3163,8 @@ function ReplyThread({
   onEditStart, onEditCancel, onEditSave, onEditContentChange, onDelete, onReplyTo, onQuoteJump,
 }: ReplyThreadProps) {
   const present = useIsPresent()
-  const liveMessages = useContext(LiveMessages)
   if (!replies.length) return null
-  // Keep the registered motion node until AnimatePresence finishes the exit batch.
-  if (!present && replies.some(r => liveMessages.has(r.comment.id))) {
-    return <motion.div layout="position" hidden exit={{ opacity: 0 }} transition={TWEEN_FAST} />
-  }
+  if (!present) return retiredRow()
 
   const isSub = variant === "subtask"
   const line  = lineColor ?? THREAD_LINE
@@ -3130,14 +3298,12 @@ function MessageItem({
   avatarSize = 26, avatarLeft = RAIL_CENTER - RAIL_GUTTER - 26 / 2, showQuote,
   onEditStart, onEditCancel, onEditSave, onEditContentChange, onDelete, onReply, onQuoteJump,
 }: MessageItemProps) {
+  const editRef = useRef<HTMLTextAreaElement>(null)
   const [hovered, setHovered] = useState(false)
   const compactActions = useContext(CompactActions)
   const [actionsFocused, setActionsFocused] = useState(false)
   const present = useIsPresent()
-  const liveMessages = useContext(LiveMessages)
-  if (!present && liveMessages.has(c.id)) {
-    return <motion.div layout="position" hidden exit={{ opacity: 0 }} transition={TWEEN_FAST} />
-  }
+  if (!present) return retiredRow()
   const showActions = compactActions || hovered || actionsFocused
   const actionClass = "flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent hover:bg-line"
   const isEditing = editingId === c.id
@@ -3191,9 +3357,10 @@ function MessageItem({
   return (
     <motion.div
       ref={nodeRef}
+      tabIndex={-1}
       inert={!present}
       layout="position" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: TWEEN_FAST }} transition={FEED_ROW_TRANSITION}
-      className={flash ? "reply-flash" : undefined}
+      className={flash ? cn("reply-flash", markdownStyles.jumpTarget) : undefined}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       style={{
@@ -3258,7 +3425,12 @@ function MessageItem({
       {/* Body */}
       {isEditing ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {c.format === "markdown-v1" && (
+            <CommentFormatting input={editRef} source={editContent} disabled={submitting} onChange={onEditContentChange} />
+          )}
           <textarea
+            ref={editRef}
+            aria-label="Message source"
             value={editContent}
             onChange={(e) => onEditContentChange(e.target.value)}
             maxLength={COMMENT_MAX}
@@ -3289,6 +3461,8 @@ function MessageItem({
             }}>Cancel</button>
           </div>
         </div>
+      ) : c.format === "markdown-v1" ? (
+        <FormattedMessage source={c.content} />
       ) : (
         <p style={{
           fontSize: 14, lineHeight: 1.55, fontWeight: 500, color: "var(--pl-ink)",

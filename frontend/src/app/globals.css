@@ -97,7 +97,7 @@
 
      Replaces eight separate indicators that each measured between 1.12:1 and
      2.44:1 against their background — all below the 3:1 that WCAG 2.2 §2.4.11
-     requires. This one measures 18.88:1 on paper.
+     requires. This one measures 19.80:1 on paper.
 
      Components must NOT set `focus:outline-none`: Tailwind compiles that to a
      *transparent* outline (for forced-colors mode), which overrides the colour
@@ -110,6 +110,28 @@
     outline-offset: 2px;
     box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.9);
     border-radius: inherit;
+  }
+
+  /* Match native controls to the paper palette. Forced-colour mode keeps its system palette. */
+  @media (forced-colors: none) {
+    :root { accent-color: theme("colors.accent"); }
+  }
+
+  /* Standalone links stay identifiable in monochrome. Component utilities
+     take priority, including controls that already carry a directional icon. */
+  :where(a.text-accent) {
+    text-decoration-line: underline;
+    text-decoration-color: theme("colors.line-strong");
+    text-underline-offset: 0.2em;
+  }
+  :where(a.text-accent:hover, a.text-accent:focus-visible) {
+    text-decoration-color: currentColor;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :where(a, button, summary, [role="tab"], [role="option"]) {
+      transition-property: background-color, border-color, color, text-decoration-color;
+      transition-duration: theme("transitionDuration.fast");
+    }
   }
 
   /* Text selection styling */
@@ -677,14 +699,14 @@
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-  background: theme("colors.accent-surface");
+  background: theme("colors.ink");
   opacity: 0;
   animation: surface_flash 1200ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 @keyframes surface_flash {
   0%   { opacity: 0; }
-  25%  { opacity: 1; }
+  25%  { opacity: 0.08; }
   100% { opacity: 0; }
 }
 

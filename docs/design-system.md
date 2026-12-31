@@ -1,11 +1,14 @@
 # Planora Design System
 
-Every visual value the product ships, where it comes from, and the rule it obeys.
+Planora uses ink on paper. The floating bar keeps your place, the ink check
+records a completion and the same task opens into its editor. Those three
+gestures give the interface its character. Keep the text, the pointer target
+and the reader's place steady while the object changes.
 
-This is not a style guide anyone can ignore. The values live in one TypeScript file,
-the Tailwind theme is derived from it, and source-reading tests enforce specific
-contracts. Those tests cover the checks they implement; passing them does not prove
-that every statement in this guide or every rendered state is correct.
+Start with the [screen map](#screen-map) to find the action and its return path.
+Use [colour and state](#graphite-and-state) to distinguish a selection from
+keyboard focus, [interaction timing](#interaction-timing) to choose a transition,
+and the [review sequence](#review-sequence) to check a change in context.
 
 | Thing | File |
 |---|---|
@@ -15,18 +18,19 @@ that every statement in this guide or every rendered state is correct.
 | Motion, derived from the tokens | `frontend/src/lib/animations.ts` |
 | The rules, enforced | `frontend/src/test/quality/design-tokens.contract.test.ts` |
 
-> Token values and component contracts were checked against source on 2026-10-06.
-> Contrast ratios against `paper` (`#ffffff`) are palette calculations. Browser
+> The graphite palette and screen map reflect the source on 2026-12-31.
+> Contrast ratios are calculated from the specified solid colours. Browser
 > counts, bundle sizes, CLS/LCP values and defect totals quoted below belong to the
-> earlier fixture-based UI audit; this documentation pass did not repeat that matrix.
-> Keep the commit, date, command and environment with every measurement; rerun the
-> [interface checks](../tools/ui-audit/README.md) before relying on old figures.
+> earlier fixture-based UI audit. This documentation pass did not repeat that matrix.
+> Keep the commit, date, command and environment with every measurement.
+> Rerun the [interface checks](../tools/ui-audit/README.md) before relying on old figures.
 
 ---
 
 <!-- contents:start -->
 ## Contents
 
+- [Screen map](#screen-map)
 - [1. The five rules](#1-the-five-rules)
 - [2. Colour](#2-colour)
 - [3. Type](#3-type)
@@ -48,6 +52,28 @@ that every statement in this guide or every rendered state is correct.
 - [See also](#see-also)
 <!-- contents:end -->
 
+## Screen map
+
+Use these acceptance criteria when changing a screen. Each row describes
+the main action, the motion that explains it and what to verify on return.
+
+| Surface | First read and main action | What moves | What must survive |
+|---|---|---|---|
+| Home and sign-in | See a working example, then continue to sign-in or recovery | The example changes inside its frame. The recovery marker follows the current step | The sign-in frame, field labels and a usable next action with motion reduced |
+| [Navigation](#the-app-shell) and search | Find the current destination or type a query | The ink drop moves between primary tabs. The menu unfolds at its trigger | First keystroke, current result and a clear way back to the trigger |
+| Dashboard | Read the personal count, then inspect a deadline or a day | The headline and weekly bars arrive once. Only changed quantities update afterwards | The active list has its own count, including shared tasks. A failed request never looks like zero |
+| Tasks and categories | Scan deadlines and audience, create a task or open its card | The check draws, neighbours close a gap and a card expands into its editor | Task identity, filter, scroll position and a visible destination after deletion |
+| Branch and comments | Read the task, follow a quote or reply | A short mark locates the source. A new message follows the reader only at the end of the list | The draft, reading position and current revision of every visible quote |
+| [Insights](#dashboard-and-insights) | Choose a period, select a date and inspect its tasks | Bars grow from the baseline. Date labels, values and hit areas stay fixed | The selection, address, detail heading and rows agree after a refresh or midnight |
+| [Focus](#focus-and-the-weekly-plan) | Read the active task and clock, then pause, switch or plan | The plan fill follows completed tasks. The clock uses steady, equal-width digits | The timer keeps its place during a period change. A draft survives a background refresh within its session |
+| [Chats](#conversations-and-links) | Find a person, read the thread and reply | A match gets a local outline. A quote takes the reader to the original and back | Search, draft, attachment and delivery status stay distinguishable through a retry |
+| Profile and Connect | Find a setting, manage friends or show a one-time code | Profile sections arrive as reached. The code changes in its own frame | Anchor targets clear the bar. A code with unknown validity stays hidden |
+
+On a phone, follow the same reading order in one column. Keep the next action
+beside its result. On a wide screen, pair a chart with its selection or a timer
+with its plan. A second column should shorten the distance between a decision
+and its consequence. Preserve that order in the DOM for keyboard navigation.
+
 ## 1. The five rules
 
 These are the constitution. Each is enforced by a named test, and each exists because
@@ -63,28 +89,31 @@ something measurably went wrong without it.
 
 ### The `@colour-data` exemption
 
-Five files legitimately contain colour literals, because in them colour is **data**,
-not theme:
+The exemption covers values that describe stored data, example data or a
+colour space. Keep this boundary small so a palette change never rewrites
+a person's category choices.
 
 | File | What the colours are |
 |---|---|
-| `components/todos/edit-todo-modal/utils.ts` | The twelve category swatches a user picks from. Their choice, stored against their data. |
-| `lib/notifications/types.ts` | Per-notification-type tints. Identity, the way an app icon is identity. |
+| `components/todos/edit-todo-modal/utils.ts` | Category swatches. A saved choice belongs to the user and survives theme changes |
+| `lib/notifications/types.ts` | Notification identity. Messages, replies and new subtasks use graphite tones with different glyphs. Completion and review use their own state marks |
+| `lib/demo/state.ts` | Example category colours used by the sandbox |
 | `lib/utils.ts` | WCAG luminance coefficients and sRGB transfer breakpoints, used to decide ink over a user's chosen colour. |
 | `components/todos/edit-todo-modal/color-picker.tsx` | The six primaries of the HSL wheel. Coordinate space, not a palette. |
-| `lib/icon-map.ts` | The default colour attached to a newly created category. The user owns it from the moment it is theirs. |
+| `lib/icon-map.ts` | Category icon names. The starting swatch for a new category comes from `components/categories/category-look.tsx` |
 
-Each carries an `@colour-data` marker in a comment with its reason, and the contract
-test keys off that marker rather than a list held elsewhere. Three separate sweeps
-have corrupted these values by mistaking them for theme; the exemption is kept next to
-the values so the next person editing them sees it.
+Keep an `@colour-data` marker beside each definition with its reason.
+Consumers such as `components/notifications/notification-badge.tsx` may
+mention the marker when explaining the tint they receive. They still use
+the shared elevation, spacing, focus and motion tokens.
 
 ---
 
 ## 2. Colour
 
-The product has **one** saturated colour (`alert`) and **one** accent. Everything else
-is a neutral. Restraint is the design, not a limitation.
+The interface uses a neutral scale from paper through graphite to ink.
+Reserve red, amber and green for meaning. Category colours belong to the
+person who chose them. Keep those colours intact when the theme changes.
 
 ### Ink — text and marks
 
@@ -127,9 +156,10 @@ Reusing `ink-muted` on `#171717` measured 2.29:1, which is why `paper-muted` and
 
 | Token | Value | Contrast | Means exactly |
 |---|---|---|---|
-| `accent` | `#0369a1` | 5.93:1 | Links, active tab, selection, and the frame of a shared task. The previous `#0ea5e9` measured 2.77:1 and could not carry text |
-| `accent-surface` | `#e0f2fe` | — | A **background fill**. Eight places used it as a text colour at ~1.2:1 |
-| `alert` | `#b91c1c` | 6.47:1 | Overdue, or a destructive action being confirmed. Nothing else |
+| `accent` | `#262626` | 15.13:1 on paper | Graphite for links, selected controls and the shared-task frame |
+| `accent-surface` | `#ededed` | 1.17:1 against paper | A quiet fill behind a separate selection cue |
+| `accent-ink` | `#ffffff` | 15.13:1 on accent | A label or icon on solid graphite |
+| `alert` | `#b91c1c` | 6.47:1 | Time-critical tasks, failed actions and destructive confirmations |
 | `alert-surface` | `#fef2f2` | — | Background behind alert content |
 | `positive` | `#15803d` | 5.02:1 | Confirmation. State, never decoration |
 | `positive-surface` | `#f0fdf4` | — | Background behind positive content |
@@ -139,6 +169,39 @@ Reusing `ink-muted` on `#171717` measured 2.29:1, which is why `paper-muted` and
 
 **A `-surface` token is a background.** It is never a text or icon colour. The rule is
 mechanical: if a token's name ends in `-surface`, `text-*` and icon `color` are wrong.
+
+### Graphite and state
+
+Keep application accents neutral across navigation, links, charts, native
+controls, reply highlights and notification marks. Avoid a blue wash, glow
+or ring on hover, focus and selection. Leave forced colours to the operating
+system. A person's chosen category swatch or an image may contain any hue.
+Keep that hue on the identifying mark. A task in a sky-coloured category
+gets the same neutral shadow as its neighbours, including in search previews.
+
+Start a new category in graphite. Show the default explicitly in the
+swatches. Keep the dialog, focus indicator and primary action neutral.
+When a person picks a colour, update the sample and icon together. Reopening
+a saved category must show the exact saved choice. On a narrow screen, leave
+enough room for both field prompts before adding a decorative icon.
+
+Graphite and primary ink are only **1.18:1** apart. On a selected surface,
+`accent` reaches **12.93:1** and `ink-muted` reaches **6.67:1**. Use these for
+text there. `ink-subtle` falls to **4.05:1** on that fill. Recalculate the
+actual composite when layering translucent colours.
+
+| State | Visible cue at rest | On interaction |
+|---|---|---|
+| Link within text | Underline with a clear offset | Darken the rule on hover. Retain the shared focus indicator |
+| Current destination | Solid ink shape and paper label, or a current mark in a menu | Move the marker once. Hover on another target leaves the current one legible |
+| Selected day or filter | Underline, outline or check together with the fill and pressed state | Keep the mark after focus moves to the result |
+| Keyboard focus | Shared outline with a light halo, or the field's own focus shape | Move immediately with the keyboard. Leave the existing selection visible |
+| Shared or urgent task | Frame plus audience or deadline text | Keep the frame visible inside a selection outline |
+| Pending, failed or accepted | Stable action width and a short status in words | Preserve the draft during uncertainty. Show a recovery action next to the status |
+
+Highlights announce a location. Keep the target text readable throughout the
+flash, including the brightest frame. In a chart, give every segment a named
+row and count. The order of the rows must match the order of the segments.
 
 ### The neutral ramp
 
@@ -393,6 +456,46 @@ or that every current animation is a transform/opacity-only tween.
    `VARIANTS_MODAL` and `VARIANTS_MODAL_BOUNCE`, both `TAP_PRESS` and
    `TAP_PRESS_ENHANCED`, and 30 of its 47 exports were used nowhere.
 
+### Interaction timing
+
+Give each action one moving object. The first frame acknowledges the input,
+the middle frames explain where it went and the final frame leaves a stable
+result. Use the durations from [Motion](#8-motion) and the existing entrance
+tiers. A user can interrupt any of these transitions.
+
+| Action | First frame | Movement and final frame | If interrupted |
+|---|---|---|---|
+| Press a button | Change the pressed state on contact | Use the shared Button press and release. A pending action keeps its width and accessible name | A cancelled press restores the control. A second press cannot duplicate a pending write |
+| Change a tab or period | Set the current label and keyboard state immediately | Move the existing indicator. Keep the controls in place while the result changes | Redirect motion from its present position. Only the latest request can update the result |
+| Open a menu | Anchor to the trigger edge | Unfold on `base` (220ms) and fold on `fast` (160ms). Keep the last frame until exit completes | A closing surface releases focus and hit testing. Reopening cancels the previous exit |
+| Open an editor or picker | Keep the origin card or button in place | Use [card to dialog](#93-card-to-dialog--the-shared-element) for a measured origin and the centred Overlay for a picker | Escape returns to a live trigger or the closest surviving heading. An expired exit cannot close the next dialog |
+| Change a count or chart | Reserve the final space and expose the new value to assistive technology | Roll the changed count or grow the mark from its baseline. Leave the label still | Coalesce rapid updates. Background polling never replays the page entrance |
+| Follow a quote or section link | Identify the destination and preserve a route back | Scroll once, below the floating bar. Mark only the destination | A wheel, touch or navigation change ends the old trip. A removed target gets an explanation |
+| Receive a remote edit | Keep the visible row and caret as anchors | Update the affected text or close the gap around a removed item | A late reply cannot restore deleted content or overwrite newer input |
+
+Use the [reduced motion](#reduced-motion) path for every row. Keep the final
+shape, selection, progress and focus. Remove travel, staged delays, rolling
+digits and automatic smooth scrolling. A user who turns the preference on
+during an animation must still reach a usable state.
+
+#### From hover to a confirmed change
+
+On a fine pointer, let a primary Button rise by 2px on hover. Its label and
+icon move together. On press, use the existing 0.96 scale. Keep adjacent
+buttons still. A row inside a moving list uses a local change of fill so
+the pointer can cross several rows without chasing a moving target.
+
+On touch, show the action before contact. The first tap should work. A drag
+that becomes a scroll cancels the pressed state. On a keyboard, draw the
+focus indicator immediately and reserve the press for activation.
+
+For a slow write, leave the label in the layout while the busy indicator
+takes its place. On success, animate the changed object once. For example,
+checking a task draws the tick. A matching update from another tab leaves
+that tick settled. If the write fails, keep the same target in reach and
+put the retry beside an explanation. If delivery is uncertain, offer a way
+to check the result before repeating the action.
+
 ### Presence: what leaves must be measured
 
 Every "smooth, then it snaps" in this product has had the same cause: a layout change
@@ -447,10 +550,11 @@ CSS (`.dropdown-surface` in `globals.css`) and kept mounted through its exit by
 3. **One layer, first frame to last.** `will-change: transform, opacity` keeps the surface
    composited for its whole life, so the end of the motion changes nothing on screen — no
    re-rasterised text at the moment it stops.
-4. **The presence is honest.** `useExitPresence` unmounts on the surface's own `animationend`
-   (a row's bubbling one does not count) and falls back to a timer when no animation runs, so
-   an invisible surface is never left behind catching clicks. The phone menu's scrim fades on
-   the same presence with `.backdrop-surface`.
+4. **Separate visibility from input.** `useExitPresence` waits for the surface's
+   own `animationend` and falls back to a timer. Close the interactive layer as
+   soon as the menu closes. In the navigation bar, `inert` covers the departing
+   menu and the phone backdrop. Tab must reach the next visible control even
+   while the last frames are still painting.
 5. **A capped sheet never shows a passing scrollbar.** A sheet that can scroll is a clipping
    frame (`.dropdown-frame`, `overflow: hidden`) round one scroller (`.dropdown-scroll`). Never
    make the animated surface its own scroller: its content's 4px entrance drift is scrollable
@@ -698,9 +802,8 @@ what the server does. Changing audience animates `pathLength`/`pathOffset` over 
 `emphasized`, so the user watches the circle open wider or narrow — legible in peripheral vision
 before any of the words has been read.
 
-Geometry, not hue. A privacy scale painted green/amber/red would compete with `alert`
-for the product's one saturated colour and collapse under dichromacy the way the old
-five-colour priority palette did.
+The arc expresses audience size even without colour. Keep a readable audience
+label with it so the same information survives a small icon or forced colours.
 
 ### 9.6 Undo instead of confirmation
 
@@ -855,7 +958,7 @@ viewports: worst LCP 3.9–9 s → under 500 ms.
 | Thing | Why |
 |---|---|
 | An ancestor of a page's fixed controls | Measured above: a transform costs 16× the CLS for an 8px rise |
-| Colour changes through framer-motion | Not composited. `transition-colors duration-fast` in CSS costs nothing |
+| Colour changes through framer-motion | Use a scoped CSS colour transition over `fast`. Check the paint area when a large surface changes |
 | Anything on a list at rest | A list that breathes is a list that cannot be read |
 | Error states, beyond the page's arrival | An error is not a moment to celebrate the animation system. An error panel arrives in its place like the block it stands in for — it would be stranger to pop in while everything round it rises — and gets nothing of its own: no shake, no bounce |
 | The outgoing half of a route change | Nothing in the App Router keeps it alive long enough |
@@ -1010,10 +1113,17 @@ The default control is 44px, not 40, because 44 is the project's touch target
 (aligned with WCAG 2.5.5 Target Size (Enhanced), Level AAA), and
 two thirds of this product's interactive elements once measured under 44×44 at 390px.
 
-**The one exception is a month grid on the narrowest phone.** At 360px the branch page's
-calendar has about 290px for seven day cells, so each is 40px wide (and 44px tall) with 2px
-between them. `.touch-target` cannot help — the enlarged areas would overlap the next day's —
-and the cells stay well above WCAG 2.5.8's 24px minimum. From 390px every day is 44px or wider.
+**Seven-column calendars need a width check.** At 360px the branch calendar
+has about 290px for seven days. Each cell is about 40px wide and 44px tall.
+Measure the actual cells inside Insights too, including panel padding and
+gaps. Let the whole column or cell receive the tap. Never expand one day
+over another. Keep the date, count and full accessible name together.
+When space is tight, provide the same data in a readable list or table.
+
+The Markdown toolbar can wrap. Keep each formatting button, link inspector
+and address action at least 44px on a coarse pointer. Give Preview a new
+line before shrinking controls or allowing them to overlap. Check the first
+and last buttons at 320px with a long draft and the keyboard open.
 
 ### The `.touch-target` utility
 
@@ -1038,8 +1148,23 @@ Two things will silently defeat it:
 - **`overflow: hidden` on the control clips it.** The pseudo-element extends past the
   element's box, and clipping cuts the hit area straight back to the painted size.
 
-Do **not** use it on controls closer than 8px to a neighbour — the expanded areas would
-overlap and steal each other's taps. Those need real spacing.
+**Check the space between neighbouring targets.** Each centred target
+expands by `max(0, (44 − size) / 2)` on each side. Add the two facing
+expansions to find the required gap, using widths across a row and heights
+in a column. Use the actual hit boxes if a target is offset.
+
+| Neighbours | Minimum gap between visible boxes |
+|---|---|
+| Two 32px buttons | 12px |
+| Two 36px buttons | 8px |
+| A 32px button beside a text field | 6px |
+| Two controls with real 44px boxes | 0px for hit testing. Keep their labels visually separate |
+
+For example, two 32px buttons with a 4px gap put the centres of Format and
+Send only 36px apart. Their expanded targets overlap by 8px. Check both
+sides of the boundary with a draft in the composer and Send enabled.
+Test the edges as well as the centres. A tap inside Format must never send
+the draft.
 
 ---
 
@@ -1230,13 +1355,18 @@ geometry with the rendered `Wordmark` and check PNG dimensions, the top cut and 
 
 ### The app shell
 
-Every signed-in route renders inside `app/(app)/layout.tsx` → `AppShell`
-(`components/layout/app-shell.tsx`): the droplet bar, `<main id="main">`, and one column,
-`.container-app` — the same `max-w-6xl` column as the landing page and the auth frame. The
-route group exists so the router keeps the bar mounted across the five routes — it stays
-still, its ink drop flows to the new tab, and only the page arrives, part by part, on the
-timeline `app/(app)/template.tsx` starts (§ 9.13; never on a wrapper of the page, because
-these pages have fixed controls).
+Routes in `app/(app)/layout.tsx` share `AppShell`
+(`components/layout/app-shell.tsx`), the droplet bar, `<main id="main">` and
+`.container-app`. That is the same `max-w-6xl` column as the landing page
+and the auth frame. The router keeps the bar mounted across these routes.
+The ink drop moves to the new primary tab. The timeline in
+`app/(app)/template.tsx` brings in the page piece by piece (§ 9.13).
+Keep transforms off any wrapper that contains fixed controls.
+
+Dashboard, Tasks and Categories are primary tabs. Insights, Focus and Chats
+live together in the workspace links in the account menu and phone sheet.
+Profile has its own action. Preserve the same names, icons and order on both
+devices. Connect has a separate route so a friend can open a scanned code.
 
 Every page starts with `PageHeader` (`components/layout/page-header.tsx`): the eyebrow in
 `FIELD_LABEL_CLASS`, one `h1` at `title` on phones and `display-sm` from `sm`, an optional
@@ -1447,11 +1577,11 @@ actions; `docs/features.md` § Command palette has the behaviour. The design dec
   in from 42% of the way. Closing fades the content first and folds the bare surface
   into the button, re-measured, in 220ms. From the keyboard it drops in 12px from above.
   The scrim is the dialogs' `.backdrop-surface`.
-- **The droplet's language.** The selected tab is the app bar's ink drop (`layoutId`,
-  `SPRING_STANDARD`); the highlighted row is a lighter drop, `ink/5`, that glides from
-  row to row instead of switching, and glows in the task's category colour the way a
-  task card does under the pointer. The preview column carries the same colour as a soft
-  blur behind its corner, cross-fading between tasks on one mounted element.
+- **The droplet's language.** The selected tab uses the app bar's ink drop
+  (`layoutId`, `SPRING_STANDARD`). A lighter `ink/5` surface follows the
+  highlighted row. Keep the row and preview shadows neutral. A visible
+  category can show its own colour on the identifying mark. A hidden result
+  must never reveal the category through a tint, blur or shadow.
 - **Matched letters are marked**, on a `warn/20` highlighter with `rounded-[3px]`, so a
   fuzzy match reads as deliberate rather than random. `warn-surface` was too pale to see
   on the highlighted row.
@@ -1611,17 +1741,22 @@ announcement.
 
 ### `SelectionBar` — the count before the verb
 
-A menu hides how many rows an action is about to touch behind a click, and "delete" is
-not a word anybody should read without that number beside it. The count is larger than
-the labels and rolls when it changes, so a selection that grew while the user was
-reading cannot be missed.
+Show how many tasks are selected before asking what to do with them.
+Roll only the count when it changes. If only one of three tasks can be
+deleted, keep **Delete 1** visible beside the total. The accessible name
+includes the affected count. Bulk actions always require an explicit press.
 
-**No shortcut triggers a bulk action.** A destructive keystroke acting on an invisible
-set is the one keyboard affordance that cannot be taken back.
+At 320px, keep the count, Complete, Delete and the clear button in view
+together. Shorten the count label or use a second row before clipping an
+action. Each control needs its full 44px target. Check the right edge of
+the last button against the bar itself. A page can fit its viewport while
+the actions inside a scrollable bar are hidden.
 
-It sits on the `sticky` tier, not `toast`, and while it is up it publishes its height as
-`--pl-dock-clearance`: the undo a bulk delete raises appears above the bar, not on top of
-it.
+The bar sits on the `sticky` tier. It publishes its measured height through
+`--pl-dock-clearance` so Undo can appear above it. When the bar first opens
+or changes height, keep the keyboard cursor and the active task's controls
+clear of both the bar and the safe area. Move the list only as far as
+needed. A touch selection should leave the content under the finger still.
 
 ### `CreateTodoPanel` — one task-create surface
 
@@ -1634,10 +1769,11 @@ title; pointer opening keeps its existing focus behavior. See § 9.7 and
 
 ## 13. The two devices
 
-Planora is used on exactly two devices and they are not the same product with
-different margins. The phone is the device of the hands: a person captures something
-while standing up, and glances at what is late. The desktop is the device of the head:
-the same person sits down, plans, and works through a list.
+Design for two common situations. On a phone, someone may capture a task
+with one hand or glance at what is late. On a desktop, the same person may
+compare deadlines and work through a list by keyboard. A tablet or a narrow
+desktop window can combine these needs. Use available space to choose the
+layout and input capabilities to size the controls.
 
 ### The phone: reachability decides the layout
 
@@ -1754,6 +1890,112 @@ The small decisions that are wrong in most products, and where they are made her
 | A count of people | Faces up to four, then `+N` | `PresenceRow` |
 | Nothing | A `StatusPanel`, never an empty container | `StatusPanel` |
 
+### Dashboard and Insights
+
+The overview reserves space for the result, chart and retry state before the
+requests finish. The headline and deadline buttons use the same set of owned
+tasks. Active tasks below can include work shared by others. Keep the two
+counts visually attached to their own labels. A week of zeroes and an
+unavailable week must look different.
+
+The seven bars on Dashboard share one tab stop. Arrow keys move by day,
+Home and End move to the edges and Enter opens that exact archive day.
+Only the personal report offers this shortcut. Older gateways have a
+different task scope and keep a read-only chart.
+Insights shows seven completed local days or four groups of seven days.
+The daily map prints dates and counts on all 28 buttons. Colour reinforces
+the counts. A pressed state and an outline identify the chosen day. Each timing
+segment has a labelled row that opens the matching tasks. The due strip uses
+calendar dates, always starting tomorrow, with absolute counts below its bars.
+The on-time fraction excludes undated tasks and always states its denominator.
+The daily table preserves every number at both scales. A chart selection has
+a visible label, pressed state and a corresponding list. Arrow keys move
+between columns. Home and End reach the boundaries. The selected column
+has an underline as well as color. On small screens the link below the chart
+moves focus to the list. Deadline buttons also focus their result. Appending
+another page moves focus to the first newly loaded title.
+
+Use the shared panel entrance and reduced motion behavior. Keep the labels
+and hit targets still while a bar moves. A new measurement cannot briefly
+display yesterday’s numbers as today’s result. Display an obsolete selection
+as a refresh action and remove its rows.
+
+#### From a number to the matching tasks
+
+| Selection | What the number counts | How to keep the reader oriented |
+|---|---|---|
+| Archive day | Tasks still closed whose completion falls on that local day | Underline the day and repeat its full date and count above the result |
+| Four-week view | Four consecutive seven-day groups ending yesterday | Keep the 28 individual dates available in the daily map and table |
+| Open deadlines | Overdue, today, later and undated tasks | The seven upcoming dates start tomorrow. When tomorrow becomes today, carry the selection to Today and update the address |
+| Deadline timing | Early, on the day, late and undated closures | Keep the four rows in bar order. Show the on-time numerator and dated denominator. With no dated tasks, explain why there is no percentage |
+
+A deadline is a calendar label. A completion is an instant converted into
+the viewer's day. An end date of 12 March remains 12 March for someone west
+of UTC, even when their completion belongs to 11 March. Show the report zone
+next to the period. Distinguish an empty interval from a failed request and
+from a previous result awaiting verification.
+
+Keep the period control mounted during a refresh. Preserve the number of
+pages the reader opened and their scroll anchor. When access or membership
+may have changed, reserve space for rows while verifying them. Never leave
+old links active underneath the heading of a new selection.
+
+### Focus and the weekly plan
+
+The live timer answers “What am I working on?” and Recorded time answers
+“How much time is in this report?” Show the running or paused label beside
+the task. Keep the clock in tabular figures and out of live announcements.
+Put the report's cut-off time next to its total. Today belongs to the Focus
+period. The completed-day chart in Insights ends yesterday.
+
+Keep the primary action in place when Pause becomes Resume. If the task
+has closed, explain the change and leave Stop and Switch task within reach.
+Use a left-anchored fill and a written count for the weekly plan. A completed
+item has a check and an accessible state. The user can distinguish an open
+task link from its separate start button without hovering.
+
+Treat the unsaved selection as a draft. Keep its IDs in memory within the
+current session. Hide unavailable titles until access is checked again.
+After a temporary failure or a change of week, explain what changed and let
+the person review the selection before saving. A lost acknowledgement must
+offer a safe retry and a way to check the journal.
+
+### Conversations and links
+
+Use the sender name, alignment and corner shape to distinguish sides of a
+conversation. The paper fill supports those cues. Keep the unread marker,
+the current search match and keyboard focus visually distinct. A reader
+looking at an earlier message keeps their position when a new one arrives.
+Offer a direct route to the latest messages.
+
+| Action | Immediate feedback | Recovery or return |
+|---|---|---|
+| Follow a reply | Show the quoted source, keep its sender and time visible | Return to the reply. A removed source shows a deletion label with no old excerpt |
+| Find text | Highlight the visible words. Give a position within the matches | Closing search restores the trigger. A background refresh preserves the query |
+| Inspect a link | Keep the readable label and destination distinguishable | Reveal the full address on request. Excerpts and search use the visible text |
+| Attach a task | Show the attachment beside the draft and provide a removal control | Recheck access after returning. An uncertain retry states that it includes the original task |
+| Send | Keep the composer sized and the action locked while awaiting confirmation | Retry with the same command or check the latest history. Explicitly discarding a draft does not delete a delivered message |
+| Replace a friend code | Keep the square frame stable while the request runs | Hide an unconfirmed replacement and offer a fresh code. Describe only the version whose status is known |
+
+In a task branch, distinguish an unloaded original from a deleted one.
+Name **Load more messages** when another page is available. Keep the
+reader at the reply while the page loads. Following the quote again moves
+focus to the source with a single scroll. With reduced motion, show the
+source immediately with a static inset outline. In direct chats, preserve
+the return to the exact reply even when the thread opens a different page.
+
+When a mobile keyboard opens, keep the reply chip, input and Send reachable.
+Let the formatting preview scroll within its own area. Check that closing
+the preview leaves the caret on the same line and the last message visible
+for a reader who was already at the bottom.
+
+Across all these surfaces, a session or friendship change ends the old
+context. Clear its names, drafts, selections and return targets before
+showing the next person's content. A refresh within the same context
+should preserve input and focus.
+
+### Shared formatting
+
 **Pass an explicit locale for shared formatting.** `lib/datetime.ts` fixes `en-US`;
 an implicit locale can differ between the server and browser and cause a hydration
 mismatch. The helpers still use the runtime timezone, so locale pinning alone
@@ -1773,18 +2015,18 @@ once. It is worth reading as a worked example.
 
 | Element | Token | Rule it obeys |
 |---|---|---|
-| Surface | `bg-paper`, `border` (1px), `rounded-lg` via `Card`, `shadow-sm`, lift `y: -2` on hover. The hover shadow glows in the task's own colour — the category's, the accent while you work on it, alert when it is urgent — and is plain `shadow-lg` without one | Opaque: the page's background never shows through a task. The glow is the category colour at 20% in the two-layer card shadow, carried by a `--card-glow` custom property so the hover stays a class and CSS runs the transition; it used to be computed in JavaScript from a hover state, beside a `backdrop-blur` that re-rasterised the card under the pointer |
+| Surface | `bg-paper`, `border` (1px), `rounded-lg` via `Card`, `shadow-sm`, lift `y: -2` on hover | Keep the paper opaque and the elevation neutral. Confine category colour to the task's identifying marks. The shadow should never be needed to read the task's state |
 | Title | `body` on phones, `title-sm` from `sm`, `font-semibold`, `ink`, `line-clamp-3` | Shown in full up to three lines. It used to be cut at 40 characters in JavaScript whatever the card's width, so a wide card still read "battery for the smok…" |
 | Controls | The completion mark in a 32px rail: a stretched `1fr auto 1fr` grid with the circle in the middle row and the eye absolutely pinned below it on the same x centre. An active rail reserves 106px; open cards keep `p-5` | The circle stays at the card's vertical centre (error ≤0.5 CSSpx). The eye always stays directly below it, including sparse cards, with 23px left and 22px bottom insets. Two 44px hit areas just touch at the 148px card minimum and do not overlap — the eye's is moved 6px down into the bottom padding; taller cards keep their natural content height. The visible circle retains its existing spring and tap. Completed cards have neither an eye nor this rail minimum |
 | Chips | one shape: `h-6 rounded-sm border-line bg-paper-sunken px-2 text-caption font-semibold text-ink-muted` | Category, audience, workers, expected date and delay. There were five chip styles on one card; "in work" is the only tinted one (`accent-surface`), and delay the only warn one |
 | Completion control | `InkCheck`, 44 × 44 | The one multi-step entrance in the product |
 | Priority | `PriorityMeter` | Magnitude as filled length — never hue (rule 5) |
 | Category | `caption`, the user's own colour | `@colour-data`: their choice, stored against their data. Landing fixtures and sandbox responses supply the same name, icon and colour metadata; the sharing demo’s Home colour is `CATEGORY_COLOR_SWATCHES[1]`. A masked viewer copy carries none of the owner’s category metadata. |
-| Due date | `caption`, `tabular-nums`, one unbreakable line; the word "Overdue" in `alert` beside it | The product's one saturated colour, spent on the one thing that earns it. A range reads "Sep 24 – Sep 26" as one string, so it can no longer wrap between its dates |
-| The frame | `border-alert` when urgent, due today or overdue; `border-accent` when shared (named friends or all friends); `border-line` for a private task | **One meaning per colour.** Alert asks for action today and outranks everything; accent says other people can see it, so a list reads at a glance as "mine" and "ours". Work in progress is never the frame — it is the check and the workers chip. A multi-selection is an accent *outline* offset outside the card, so it never sits on the frame |
+| Due date | `caption`, `tabular-nums`, “Overdue” in `alert` beside the date | Keep a range such as “Sep 24 – Sep 26” together. Retain the written state when colour is unavailable |
+| The frame | `border-alert` when urgent, due today or overdue, `border-accent` when shared, `border-line` for a private task | Urgency takes precedence. The audience indicator stays visible on an urgent shared task. The check and workers chip show work in progress. Keep the frame, keyboard cursor and selection separately legible |
 | Presence | `PresenceRow` | One `sr-only` sentence, never a label per face |
 | Keyboard cursor | `outline-2 outline-offset-2 outline-ink` | An outline, not a ring: it follows `border-radius` without being told, and it is **not** the focus indicator — focus may legitimately be elsewhere while the list still has a cursor. Drawn only for the keyboard: a pointer press hides it |
-| Selection | `outline-accent` | `data-selected`, because `aria-selected` is not legal on a row that contains buttons |
+| Selection | `data-selected` with an inset mark or a check | Reserve the outside edge for the keyboard cursor. Follow the card's rounded corners on both edges. A shared or overdue frame stays visible between them |
 | The whole surface | — | Press records its rect for the dialog to grow from |
 
 Three things the card must not do, each of which it did at some point:
@@ -1817,26 +2059,20 @@ Each of these shipped. None produced a build error, a type error, or a failing t
 
 ### The escape hatches, and why each one is allowed
 
-Three rules in this document can be broken, and the product breaks each of them in a
-small, countable number of places. Naming them here is what keeps the count small: a
-scanner reporting twelve `!important` with no explanation teaches the reader to skim
-the section, and the thirteenth — the one that is wrong — goes in unnoticed.
+The following exceptions have specific owners. Review the reason for each
+new use against the current source. Counts from an earlier scan are historical.
 
-| Hatch | Uses | Why it is the only answer |
+| Exception | Owner | Review question |
 |---|---|---|
-| `!important` | **13**, all in `globals.css` | Four outrank a stylesheet the product does not own (`react-remove-scroll-bar` injects `margin-right: …px !important` to compensate for a disappearing scrollbar; ours lives on `<html>` and never disappears, so the compensation only shoves the page sideways). One pins mobile form controls to 16px, because iOS Safari zooms the whole page when a focused control is smaller and the fix has to outrank a Tailwind utility. Five are the reduced-motion kill switch, which by definition must beat every author style; the fifth zeroes the delay a dropdown's content and cascading rows wait on, which the other four do not shorten. |
-| Inline `style` | **388** in the earlier audit, 78% in `edit-todo-modal/` | Runtime geometry and component-specific dimensions not present in the named scales. Semantic colors should use `--pl-*` or tokens; geometry also contains literal dimensions. A source count of zero hex/`"white"` literals does not mean every inline value comes from a token. New code outside the branch editor generally uses utilities. |
-| A non-transform animation | **2 kinds** | `pathLength` on an SVG, because no transform turns an arc into a longer arc — the completion stroke, the weekly ring, the presence ring, the redaction arc. And `stroke-dasharray`/`pathOffset`, which is the same exception wearing a different name. |
-
-Everything else in the rules is absolute. `transition-all`: **0**. `dark:` utilities:
-**0**. Colour inside a motion variant: **0**. `box-shadow` inside a motion variant:
-**0**. CSS keyframes touching a non-composited property: **0 of 9**.
+| `!important` | `globals.css` | Does the override protect scroll lock, readable input size on iOS or the reduced-motion preference? |
+| Inline `style` | The component measuring geometry or rendering data | Does this value depend on live measurements or data? Use tokens and `--pl-*` for theme values |
+| SVG stroke animation | Checks, rings and audience arcs | Does `pathLength`, `stroke-dasharray` or `pathOffset` communicate a change that moving the whole shape cannot express? |
 
 Two data exemptions work the same way, declaring themselves in the file rather than in
 a list held elsewhere — a list goes stale the first time a file moves:
 
-- **`@colour-data`** — colour is the user's own choice or a coordinate space, not theme.
-  Five files. The contract test and the static scanner both read the marker.
+- **`@colour-data`** — [data and colour-space definitions](#the-colour-data-exemption)
+  have local explanations and a source marker.
 - **`@legacy-data`** — a string is stored data, not interface copy. One file: the
   keyword matcher that picks an icon for system events written before the UI moved to
   English. Those rows are still in the database verbatim and are never rewritten, so
@@ -1846,6 +2082,45 @@ a list held elsewhere — a list goes stale the first time a file moves:
 ---
 
 ## 18. Extending the system
+
+### Review sequence
+
+Review a short journey across screens before checking isolated controls.
+Use the same tasks, names and dates throughout. Include a long Cyrillic
+title, a multi-line link, a private task and a shared task due today.
+
+| Journey | Interrupt it here | Verify at the end |
+|---|---|---|
+| Dashboard → Insights → day → Show more | Change period during a read, then return after midnight | Date, address, selected mark, heading and rows agree. A stale page cannot append to the new one |
+| Tasks → card → editor → branch | Close during entry, open again and follow a quote beyond the loaded page | One dialog owns focus. The original is shown or the user gets a clear recovery action. The list returns to its anchor |
+| Tasks → J → Shift+J → J | Move the cursor off a selection while the action bar opens | The cursor moves to the next card. Both selected cards keep their marks. The full action labels, affected count and clear button fit at 320px |
+| Categories → New category → choose a swatch → Cancel | Open an existing category with a different colour, then return to creation | Both field prompts fit. The saved colour belongs to the existing category. A fresh form opens in graphite |
+| Branch → load two pages → read a middle message | Delete the day's first message and add another at the end before the next refresh | Keep one separator keyed by local date. Remove the deleted text immediately. The same line stays in place after the list settles |
+| Focus → weekly plan → choose several tasks | Hide the tab, fail the next page, return and save across a week boundary | The selection can be reviewed. No task silently moves into another week's plan |
+| Chats → attach → send → check history | Lose the response, open global search, then retry after rate limiting | One message, one attachment, one delivery identity. The draft belongs to the same conversation |
+| Phone menu → workspace link → Back | Press Escape and Tab before the closing animation ends. Reopen immediately | The closing surface never takes a tap or keyboard focus. The next menu opens once |
+| Profile → Connect → replace code | Lose the replacement response | No stale code is presented as current. The next action is explicit |
+
+Check the narrowest layout at 320px, a phone at 390px, the intermediate
+layout at 768px and a wide screen at 1440px. Also inspect both sides of
+any breakpoint the change touches. Use touch, a fine pointer and keyboard
+alone. Repeat with reduced motion and forced colours. Check long content,
+empty results, slow loading, an error and a successful retry.
+
+Inspect the first frame, the interruption and the settled frame at normal
+speed and frame by frame. Check for an extra flash, a late layout correction,
+an unexpected scroll, clipped focus or two controls responding to one press.
+A still image can show clipping and contrast. Record the transition or sample
+the rendered positions to judge motion. Keep the viewport, input method,
+motion preference and build revision with the evidence.
+
+For the branch check, measure the same visible message before the edit,
+after the edit and after removal. Keep the reader away from either end of
+the list. With no intervening user scroll, the three settled positions
+should span less than 2 CSS pixels. Check the intervening frames for a
+duplicate date heading, even when the final coordinates agree.
+
+### Implementation checks
 
 1. **Reach for an existing token first.** A new value needs a reason that names what the
    existing ones cannot express.

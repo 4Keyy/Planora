@@ -44,6 +44,19 @@ describe("landing client with the demo transport", () => {
   beforeEach(() => enableDemo("/"))
   afterEach(() => disableDemo())
 
+  it("keeps the message format and rejects an out-of-date Markdown edit", async () => {
+    const first = await addComment("dt-1", "**First**", undefined, "markdown-v1")
+    expect(first).toMatchObject({ format: "markdown-v1", revision: 0 })
+    const reply = await addComment("dt-1", "OK", { type: "comment", id: first.id })
+    expect(reply.replyToPreview).toBeNull()
+    expect((await fetchComments("dt-1")).items.find(c => c.id === reply.id)?.replyToPreview).toBeNull()
+    const options = { format: "markdown-v1", expectedRevision: 0 } as const
+    const changed = await updateComment("dt-1", first.id, "    example", options)
+    expect(changed).toMatchObject({ format: "markdown-v1", content: "    example", revision: 1 })
+    await expect(updateComment("dt-1", first.id, "stale", options)).rejects.toMatchObject({ response: { status: 409 } })
+    expect(demo.comments("dt-1").find(c => c.id === first.id)).toEqual(changed)
+  })
+
   it("resolves the shared audience and workers through the same friend cache as the editor", async () => {
     const task = await fetchTaskById("dt-1")
     const friends = await getCachedFriends()
@@ -131,7 +144,7 @@ describe("landing client with the demo transport", () => {
     expect(page.items.find(c => c.id === reply.id)?.replyToPreview).toBe(edited + "…")
   })
 
-  it("refreshes edited comment quotes and falls back to the capped snapshot on deletion", async () => {
+  it("refreshes edited comment quotes and hides deleted content", async () => {
     const target = await addComment("dt-1", "  One\r\n\n Two  \n" + "x".repeat(300))
     const reply = await addComment("dt-1", "Agreed", { type: "comment", id: target.id })
     const snapshot = "One Two " + "x".repeat(291) + "…"
@@ -140,7 +153,8 @@ describe("landing client with the demo transport", () => {
     await updateComment("dt-1", target.id, "Edited")
     expect(await read()).toMatchObject({ replyToPreview: "Edited", replyToDeleted: false })
     await deleteComment("dt-1", target.id)
-    expect(await read()).toMatchObject({ replyToPreview: snapshot, replyToDeleted: true })
+    expect(await read()).toMatchObject({ replyToPreview: null, replyToDeleted: true })
+    expect(await updateComment("dt-1", reply.id, "New reply")).toMatchObject({ replyToPreview: null, replyToDeleted: true })
   })
 
   it("rejects an incomplete reply instead of silently creating a root message", async () => {
@@ -168,7 +182,7 @@ describe("landing client with the demo transport", () => {
     const third = await createSubtask(parent, payload)
     expect(third.id).not.toBe(first.id)
     expect(third.id).not.toBe(second.id)
-    expect(await read()).toMatchObject({ replyToId: first.id, replyToDeleted: true })
+    expect(await read()).toMatchObject({ replyToId: first.id, replyToDeleted: true, replyToPreview: null })
     expect((await fetchSubtasks(parent)).map(t => t.id)).toEqual([...seededIds, second.id, third.id])
     expect(await fetchTaskById(legacy.id)).toMatchObject({ id: legacy.id, ...payload })
   })

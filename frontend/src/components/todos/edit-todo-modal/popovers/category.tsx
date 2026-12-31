@@ -531,7 +531,7 @@ function CategoryTile({ name, label, color, icon: Glyph, selected, disabled, hal
       className={cn(
         "relative isolate flex h-12 w-full items-center gap-2.5 rounded-[10px] pl-2 pr-2 text-left outline-none",
         "transition-[background-color,box-shadow] duration-fast",
-        "hover:bg-[color-mix(in_srgb,var(--cat)_7%,transparent)] hover:shadow-[0_6px_16px_-10px_color-mix(in_srgb,var(--cat)_60%,transparent)]",
+        "hover:bg-[color-mix(in_srgb,var(--cat)_7%,transparent)] hover:shadow-sm",
         "focus-visible:bg-[color-mix(in_srgb,var(--cat)_7%,transparent)] focus-visible:shadow-[inset_0_0_0_2px_theme(colors.ink)]",
       )}
     >

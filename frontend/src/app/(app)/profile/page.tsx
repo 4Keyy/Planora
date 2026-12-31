@@ -1,7 +1,9 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import Image from "next/image"
+import Link from "next/link"
+import { MessageCircle, QrCode } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { z } from "zod/mini"
 import { useReducedMotion } from "framer-motion"
@@ -50,6 +52,8 @@ import { useAuthStore } from "@/store/auth"
 import { useToastStore } from "@/store/toast"
 import { invalidateFriends } from "@/hooks/use-friends"
 import { readProfileConnections } from "./read-connections"
+import { useContactBlocks } from "./blocked-contacts"
+import { ContactDirectory } from "./contact-directory"
 import { Button } from "@/components/ui/button"
 import { ChangePasswordForm } from "@/components/profile/change-password-form"
 import { ChangeEmailForm } from "@/components/profile/change-email-form"
@@ -368,11 +372,11 @@ function Pager({
     >
       <span className="text-caption font-semibold text-ink-muted">{label ?? "Page controls"}</span>
       <div className="flex gap-2">
-        <Button size="sm" variant="secondary" disabled={previousDisabled} onClick={onPrevious}>
+        <Button size="sm" className="min-h-11" variant="secondary" disabled={previousDisabled} onClick={onPrevious}>
           <ArrowLeft className="h-4 w-4" aria-hidden />
           Previous
         </Button>
-        <Button size="sm" variant="secondary" disabled={nextDisabled} onClick={onNext}>
+        <Button size="sm" className="min-h-11" variant="secondary" disabled={nextDisabled} onClick={onNext}>
           Next
           <ArrowRight className="h-4 w-4" aria-hidden />
         </Button>
@@ -750,6 +754,8 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
   const [deletingAccount, setDeletingAccount] = useState(false)
   const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null)
   const [sending, setSending] = useState({ email: false, id: false })
+  const removing = useRef(new Set<string>())
+  const [removingIds, setRemovingIds] = useState<ReadonlySet<string>>(() => new Set())
   const invites = useRef(sending)
   // Claim the ID synchronously, before React disables the two buttons. A successful
   // decision stays final even if the next read fails or still lists the old request.
@@ -840,12 +846,59 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
     }
   }, [availableSections])
 
+  const releaseAnchor = useRef<() => void>(() => {})
+  useEffect(() => () => releaseAnchor.current(), [])
+  const focusSection = useCallback((target: HTMLElement, behavior: ScrollBehavior) => {
+    releaseAnchor.current()
+    target.focus({ preventScroll: true })
+    const align = () => {
+      if (target.isConnected && document.activeElement === target) target.scrollIntoView({ block: "start", behavior })
+    }
+    align()
+
+    // Lazy sessions and history rows above the destination replace skeletons
+    // during the scroll. Follow their reflow only until the reader takes over.
+    if (!target.parentElement || typeof ResizeObserver === "undefined") return
+    let top = target.offsetTop
+    const layout = new ResizeObserver(() => {
+      if (target.offsetTop === top) return
+      top = target.offsetTop
+      align()
+    })
+    const events = ["pointerdown", "wheel", "touchstart", "keydown"]
+    const stop = () => {
+      layout.disconnect()
+      target.removeEventListener("blur", stop)
+      for (const event of events) window.removeEventListener(event, stop, true)
+      releaseAnchor.current = () => {}
+    }
+    releaseAnchor.current = stop
+    layout.observe(target.parentElement)
+    target.addEventListener("blur", stop)
+    for (const event of events) window.addEventListener(event, stop, { passive: true, capture: true })
+  }, [])
+
   const goToSection = (id: SectionId): void => {
     const el = sectionRefs.current[id]
     if (!el) return
-    const top = el.getBoundingClientRect().top + window.scrollY - 96
-    window.scrollTo({ top, behavior: prefersReducedMotion ? "auto" : "smooth" })
+    // Keep a bookmarkable, non-sensitive destination when returning from another screen.
+    window.history.replaceState(window.history.state, "", "#" + id)
+    focusSection(el, prefersReducedMotion ? "instant" : "smooth")
   }
+
+  // The dialog or navbar can link here before the session restore has mounted the sections.
+  useEffect(() => {
+    if (!hasHydrated || !isAuthenticated) return
+    const visit = () => {
+      const section = availableSections.find(item => "#" + item.id === window.location.hash)
+      const target = section && sectionRefs.current[section.id]
+      if (!target) return
+      focusSection(target, "instant")
+    }
+    visit()
+    window.addEventListener("hashchange", visit)
+    return () => window.removeEventListener("hashchange", visit)
+  }, [hasHydrated, isAuthenticated, availableSections, focusSection])
 
   /* ---------------- Auth guards ---------------- */
 
@@ -979,7 +1032,12 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
     try {
       const res = await readProfileConnections({ pageNumber: page, pageSize: 10 }, signal)
       if (!current()) return
-      setFriends(parseApiResponse<PagedResult<FriendDto>>(res.data))
+      const result = parseApiResponse<PagedResult<FriendDto>>(res.data)
+      // Removing or blocking the last contact on a page can shrink the page count.
+      if (result && page > 1 && !result.items.length && page > result.totalPages) {
+        return loadFriends(Math.max(1, result.totalPages))
+      }
+      setFriends(result)
 
       const received = await readProfileConnections({ incoming: true }, signal)
       if (!current()) return
@@ -1408,7 +1466,16 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
     }
   }
 
+  const blocks = useContactBlocks(unblocked => {
+    invalidateFriends()
+    addToast({ type: "success", title: unblocked ? "Contact unblocked" : "Contact blocked" })
+    void loadFriends()
+  })
+
   const handleRemoveFriend = async (friendId: string): Promise<void> => {
+    if (removing.current.has(friendId)) return
+    removing.current.add(friendId)
+    setRemovingIds(new Set(removing.current))
     const session = sessionSignal()
     try {
       await api.delete(`/friendships/${friendId}`)
@@ -1418,6 +1485,9 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
       loadFriends()
     } catch {
       if (!session.aborted) addToast({ type: "error", title: "Couldn't remove friend" })
+    } finally {
+      removing.current.delete(friendId)
+      if (!session.aborted) setRemovingIds(new Set(removing.current))
     }
   }
 
@@ -1451,11 +1521,11 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
 
   return (
     <div className="min-w-0 overflow-x-clip pb-24">
+      {blocks.dialog}
       {/* ============ IDENTITY HEADER ============ */}
       <Enter
         as="section"
         tier="hero"
-        ref={setSectionRef("profile")}
         id="profile-header"
         className={cn(CARD, "overflow-hidden")}
       >
@@ -1539,6 +1609,17 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                 {isAdmin && <StatusPill active>Admin</StatusPill>}
               </div>
             </div>
+            <nav aria-label="Contact shortcuts" className="flex flex-wrap items-center gap-2 max-[360px]:w-full max-[360px]:[&>*]:w-full max-[360px]:[&>*]:justify-center">
+              <button type="button" className="flex min-h-11 items-center gap-2 rounded-lg border border-line px-3 text-body-sm font-semibold text-ink transition-colors duration-fast hover:bg-paper-sunken"
+                aria-controls="friends"
+                onClick={() => goToSection("friends")}>
+                <UsersIcon size={17} aria-hidden /> Manage friends
+              </button>
+              <Link href="/chats" prefetch={false}
+                className="flex min-h-11 items-center gap-2 rounded-lg bg-ink px-3 text-body-sm font-semibold text-paper transition-transform duration-fast motion-safe:active:scale-[.98]">
+                <MessageCircle size={17} aria-hidden /> Open chats
+              </Link>
+            </nav>
           </div>
 
           <dl className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-gray-200 sm:grid-cols-4">
@@ -1574,6 +1655,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                   <li key={section.id} className="min-w-[196px] flex-shrink-0 lg:min-w-0 lg:flex-shrink">
                     <motion.button
                       type="button"
+                      aria-controls={section.id}
                       onClick={() => goToSection(section.id)}
                       whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
                       transition={TWEEN_FAST}
@@ -1679,7 +1761,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
             screen arrive on the page's timeline, after the identity card. */}
         <div className="flex min-w-0 flex-col gap-11">
           {/* ---------- PROFILE ---------- */}
-          <EnterInView as="section" at={260} id="profile" aria-labelledby="section-profile" className="scroll-mt-[var(--bar-clearance)]">
+          <EnterInView as="section" at={260} id="profile" ref={setSectionRef("profile")} tabIndex={-1} aria-labelledby="section-profile" className="scroll-mt-[var(--bar-clearance)]">
             <SectionHeading id="section-profile" index="01" title="Profile" description="Your name, avatar and account details." />
             <div className="flex flex-col gap-4">
               <SectionCard
@@ -1840,7 +1922,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
           </EnterInView>
 
           {/* ---------- SECURITY ---------- */}
-          <EnterInView as="section" at={400} id="security" ref={setSectionRef("security")} aria-labelledby="section-security" className="scroll-mt-[var(--bar-clearance)]">
+          <EnterInView as="section" at={400} id="security" ref={setSectionRef("security")} tabIndex={-1} aria-labelledby="section-security" className="scroll-mt-[var(--bar-clearance)]">
             <SectionHeading id="section-security" index="02" title="Security" description="Password, two-factor, sessions and account removal." />
             <div className="flex flex-col gap-4">
               <SectionCard
@@ -1955,7 +2037,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
           </EnterInView>
 
           {/* ---------- SESSIONS ---------- */}
-          <EnterInView as="section" at={540} id="sessions" ref={setSectionRef("sessions")} aria-labelledby="section-sessions" className="scroll-mt-[var(--bar-clearance)]">
+          <EnterInView as="section" at={540} id="sessions" ref={setSectionRef("sessions")} tabIndex={-1} aria-labelledby="section-sessions" className="scroll-mt-[var(--bar-clearance)]">
             <SectionHeading id="section-sessions" index="03" title="Sessions" description="Devices currently signed in to your account." />
             <SectionCard
               icon={Monitor}
@@ -2030,7 +2112,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
           </EnterInView>
 
           {/* ---------- HISTORY ---------- */}
-          <EnterInView as="section" at={680} id="history" ref={setSectionRef("history")} aria-labelledby="section-history" className="scroll-mt-[var(--bar-clearance)]">
+          <EnterInView as="section" at={680} id="history" ref={setSectionRef("history")} tabIndex={-1} aria-labelledby="section-history" className="scroll-mt-[var(--bar-clearance)]">
             <SectionHeading id="section-history" index="04" title="History" description="Recent authentication activity." />
             <SectionCard
               icon={HistoryIcon}
@@ -2108,10 +2190,14 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
           </EnterInView>
 
           {/* ---------- FRIENDS ---------- */}
-          <EnterInView as="section" at={820} id="friends" ref={setSectionRef("friends")} aria-labelledby="section-friends" className="scroll-mt-[var(--bar-clearance)]">
-            <SectionHeading id="section-friends" index="05" title="Friends" description="People you can share tasks with." />
+          <EnterInView as="section" at={820} id="friends" ref={setSectionRef("friends")} tabIndex={-1} aria-labelledby="section-friends" className="scroll-mt-[var(--bar-clearance)]">
+            <SectionHeading id="section-friends" index="05" title="Friends" description="Share tasks, start a chat or review requests." />
             <div className="flex flex-col gap-4">
-              <SectionCard icon={UserPlus} title="Add a friend" description="By account email, or by their User ID.">
+              <SectionCard icon={UserPlus} title="Add a friend" description="Use a one-time QR code, email or User ID.">
+                <Link href="/connect" prefetch={false}
+                  className="mb-4 flex min-h-12 items-center gap-3 rounded-lg border border-line px-4 text-body-sm font-semibold text-accent transition-colors duration-fast hover:bg-paper-sunken">
+                  <QrCode size={20} aria-hidden /> My friend code <ArrowRight className="ml-auto" size={16} aria-hidden />
+                </Link>
                 <Enter tier="row" at={CARD_BODY_AT} className="grid gap-4 sm:grid-cols-2">
                   <FieldGroup label="By email">
                     {(field) => (
@@ -2165,8 +2251,11 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                   </Button>
                 </div>
               )}
-              <div className="grid items-start gap-4 md:grid-cols-2">
-                <SectionCard
+              <ContactDirectory friends={friends} incoming={incomingRequests} outgoing={outgoingRequests} changePage={loadFriends}>
+              {({ friends, incoming: incomingRequests, outgoing: outgoingRequests, changePage, showIncoming, showOutgoing, showFriends }) => (
+                <>
+              {(showIncoming || showOutgoing) && <div className={cn("grid items-start gap-4", showIncoming && showOutgoing && "md:grid-cols-2")}>
+                {showIncoming && <SectionCard
                   icon={ArrowLeft}
                   title="Incoming"
                   description="Awaiting your decision."
@@ -2192,7 +2281,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                         {incomingRequests.map((request) => (
                           <li
                             key={request.friendshipId}
-                            className="flex items-center gap-3 rounded-lg border border-line p-2.5"
+                            className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2.5"
                           >
                             <Avatar
                               src={request.profilePictureUrl}
@@ -2202,14 +2291,17 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                               size={38}
                               className="flex-shrink-0 rounded-full"
                             />
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-0 flex-[1_1_9rem]">
                               <p className="truncate text-caption font-bold text-ink">
                                 {personName(request)}
                               </p>
                               <p className="truncate text-caption font-semibold text-ink-muted">{request.email}</p>
                             </div>
+                            <div className="ml-auto flex items-center gap-1">
                             <Button
                               size="sm"
+                              className="min-h-11"
+                              title="Accept request"
                               disabled={requestStates.has(request.friendshipId)}
                               loading={requestStates.get(request.friendshipId) === "accept"}
                               aria-label={`Accept request from ${personName(request)}`}
@@ -2219,7 +2311,9 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                             </Button>
                             <Button
                               size="sm"
+                              className="min-h-11"
                               variant="secondary"
+                              title="Reject request"
                               disabled={requestStates.has(request.friendshipId)}
                               loading={requestStates.get(request.friendshipId) === "reject"}
                               aria-label={`Reject request from ${personName(request)}`}
@@ -2227,6 +2321,8 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                             >
                               <X className="h-4 w-4" aria-hidden />
                             </Button>
+                            {blocks.block(request.userId, personName(request), requestStates.has(request.friendshipId))}
+                            </div>
                           </li>
                         ))}
                       </EnterEach>
@@ -2234,9 +2330,9 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                       <EmptyState icon={UserPlus} title="No incoming requests" />
                     )}
                   </SkeletonSwap>
-                </SectionCard>
+                </SectionCard>}
 
-                <SectionCard
+                {showOutgoing && <SectionCard
                   icon={ArrowRight}
                   title="Outgoing"
                   description="Waiting for a response."
@@ -2288,13 +2384,13 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                       <EmptyState icon={Send} title="No outgoing requests" />
                     )}
                   </SkeletonSwap>
-                </SectionCard>
-              </div>
+                </SectionCard>}
+              </div>}
 
-              <SectionCard
+              {showFriends && <SectionCard
                 icon={UsersIcon}
                 title="Friends"
-                description="Accepted connections."
+                description="Open a private conversation."
                 at={290}
                 action={
                   <Enter
@@ -2313,12 +2409,15 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                     <EmptyState icon={UsersIcon} title="Friends unavailable" />
                   ) : friends.items.length ? (
                     <>
-                      <EnterEach as="ul" tier="row" at={CARD_BODY_AT} className="grid gap-2.5 sm:grid-cols-2">
+                      <EnterEach as="ul" tier="row" at={CARD_BODY_AT} className="grid gap-2.5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr))]">
                         {friends.items.map((friend) => (
                           <li
                             key={friend.id}
-                            className="flex items-center gap-3 rounded-lg border border-line p-3 transition-[transform,border-color,box-shadow] duration-base hover:-translate-y-0.5 hover:border-line-strong hover:shadow-sm"
+                            className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-3 transition-[border-color,box-shadow] duration-fast focus-within:border-line-strong hover:border-line-strong hover:shadow-sm motion-reduce:transition-none"
                           >
+                            <Link prefetch={false} href={"/chats?friendId=" + encodeURIComponent(friend.id)}
+                              aria-label={`Message ${personName(friend)}`}
+                              className="group flex min-h-11 min-w-0 flex-[1_1_12rem] items-center gap-2 rounded-lg">
                             <Avatar
                               src={friend.profilePictureUrl}
                               firstName={friend.firstName}
@@ -2335,14 +2434,24 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                                 Friends since {formatDateShort(friend.friendsSince)}
                               </p>
                             </div>
+                              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper-sunken text-accent transition-colors duration-fast group-hover:bg-accent-surface">
+                                <MessageCircle size={18} aria-hidden />
+                              </span>
+                            </Link>
+                            <div className="ml-auto flex items-center">
                             <Button
                               size="sm"
-                              variant="secondary"
+                              variant="ghost"
+                              className="h-11 w-11 rounded-full px-0 text-ink-muted hover:text-alert"
+                              title="Remove friend"
+                              loading={removingIds.has(friend.id)}
                               aria-label={`Remove ${personName(friend)}`}
                               onClick={() => handleRemoveFriend(friend.id)}
                             >
                               <UserX className="h-4 w-4" aria-hidden />
                             </Button>
+                            {blocks.block(friend.id, personName(friend), removingIds.has(friend.id))}
+                            </div>
                           </li>
                         ))}
                       </EnterEach>
@@ -2352,26 +2461,30 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                         nextDisabled={!friends?.hasNextPage}
                         onPrevious={() => {
                           if (!friends?.hasPreviousPage) return
-                          loadFriends(friends.pageNumber - 1)
+                          changePage(friends.pageNumber - 1)
                         }}
                         onNext={() => {
                           if (!friends?.hasNextPage) return
-                          loadFriends(friends.pageNumber + 1)
+                          changePage(friends.pageNumber + 1)
                         }}
-                        label={`Page ${friends.pageNumber} of ${friends.totalPages || 1} · ${friends.totalCount} friends`}
+                        label={`Page ${friends.pageNumber} of ${friends.totalPages || 1} · ${friends.totalCount} ${friends.totalCount === 1 ? "friend" : "friends"}`}
                       />
                     </>
                   ) : (
                     <EmptyState icon={UsersIcon} title="No friends yet" description="Accepted friends will appear here." />
                   )}
                 </SkeletonSwap>
-              </SectionCard>
+              </SectionCard>}
+                </>
+              )}
+              </ContactDirectory>
+              {blocks.panel}
             </div>
           </EnterInView>
 
           {/* ---------- ADMIN (role-gated) ---------- */}
           {isAdmin && (
-            <EnterInView as="section" at={960} id="admin" ref={setSectionRef("admin")} aria-labelledby="section-admin" className="scroll-mt-[var(--bar-clearance)]">
+            <EnterInView as="section" at={960} id="admin" ref={setSectionRef("admin")} tabIndex={-1} aria-labelledby="section-admin" className="scroll-mt-[var(--bar-clearance)]">
               <SectionHeading id="section-admin" index="06" title="Admin" description="Platform statistics and user operations." />
               <div className="flex flex-col gap-4">
                 <SectionCard

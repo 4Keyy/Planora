@@ -228,7 +228,7 @@ describe("CategoryPopover", () => {
 
   it("offers to create a name it cannot find, with the name already in the form", async () => {
     const user = userEvent.setup()
-    vi.mocked(api.post).mockResolvedValueOnce({ data: { data: { id: "c-new", name: "Groceries", color: "#0ea5e9", icon: null } } })
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { data: { id: "c-new", name: "Groceries", color: "#262626", icon: null } } })
     const onChange = vi.fn()
     const created = vi.fn().mockResolvedValue(undefined)
     render(<Harness onChange={onChange} onCreateCategory={created} />)
@@ -238,8 +238,8 @@ describe("CategoryPopover", () => {
     expect(await screen.findByRole("textbox", { name: "Category name" })).toHaveValue("Groceries")
     await user.click(screen.getByRole("button", { name: "Create" }))
     await waitFor(() => expect(onChange).toHaveBeenCalledWith("c-new"))
-    expect(created).toHaveBeenCalledExactlyOnceWith({ id: "c-new", name: "Groceries", color: "#0ea5e9", icon: null })
-    expect(api.post).toHaveBeenCalledWith("/categories/api/v1/categories", { name: "Groceries", color: "#0ea5e9", icon: null, displayOrder: 0 })
+    expect(created).toHaveBeenCalledExactlyOnceWith({ id: "c-new", name: "Groceries", color: "#262626", icon: null })
+    expect(api.post).toHaveBeenCalledWith("/categories/api/v1/categories", { name: "Groceries", color: "#262626", icon: null, displayOrder: 0 })
   })
 
   it("opens the prefilled form on Enter when nothing matches, and only says so to a viewer", async () => {

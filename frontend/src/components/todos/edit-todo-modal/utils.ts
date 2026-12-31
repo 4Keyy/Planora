@@ -157,11 +157,12 @@ export function getHueFromId(id: string): number {
 /**
  * @colour-data — a user's own choice, not the product's palette.
  *
- * These twelve are the swatches a person picks from when naming a category, and the
+ * Keep the original twelve available alongside a neutral starting colour. The
  * value they choose is stored against their data. Rewriting them to design tokens
  * would silently repaint every category every existing user has made. A sweep has
  * done exactly that once already.
  */
+export const INITIAL_CATEGORY_COLOR = "#262626"
 export const CATEGORY_COLOR_SWATCHES = [
   "#0ea5e9","#10b981","#f59e0b","#ef4444","#8b5cf6",
   "#ec4899","#06b6d4","#84cc16","#f97316","#6366f1",
