@@ -11,6 +11,8 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.AddCommen
                 .WithMessage("Unsupported comment format");
             RuleFor(x => x.Content)
                 .NotEmpty().WithMessage("Content cannot be empty")
+                .Must(content => content is null || !content.Contains('\0'))
+                .WithMessage("Content cannot contain the null character (U+0000)")
                 .Must((request, content) => content is null ||
                     (request.Format == Comment.MarkdownV1 ? Comment.NormalizeLineEndings(content) : content).Length <= 2000)
                 .WithMessage("Content cannot exceed 2000 characters");

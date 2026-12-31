@@ -112,6 +112,8 @@ public sealed class DirectChatStore(
                 c.LastAtUtc == pos.Before && c.Id.CompareTo(pos.Id) < 0);
         }
 
+        if (friends.Count == 0) return Ok(new ChatIndex([], null));
+
         // Old epochs can remain after a friendship is re-established. Match each peer to its
         // own current epoch before paginating; a pair of independent IN filters is not equivalent.
         var grants = friends.Select(pair => $"{pair.Key}:{pair.Value}").ToArray();
@@ -124,6 +126,8 @@ public sealed class DirectChatStore(
                 Unread = db.Set<DirectChatEntry>().LongCount(e => e.ChatId == c.Id && e.SenderId != user &&
                     !e.Deleted && e.Seq > (c.FirstId == user ? c.FirstReadSeq : c.SecondReadSeq))
             }).Take(request.Limit + 1).ToListAsync(token);
+        if (rows.Count == 0) return Ok(new ChatIndex([], null));
+
         var latest = await access.FriendshipsAsync(user, token);
         if (rows.Any(r => !latest.TryGetValue(r.Friend, out var epoch) || epoch != r.Epoch)) return Conflict();
         var page = rows.Take(request.Limit).Select(r =>

@@ -6,6 +6,7 @@ using Planora.BuildingBlocks.Domain.Exceptions;
 using Planora.BuildingBlocks.Application.Services;
 using Planora.Todo.Application.Common;
 using Planora.Todo.Application.DTOs;
+using Planora.Todo.Application.Features.Focus;
 using Planora.Todo.Application.Interfaces;
 using Planora.Todo.Application.Services;
 using Planora.Todo.Domain.Entities;
@@ -32,6 +33,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
         private readonly IOutboxRepository _outboxRepository;
         private readonly IViewerWriteScope _viewerWrites;
         private readonly IBusinessEventLogger? _businessLogger;
+        private readonly IFocusLifecycle? _focus;
 
         public UpdateTodoCommandHandler(
             ITodoRepository repository,
@@ -44,7 +46,8 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
             IUserTodoViewPreferenceRepository viewerPreferenceRepository,
             IOutboxRepository outboxRepository,
             IViewerWriteScope viewerWrites,
-            IBusinessEventLogger? businessLogger = null)
+            IBusinessEventLogger? businessLogger = null,
+            IFocusLifecycle? focus = null)
         {
             _repository = repository;
             _unitOfWork = unitOfWork;
@@ -57,6 +60,7 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
             _outboxRepository = outboxRepository;
             _viewerWrites = viewerWrites;
             _businessLogger = businessLogger;
+            _focus = focus;
         }
 
         public async Task<Result<TodoItemDto>> Handle(
@@ -389,10 +393,13 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
             // The owner replaces the card from this response. Read its warning count before
             // saving so a failed read cannot turn a committed edit into an apparent failure.
             var effectiveHidden = todoItem.Hidden;
+            var hiddenBySharing = false;
             if (!todoItem.IsSubtask && !effectiveHidden && TodoViewerStateResolver.HasSharedAudience(todoItem))
             {
                 var ownerPreference = await _viewerPreferenceRepository.GetAsync(userId, todoItem.Id, cancellationToken);
                 effectiveHidden = TodoViewerStateResolver.GetEffectiveHidden(todoItem, userId, ownerPreference);
+                // A stored owner preference is dormant while private. Sharing can hide a running timer.
+                hiddenBySharing = effectiveHidden && !wasPublic && previousSharedWith.Count == 0;
             }
 
             var includeCount = !todoItem.IsSubtask && !effectiveHidden;
@@ -509,7 +516,10 @@ namespace Planora.Todo.Application.Features.Todos.Commands.UpdateTodo
                 }
             }
 
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            if (hiddenBySharing && _focus != null)
+                await _focus.SaveHiddenTaskAsync(userId, todoItem.Id, cancellationToken);
+            else
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
 
             if (_businessLogger is not null && request.SharedWithUserIds is not null && todoItem.SharedWith.Any())
             {

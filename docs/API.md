@@ -1616,7 +1616,10 @@ sync and notification outbox records in one save. External delivery is asynchron
 }
 ```
 
-`content` is required and limited to 2000 UTF-16 code units. The optional `format`
+`content` is required and limited to 2000 UTF-16 code units. Creating or editing
+a comment with an embedded null character (U+0000) returns 400 for both formats.
+The six literal characters `\u0000` in decoded text remain ordinary text.
+The optional `format`
 accepts `plain` (default) or `markdown-v1`. Markdown stores source with LF line endings,
 including indentation. Plain text retains its legacy trimming behavior. Unknown formats
 return 400. A new comment starts at `revision: 0`. The optional `replyTo` creates a

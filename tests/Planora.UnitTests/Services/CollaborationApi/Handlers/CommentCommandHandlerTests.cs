@@ -78,6 +78,25 @@ public sealed class CommentCommandHandlerTests
         Assert.False(editValidator.Validate(edit with { ExpectedRevision = -1 }).IsValid);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(Comment.Plain)]
+    [InlineData(Comment.MarkdownV1)]
+    public void CommentValidators_RejectEmbeddedNullButAllowItsLiteralEscape(string? format)
+    {
+        const string invalid = "first\r\ncode\0sample";
+        const string valid = "first\r\ncode\\u0000sample";
+        var add = new AddCommentCommand(Guid.NewGuid(), invalid, Format: format);
+        var edit = new UpdateCommentCommand(add.TaskId, Guid.NewGuid(), invalid, format, 0);
+        var createValidator = new AddCommentCommandValidator();
+        var editValidator = new UpdateCommentCommandValidator();
+
+        Assert.Equal(nameof(add.Content), Assert.Single(createValidator.Validate(add).Errors).PropertyName);
+        Assert.Equal(nameof(edit.Content), Assert.Single(editValidator.Validate(edit).Errors).PropertyName);
+        Assert.True(createValidator.Validate(add with { Content = valid }).IsValid);
+        Assert.True(editValidator.Validate(edit with { Content = valid }).IsValid);
+    }
+
     [Fact]
     public async Task EditReplyToDeletedTarget_DoesNotReturnTheStoredPreview()
     {

@@ -66,6 +66,62 @@ public sealed class DirectChatPostgresTests
         return Assert.IsType<T>(received.Value!.Data);
     }
 
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(false, "invalid")]
+    public async Task Empty_index_validates_the_cursor_without_a_second_friendship_lookup(bool hasFriend, string? cursor)
+    {
+        await using var db = new MessagingDbContext(new DbContextOptionsBuilder<MessagingDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var user = Guid.NewGuid();
+        var friends = new Dictionary<Guid, Guid>();
+        if (hasFriend) friends.Add(Guid.NewGuid(), Guid.NewGuid());
+        var access = new Mock<IDirectChatAccess>();
+        access.SetupSequence(x => x.FriendshipsAsync(user, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(friends)
+            .ThrowsAsync(new HttpRequestException("Auth unavailable"));
+        var store = new DirectChatStore(db, access.Object, new EphemeralDataProtectionProvider(), TimeProvider.System);
+
+        var result = await store.ExecuteAsync(user, new(ChatOperation.List, Cursor: cursor), default);
+
+        access.Verify(x => x.FriendshipsAsync(user, It.IsAny<CancellationToken>()), Times.Once);
+        if (cursor != null)
+        {
+            Assert.Equal(ErrorType.Conflict, result.Error!.Type);
+            return;
+        }
+        var page = Assert.IsType<ChatIndex>(result.Value!.Data);
+        Assert.Empty(page.Items);
+        Assert.Null(page.NextCursor);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Nonempty_index_rechecks_the_friendship_before_returning_rows(bool revoked)
+    {
+        await using var db = new MessagingDbContext(new DbContextOptionsBuilder<MessagingDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var (user, friend) = (Guid.NewGuid(), Guid.NewGuid());
+        var (first, second) = user.CompareTo(friend) < 0 ? (user, friend) : (friend, user);
+        var epoch = Guid.NewGuid();
+        db.Add(new DirectChat { FirstId = first, SecondId = second, Epoch = epoch, LastSeq = 1, LastAtUtc = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+        var friends = new Dictionary<Guid, Guid> { [friend] = epoch };
+        var access = new Mock<IDirectChatAccess>();
+        access.SetupSequence(x => x.FriendshipsAsync(user, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(friends)
+            .ReturnsAsync(revoked ? new Dictionary<Guid, Guid>() : friends);
+        var store = new DirectChatStore(db, access.Object, new EphemeralDataProtectionProvider(), TimeProvider.System);
+
+        var result = await store.ExecuteAsync(user, new(ChatOperation.List), default);
+
+        access.Verify(x => x.FriendshipsAsync(user, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        if (revoked) Assert.Equal(ErrorType.Conflict, result.Error!.Type);
+        else Assert.Equal(friend, Assert.Single(Assert.IsType<ChatIndex>(result.Value!.Data).Items).FriendId);
+    }
+
     [PostgresFact]
     public async Task New_pair_retries_threads_reads_delete_authority_and_account_erasure()
     {

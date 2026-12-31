@@ -1,7 +1,15 @@
 using System.Globalization;
+using AutoMapper;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Planora.BuildingBlocks.Application.Context;
 using Planora.BuildingBlocks.Domain;
+using Planora.Todo.Application.DTOs;
 using Planora.Todo.Application.Features.Focus;
+using Planora.Todo.Application.Features.Todos.Commands.UpdateTodo;
+using Planora.Todo.Application.Interfaces;
+using Planora.Todo.Application.Services;
 using Planora.Todo.Domain.Entities;
 using Planora.Todo.Infrastructure.Persistence;
 using Planora.Todo.Infrastructure.Persistence.Repositories;
@@ -179,6 +187,57 @@ public sealed class TodoFocusJournalTests : IDisposable
         (await _db.TodoItems.SingleAsync(t => t.Id == _a.Id)).SetHidden(false, _owner);
         await _db.SaveChangesAsync();
         Assert.Equal(4m, (await Read()).TotalSeconds);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Sharing_again_stops_focus_only_when_the_owner_preference_hides_the_task(
+        bool allFriends, bool hidden)
+    {
+        var friend = Guid.NewGuid();
+        _a.SetPublic(true, _owner);
+        _db.UserTodoViewPreferences.Add(new() { ViewerId = _owner, TodoItemId = _a.Id, HiddenByViewer = hidden });
+        await _db.SaveChangesAsync();
+
+        var friends = new Mock<IFriendshipService>();
+        friends.Setup(f => f.GetFriendshipsAsync(_owner, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new FriendshipInfo(friend, null)]);
+        var mapper = new MapperConfiguration(c => c.AddProfile<TodoItemMappingProfile>(),
+            NullLoggerFactory.Instance).CreateMapper();
+        var handler = new UpdateTodoCommandHandler(
+            new TodoRepository(_db), new TodoUnitOfWork(_db), mapper, NullLogger<UpdateTodoCommandHandler>.Instance,
+            Mock.Of<ICurrentUserContext>(u => u.UserId == _owner), Mock.Of<ICategoryGrpcClient>(), friends.Object,
+            new UserTodoViewPreferenceRepository(_db), new OutboxRepository(_db), new ViewerWriteScope(_db),
+            focus: new FocusLifecycle(_db, _time));
+
+        var makePrivate = new UpdateTodoCommand(_a.Id, IsPublic: false, SharedWithUserIds: []);
+        Assert.True((await handler.Handle(makePrivate, default)).IsSuccess);
+        await Commit(Command("start", 0, _a.Id));
+        _time.Value = _time.Value.AddSeconds(4).AddTicks(10);
+        var share = new UpdateTodoCommand(_a.Id, IsPublic: allFriends, SharedWithUserIds: allFriends ? [] : [friend]);
+        var result = await handler.Handle(share, default);
+        Assert.True(result.IsSuccess);
+        Assert.Equal(hidden, result.Value!.Hidden);
+
+        _time.Value = _time.Value.AddMinutes(3);
+        var shared = await Read();
+        Assert.Equal(hidden ? 0m : 184.000001m, shared.TotalSeconds);
+        Assert.True((await handler.Handle(makePrivate, default)).IsSuccess);
+        var visible = await Read();
+        if (hidden)
+        {
+            Assert.Null(visible.Active);
+            Assert.Equal(2, visible.Revision);
+            Assert.Equal(4.000001m, Assert.Single(visible.Sessions).Seconds);
+            Assert.Equal(4.000001m, visible.TotalSeconds);
+        }
+        else
+        {
+            Assert.Equal(1, visible.Revision);
+            Assert.Equal(184.000001m, visible.Active!.Seconds);
+        }
     }
 
     [Fact]
