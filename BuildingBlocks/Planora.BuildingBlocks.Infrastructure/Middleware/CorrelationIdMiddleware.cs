@@ -1,3 +1,4 @@
+using Planora.BuildingBlocks.Infrastructure.Configuration;
 using Planora.BuildingBlocks.Infrastructure.Logging;
 
 namespace Planora.BuildingBlocks.Infrastructure.Middleware;
@@ -18,15 +19,16 @@ public class CorrelationIdMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        // Get or generate correlation ID
-        var correlationId = context.Request.Headers["X-Correlation-ID"].FirstOrDefault()
-            ?? CorrelationIdContext.GetOrGenerateCorrelationId();
+        // Direct service requests may not have passed through the gateway.
+        const string header = SecurityConstants.SecurityHeaders.CorrelationIdHeader;
+        var suppliedId = LogSanitizer.Clean(context.Request.Headers[header].FirstOrDefault());
+        var correlationId = suppliedId.Length > 0 ? suppliedId : CorrelationIdContext.GetOrGenerateCorrelationId();
 
         CorrelationIdContext.SetCorrelationId(correlationId);
         SpanIdContext.SetSpanId(SpanIdContext.GetOrGenerateSpanId());
 
         // Add to response headers
-        context.Response.Headers["X-Correlation-ID"] = correlationId;
+        context.Response.Headers[header] = correlationId;
 
         // Set operation from request path
         var operation = GetOperationFromPath(context.Request.Path);

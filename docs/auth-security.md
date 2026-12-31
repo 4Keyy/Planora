@@ -655,6 +655,10 @@ Code: [UploadAvatarCommandHandler](../Services/AuthApi/Planora.Auth.Application/
 
 Structured logging uses Serilog and shared logging helpers. API Gateway explicitly avoids logging Authorization token details in JWT events. HTTP logging middleware is used across services and is described in shared infrastructure.
 
+The service correlation middleware normalizes `X-Correlation-ID` before storing it in the request context or returning it in the response. It replaces control characters and Unicode line breaks with spaces, collapses repeated spaces and limits the ID to 2,048 characters. A missing or blank ID uses the current correlation ID or a newly generated one. Error responses and logs carry the same ID.
+
+The global exception handler writes single-line diagnostics to structured fields. It keeps the exception type, error code, request context and, for server errors, bounded stack traces without passing the original exception object to log providers. Validation field names and messages are normalized for logging only. If field names normalize to the same key, their messages are grouped together.
+
 The web client sends [error reports](API.md#post-authapiv1client-errors) without a bearer token. The browser can still send applicable cookies. The client redacts tokens in `describeError`, drops the page's query, deduplicates failures and sends at most ten reports per page load.
 
 The anonymous endpoint requires CSRF and allows 50 reports per minute per partition (`client-errors`). `ClientErrorReportValidator` checks the kind, field lengths, digest and route. The controller normalizes line breaks and control characters in both warning text and structured fields before logging.

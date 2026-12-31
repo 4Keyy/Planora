@@ -52,10 +52,7 @@ public sealed class EnhancedGlobalExceptionHandlerMiddleware
     {
         context.Response.ContentType = "application/problem+json";
 
-        var traceId = CorrelationIdContext.GetCorrelationId() ?? context.TraceIdentifier;
-        // SECURITY (cs/log-forging): method + path are attacker-controlled and `instance` is
-        // both logged (scope + 5xx message) and echoed into the ProblemDetails response, so
-        // strip CR/LF and control characters at the single point it is built.
+        var traceId = LogSanitizer.Clean(CorrelationIdContext.GetCorrelationId() ?? context.TraceIdentifier);
         var instance = LogSanitizer.Clean($"{context.Request.Method} {context.Request.Path}");
         var userId = context.User?.FindFirst("sub")?.Value;
 
@@ -67,7 +64,9 @@ public sealed class EnhancedGlobalExceptionHandlerMiddleware
         }
         catch (Exception logEx)
         {
-            _logger.LogCritical(logEx, "Failed to handle exception - critical error");
+            _logger.LogCritical(
+                "Failed to handle exception | CorrelationId: {CorrelationId} | ExceptionType: {ExceptionType} | Message: {Message} | StackTrace: {StackTrace}",
+                traceId, logEx.GetType().FullName, LogSanitizer.Clean(logEx.Message), LogSanitizer.Clean(logEx.StackTrace));
             return WriteUnsafeErrorAsync(context, traceId);
         }
     }
@@ -315,9 +314,13 @@ public sealed class EnhancedGlobalExceptionHandlerMiddleware
 
     private void LogException(Exception exception, DomainExceptions.ProblemDetailsContext context)
     {
+        // Providers can render Exception.ToString() independently of the template.
+        // Keep diagnostics in sanitized fields instead of passing the raw exception.
+        var errorCode = LogSanitizer.Clean(context.ErrorCode);
+        var message = LogSanitizer.Clean(exception.Message);
         var logContext = new Dictionary<string, object>
         {
-            ["ErrorCode"] = context.ErrorCode,
+            ["ErrorCode"] = errorCode,
             ["StatusCode"] = context.StatusCode,
             ["TraceId"] = context.TraceId,
             ["ElapsedMs"] = context.ElapsedMilliseconds,
@@ -326,26 +329,42 @@ public sealed class EnhancedGlobalExceptionHandlerMiddleware
         };
 
         if (context.UserId != null)
-            logContext["UserId"] = context.UserId;
+            logContext["UserId"] = LogSanitizer.Clean(context.UserId);
 
-        if (context.ValidationErrors?.Any() == true)
-            // SECURITY (cs/log-forging): validation messages can echo user input — neutralize CR/LF.
-            logContext["ValidationErrors"] = context.ValidationErrors
-                .ToDictionary(kv => kv.Key, kv => kv.Value.Select(LogSanitizer.Clean).ToArray());
+        // Different field names can collapse to one key. Keep all messages without
+        // mutating the validation response or turning a client error into a 500.
+        var validationErrors = context.ValidationErrors?
+            .GroupBy(pair => LogSanitizer.Clean(pair.Key))
+            .ToDictionary(group => group.Key, group => group.SelectMany(pair => pair.Value).Select(LogSanitizer.Clean).ToArray());
+        if (validationErrors is { Count: > 0 })
+            logContext["ValidationErrors"] = validationErrors;
 
-        if (context.Extensions?.Any() == true)
-            logContext["Details"] = context.Extensions;
+        if (context.Extensions is { Count: > 0 })
+        {
+            var details = new Dictionary<string, object>();
+            foreach (var (key, value) in context.Extensions)
+            {
+                details[LogSanitizer.Clean(key)] = value switch
+                {
+                    Guid or DateTime or DateTimeOffset or int or long or bool => value,
+                    string text => LogSanitizer.Clean(text),
+                    _ => value?.GetType().Name ?? string.Empty
+                };
+            }
+            logContext["Details"] = details;
+        }
 
         // Add stack trace for server errors
-        if (context.StatusCode >= 500 && exception.StackTrace != null)
-            logContext["StackTrace"] = exception.StackTrace;
+        if (context.StatusCode >= 500 && exception.StackTrace is { } stack)
+            logContext["StackTrace"] = LogSanitizer.Clean(stack);
 
         // Add inner exception details
         if (exception.InnerException != null)
         {
             logContext["InnerExceptionType"] = exception.InnerException.GetType().FullName ?? exception.InnerException.GetType().Name;
-            // SECURITY (cs/log-forging): inner-exception text may contain user input.
             logContext["InnerExceptionMessage"] = LogSanitizer.Clean(exception.InnerException.Message);
+            if (context.StatusCode >= 500 && exception.InnerException.StackTrace is { } innerStack)
+                logContext["InnerExceptionStackTrace"] = LogSanitizer.Clean(innerStack);
         }
 
         // Determine log level based on status code
@@ -360,27 +379,27 @@ public sealed class EnhancedGlobalExceptionHandlerMiddleware
         {
             if (exception is DomainException)
             {
-                _logger.Log(logLevel, exception, 
+                _logger.Log(logLevel,
                     "❌ Domain Exception | ErrorCode: {ErrorCode} | Message: {Message} | CorrelationId: {CorrelationId}",
-                    context.ErrorCode, LogSanitizer.Clean(exception.Message), context.TraceId);
+                    errorCode, message, context.TraceId);
             }
             else if (exception is ValidationException)
             {
-                _logger.Log(logLevel, 
+                _logger.Log(logLevel,
                     "⚠️ Validation Error | ErrorCode: {ErrorCode} | ValidationErrors: {@ValidationErrors} | CorrelationId: {CorrelationId}",
-                    context.ErrorCode, context.ValidationErrors, context.TraceId);
+                    errorCode, validationErrors, context.TraceId);
             }
             else if (context.StatusCode >= 500)
             {
-                _logger.LogError(exception, 
+                _logger.LogError(
                     "🚨 System/Infrastructure Error | ErrorCode: {ErrorCode} | StatusCode: {StatusCode} | Instance: {Instance} | CorrelationId: {CorrelationId} | ExceptionType: {ExceptionType} | Message: {Message}",
-                    context.ErrorCode, context.StatusCode, context.Instance, context.TraceId, exception.GetType().Name, LogSanitizer.Clean(exception.Message));
+                    errorCode, context.StatusCode, context.Instance, context.TraceId, exception.GetType().Name, message);
             }
             else
             {
-                _logger.Log(logLevel, 
+                _logger.Log(logLevel,
                     "❌ Exception | ErrorCode: {ErrorCode} | StatusCode: {StatusCode} | Message: {Message} | CorrelationId: {CorrelationId}",
-                    context.ErrorCode, context.StatusCode, LogSanitizer.Clean(exception.Message), context.TraceId);
+                    errorCode, context.StatusCode, message, context.TraceId);
             }
         }
     }

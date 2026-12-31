@@ -30,7 +30,8 @@ public static class LogSanitizer
             return string.Empty;
         }
 
-        var source = value.Length > MaxLength ? value.AsSpan(0, MaxLength) : value.AsSpan();
+        // Unicode line and paragraph separators are not control characters.
+        var source = (value.Length > MaxLength ? value[..MaxLength] : value).ReplaceLineEndings(" ");
         var builder = new StringBuilder(source.Length);
         var lastWasSpace = false;
 
