@@ -439,7 +439,8 @@ Canonical prefix: `/auth/api/v1/users`
 | `GET` | `/me/sessions` | bearer | list sessions |
 | `DELETE` | `/me/sessions/{tokenId}` | bearer + CSRF | revoke session |
 | `POST` | `/me/sessions/revoke-all` | bearer + CSRF | revoke all sessions |
-| `GET` | `/me/login-history?pageNumber=&pageSize=` | bearer | login history |
+| `GET` | `/me/login-history?pageNumber=&pageSize=` | bearer | visible profile sign-in events, newest first |
+| `POST` | `/me/login-history/clear` | bearer | `{throughEventId}` advances the profile visibility boundary to the caller’s event, inclusive. Returns 204 on success or repeat, 400 for an empty ID, 404 for an unknown or foreign event |
 | `POST` | `/me/avatar` | bearer + CSRF + `multipart/form-data` | upload profile avatar |
 | `GET` | `/statistics` | admin | user statistics |
 | `GET` | service root `/api/v1/Users` | admin | paged users; see gateway root-route caveat above |
@@ -450,6 +451,11 @@ A successful password reset, password change or email change returns 200 with `m
 When no token is supplied, `POST /me/verify-email` returns 200 with `alreadyVerified: true` if the address is confirmed and no email was requested from the mail provider. A successful send attempt returns `alreadyVerified: false`. An overlapping update to the address, verification state or token returns 409 with `VERIFICATION_CHANGED` if it wins before the resend can commit. Refresh the profile or use the latest link. Verification only activates accounts in `PendingVerification`. It preserves `Locked` and `Inactive` states.
 
 Email verification by query or body token returns 400 for an invalid, expired or spent link. A verification service failure returns 500 with `VERIFY_EMAIL_ERROR`. Responses are marked `no-store`. The verification page lets the visitor manually retry the same link on service, network or rate-limit errors. A failed response does not guarantee that a write did not commit.
+
+Clear history accepts an event ID from the caller’s first results page. It uses
+the stored time and ID in profile sort order. A stale request cannot move the
+boundary backwards. The security overview, administrative records and checks of
+failed attempts retain access to the original events.
 
 The private GET routes `/me`, `/me/security`, `/me/sessions` and `/me/login-history` set `no-store`. Missing caller identity returns 401. These routes and the admin detail endpoint return 404 for `USER_NOT_FOUND` and 500 on a read failure. The internal `GetUserInfo` RPC uses `NotFound` and `Internal` respectively. Its `is_active` field is true only for the `Active` account status.
 
@@ -911,6 +917,12 @@ this filter before calculating `totalCount` and selecting a page, including in t
 `status` accepts a **comma-separated list** (`status=Todo,InProgress`). Each entry is parsed
 case-insensitively with spaces stripped, and an unparseable entry is dropped rather than rejected —
 `status=nonsense` is the same request as no filter at all.
+
+On successful completed-list reads (`isCompleted=true`), Todo exposes
+`X-Completed-Task-Retention`. A decimal integer gives the effective window in days.
+`paused` covers disabled retention, a disabled completed-task policy or dry run.
+An absent or invalid header means the window is unknown. A cutoff indicates
+eligibility for the next cleanup pass. The list response body stays unchanged.
 
 For the active list (`GET /todos/api/v1/todos?status=Todo,InProgress&isCompleted=false`),
 the server applies these ordering keys in SQL before pagination:
@@ -1821,8 +1833,13 @@ SignalR:
 - Client hub methods: `Subscribe(topic)`, `Unsubscribe(topic)`, `JoinTask(taskId)`, `LeaveTask(taskId)`, `StartTyping(taskId)`, `StopTyping(taskId)`. Topics are allowlisted; branch joins ask Todo for access and fail closed on RPC failure. Start/stop typing require local joined-room membership.
 - Branch and typing sends resolve the current task audience and address only eligible per-user groups. A revoked user may still be registered until another invocation or disconnect. A stale membership alone cannot receive new sends. An unavailable authorization check suppresses delivery.
 - SignalR closes connections on authentication expiry. The [session monitor](../Services/RealtimeApi/Planora.Realtime.Infrastructure/Services/RealtimeSessionMonitor.cs) also rechecks idle sessions every 15 seconds plus scheduling and lookup time. Expiry, revocation or failure to verify the security stamp ends the connection.
-- The hub multiplexes three streams over one socket: `ReceiveNotification` (per-user notifications),
-  `TaskFeedChanged` / `BranchChanged` (live data-sync), and `UserTyping` / `UserStoppedTyping`.
+- The hub carries `ReceiveNotification`, `TaskFeedChanged`, `BranchChanged`,
+  `ChatChanged`, `UserTyping` and `UserStoppedTyping` on one socket.
+- `ChatChanged` carries no peer, message or task information. Sends invalidate the
+  sender’s views, read advances invalidate the reader’s views and deletions
+  invalidate both participants’ views. The recipient of a new message also
+  receives the existing `MessageReceived` notification. Re-read the authorized
+  chat endpoint to obtain current data.
 
 Example of a SignalR `ReceiveNotification` payload
 

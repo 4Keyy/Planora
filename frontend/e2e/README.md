@@ -269,7 +269,14 @@ Keep screenshots, traces and videos off for this scenario.
 
 `frozen-audience.api.spec.ts` creates four real verified users and covers frozen All friends snapshots, explicit refresh, child inheritance, direct/gRPC comment access, immediate revocation, cleanup and re-friending, plus retained SignalR sockets and durable notification boundaries. `avatar-native-upload.api.spec.ts` uploads a real PNG through the gateway and verifies all three stored WebP variants with browser decoding and a spoofed MIME rejection. These flows require the real disposable services and never mock API access decisions.
 
-`ui/dialog-motion.ui.spec.ts` checks the filter and confirmation dialogs with
+`ui/insights-interaction.ui.spec.ts` checks chart, map and table sizing,
+keyboard access and daily selections. `ui/chat-invitation.ui.spec.ts` covers
+a delayed direct share, a single card delivery, avatar rendering and a live
+update while typing. It also checks that the notification leaves the mobile
+composer accessible. Both use browser fixtures with intercepted APIs.
+
+`ui/dialog-motion.ui.spec.ts` checks rapid re-entry on the completion control
+and the status pill’s hover and keyboard states. It tests the filter and confirmation dialogs with
 mock API responses in both motion modes. Playwright advances the page clock
 through each interaction and the settling window. The exit also uses a Web
 Animation on the document timeline. The test pauses that animation and seeks

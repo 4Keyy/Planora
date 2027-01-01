@@ -6,10 +6,13 @@ All notable changes to Planora are documented here. Format follows [Keep a Chang
 
 ### Added
 
+- Invite a friend from a private task and deliver an interactive card in chat. Clear earlier sign-ins from the profile while preserving security records.
+- Explore the running total and deadline mix in Insights and jump to the busiest day in Focus.
 - Direct task sharing is limited to 12 distinct non-empty friend IDs on create, audience update and duplicate; All friends remains unlimited. Requests above the limit return `400` (`InvalidArgument` over gRPC). Existing larger audiences remain readable and metadata updates and inherited sharing still work. Clients editing such an audience must reduce it to 12 friends or choose All friends before submitting the list.
 
 ### Changed
 
+- Show the server's cleanup status in the archive and reconcile chats on live events. Reveal task actions in place and use browser-timed transitions for search and category dialogs.
 - Task grids loaded after hydration measure cards at their actual column width on the first layout pass. This reduces stalls when the list arrives while you type in search.
 - Reorganize maintained guides around setup, development and operations, add safe backup/recovery checkpoints, and check published Markdown files for broken local links and anchors in CI. Move reusable interface-check scripts to `tools/ui-audit` and keep generated reports and local working notes outside the published tree.
 - Complete the migrator container's project/runtime dependencies, configure Realtime-to-Todo access, and include Realtime settings in the Fly secret matrix. Disposable E2E stacks disable retention and external password-breach lookup; outage tests verify ownership before stopping their selected test container.

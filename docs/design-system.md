@@ -487,6 +487,26 @@ shape, selection, progress and focus. Remove travel, staged delays, rolling
 digits and automatic smooth scrolling. A user who turns the preference on
 during an animation must still reach a usable state.
 
+#### Workspace feedback
+
+The dashboard separates the open deadline mix on paper from the seven complete
+days on graphite. Both use the same snapshot. Keep the labels visible when the
+share of a bucket is zero. In Focus, zero time has a short baseline. Selecting
+a day updates its duration without moving the other days.
+
+The working dot and check occupy the same grid cell. Crossfade them directly
+on hover or keyboard focus. The editor’s **In progress** pill reveals **Leave**
+in the same space. Touch users have a visible exit icon at rest.
+
+Category editors and search grow from the trigger on a layout spring that
+can follow changes in the height of the result list. A keyboard shortcut
+opens the palette on the browser timeline. Both surfaces fold back to their
+controls with the inner layer counter-scaled. An interruption reverses the
+animation at the current pose. Task dialogs use a
+short transform tween with an independent fade. A solid translucent scrim
+avoids filtering the entire page while a surface moves. Reduced motion keeps
+a fade without translation or scaling.
+
 #### From hover to a confirmed change
 
 On a fine pointer, let a primary Button rise by 2px on hover. Its label and
@@ -1545,7 +1565,7 @@ undo, which looked, moved and stacked nothing alike.
 | Kind | A 24px mark on the left: a check on `positive`, a warning on `alert` or `warn`, an "i" on `accent`, the undo arrow on `paper/15` |
 | Words | Title in `body-sm` semibold, sentence case, at most 40 characters, without a final full stop or exclamation mark; errors say "Couldn't …". Details use the optional `caption` description at `paper/70`; server-supplied notification titles retain their producer text |
 | Action | At most one ("Undo", "Retry"); pressing it runs it and dismisses the notice |
-| Place | One stack, bottom-centre on every screen, above the safe area — and above docked controls such as the selection bar, which publish `--pl-dock-clearance` (`useDockClearance`) |
+| Place | Use one stack. In an open chat, place it near the header to keep Send accessible. Elsewhere, centre it above the bottom safe area and docked controls using `--pl-dock-clearance` (`useDockClearance`) |
 | Stack | A deck: the newest in front, the two before it peeking 10px above, scaled back 5% each, their words hidden. Pointing at it or tabbing into it fans it out into a list (8px gaps); at most five are kept |
 | Time | success 4s · info 5s · warning 6s · error 7s, +1.5s with a description. Every clock stops while the stack is read (pointer, focus) or the tab is hidden, and resumes where it stopped |
 | Countdown | A window you can act within (undo) shows its time as a ring draining round the mark — linear, like the window |

@@ -144,7 +144,7 @@ from a stale count of `"use client"` directives.
 | `/tasks` | Active feed, category filters, completed preview, keyboard selection and editor |
 | `/tasks/completed` | Paginated archive with local-day completion-window filters |
 | `/categories` | Category creation, edit/autosave and deletion |
-| `/profile` | Identity, account security, sessions, history, friends and role-gated administration |
+| `/profile` | Identity, friends, account security, sessions, history and role-gated administration |
 | `/branch/[id]` | Standalone instance of the same task editor/branch used in the modal |
 
 The `(app)` route group changes layout ownership, not the URL. `AppShell` keeps
@@ -854,6 +854,11 @@ Check the per-route and total gzip limits together when adjusting chunk sizes.
 Measure the current production build with the [bundle report](testing.md#bundle-size-report-and-budgets).
 Record the commit, environment and command alongside measurements; old counts do not establish release performance.
 
+Turbopack uses an 8 KiB minimum chunk size to reduce repeated UI code across
+pages and asynchronous imports. This trades more small requests on a cold
+visit for smaller shared bundles. Check both route sizes and the static total
+when changing the threshold.
+
 Build configuration keeps import optimization scoped to installed Framer Motion,
 Lucide and Radix Dropdown Menu/Popover packages. It disables `X-Powered-By` and has no
 Server Actions override while there are no `use server` actions. `tw-animate-css` was
@@ -1060,6 +1065,11 @@ In a branch, the title is a button for editors. Enter commits the edit, Escape
 discards it, and either key restores focus to that button. Tab continues to the
 next control. Composition events stay with the text input.
 
+**Profile.** Navigation, numbered sections and scroll tracking put Friends after
+Profile. Clearing sign-in history captures the newest ID from page one, even
+when a later page is open. The client confirms before posting, retains the list
+on failure and reloads page one after success to show new events.
+
 **Dashboard.** The personal headline adds the four open buckets returned by
 `getTaskStatistics(7)`. They cover the viewer’s visible top-level tasks.
 The list below also includes shared work and has its own count. Each bucket
@@ -1079,7 +1089,11 @@ Other summary failures offer a retry. The weekly panel reserves space for
 loading, results and failure. The fallback counts in `dashboard/page-stats.tsx`
 load separately when the personal report is unavailable.
 
-**Insights.** The 28-day report groups the server's ordered dates into four
+**Insights.** The chart, map and table share one slot. The running total sums
+the closed counts from the start of the selected window to the indicated day.
+Scrubbing does no I/O. Only opening a selection requests its tasks. The open
+distribution and its interactive legend use the four counts from the same
+snapshot. The 28-day report groups the server's ordered dates into four
 sets of seven. Choose group 1, 2 or 3 to compare it with its predecessor
 (indices start at 0). Both charts use the same peak. Changing the comparison
 uses the summary already in memory. Opening either card loads that group's
@@ -1107,14 +1121,18 @@ change the client reads the journal again and signals other open journal
 tabs to refresh without sending task details. Review selection reuses
 the picker’s selected rows across buckets without another list request.
 The live clock can show a moving seconds indicator. Reduced motion keeps
-the numeric duration.
+the numeric duration and a static dial. Empty days use a baseline. The peak
+shortcut selects the latest maximum and moves keyboard focus to its day.
 
 **Chats.** The directory combines the friend list with paginated activity.
 Opening a conversation reads up to 30 messages. Earlier and later pages
 use sequence numbers. A thread filters on the root sequence and replies
 reference their parent by sequence. Marking a conversation read is explicit
-and unavailable while viewing a single thread. Visible conversations refresh
-every 30 seconds and on return to the tab. Search follows the selected
+and unavailable while viewing a single thread. Visible conversations reconcile on a
+`MessageReceived` notification, `ChatChanged` hint, resync, return to the tab
+or network recovery. A fallback runs every 30 seconds while connected and
+every six seconds while disconnected. Messaging wakes its outbox processor
+after the chat transaction commits. Search follows the selected
 sequence through incoming updates. Earlier messages, the filter and the
 retry control stay together if pagination fails. Keyboard submission
 keeps focus in the composer. Quotes use the visible message text.
@@ -1136,6 +1154,12 @@ binding. A 409 on that read clears all drafts for that friendship before
 loading a new conversation. The old command is never replayed into it.
 An incomplete or paginated friend list can hide a conversation but cannot
 prove removal, since membership may change while pages are loading.
+
+**Invite a friend** is a separate action in the private task editor’s + menu.
+The editor drains pending changes before a guarded, direct audience update.
+A single recipient stays a named share even if that is the only friend.
+The dialog checks the friendship context and rereads the task before sending.
+Uncertain delivery retries the message with the same command ID and context.
 
 On `/branch/[id]`, **Share in chat** is available to owners of open,
 visible top-level tasks with a stored audience. The recipient picker

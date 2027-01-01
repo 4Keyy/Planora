@@ -90,6 +90,11 @@ Protect browser state-changing requests that rely on cookies.
 
 Let users manage profile data, password/email changes, email verification, sessions, login history, and TOTP-based 2FA.
 
+Profile sections follow this order — Profile, Friends, Security, Sessions, History and
+Admin for administrators. **Clear history** asks for confirmation. It hides sign-in
+events through the newest entry seen on page one across devices. A new sign-in
+remains visible. Clearing the list leaves sessions and security records intact.
+
 During sign-in, select a digit to correct it. Submitting a partial code returns focus
 to the input. A late refusal leaves newer digits intact. In the profile, Enter confirms
 a complete setup code. Escape cancels setup and returns to the control that opened it.
@@ -1246,7 +1251,7 @@ that shared list.
   column or overlap, and no card ever skipped a frame of its path (fastest 9px/ms — the spring's peak on a
   cross-grid trip — at 17ms frames); 900px and 390px re-deal into two and one column.
 - On the dashboard, the create panel opens with a softened layout transition and staged field reveal. Its primary plus icon becomes a rotated close action while the panel is open, so the same control pattern can open and close the draft surface.
-- **Notices** (`frontend/src/store/toast.ts`, `frontend/src/components/ui/toast.tsx`): Local titles use sentence case, at most 40 characters and no trailing full stop or exclamation mark; errors say "Couldn't …", with the detailed reason in the description. Single-task deletion says "Task deleted". Server-supplied titles keep their producer wording. The ink surface uses 28px corners, a soft border and top highlight, with rounded action/dismiss controls; the positioning list is presentational and each notice retains its status/alert announcement. Every on-screen notice — a success, an error, a deletion that can still be undone — is one ink capsule in one stack at the bottom centre of the screen, above anything docked there (the selection bar). Moving the mouse over the stack or focusing a control with the keyboard (`:focus-visible`) fans out the notices and pauses every clock. A notice sliding under a stationary cursor keeps its timer. Clicking Undo or ✕ can also focus a button. That focus does not hold the timer after the pointer leaves. Closing a notice that holds the focus hands it to the next notice's ✕, or out of the stack when none is left, and the stack re-reads where focus and pointer are after every change: React runs no blur handler while it commits a removal, so a notice closed from its own button used to leave the stack "focused" and every later notice stayed until closed by hand; repeats are counted (`×2`) rather than stacked; notices can be flicked away, closed, or dismissed with Escape. Undo is one of them: its ring drains with the five-second window, which holds while the stack is being read; closing it — the ✕, Escape or a flick — accepts the deletion and sends it at once. Durations: success 4s, info 5s, warning 6s, error 7s (+1.5s with a description).
+- **Notices** (`frontend/src/store/toast.ts`, `frontend/src/components/ui/toast.tsx`): Local titles use sentence case, at most 40 characters and no trailing full stop or exclamation mark; errors say "Couldn't …", with the detailed reason in the description. Single-task deletion says "Task deleted". Server-supplied titles keep their producer wording. The ink surface uses 28px corners, a soft border and top highlight, with rounded action/dismiss controls; the positioning list is presentational and each notice retains its status/alert announcement. Every on-screen notice — a success, an error, a deletion that can still be undone — is one ink capsule in a shared stack. In a conversation the stack sits near the header so the composer stays clear. Elsewhere it sits at the bottom centre above docked controls. Moving the mouse over the stack or focusing a control with the keyboard (`:focus-visible`) fans out the notices and pauses every clock. A notice sliding under a stationary cursor keeps its timer. Clicking Undo or ✕ can also focus a button. That focus does not hold the timer after the pointer leaves. Closing a notice that holds the focus hands it to the next notice's ✕, or out of the stack when none is left, and the stack re-reads where focus and pointer are after every change: React runs no blur handler while it commits a removal, so a notice closed from its own button used to leave the stack "focused" and every later notice stayed until closed by hand; repeats are counted (`×2`) rather than stacked; notices can be flicked away, closed, or dismissed with Escape. Undo is one of them: its ring drains with the five-second window, which holds while the stack is being read; closing it — the ✕, Escape or a flick — accepts the deletion and sends it at once. Durations: success 4s, info 5s, warning 6s, error 7s (+1.5s with a description).
 - **Task card controls** (`frontend/src/components/todos/todo-card.tsx`): the complete / take-it circle remains in a 32px rail on the card's vertical centre (error ≤0.5 CSS px). The eye always sits directly below it on the same x centre, 23px from the left border and 22px from the bottom. An active rail reserves 106px, making a sparse open card 148px tall with its existing padding and border (it was 118px / 160px, which left a one-line card 54px of empty rail; October 2026); taller cards retain their natural content height. The circle's 44px hit area ends 22px under its centre and the eye's 44px hit area is moved 6px down into the card's bottom padding (`after:` translate), so the two meet without overlapping at the floor and stay apart above it, and the visible circle keeps its 1.06 hover spring and tap animation. Completed cards have no eye or added minimum. Hiding or showing still glides the real height on the existing layout spring while its two shapes cross-fade. The layout algorithm `getTaskWeight`, the skeleton, height-transition hook and other card styling are unchanged by this alignment fix.
 - **Error pages** (`frontend/src/components/errors/`): an unknown address (`app/not-found.tsx`), a crash outside the signed-in pages (`app/error.tsx`, `app/global-error.tsx`), a crash inside one (each `(app)` segment's `error.tsx`, now including the archive and a branch), a lost connection, and a task that is gone or not shared (`/branch/[id]`) each get a scene in the product's style: an illustration drawn in the completion circle's ink (the 404's zero is the circle — tick it to go home), what happened with the evidence (the address, a copyable reference), and the ways out as a small pile of task cards that can be ticked, picked up and tossed back. The page retries 650 ms after a connection returns. Going offline again cancels the timer, and selecting Retry takes precedence over it. If the browser denies clipboard access, the reference stays selectable and the page explains how to copy it. The raw error message is never shown.
 - **The app bar is a droplet** (`frontend/src/components/layout/navbar.tsx` on `DropletFrame` from `frontend/src/components/layout/droplet.tsx`, rendered once by `AppShell` from `frontend/src/app/(app)/layout.tsx`): a capsule floating over the top of the page, shared by all five signed-in routes. The router keeps that layout mounted across them, so moving between Dashboard, Tasks and Categories leaves the droplet still and flows its ink drop (`layoutId`) to the new tab; a lighter drop follows the pointer across the tabs; only the page below fades (`app/(app)/template.tsx`, opacity only). It breathes with the scroll (`lib/droplet.ts`): scrolling down past 96px it condenses on a desktop to the mark, the current tab and the buttons, and slides away on a phone; scrolling up, the top of the page, pointing at it, focus inside it or an open menu make it whole. Whole is the resting state, and the tabs are always there when it is whole — the droplet it replaced showed them only on hover, so keyboard and touch users never saw them. Search opens the ⌘K palette through `OPEN_PALETTE_EVENT`; the account menu (Profile, Sign out) closes on Escape and returns focus to the avatar; below `sm` the destinations and account actions drip out of the droplet as a menu, the page dimmed and blurred behind it by a backdrop that is a sibling of the capsule. Every control is a real 44px box. The glass is its own layer, so `backdrop-filter` never becomes the menus' containing block. The page keeps the droplet's room with `--bar-clearance`, so the first line of every page starts where it did under the old in-flow bar. Under reduced motion it never condenses or hides.
@@ -1980,12 +1985,11 @@ notifications from June were still in the bell.
   "Hidden task" cards for good. Finishing your part also ends your participation: completing a friend's
   task removes your worker row, and `TodoCompletedViewerReleasePolicy` removes the ones older completions
   left behind, so the owner no longer sees a friend "in work" who finished months ago. The
-  completed archive shows a small "deletes in N days" badge (`components/todos/task-deletion-badge.tsx`) on
-  tasks that are on the delete path — on a task you completed only for yourself its tooltip says it leaves
-  your completed tasks and stays with its author — counted in calendar days of the reader's time zone: "deletes today"
-  when the window ends today (or has just ended and is waiting for the hourly pass), "deletes tomorrow" for
-  any time tomorrow. It used to round the remaining hours up, which said "tomorrow" for a task leaving
-  that evening and "today" only once its window had passed.
+  completed archive reads the effective window from the server. A paused or dry-run
+  scheduler shows one pause notice. Without a verified window the page omits dates.
+  Otherwise badges show eligibility in local calendar days. Past the exact cutoff
+  they read **cleanup pending** until the item leaves the archive. A personal
+  completion affects only that reader’s archive. An actual pass can run later.
 - **Soft-deleted data is physically purged** after `SoftDeleteGraceDays` (default 7). This database grace
   is separate from the UI's five-second undo delay; there is no general task restore endpoint.
 - **Notifications expire.** A read notification is removed `ReadNotificationDays` (default 3) after it was
@@ -2015,7 +2019,14 @@ notifications from June were still in the bell.
   counts. A comparison describes the tasks that remain closed in one current
   snapshot. It cannot reconstruct earlier snapshots or measure historical output.
   Opening a bucket rechecks access and the exact summary snapshot.
-- **Insights.** Daily and weekly bars open the corresponding task list. The 28-day
+- **Dashboard.** The strip and percentages break down visible, owned open tasks by
+  deadline. The weekly panel shows how many of the seven full days have closures.
+  Use the arrow keys to inspect dates. The active list below also includes shared tasks.
+- **Insights.** Daily and weekly bars open the corresponding task list.
+  **Running total** follows closures through any selected date in the same snapshot.
+  Use the slider or arrow keys, then **Open day** to inspect the tasks. The open-task
+  ring and legend use the same four deadline groups as the dashboard.
+  The 28-day
   map and the table expose every day. The mean and median include zeroes. Runs
   count consecutive complete days with at least one task still closed, bounded by
   the selected window. The run through yesterday ends at the last complete day.
@@ -2037,7 +2048,9 @@ notifications from June were still in the bell.
   completion date, due date and difference in calendar days when available.
   The on-time share uses `<0.01%` and `>99.99%` for values close to either
   extreme. Only exact zero and full shares are shown as 0% and 100%.
-- **Focus.** An owner can run or pause one timer, resume it, stop it, delete a session
+- **Focus.** **Most time** jumps to the latest peak in the displayed period.
+  **Jump to today** returns to the current date without fetching another report.
+  An owner can run or pause one timer, resume it, stop it, delete a session
   or switch directly to a different open root. Switching ends the old session and
   starts the next at one server instant. A completed task can still have its timer
   stopped. Hiding a root stops its timer and excludes its sessions. This also
@@ -2064,6 +2077,16 @@ A conversation belongs to one accepted friendship. Removing the friend or blocki
 the contact closes access. Reconnecting starts an empty conversation. Actions from
 stale tabs cannot apply an old sequence number to the new conversation. The direct
 chat history is separate from the legacy subject-based mailbox.
+
+Open a private root task and use **+ → Invite a friend**. Choose one current
+friend and confirm **Share and invite**. This gives the friend immediate access
+to the task, notes, subtasks and past discussion. The friend can open the card
+in chat and decide whether to start working. Sharing and delivery are separate.
+If delivery fails, the friend may already have access. **Retry send** reuses
+the same message request after checking access again.
+
+The directory and conversation refresh automatically on live updates, reconnection
+and return to the tab. A periodic check covers missed updates. Drafts stay in place.
 
 Messages support replies and a thread view. Reading advances the current user's
 position only. Unread counts exclude deleted and self-authored messages. Deleting an
