@@ -437,6 +437,12 @@ namespace Planora.Auth.Infrastructure.Migrations
                     b.Property<DateTime?>("LockoutEndDate")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("LoginHistoryClearedThrough")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("LoginHistoryClearedThroughId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasMaxLength(500)

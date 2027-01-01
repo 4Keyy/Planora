@@ -798,6 +798,42 @@ describe("Profile account actions", () => {
     expect(toastTitles()).toContain("Avatar removed")
   })
 
+  it("places Friends second and clears only through the newest event seen at confirmation", async () => {
+    const user = userEvent.setup()
+    const event: LoginHistoryPagedDto = {
+      id: "latest", loginAt: "2026-10-25T10:00:00Z", isSuccessful: true, ipAddress: "192.0.2.1",
+      browser: "Firefox", device: "Laptop", location: "Kazan", userAgent: "Desktop",
+    }
+    events = Array.from({ length: 11 }, (_, i) => ({ ...event, id: String(i) }))
+    await renderProfile()
+    const region = screen.getByRole("region", { name: "History" })
+    const history = within(region)
+    await history.findByText("Page 1 of 2 · 11 events")
+    const friends = screen.getByRole("region", { name: "Friends" })
+    expect(friends.compareDocumentPosition(screen.getByRole("region", { name: "Security" }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    await user.click(history.getByRole("button", { name: "Next" }))
+    await history.findByText("Page 2 of 2 · 11 events")
+    const clear = () => user.click(history.getByRole("button", { name: "Clear history" }))
+    await clear()
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }))
+    expect(api.post).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    const confirm = async () => {
+      await clear()
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear history" }))
+    }
+    vi.mocked(api.post).mockRejectedValueOnce(new Error("offline"))
+    await confirm()
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+    expect(history.getByText("Page 2 of 2 · 11 events")).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    events = [{ ...event, id: "new", device: "New device" }]
+    await confirm()
+    expect(api.post).toHaveBeenLastCalledWith(historyUrl + "/clear", { throughEventId: "0" })
+    await history.findByText("Firefox · New device · Kazan · 192.0.2.1")
+    expect(historyPages().at(-1)).toBe(1)
+  })
+
   it("keeps sign-in results on the right page and refreshes the selected page", async () => {
     const user = userEvent.setup()
     const success: LoginHistoryPagedDto = {

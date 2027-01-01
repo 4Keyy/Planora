@@ -1,5 +1,6 @@
 using Planora.Auth.Application.Features.Users.Commands.ChangeEmail;
 using Planora.Auth.Application.Features.Users.Commands.ChangePassword;
+using Planora.Auth.Application.Features.Users.Commands.ClearLoginHistory;
 using Planora.Auth.Application.Features.Users.Commands.Confirm2FA;
 using Planora.Auth.Application.Features.Users.Commands.DeleteUser;
 using Planora.Auth.Application.Features.Users.Commands.Disable2FA;
@@ -408,6 +409,31 @@ namespace Planora.Auth.Api.Controllers
             }
 
             return Ok(result.Value);
+        }
+
+        /// <summary>
+        /// Hide sign-in events through the specified event in the caller's profile.
+        /// Security records, sessions and failed-attempt checks are unaffected.
+        /// </summary>
+        [HttpPost("me/login-history/clear")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        [ProducesResponseType(StatusCodes.Status204NoContent)]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> ClearLoginHistory(
+            [FromBody] ClearLoginHistoryCommand command,
+            CancellationToken cancellationToken)
+        {
+            var result = await _mediator.Send(command, cancellationToken);
+            if (result.IsSuccess) return NoContent();
+
+            return result.Error?.Code switch
+            {
+                "LOGIN_EVENT_NOT_FOUND" => NotFound(result.Error),
+                "NOT_AUTHENTICATED" => Unauthorized(result.Error),
+                _ => StatusCode(StatusCodes.Status500InternalServerError, result.Error)
+            };
         }
 
         [HttpGet("statistics")]

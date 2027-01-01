@@ -12,6 +12,13 @@ Use the [API contract](API.md), [authorization coverage map](security-idor-cover
 for endpoint details, known findings, configuration, and validation evidence.
 
 <!-- contents:start -->
+## Sign-in history visibility
+
+Clearing the profile timeline advances a per-account boundary through the
+newest displayed sign-in. The server resolves the submitted event ID within
+the caller’s own records. Later sign-ins remain visible. Clearing neither
+revokes sessions nor deletes audit records. See the [API contract](API.md).
+
 ## Contents
 
 - [Authentication Model](#authentication-model)

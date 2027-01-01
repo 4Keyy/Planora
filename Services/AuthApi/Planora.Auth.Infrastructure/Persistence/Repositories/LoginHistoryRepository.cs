@@ -31,7 +31,12 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
             // page never materialises more than `pageSize` rows, regardless of history size.
             var baseQuery = Context.LoginHistory
                 .AsNoTracking()
-                .Where(lh => lh.UserId == userId);
+                .Where(lh => lh.UserId == userId &&
+                    (lh.User.LoginHistoryClearedThrough == null ||
+                     lh.LoginAt > lh.User.LoginHistoryClearedThrough ||
+                     (lh.LoginAt == lh.User.LoginHistoryClearedThrough &&
+                      lh.User.LoginHistoryClearedThroughId.HasValue &&
+                      lh.Id.CompareTo(lh.User.LoginHistoryClearedThroughId.Value) < 0)));
 
             var totalCount = await baseQuery.CountAsync(cancellationToken);
             var offset = Math.Max(0L, ((long)pageNumber - 1) * pageSize);
@@ -49,6 +54,35 @@ namespace Planora.Auth.Infrastructure.Persistence.Repositories
                 .ToListAsync(cancellationToken);
 
             return (items, totalCount);
+        }
+
+        public async Task<bool> TryClearProfileThroughAsync(
+            Guid userId,
+            Guid throughEventId,
+            CancellationToken cancellationToken)
+        {
+            // Only a stored event can establish a boundary. Never accept a client timestamp.
+            var through = await Context.LoginHistory
+                .AsNoTracking()
+                .Where(entry => entry.UserId == userId && entry.Id == throughEventId)
+                .Select(entry => (DateTime?)entry.LoginAt)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (through is null) return false;
+
+            // Compare and advance in one statement so a late request cannot undo a newer one.
+            // For equal times the lower ID comes first in the profile's page order.
+            await Context.Users
+                .Where(user => user.Id == userId &&
+                    (user.LoginHistoryClearedThrough == null ||
+                     user.LoginHistoryClearedThrough < through ||
+                     (user.LoginHistoryClearedThrough == through &&
+                      user.LoginHistoryClearedThroughId.HasValue &&
+                      user.LoginHistoryClearedThroughId.Value.CompareTo(throughEventId) > 0)))
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(user => user.LoginHistoryClearedThrough, through)
+                    .SetProperty(user => user.LoginHistoryClearedThroughId, throughEventId), cancellationToken);
+
+            return true;
         }
 
         public async Task<IReadOnlyList<LoginHistory>> GetRecentFailedAttemptsAsync(

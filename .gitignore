@@ -270,6 +270,8 @@ Services/TodoApi/Planora.Todo.Infrastructure/Migrations/*
 !/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/20261231095238_AddSingleUseFriendCodes.Designer.cs
 !/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/20261231100723_AddContactBlocks.cs
 !/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/20261231100723_AddContactBlocks.Designer.cs
+!/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/20270101213210_AddLoginHistoryVisibility.cs
+!/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/20270101213210_AddLoginHistoryVisibility.Designer.cs
 !/Services/AuthApi/Planora.Auth.Infrastructure/Migrations/AuthDbContextModelSnapshot.cs
 !/Services/CategoryApi/Planora.Category.Infrastructure/Migrations/
 /Services/CategoryApi/Planora.Category.Infrastructure/Migrations/**

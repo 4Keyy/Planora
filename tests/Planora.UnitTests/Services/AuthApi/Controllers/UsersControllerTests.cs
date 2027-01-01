@@ -2,6 +2,7 @@ using Planora.Auth.Api.Controllers;
 using Planora.Auth.Application.Common.DTOs;
 using Planora.Auth.Application.Features.Users.Commands.ChangeEmail;
 using Planora.Auth.Application.Features.Users.Commands.ChangePassword;
+using Planora.Auth.Application.Features.Users.Commands.ClearLoginHistory;
 using Planora.Auth.Application.Features.Users.Commands.Confirm2FA;
 using Planora.Auth.Application.Features.Users.Commands.DeleteUser;
 using Planora.Auth.Application.Features.Users.Commands.Disable2FA;
@@ -30,6 +31,22 @@ namespace Planora.UnitTests.Services.AuthApi.Controllers;
 
 public class UsersControllerTests
 {
+    [Fact]
+    public async Task ClearLoginHistory_MapsAccountScopedResultsAndForwardsTheBoundary()
+    {
+        var command = new ClearLoginHistoryCommand { ThroughEventId = Guid.NewGuid() };
+        using var source = new CancellationTokenSource();
+        var mediator = new Mock<IMediator>();
+        mediator.SetupSequence(x => x.Send(command, source.Token))
+            .ReturnsAsync(Result.Success())
+            .ReturnsAsync(Result.Failure("LOGIN_EVENT_NOT_FOUND", "Missing"))
+            .ReturnsAsync(Result.Failure("NOT_AUTHENTICATED", "Sign in"));
+        var controller = CreateController(mediator);
+        Assert.IsType<NoContentResult>(await controller.ClearLoginHistory(command, source.Token));
+        Assert.IsType<NotFoundObjectResult>(await controller.ClearLoginHistory(command, source.Token));
+        Assert.IsType<UnauthorizedObjectResult>(await controller.ClearLoginHistory(command, source.Token));
+    }
+
     [Fact]
     public async Task ProfilePreconditionFailureReturnsConflict()
     {
@@ -125,6 +142,7 @@ public class UsersControllerTests
     [InlineData(nameof(UsersController.GetSessions))]
     [InlineData(nameof(UsersController.GetSecurity))]
     [InlineData(nameof(UsersController.GetLoginHistory))]
+    [InlineData(nameof(UsersController.ClearLoginHistory))]
     public void SensitiveAccountResponsesDisallowStorage(string name)
     {
         var action = typeof(UsersController).GetMethod(name)!;

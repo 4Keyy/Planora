@@ -3,10 +3,13 @@ using Planora.Auth.Application.Common.DTOs;
 using Planora.Auth.Application.Common.Interfaces;
 using Planora.Auth.Application.Features.Authentication.Commands.Logout;
 using Planora.Auth.Application.Features.Authentication.Handlers.Logout;
+using Planora.Auth.Application.Features.Users.Commands.ClearLoginHistory;
 using Planora.Auth.Application.Features.Users.Commands.RevokeSession;
+using Planora.Auth.Application.Features.Users.Handlers.ClearLoginHistory;
 using Planora.Auth.Application.Features.Users.Handlers.GetLoginHistory;
 using Planora.Auth.Application.Features.Users.Handlers.RevokeSession;
 using Planora.Auth.Application.Features.Users.Queries.GetLoginHistory;
+using Planora.Auth.Application.Features.Users.Validators.ClearLoginHistory;
 using Planora.Auth.Domain.Entities;
 using Planora.Auth.Domain.Repositories;
 using Microsoft.Extensions.Logging;
@@ -17,6 +20,31 @@ namespace Planora.UnitTests.Services.AuthApi.Authentication.Handlers;
 
 public class AuthSessionHandlerTests
 {
+    [Fact]
+    public async Task ClearHistory_RequiresAnEventAndUsesOnlyTheCurrentAccount()
+    {
+        var validator = new ClearLoginHistoryCommandValidator();
+        Assert.False(validator.Validate(new ClearLoginHistoryCommand()).IsValid);
+        var command = new ClearLoginHistoryCommand { ThroughEventId = Guid.NewGuid() };
+        Assert.True(validator.Validate(command).IsValid);
+        var fixture = new SessionFixture(null);
+        var handler = new ClearLoginHistoryCommandHandler(fixture.LoginHistory.Object, fixture.CurrentUser.Object);
+        var denied = await handler.Handle(command, CancellationToken.None);
+        Assert.Equal("NOT_AUTHENTICATED", denied.Error?.Code);
+        fixture.LoginHistory.VerifyNoOtherCalls();
+
+        var owner = Guid.NewGuid();
+        fixture.CurrentUser.SetupGet(user => user.UserId).Returns(owner);
+        using var source = new CancellationTokenSource();
+        fixture.LoginHistory.SetupSequence(history => history.TryClearProfileThroughAsync(
+            owner, command.ThroughEventId, source.Token))
+            .ReturnsAsync(false).ReturnsAsync(true).ThrowsAsync(new OperationCanceledException(source.Token));
+        Assert.Equal("LOGIN_EVENT_NOT_FOUND", (await handler.Handle(command, source.Token)).Error?.Code);
+        Assert.True((await handler.Handle(command, source.Token)).IsSuccess);
+        source.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => handler.Handle(command, source.Token));
+    }
+
     [Fact]
     public async Task LogoutPropagatesCancellationDuringTokenLookup()
     {

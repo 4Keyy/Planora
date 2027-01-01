@@ -75,7 +75,7 @@ Collaboration has a pre-replies baseline followed by `AddReplyReferences`,
 chronological prefix of the compiled chain, and mapped types, nullability, defaults, keys and
 indexes are checked before adoption and after migration. Auth's role seeds have stable IDs;
 compatible adoption preserves existing role IDs and user-role rows. For unmanaged databases,
-Auth accepts exact reviewed migration targets through `AddContactBlocks` and Messaging through
+Auth accepts exact reviewed migration targets through `AddLoginHistoryVisibility` and Messaging through
 `AddDirectChats`. A partial match never qualifies. Newly generated migrations remain ignored
 unless their exact paths are reviewed and admitted explicitly.
 
@@ -146,6 +146,12 @@ not foreign keys to another database. EF convention mappings remain part of the 
 when a property has no explicit configuration statement.
 
 DbContext: `Services/AuthApi/Planora.Auth.Infrastructure/Persistence/AuthDbContext.cs`
+
+Migration `20270101213210_AddLoginHistoryVisibility` adds nullable
+`LoginHistoryClearedThrough` (UTC timestamp) and `LoginHistoryClearedThroughId`
+(UUID) to `Users`. Both default to null. The paged profile query applies the
+boundary before counting or paging, in `LoginAt DESC, Id ASC` order. Sign-in
+rows remain append-only. Downgrade refuses to discard saved boundaries.
 
 Migration `20261231100723_AddContactBlocks` adds `ContactBlocks`. Its directed
 primary key is `(OwnerId, TargetId)`, with two cascading user references, an index

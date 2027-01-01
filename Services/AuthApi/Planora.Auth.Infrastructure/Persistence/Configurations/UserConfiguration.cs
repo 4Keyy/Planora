@@ -1,3 +1,5 @@
+using Microsoft.EntityFrameworkCore.Metadata;
+
 namespace Planora.Auth.Infrastructure.Persistence.Configurations;
 
 public sealed class UserConfiguration : IEntityTypeConfiguration<User>
@@ -50,6 +52,11 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Ignore(u => u.IsActive);
 
         builder.Property(u => u.LastLoginAt);
+
+        // Only the conditional update in LoginHistoryRepository advances this cursor.
+        // A profile write from an older tracked or detached User must never undo it.
+        builder.Property(u => u.LoginHistoryClearedThrough).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
+        builder.Property(u => u.LoginHistoryClearedThroughId).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
 
         builder.Property(u => u.FailedLoginAttempts)
             .IsRequired()

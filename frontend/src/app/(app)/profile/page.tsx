@@ -55,9 +55,10 @@ import { invalidateFriends } from "@/hooks/use-friends"
 import { readProfileConnections } from "./read-connections"
 import { useContactBlocks } from "./blocked-contacts"
 import { ContactDirectory } from "./contact-directory"
-import { Button } from "@/components/ui/button"
 import { ChangePasswordForm } from "@/components/profile/change-password-form"
 import { ChangeEmailForm } from "@/components/profile/change-email-form"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Avatar } from "@/components/ui/avatar"
 import { cn } from "@/lib/utils"
@@ -98,10 +99,10 @@ type SectionConfig = {
 
 const sections: SectionConfig[] = [
   { id: "profile", index: "01", label: "Profile", description: "Identity & avatar", icon: User },
-  { id: "security", index: "02", label: "Security", description: "Password & 2FA", icon: Shield },
-  { id: "sessions", index: "03", label: "Sessions", description: "Signed-in devices", icon: Monitor },
-  { id: "history", index: "04", label: "History", description: "Login activity", icon: HistoryIcon },
-  { id: "friends", index: "05", label: "Friends", description: "Connections", icon: UsersIcon },
+  { id: "friends", index: "02", label: "Friends", description: "Connections", icon: UsersIcon },
+  { id: "security", index: "03", label: "Security", description: "Password & 2FA", icon: Shield },
+  { id: "sessions", index: "04", label: "Sessions", description: "Signed-in devices", icon: Monitor },
+  { id: "history", index: "05", label: "History", description: "Login activity", icon: HistoryIcon },
   { id: "admin", index: "06", label: "Admin", description: "User operations", icon: Settings, adminOnly: true },
 ]
 
@@ -758,6 +759,9 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
   const [loadingSecurity, setLoadingSecurity] = useState(false)
   const [loadingSessions, setLoadingSessions] = useState(false)
   const [loadingHistory, setLoadingHistory] = useState(false)
+  const [clearThrough, setClearThrough] = useState<string>()
+  const [newestEvent, setNewestEvent] = useState<string>()
+  const historyBusy = useRef(false)
   const [loadingFriends, setLoadingFriends] = useState(false)
   const [loadingAdmin, setLoadingAdmin] = useState(false)
   /**
@@ -1069,23 +1073,39 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
     }
   }
 
-  const loadHistory = async (page = history?.pageNumber ?? 1): Promise<void> => {
-    if (loadingHistory) return
+  // Keep the first page's boundary while paging. Events arriving during confirmation
+  // must remain visible, even if they arrive before the POST reaches the server.
+  const loadHistory = async (page = history?.pageNumber ?? 1, throughEventId?: string): Promise<void> => {
+    if (historyBusy.current) return
     const session = sessionSignal()
+    historyBusy.current = true
     setLoadingHistory(true)
+    let clearing = !!throughEventId
     try {
+      if (throughEventId) {
+        await api.post("/auth/api/v1/users/me/login-history/clear", { throughEventId })
+        if (session.aborted) return
+        clearing = false
+        setNewestEvent(undefined)
+        setHistory(null)
+        addToast({ type: "success", title: "Sign-in history cleared" })
+      }
       const res = await api.get("/auth/api/v1/users/me/login-history", {
         params: { pageNumber: page, pageSize: 10 },
       })
       if (session.aborted) return
       const pageData = parseApiResponse<PagedResult<LoginHistoryPagedDto>>(res.data)
       if (!Array.isArray(pageData?.items)) throw new Error("Invalid history page")
+      if (page === 1) setNewestEvent(pageData.items[0]?.id)
       setHistory(pageData)
     } catch {
-      if (!session.aborted) addToast({ type: "error", title: "Couldn't load history" })
+      if (!session.aborted) addToast({ type: "error", title: clearing ? "Couldn't clear history" : "Couldn't load history" })
     } finally {
-      setLoadingHistory(false)
-      markLoaded("history")
+      historyBusy.current = false
+      if (!session.aborted) {
+        setLoadingHistory(false)
+        markLoaded("history")
+      }
     }
   }
 
@@ -2018,256 +2038,9 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
             </div>
           </EnterInView>
 
-          {/* ---------- SECURITY ---------- */}
-          <EnterInView as="section" at={400} id="security" ref={setSectionRef("security")} tabIndex={-1} aria-labelledby="section-security" className={SECTION}>
-            <SectionHeading id="section-security" index="02" title="Security" description="Password, two-factor, sessions and account removal." onReturn={() => returnToSections("security")} />
-            <div className="flex flex-col gap-4">
-              <SectionCard
-                icon={ShieldCheck}
-                title="Overview"
-                description="Current account protection at a glance."
-                action={
-                  <RefreshButton loading={loadingSecurity} refresh={() => loadSecurity()} />
-                }
-              >
-                <SkeletonSwap loading={!securityReady} skeleton={<LoadingRows count={2} />}>
-                  <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line md:grid-cols-3">
-                    <MetricTile
-                      index={0}
-                      label="Two-factor"
-                      value={security?.twoFactorEnabled === undefined ? "Unknown" : security.twoFactorEnabled ? "Enabled" : "Disabled"}
-                      active={!!security?.twoFactorEnabled}
-                    />
-                    <MetricTile index={1} label="Active sessions" value={sessionsCount ?? "—"} />
-                    <MetricTile
-                      index={2}
-                      label="Failed attempts"
-                      value={security?.failedLoginAttempts ?? "—"}
-                      active={security?.failedLoginAttempts === 0}
-                    />
-                    <MetricTile index={3} label="Locked until" value={formatDate(security?.lockedUntil)} />
-                    <MetricTile index={4} label="Password changed" value={formatDateShort(security?.lastPasswordChange)} />
-                    <MetricTile index={5} label="Email changed" value={formatDateShort(security?.lastEmailChange)} />
-                  </dl>
-                </SkeletonSwap>
-              </SectionCard>
-
-              <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr))]">
-                <SectionCard icon={KeyRound} title="Password" description="Changing your password signs you out on all devices." at={220} index={0}>
-                  <Enter tier="row" at={CARD_BODY_AT} className="flex flex-1 flex-col">
-                    <ChangePasswordForm onChanged={handlePasswordChanged} />
-                  </Enter>
-                </SectionCard>
-
-                <SectionCard icon={Mail} title="Email" description="Change the address, or verify the one you have." at={220} index={1}>
-                  <Enter tier="row" at={CARD_BODY_AT} className="flex flex-1 flex-col">
-                    <ChangeEmailForm
-                      currentEmail={currentEmail}
-                      verified={isEmailVerified}
-                      onChanged={handleEmailChanged}
-                      onResend={handleVerifyEmail}
-                      resending={verifyingEmail}
-                    />
-                  </Enter>
-                </SectionCard>
-              </div>
-
-              <SectionCard icon={Fingerprint} title="Two-factor authentication" description="Authenticator-based login protection." at={290}>
-                {securityOwner && (
-                  <TwoFactorControls
-                    key={securityOwner}
-                    enabled={security?.twoFactorEnabled}
-                    loading={loadingSecurity || !securityReady}
-                    refresh={loadSecurity}
-                  />
-                )}
-              </SectionCard>
-
-              <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr))]">
-                <SectionCard icon={LogOut} title="Session control" description="Sign out everywhere." at={360} index={0}>
-                  <Enter tier="row" at={CARD_BODY_AT} className="flex flex-1 flex-col">
-                    <p className="text-caption font-semibold leading-relaxed text-ink-muted">
-                      This includes the device you&apos;re using now.
-                    </p>
-                    <div className="mt-auto flex flex-col gap-3 pt-4">
-                      <Input
-                        type="password"
-                        placeholder="Your password"
-                        aria-label="Your password, to sign out everywhere"
-                        autoComplete="current-password"
-                        disabled={revokingAll}
-                        value={revokeAllPassword}
-                        onChange={(e) => setRevokeAllPassword(e.target.value)}
-                      />
-                      <Button variant="secondary" onClick={handleRevokeAllSessions} loading={revokingAll} disabled={!revokeAllPassword.trim() || deletingAccount || !!revokingSessionId}>
-                        Revoke all
-                      </Button>
-                    </div>
-                  </Enter>
-                </SectionCard>
-
-                <SectionCard icon={Trash2} title="Delete account" description="Permanent and irreversible." at={360} index={1}>
-                  <Enter tier="row" at={CARD_BODY_AT} className="flex flex-1 flex-col">
-                    <p className="text-caption font-semibold leading-relaxed text-ink-muted">
-                      Erases your profile, tasks and shares. This cannot be undone.
-                    </p>
-                    <div className="mt-auto flex flex-col gap-3 pt-4">
-                      <Input
-                        type="password"
-                        placeholder="Confirm with password"
-                        aria-label="Your password, to delete your account"
-                        autoComplete="current-password"
-                        value={deletePassword}
-                        onChange={(e) => setDeletePassword(e.target.value)}
-                      />
-                      <Button variant="destructive" onClick={handleDeleteAccount} loading={deletingAccount} disabled={!deletePassword.trim() || revokingAll || !!revokingSessionId}>
-                        Delete
-                      </Button>
-                    </div>
-                  </Enter>
-                </SectionCard>
-              </div>
-            </div>
-          </EnterInView>
-
-          {/* ---------- SESSIONS ---------- */}
-          <EnterInView as="section" at={540} id="sessions" ref={setSectionRef("sessions")} tabIndex={-1} aria-labelledby="section-sessions" className={SECTION}>
-            <SectionHeading id="section-sessions" index="03" title="Sessions" description="Devices currently signed in to your account." onReturn={() => returnToSections("sessions")} />
-            <SectionCard
-              icon={Monitor}
-              title="Active sessions"
-              description="Revoke any device you don't recognise."
-              action={
-                <RefreshButton loading={loadingSessions} refresh={loadSessions} />
-              }
-            >
-              <SkeletonSwap loading={loadingSessions || !loaded.has("sessions")} skeleton={<LoadingRows count={3} />}>
-                {sessions === null ? (
-                  <EmptyState icon={Monitor} title="Couldn't load sessions" description="Refresh to check your signed-in devices." />
-                ) : sessions.length ? (
-                  <EnterEach as="ul" tier="row" at={CARD_BODY_AT} className="space-y-2.5">
-                    {sessions.map((session) => {
-                      const mobile = /iphone|android|mobile|ios/i.test(`${session.deviceName} ${session.browser}`)
-                      const DeviceIcon = mobile ? Smartphone : Monitor
-                      return (
-                        <li
-                          key={session.id}
-                          className={cn(
-                            "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-lg border p-3 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:p-4",
-                            session.isCurrent
-                              ? "border-line border-l-[3px] border-l-ink bg-paper-sunken"
-                              : "border-line transition-[border-color,background-color] duration-fast hover:border-line-strong focus-within:border-line-strong focus-within:bg-paper-sunken/50 motion-reduce:transition-none"
-                          )}
-                        >
-                          <span
-                            className={cn(
-                              "flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-md",
-                              session.isCurrent
-                                ? "bg-ink text-paper"
-                                : "bg-paper-sunken text-ink-muted"
-                            )}
-                          >
-                            <DeviceIcon className="h-4 w-4" aria-hidden />
-                          </span>
-                          <div className="min-w-0 [overflow-wrap:anywhere]">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-body-sm font-bold text-ink">
-                                {[session.deviceName, session.browser].filter(Boolean).join(" · ") || "Device"}
-                              </span>
-                              {session.isCurrent && (
-                                <span className="text-caption font-bold uppercase tracking-wider text-ink-muted">
-                                  This device
-                                </span>
-                              )}
-                            </div>
-                            <p className="mt-1 text-caption font-medium leading-relaxed tabular-nums text-ink-muted">
-                              {session.ipAddress || "—"} · {session.location || "Unknown"} · {formatDate(session.lastActivityAt || session.createdAt)}
-                            </p>
-                          </div>
-                          {session.isCurrent ? (
-                            <span className="ml-auto flex-shrink-0 rounded-full bg-paper px-2.5 py-1 text-caption font-bold text-ink-muted max-sm:hidden">Active</span>
-                          ) : (
-                            <Button size="sm" variant="secondary" className="min-h-11 max-sm:col-span-2" loading={revokingSessionId === session.id} disabled={revokingAll || deletingAccount || !!revokingSessionId} onClick={() => handleRevokeSession(session.id)}>
-                              Revoke
-                            </Button>
-                          )}
-                        </li>
-                      )
-                    })}
-                  </EnterEach>
-                ) : (
-                  <EmptyState icon={Monitor} title="No active sessions" description="New sessions will appear here after sign-in." />
-                )}
-              </SkeletonSwap>
-            </SectionCard>
-          </EnterInView>
-
-          {/* ---------- HISTORY ---------- */}
-          <EnterInView as="section" at={680} id="history" ref={setSectionRef("history")} tabIndex={-1} aria-labelledby="section-history" className={SECTION}>
-            <SectionHeading id="section-history" index="04" title="History" description="Recent authentication activity." onReturn={() => returnToSections("history")} />
-            <SectionCard
-              icon={HistoryIcon}
-              title="Sign-in events"
-              description="Newest first."
-              action={
-                <RefreshButton loading={loadingHistory} refresh={() => loadHistory()} />
-              }
-            >
-              <SkeletonSwap loading={!loaded.has("history")} skeleton={<LoadingRows count={4} />}>
-                {history === null ? (
-                  <EmptyState icon={HistoryIcon} title="Couldn't load history" description="Refresh to check your sign-in events." />
-                ) : history.items.length ? (
-                  <>
-                    <EnterEach as="ul" tier="row" at={CARD_BODY_AT} className="divide-y divide-line">
-                      {history.items.map((entry) => (
-                        <li
-                          key={entry.id}
-                          className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1.5 py-4 first:pt-0 last:pb-0 [overflow-wrap:anywhere]"
-                        >
-                          <div className="text-body-sm font-bold tabular-nums text-ink">
-                            {formatDate(entry.loginAt)}
-                          </div>
-                          <span className={cn("flex items-center gap-1.5 rounded-full px-2.5 py-1 text-caption font-semibold",
-                            entry.isSuccessful ? "bg-paper-sunken text-ink-muted" : "bg-alert-surface text-alert")}>
-                            <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current" />
-                            {entry.isSuccessful ? "Success" : "Failed"}
-                          </span>
-                          <p className="col-span-2 text-caption font-medium leading-relaxed tabular-nums text-ink-muted">
-                            {[entry.browser, entry.device].filter(Boolean).join(" · ") || entry.userAgent} · {entry.location || "Unknown"} · {entry.ipAddress}
-                          </p>
-                          {!entry.isSuccessful && entry.failureReason && (
-                            <p className="col-span-2 text-caption font-semibold text-ink">
-                              Reason: {entry.failureReason}
-                            </p>
-                          )}
-                        </li>
-                      ))}
-                    </EnterEach>
-                    <Pager
-                      order={history.items.length}
-                      previousDisabled={loadingHistory || !history.hasPreviousPage}
-                      nextDisabled={loadingHistory || !history.hasNextPage}
-                      onPrevious={() => {
-                        if (!history?.hasPreviousPage) return
-                        loadHistory(history.pageNumber - 1)
-                      }}
-                      onNext={() => {
-                        if (!history?.hasNextPage) return
-                        loadHistory(history.pageNumber + 1)
-                      }}
-                      label={`Page ${history.pageNumber} of ${history.totalPages || 1} · ${history.totalCount} events`}
-                    />
-                  </>
-                ) : (
-                  <EmptyState icon={HistoryIcon} title="No login history" description="Authentication events will appear here." />
-                )}
-              </SkeletonSwap>
-            </SectionCard>
-          </EnterInView>
-
           {/* ---------- FRIENDS ---------- */}
-          <EnterInView as="section" at={820} id="friends" ref={setSectionRef("friends")} tabIndex={-1} aria-labelledby="section-friends" className={SECTION}>
-            <SectionHeading id="section-friends" index="05" title="Friends" description="Share tasks, start a chat or review requests." onReturn={() => returnToSections("friends")} />
+          <EnterInView as="section" at={400} id="friends" ref={setSectionRef("friends")} tabIndex={-1} aria-labelledby="section-friends" className={SECTION}>
+            <SectionHeading id="section-friends" index="02" title="Friends" description="Share tasks, start a chat or review requests." onReturn={() => returnToSections("friends")} />
             <div className="flex flex-col gap-4">
               <SectionCard icon={UserPlus} title="Add a friend" description="Use a one-time QR code, email or User ID.">
                 <Link href="/connect" prefetch={false}
@@ -2558,6 +2331,271 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
               </ContactDirectory>
               {blocks.panel}
             </div>
+          </EnterInView>
+
+          {/* ---------- SECURITY ---------- */}
+          <EnterInView as="section" at={540} id="security" ref={setSectionRef("security")} tabIndex={-1} aria-labelledby="section-security" className={SECTION}>
+            <SectionHeading id="section-security" index="03" title="Security" description="Password, two-factor, sessions and account removal." onReturn={() => returnToSections("security")} />
+            <div className="flex flex-col gap-4">
+              <SectionCard
+                icon={ShieldCheck}
+                title="Overview"
+                description="Current account protection at a glance."
+                action={
+                  <RefreshButton loading={loadingSecurity} refresh={() => loadSecurity()} />
+                }
+              >
+                <SkeletonSwap loading={!securityReady} skeleton={<LoadingRows count={2} />}>
+                  <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line md:grid-cols-3">
+                    <MetricTile
+                      index={0}
+                      label="Two-factor"
+                      value={security?.twoFactorEnabled === undefined ? "Unknown" : security.twoFactorEnabled ? "Enabled" : "Disabled"}
+                      active={!!security?.twoFactorEnabled}
+                    />
+                    <MetricTile index={1} label="Active sessions" value={sessionsCount ?? "—"} />
+                    <MetricTile
+                      index={2}
+                      label="Failed attempts"
+                      value={security?.failedLoginAttempts ?? "—"}
+                      active={security?.failedLoginAttempts === 0}
+                    />
+                    <MetricTile index={3} label="Locked until" value={formatDate(security?.lockedUntil)} />
+                    <MetricTile index={4} label="Password changed" value={formatDateShort(security?.lastPasswordChange)} />
+                    <MetricTile index={5} label="Email changed" value={formatDateShort(security?.lastEmailChange)} />
+                  </dl>
+                </SkeletonSwap>
+              </SectionCard>
+
+              <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr))]">
+                <SectionCard icon={KeyRound} title="Password" description="Changing your password signs you out on all devices." at={220} index={0}>
+                  <Enter tier="row" at={CARD_BODY_AT} className="flex flex-1 flex-col">
+                    <ChangePasswordForm onChanged={handlePasswordChanged} />
+                  </Enter>
+                </SectionCard>
+
+                <SectionCard icon={Mail} title="Email" description="Change the address, or verify the one you have." at={220} index={1}>
+                  <Enter tier="row" at={CARD_BODY_AT} className="flex flex-1 flex-col">
+                    <ChangeEmailForm
+                      currentEmail={currentEmail}
+                      verified={isEmailVerified}
+                      onChanged={handleEmailChanged}
+                      onResend={handleVerifyEmail}
+                      resending={verifyingEmail}
+                    />
+                  </Enter>
+                </SectionCard>
+              </div>
+
+              <SectionCard icon={Fingerprint} title="Two-factor authentication" description="Authenticator-based login protection." at={290}>
+                {securityOwner && (
+                  <TwoFactorControls
+                    key={securityOwner}
+                    enabled={security?.twoFactorEnabled}
+                    loading={loadingSecurity || !securityReady}
+                    refresh={loadSecurity}
+                  />
+                )}
+              </SectionCard>
+
+              <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr))]">
+                <SectionCard icon={LogOut} title="Session control" description="Sign out everywhere." at={360} index={0}>
+                  <Enter tier="row" at={CARD_BODY_AT} className="flex flex-1 flex-col">
+                    <p className="text-caption font-semibold leading-relaxed text-ink-muted">
+                      This includes the device you&apos;re using now.
+                    </p>
+                    <div className="mt-auto flex flex-col gap-3 pt-4">
+                      <Input
+                        type="password"
+                        placeholder="Your password"
+                        aria-label="Your password, to sign out everywhere"
+                        autoComplete="current-password"
+                        disabled={revokingAll}
+                        value={revokeAllPassword}
+                        onChange={(e) => setRevokeAllPassword(e.target.value)}
+                      />
+                      <Button variant="secondary" onClick={handleRevokeAllSessions} loading={revokingAll} disabled={!revokeAllPassword.trim() || deletingAccount || !!revokingSessionId}>
+                        Revoke all
+                      </Button>
+                    </div>
+                  </Enter>
+                </SectionCard>
+
+                <SectionCard icon={Trash2} title="Delete account" description="Permanent and irreversible." at={360} index={1}>
+                  <Enter tier="row" at={CARD_BODY_AT} className="flex flex-1 flex-col">
+                    <p className="text-caption font-semibold leading-relaxed text-ink-muted">
+                      Erases your profile, tasks and shares. This cannot be undone.
+                    </p>
+                    <div className="mt-auto flex flex-col gap-3 pt-4">
+                      <Input
+                        type="password"
+                        placeholder="Confirm with password"
+                        aria-label="Your password, to delete your account"
+                        autoComplete="current-password"
+                        value={deletePassword}
+                        onChange={(e) => setDeletePassword(e.target.value)}
+                      />
+                      <Button variant="destructive" onClick={handleDeleteAccount} loading={deletingAccount} disabled={!deletePassword.trim() || revokingAll || !!revokingSessionId}>
+                        Delete
+                      </Button>
+                    </div>
+                  </Enter>
+                </SectionCard>
+              </div>
+            </div>
+          </EnterInView>
+
+          {/* ---------- SESSIONS ---------- */}
+          <EnterInView as="section" at={680} id="sessions" ref={setSectionRef("sessions")} tabIndex={-1} aria-labelledby="section-sessions" className={SECTION}>
+            <SectionHeading id="section-sessions" index="04" title="Sessions" description="Devices currently signed in to your account." onReturn={() => returnToSections("sessions")} />
+            <SectionCard
+              icon={Monitor}
+              title="Active sessions"
+              description="Revoke any device you don't recognise."
+              action={
+                <RefreshButton loading={loadingSessions} refresh={loadSessions} />
+              }
+            >
+              <SkeletonSwap loading={loadingSessions || !loaded.has("sessions")} skeleton={<LoadingRows count={3} />}>
+                {sessions === null ? (
+                  <EmptyState icon={Monitor} title="Couldn't load sessions" description="Refresh to check your signed-in devices." />
+                ) : sessions.length ? (
+                  <EnterEach as="ul" tier="row" at={CARD_BODY_AT} className="space-y-2.5">
+                    {sessions.map((session) => {
+                      const mobile = /iphone|android|mobile|ios/i.test(`${session.deviceName} ${session.browser}`)
+                      const DeviceIcon = mobile ? Smartphone : Monitor
+                      return (
+                        <li
+                          key={session.id}
+                          className={cn(
+                            "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-lg border p-3 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:p-4",
+                            session.isCurrent
+                              ? "border-line border-l-[3px] border-l-ink bg-paper-sunken"
+                              : "border-line transition-[border-color,background-color] duration-fast hover:border-line-strong focus-within:border-line-strong focus-within:bg-paper-sunken/50 motion-reduce:transition-none"
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-md",
+                              session.isCurrent
+                                ? "bg-ink text-paper"
+                                : "bg-paper-sunken text-ink-muted"
+                            )}
+                          >
+                            <DeviceIcon className="h-4 w-4" aria-hidden />
+                          </span>
+                          <div className="min-w-0 [overflow-wrap:anywhere]">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-body-sm font-bold text-ink">
+                                {[session.deviceName, session.browser].filter(Boolean).join(" · ") || "Device"}
+                              </span>
+                              {session.isCurrent && (
+                                <span className="text-caption font-bold uppercase tracking-wider text-ink-muted">
+                                  This device
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-1 text-caption font-medium leading-relaxed tabular-nums text-ink-muted">
+                              {session.ipAddress || "—"} · {session.location || "Unknown"} · {formatDate(session.lastActivityAt || session.createdAt)}
+                            </p>
+                          </div>
+                          {session.isCurrent ? (
+                            <span className="ml-auto flex-shrink-0 rounded-full bg-paper px-2.5 py-1 text-caption font-bold text-ink-muted max-sm:hidden">Active</span>
+                          ) : (
+                            <Button size="sm" variant="secondary" className="min-h-11 max-sm:col-span-2" loading={revokingSessionId === session.id} disabled={revokingAll || deletingAccount || !!revokingSessionId} onClick={() => handleRevokeSession(session.id)}>
+                              Revoke
+                            </Button>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </EnterEach>
+                ) : (
+                  <EmptyState icon={Monitor} title="No active sessions" description="New sessions will appear here after sign-in." />
+                )}
+              </SkeletonSwap>
+            </SectionCard>
+          </EnterInView>
+
+          {/* ---------- HISTORY ---------- */}
+          <EnterInView as="section" at={820} id="history" ref={setSectionRef("history")} tabIndex={-1} aria-labelledby="section-history" className={SECTION}>
+            <SectionHeading id="section-history" index="05" title="History" description="Recent authentication activity." onReturn={() => returnToSections("history")} />
+            <SectionCard
+              icon={HistoryIcon}
+              title="Sign-in events"
+              description="Newest first."
+              action={
+                <div className="flex flex-wrap items-center gap-1">
+                  {!!history?.totalCount && newestEvent && (
+                    <Button type="button" className="min-h-11" size="sm" variant="ghost" disabled={loadingHistory}
+                      onClick={() => setClearThrough(newestEvent)}>
+                      Clear history
+                    </Button>
+                  )}
+                  <RefreshButton loading={loadingHistory} refresh={() => loadHistory()} />
+                </div>
+              }
+            >
+              <ConfirmDialog
+                isOpen={!!clearThrough}
+                title="Clear sign-in history?"
+                description="This removes earlier sign-ins from your profile on all devices. Security records are retained. Your current sessions stay signed in."
+                confirmText="Clear history"
+                onClose={() => setClearThrough(undefined)}
+                onConfirm={() => { if (clearThrough) void loadHistory(1, clearThrough) }}
+              />
+              <SkeletonSwap loading={!loaded.has("history") || (loadingHistory && !history)} skeleton={<LoadingRows count={4} />}>
+                {history === null ? (
+                  <EmptyState icon={HistoryIcon} title="Couldn't load history" description="Refresh to check your sign-in events." />
+                ) : history.items.length ? (
+                  <>
+                    <EnterEach as="ul" tier="row" at={CARD_BODY_AT} className="divide-y divide-line">
+                      {history.items.map((entry) => (
+                        <li
+                          key={entry.id}
+                          className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1.5 py-4 first:pt-0 last:pb-0 [overflow-wrap:anywhere]"
+                        >
+                          <div className="text-body-sm font-bold tabular-nums text-ink">
+                            {formatDate(entry.loginAt)}
+                          </div>
+                          <span className={cn("flex items-center gap-1.5 rounded-full px-2.5 py-1 text-caption font-semibold",
+                            entry.isSuccessful ? "bg-paper-sunken text-ink-muted" : "bg-alert-surface text-alert")}>
+                            <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current" />
+                            {entry.isSuccessful ? "Success" : "Failed"}
+                          </span>
+                          <p className="col-span-2 text-caption font-medium leading-relaxed tabular-nums text-ink-muted">
+                            {[entry.browser, entry.device].filter(Boolean).join(" · ") || entry.userAgent} · {entry.location || "Unknown"} · {entry.ipAddress}
+                          </p>
+                          {!entry.isSuccessful && entry.failureReason && (
+                            <p className="col-span-2 text-caption font-semibold text-ink">
+                              Reason: {entry.failureReason}
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                    </EnterEach>
+                    {history.totalPages > 1 && (
+                      <Pager
+                        order={history.items.length}
+                        previousDisabled={loadingHistory || !history.hasPreviousPage}
+                        nextDisabled={loadingHistory || !history.hasNextPage}
+                        onPrevious={() => {
+                          if (!history?.hasPreviousPage) return
+                          loadHistory(history.pageNumber - 1)
+                        }}
+                        onNext={() => {
+                          if (!history?.hasNextPage) return
+                          loadHistory(history.pageNumber + 1)
+                        }}
+                        label={`Page ${history.pageNumber} of ${history.totalPages || 1} · ${history.totalCount} events`}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <EmptyState icon={HistoryIcon} title="No login history" description="Authentication events will appear here." />
+                )}
+              </SkeletonSwap>
+            </SectionCard>
           </EnterInView>
 
           {/* ---------- ADMIN (role-gated) ---------- */}

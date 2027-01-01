@@ -26,6 +26,9 @@ public sealed class User : BaseEntity, IAggregateRoot
 
     // Login & Security
     public DateTime? LastLoginAt { get; private set; }
+    // Presentation cursor only. Security queries always see the underlying login records.
+    public DateTime? LoginHistoryClearedThrough { get; private set; }
+    public Guid? LoginHistoryClearedThroughId { get; private set; }
     public int FailedLoginAttempts { get; private set; }
     public DateTime? LockedUntil { get; private set; }
     public DateTime? LockoutEndDate { get; private set; }
