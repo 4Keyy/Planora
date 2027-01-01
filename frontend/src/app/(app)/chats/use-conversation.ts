@@ -7,6 +7,7 @@ import {
 import { useFeedSync } from "@/lib/realtime/hooks"
 import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
 import { forgetConversation, rememberDraft, savedConversation } from "./drafts"
+import { useChatSync } from "./use-chat-sync"
 
 type HeldCard = { id: string; context: string; epoch: number }
 type Position = { seq: number; selection: ChatSelection }
@@ -41,6 +42,7 @@ export function useConversation(viewer: string, friend: string) {
   const resume = useRef(true)
   const blocked = useRef(false)
   const refreshAfterWrite = useRef(false)
+  const queued = useRef(false)
   const seeking = useRef<number | undefined>(undefined)
 
   // Persist only after the history API verifies this exact friendship. Pagination
@@ -94,13 +96,19 @@ export function useConversation(viewer: string, friend: string) {
     }
   }, [holdTask, reset])
 
-  const read = useCallback(async (clear = false) => {
+  const read = useCallback(async function reconcile(clear = false): Promise<void> {
     if (blocked.current || lifetime.current?.aborted || document.visibilityState === "hidden") return
     if (writing.current) {
       // A quick hide/show can clear the transcript during a mutation, including Mark read.
       if (clear) refreshAfterWrite.current = true
+      else queued.current = true
       return
     }
+    if (!clear && reading.current && !reading.current.signal.aborted) {
+      queued.current = true
+      return
+    }
+    queued.current = false
     reading.current?.abort()
     const c = new AbortController()
     reading.current = c
@@ -149,8 +157,16 @@ export function useConversation(viewer: string, friend: string) {
       setPage(result)
     } catch (error) {
       if (c.signal.aborted) return
-      if (status(error) === 409 && context.current) newConversation()
-      else unavailable(status(error))
+      if (status(error) === 409 && context.current) {
+        queued.current = false
+        newConversation()
+      } else unavailable(status(error))
+    } finally {
+      if (reading.current === c) {
+        reading.current = null
+        // Never interrupt a slow read with another push. One trailing read covers the entire burst.
+        if (queued.current && !c.signal.aborted) void reconcile()
+      }
     }
   }, [friend, viewer, selection, unavailable, newConversation])
 
@@ -168,16 +184,12 @@ export function useConversation(viewer: string, friend: string) {
     }
     const visibility = () => document.visibilityState === "hidden" ? hide() : void read(true)
     const show = (event: PageTransitionEvent) => { if (event.persisted) void read(true) }
-    const timer = setInterval(() => {
-      if (navigator.onLine !== false) void read()
-    }, 30_000)
     session.addEventListener("abort", abort)
     document.addEventListener("visibilitychange", visibility)
     window.addEventListener("pageshow", show)
     window.addEventListener("pagehide", hide)
     void read(true)
     return () => {
-      clearInterval(timer)
       session.removeEventListener("abort", abort)
       document.removeEventListener("visibilitychange", visibility)
       window.removeEventListener("pageshow", show)
@@ -185,6 +197,7 @@ export function useConversation(viewer: string, friend: string) {
       abort()
     }
   }, [holdTask, read])
+  useChatSync(viewer, () => { void read() })
   useFeedSync(({ taskId }) => {
     // Keep an unrelated draft card. The server checks its audience again before delivery.
     if (card && card.id.toLowerCase() === taskId?.toLowerCase()) {
@@ -211,6 +224,7 @@ export function useConversation(viewer: string, friend: string) {
   }
 
   function latest() {
+    queued.current = false
     reading.current?.abort()
     setPage(undefined)
     setJump(undefined)
@@ -251,10 +265,14 @@ export function useConversation(viewer: string, friend: string) {
 
   async function change(action: Change) {
     if (writing.current || !page || lifetime.current?.aborted || document.visibilityState === "hidden") return
+    // A write can supersede an in-flight catch-up. A receipt only acknowledges
+    // the local mutation, not any messages that arrived since the previous read.
+    if (reading.current && !reading.current.signal.aborted) queued.current = true
     reading.current?.abort()
     const c = new AbortController()
     writing.current = c
     let refreshing = false
+    let failed = false
     setActivity("send" in action ? "send" : "remove" in action ? "remove" : "read")
     setNotice("")
     try {
@@ -282,6 +300,7 @@ export function useConversation(viewer: string, friend: string) {
       }
     } catch (error) {
       if (c.signal.aborted) return
+      failed = true
       const code = status(error)
       if (code === 409) {
         // A replay of a deleted message can conflict under a valid friendship.
@@ -303,7 +322,7 @@ export function useConversation(viewer: string, friend: string) {
           : "The message or attached task is no longer available. Review your draft before sending.")
       } else if (denied(code)) unavailable(code)
       else if ("read" in action) setNotice("Couldn’t mark messages as read. Try again.")
-      else if ("remove" in action) setNotice("Couldn’t confirm deletion. Refresh to check the message.")
+      else if ("remove" in action) setNotice("Couldn’t confirm deletion. Check the message before trying again.")
       else if (pending || !code || code === 408 || code === 429 || code >= 500) {
         // Even a later rate limit cannot prove that the first attempt was not committed.
         setPending(action.send)
@@ -324,6 +343,8 @@ export function useConversation(viewer: string, friend: string) {
           refreshing = true
           // Replay the read once with the latest selection, never a captured stale thread.
           setSelection(current => ({ ...current }))
+        } else if (failed && queued.current) {
+          void read()
         }
       }
     }
@@ -331,7 +352,7 @@ export function useConversation(viewer: string, friend: string) {
     if ("send" in action && (selection.beforeSeq || selection.afterSeq)) {
       setPage(undefined)
       setSelection({ threadSeq: selection.threadSeq })
-    } else if (!refreshing && !("read" in action)) await read()
+    } else if (!refreshing && (queued.current || !("read" in action))) await read()
   }
 
   const target = pending ? pending.replyToSeq : reply ?? selection.threadSeq

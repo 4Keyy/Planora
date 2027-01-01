@@ -55,6 +55,7 @@ interface ServerEventMap {
   UserTyping: TypingPayload
   UserStoppedTyping: TypingPayload
   ReceiveNotification: NotificationPayload
+  ChatChanged: Record<string, never>
 }
 
 type ServerEvent = keyof ServerEventMap
@@ -86,6 +87,7 @@ const SERVER_EVENTS: readonly ServerEvent[] = [
   "UserTyping",
   "UserStoppedTyping",
   "ReceiveNotification",
+  "ChatChanged",
 ]
 
 interface BranchRoom {

@@ -26,6 +26,16 @@ namespace Planora.Realtime.Infrastructure.Services
             _branchAuthorizer = branchAuthorizer;
         }
 
+        private static string[] PersonalGroups(IReadOnlyList<Guid> ids) =>
+            ids.Where(id => id != Guid.Empty).Distinct().Select(id => $"user:{id}").ToArray();
+
+        public Task ChatChangedAsync(IReadOnlyList<Guid> userIds, CancellationToken cancellationToken = default)
+        {
+            var groups = PersonalGroups(userIds);
+            return groups.Length == 0 ? Task.CompletedTask
+                : _hubContext.Clients.Groups(groups).SendAsync("ChatChanged", new { }, cancellationToken);
+        }
+
         public async Task FeedChangedAsync(
             IReadOnlyList<Guid> userIds,
             string action,
@@ -36,15 +46,7 @@ namespace Planora.Realtime.Infrastructure.Services
             if (userIds is null || userIds.Count == 0)
                 return;
 
-            // De-dupe and address each recipient's personal group. We could batch with a single
-            // Clients.Groups(...) call, but the per-user group names are derived locally and the
-            // recipient counts here are small (a user's friends + shared-with set), so the explicit
-            // loop keeps the log line per recipient without measurable overhead.
-            var groups = userIds
-                .Where(id => id != Guid.Empty)
-                .Distinct()
-                .Select(id => $"user:{id}")
-                .ToArray();
+            var groups = PersonalGroups(userIds);
 
             if (groups.Length == 0)
                 return;

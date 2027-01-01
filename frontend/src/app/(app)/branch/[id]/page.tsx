@@ -14,7 +14,7 @@ import { TodoEditor } from "@/components/todos/edit-todo-modal"
 import { Enter, SkeletonSwap } from "@/components/animated/entrance"
 import { StatusPanel } from "@/components/ui/status-panel"
 import { MissingTaskScene } from "@/components/errors/scenes"
-import { chatTaskAudience } from "@/lib/chats"
+import { chatTaskAudience } from "@/lib/chat-access"
 import { isDemoSession } from "@/lib/demo/flag"
 
 const ShareTask = lazy(() => import("../../chats/share-task").then(m => ({ default: m.ShareTask })))

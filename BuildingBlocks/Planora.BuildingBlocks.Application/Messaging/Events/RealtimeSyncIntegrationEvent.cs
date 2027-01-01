@@ -21,6 +21,9 @@ namespace Planora.BuildingBlocks.Application.Messaging.Events
         public const string CommentDeleted = "comment.deleted";
         public const string SubtaskChanged = "subtask.changed";
         public const string BranchActivity = "branch.activity";
+
+        // Personal groups only. No chat, message, task or actor identifiers.
+        public const string ChatChanged = "chat.changed";
     }
 
     /// <summary>
@@ -60,7 +63,7 @@ namespace Planora.BuildingBlocks.Application.Messaging.Events
         public Guid ActorId { get; init; }
 
         /// <summary>
-        /// Feed recipients (owner + friends when public + shared-with). Empty means "no feed push".
+        /// Recipients of a task feed update or a content-free chat invalidation. Empty means no personal push.
         /// On a visibility-narrowing update the producer includes the FORMER audience too, so users
         /// who just lost access receive the signal and drop the card.
         /// </summary>

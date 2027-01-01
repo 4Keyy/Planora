@@ -7,13 +7,14 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using Planora.BuildingBlocks.Application.Messaging.Events;
 using Planora.BuildingBlocks.Domain;
+using Planora.BuildingBlocks.Infrastructure.Outbox;
 using Planora.Messaging.Application.Features.Chats;
 
 namespace Planora.Messaging.Infrastructure.Persistence.Repositories;
 
 public sealed class DirectChatStore(
     MessagingDbContext db, IDirectChatAccess access, IDataProtectionProvider protection,
-    TimeProvider clock) : IDirectChatStore
+    TimeProvider clock, OutboxSignal? signal = null) : IDirectChatStore
 {
     private readonly IDataProtector _cursor = protection.CreateProtector("Planora.Messaging.DirectChat.Page.v1");
     private readonly IDataProtector _context = protection.CreateProtector("Planora.Messaging.DirectChat.Context.v1");
@@ -189,7 +190,7 @@ public sealed class DirectChatStore(
         ChatRequest request, CancellationToken token)
     {
         if (db.ChangeTracker.HasChanges()) throw new InvalidOperationException("Chat writes require a clean unit of work.");
-        return await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        var result = await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
             db.ChangeTracker.Clear();
             if (!db.Database.IsNpgsql()) return await WriteCore(user, friend, epoch, request, token);
@@ -203,10 +204,22 @@ public sealed class DirectChatStore(
             var pair = $"{first}:{second}";
             await db.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT pg_advisory_xact_lock(hashtextextended({pair}, 5610183))", token);
-            var result = await WriteCore(user, friend, epoch, request, token);
-            if (result.IsSuccess) await tx.CommitAsync(token);
-            return result;
+            var written = await WriteCore(user, friend, epoch, request, token);
+            if (written.IsSuccess) await tx.CommitAsync(token);
+            return written;
         });
+        // SaveChanges runs *inside* the explicit pair transaction. Only wake the
+        // processor once the rows are visible to its independent connection.
+        if (result.IsSuccess && db.OutboxMessages.Local.Count != 0) signal?.Notify();
+        return result;
+    }
+
+    private void InvalidateChat(IReadOnlyList<Guid> audience)
+    {
+        var sync = new RealtimeSyncIntegrationEvent(RealtimeSyncAction.ChatChanged,
+            Guid.Empty, Guid.Empty, audienceUserIds: audience);
+        db.OutboxMessages.Add(new OutboxMessage(typeof(RealtimeSyncIntegrationEvent).AssemblyQualifiedName!,
+            JsonSerializer.Serialize(sync), Now()));
     }
 
     private async Task<Result<ChatEnvelope>> WriteCore(Guid user, Guid friend, Guid epoch,
@@ -258,6 +271,8 @@ public sealed class DirectChatStore(
             var notice = new NotificationEvent(friend, "New message", "You have a new message.", "MessageReceived");
             db.OutboxMessages.Add(new OutboxMessage(typeof(NotificationEvent).AssemblyQualifiedName!,
                 JsonSerializer.Serialize(notice), now));
+            // MessageReceived already wakes the recipient. Reconcile other devices of the sender too.
+            InvalidateChat([user]);
             await db.SaveChangesAsync(token);
             return Ok(new ChatSent(entry.Id, seq, false));
         }
@@ -267,8 +282,11 @@ public sealed class DirectChatStore(
         if (request.Operation == ChatOperation.Read)
         {
             if (sequence > chat.LastSeq) return Conflict();
-            if (user == chat.FirstId) chat.FirstReadSeq = Math.Max(chat.FirstReadSeq, sequence);
-            else chat.SecondReadSeq = Math.Max(chat.SecondReadSeq, sequence);
+            var previous = user == chat.FirstId ? chat.FirstReadSeq : chat.SecondReadSeq;
+            if (sequence <= previous) return Ok(new ChatReadAck(previous));
+            if (user == chat.FirstId) chat.FirstReadSeq = sequence;
+            else chat.SecondReadSeq = sequence;
+            InvalidateChat([user]);
             await db.SaveChangesAsync(token);
             return Ok(new ChatReadAck(user == chat.FirstId ? chat.FirstReadSeq : chat.SecondReadSeq));
         }
@@ -276,7 +294,9 @@ public sealed class DirectChatStore(
         var message = await entries.AsTracking().SingleOrDefaultAsync(
             m => m.ChatId == chat.Id && m.SenderId == user && m.Seq == sequence, token);
         if (message == null) return Missing();
+        if (message.Deleted) return Ok(null);
         message.Erase();
+        InvalidateChat([user, friend]);
         await db.SaveChangesAsync(token);
         return Ok(null);
     }

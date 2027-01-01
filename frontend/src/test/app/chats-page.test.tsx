@@ -8,6 +8,7 @@ import {
 } from "@/lib/chats"
 import { api } from "@/lib/api"
 import { useFeedSync } from "@/lib/realtime/hooks"
+import { realtime, type NotificationPayload } from "@/lib/realtime/client"
 import { useFriendList } from "@/hooks/use-friends"
 import { advanceSessionEpoch } from "@/lib/session-epoch"
 import { useAuthStore } from "@/store/auth"
@@ -35,7 +36,19 @@ const read = vi.mocked(getMessages)
 const send = vi.mocked(sendMessage)
 const button = (name: string) => screen.findByRole("button", { name })
 const textbox = () => screen.findByRole("textbox", { name: "Message" })
+let onMessage: (event: Partial<NotificationPayload>) => void
+let onChange: () => void
+let onReconnect: () => void
 beforeEach(() => {
+  vi.spyOn(realtime, "on").mockImplementation((name, callback) => {
+    if (name === "ReceiveNotification") onMessage = callback as typeof onMessage
+    if (name === "ChatChanged") onChange = () => (callback as (data: object) => void)({})
+    return () => undefined
+  })
+  vi.spyOn(realtime, "onResync").mockImplementation(callback => {
+    onReconnect = callback
+    return () => undefined
+  })
   history.replaceState(null, "", "/chats?friendId=" + other)
   useAuthStore.setState({
     user: { userId: self, email: "alex@example.test", firstName: "Alex", lastName: "T" },
@@ -59,6 +72,108 @@ afterEach(() => {
 })
 
 describe("private conversations", () => {
+  it("listens only for this account, reconciles through the bound API, and keeps the editor focused", async () => {
+    read.mockResolvedValueOnce(result()).mockResolvedValue(result(message({ body: "Updated from API" })))
+    render(<Chats />)
+    const field = await textbox()
+    field.focus()
+    fireEvent.change(field, { target: { value: "draft" } })
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull()
+    act(() => {
+      onMessage({ type: "CommentAdded", userId: self })
+      onMessage({ type: "MessageReceived", userId: other })
+    })
+    expect(read).toHaveBeenCalledTimes(1)
+    act(() => onMessage({ type: "MessageReceived", userId: self, message: "do not render" }))
+    await screen.findByText("Updated from API")
+    expect(read).toHaveBeenLastCalledWith(self, other, {}, expect.any(AbortSignal), context)
+    expect(screen.queryByText("do not render")).toBeNull()
+    expect(field).toHaveFocus()
+    expect(field).toHaveValue("draft")
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden")
+    act(() => onChange())
+    visibility.mockReturnValue("visible")
+    expect(read).toHaveBeenCalledTimes(2)
+    await act(async () => onReconnect())
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3))
+  })
+
+  it("coalesces a burst during history reads instead of starving the current request", async () => {
+    const first = Promise.withResolvers<ChatPage>()
+    read.mockReturnValueOnce(first.promise).mockResolvedValue(result(message({ body: "Latest page" })))
+    render(<Chats />)
+    act(() => { onChange(); onChange(); onChange() })
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(read.mock.calls[0][3].aborted).toBe(false)
+    await act(async () => first.resolve(result()))
+    await screen.findByText("Latest page")
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it("reconciles an incoming message after a read receipt without losing the draft", async () => {
+    const receipt = Promise.withResolvers<number>()
+    vi.mocked(markChatRead).mockReturnValueOnce(receipt.promise)
+    read.mockResolvedValueOnce(result()).mockResolvedValue(result(message({ seq: 2, rootSeq: 2, body: "New arrival" })))
+    render(<Chats />)
+    const field = await textbox()
+    fireEvent.change(field, { target: { value: "my draft" } })
+    fireEvent.click(await button("Mark read"))
+    act(() => onMessage({ userId: self, type: "MessageReceived" }))
+    expect(read).toHaveBeenCalledTimes(1)
+    await act(async () => receipt.resolve(1))
+    await screen.findByText("New arrival")
+    expect(field).toBeInTheDocument()
+    expect(field).toHaveValue("my draft")
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it("restarts a live update interrupted by marking the previous page read", async () => {
+    const slow = Promise.withResolvers<ChatPage>()
+    read.mockResolvedValueOnce(result()).mockReturnValueOnce(slow.promise)
+      .mockResolvedValue({ ...result(message({ seq: 2, rootSeq: 2, body: "Second message" })), readThroughSeq: 1 })
+    render(<Chats />)
+    const mark = await button("Mark read")
+    act(() => onChange())
+    expect(read).toHaveBeenCalledTimes(2)
+    fireEvent.click(mark)
+    expect(read.mock.calls[1][3].aborted).toBe(true)
+    await screen.findByText("Second message")
+    await act(async () => slow.resolve(result()))
+    expect(screen.getByText("Second message")).toBeInTheDocument()
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
+  it("reconciles pushes after an uncertain send without losing the original retry command", async () => {
+    const slow = Promise.withResolvers<Awaited<ReturnType<typeof sendMessage>>>()
+    send.mockReturnValueOnce(slow.promise)
+    read.mockResolvedValueOnce(result()).mockResolvedValue(result(message({ body: "Other message" })))
+    render(<Chats />)
+    fireEvent.change(await textbox(), { target: { value: "Not confirmed" } })
+    fireEvent.click(await button("Send"))
+    act(() => onChange())
+    expect(read).toHaveBeenCalledTimes(1)
+    await act(async () => slow.reject(new Error("Lost response")))
+    await screen.findByText("Other message")
+    expect(read).toHaveBeenCalledTimes(2)
+    fireEvent.click(await button("Retry send"))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    expect(send.mock.calls[1][1]).toEqual(send.mock.calls[0][1])
+  })
+
+  it("refreshes unread counts in place after a push without opening any conversations", async () => {
+    history.replaceState(null, "", "/chats")
+    vi.mocked(getChats).mockResolvedValueOnce({ items: [], nextCursor: null })
+    render(<Chats />)
+    const field = screen.getByRole("searchbox")
+    fireEvent.change(field, { target: { value: "Jo" } })
+    await waitFor(() => expect(screen.getByRole("button", { name: "Unread only" })).toBeEnabled())
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull()
+    act(() => onMessage({ userId: self, type: "MessageReceived" }))
+    await screen.findByText("2 unread")
+    expect(field).toHaveValue("Jo")
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it("keeps a complete Unicode scalar and the ellipsis inside the reply excerpt limit", () => {
     const preview = (body: string) => excerpt(text => text, message({ body }))
     expect(preview("a".repeat(98) + "📌")).toBe("a".repeat(98) + "📌")
@@ -703,7 +818,7 @@ describe("private conversations", () => {
       .mockResolvedValue(result(message({ kind: "task", task: null, body: "" })))
     render(<Chats />)
     expect(await screen.findByRole("link", { name: /Draft/ })).toHaveAttribute("href", "/branch/" + id)
-    fireEvent.click(await button("Refresh"))
+    act(() => onChange())
     expect(await screen.findByText("Task unavailable")).toBeInTheDocument()
     expect(screen.queryByText("Draft")).toBeNull()
     expect(screen.queryByRole("button", { name: "Delete message" })).toBeNull()
@@ -740,9 +855,9 @@ describe("private conversations", () => {
     await screen.findByText(/Couldn’t confirm deletion/)
     expect(trigger).toHaveFocus()
     expect(await button("Remove task")).toBeEnabled()
-    const refresh = await button("Refresh")
-    refresh.focus()
-    fireEvent.click(refresh)
+    const field = await textbox()
+    field.focus()
+    act(() => onChange())
     expect(await screen.findByText("Message deleted")).not.toHaveFocus()
     expect(removeMessage).toHaveBeenCalledTimes(1)
   })
@@ -939,7 +1054,7 @@ describe("private conversations", () => {
     read.mockResolvedValueOnce(result()).mockRejectedValue({ isAxiosError: true, response: { status: 404 } })
     render(<Chats />)
     await screen.findByText("Hello")
-    fireEvent.click(await button("Refresh"))
+    act(() => onChange())
     expect(await screen.findByText("Conversation unavailable")).toBeInTheDocument()
     expect(screen.queryByText("Hello")).toBeNull()
     expect(screen.queryByRole("textbox")).toBeNull()

@@ -73,7 +73,7 @@ function InlineToken({ onClick, isOpen, label, popover, containerRef, muted }: I
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-disabled={muted || undefined}
-        className="flex h-full min-h-11 w-full items-center gap-1.5 rounded-md border border-line bg-paper px-2 py-1 text-left text-caption font-bold text-ink transition-colors duration-fast hover:border-line-strong hover:bg-paper-sunken active:bg-line aria-expanded:border-ink aria-expanded:bg-paper-sunken aria-disabled:text-ink-muted"
+        className="flex h-full min-h-11 w-full items-center justify-center gap-1.5 rounded-md border border-line bg-paper px-2 py-1 text-left text-caption font-bold text-ink transition-colors duration-fast hover:border-line-strong hover:bg-paper-sunken active:bg-line aria-expanded:border-ink aria-expanded:bg-paper-sunken aria-disabled:text-ink-muted"
       >
         {label}
       </button>
@@ -267,23 +267,23 @@ export function InlineTokenStrip({
                * thing you press to change it, not on a second, static copy of the
                * same fact somewhere else on the screen.
                */}
-              <RedactionBadge
-                // Nobody picked yet is private in fact, so it is drawn private; all friends
-                // is the widest open cut; a named share opens by its count.
-                audience={
-                  visMode === "private" || (!allFriends && sharedIds.length === 0)
-                    ? "private"
-                    : allFriends
-                      ? "public"
-                      : "shared"
-                }
-                viewerCount={allFriends || sharedIds.length === 0 ? undefined : sharedIds.length}
-                size="sm"
-                showLabel={false}
-              />
-              {/* Fixed width so changing the audience never reflows the row. Sized for
-                  the longest of the three labels, "all friends". */}
-              <span className="min-w-0 sm:min-w-[72px]">{visLabel}</span>
+              <span className="inline-flex min-w-0 items-center justify-center gap-1.5 sm:min-w-[92px]">
+                <RedactionBadge
+                  // Nobody picked yet is private in fact, so it is drawn private; all friends
+                  // is the widest open cut; a named share opens by its count.
+                  audience={
+                    visMode === "private" || (!allFriends && sharedIds.length === 0)
+                      ? "private"
+                      : allFriends
+                        ? "public"
+                        : "shared"
+                  }
+                  viewerCount={allFriends || sharedIds.length === 0 ? undefined : sharedIds.length}
+                  size="sm"
+                  showLabel={false}
+                />
+                <span className="min-w-0">{visLabel}</span>
+              </span>
             </>
           }
           popover={

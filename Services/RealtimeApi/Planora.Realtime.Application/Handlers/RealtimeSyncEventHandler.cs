@@ -27,6 +27,13 @@ public sealed class RealtimeSyncEventHandler : IIntegrationEventHandler<Realtime
             "🔄 RealtimeSync '{Action}' entity={EntityId} branch={BranchTaskId} audience={AudienceCount}",
             @event.Action, @event.EntityId, @event.BranchTaskId, @event.AudienceUserIds.Count);
 
+        if (@event.Action == RealtimeSyncAction.ChatChanged)
+        {
+            if (@event.AudienceUserIds.Count is 1 or 2)
+                await _broadcaster.ChatChangedAsync(@event.AudienceUserIds, cancellationToken);
+            return;
+        }
+
         if (@event.AudienceUserIds.Count > 0)
         {
             await _broadcaster.FeedChangedAsync(

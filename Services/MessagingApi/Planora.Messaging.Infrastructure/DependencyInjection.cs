@@ -44,6 +44,7 @@ namespace Planora.Messaging.Infrastructure
 
             // Outbox Processor — ships the message NotificationEvent to RabbitMQ (INV-COMM-3) instead of
             // SendMessageHandler publishing straight to the broker, so a notification survives a broker blip.
+            services.AddSingleton<Planora.BuildingBlocks.Infrastructure.Outbox.OutboxSignal>();
             services.AddHostedService<Planora.BuildingBlocks.Infrastructure.Outbox.OutboxProcessor>();
 
             // Retention: purge processed outbox/inbox rows past their configured window. Safety-gated

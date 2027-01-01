@@ -15,6 +15,7 @@ using Planora.BuildingBlocks.Domain;
 using Planora.BuildingBlocks.Infrastructure.Context;
 using Planora.BuildingBlocks.Infrastructure.Filters;
 using Planora.BuildingBlocks.Infrastructure.Middleware;
+using Planora.BuildingBlocks.Infrastructure.Outbox;
 using Planora.Messaging.Api.Controllers;
 using Planora.Messaging.Application;
 using Planora.Messaging.Application.Features.Chats;
@@ -122,6 +123,54 @@ public sealed class DirectChatPostgresTests
         else Assert.Equal(friend, Assert.Single(Assert.IsType<ChatIndex>(result.Value!.Data).Items).FriendId);
     }
 
+    [Fact]
+    public async Task Chat_signals_are_content_free_and_emitted_only_for_changed_participants()
+    {
+        await using var db = new MessagingDbContext(new DbContextOptionsBuilder<MessagingDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var (sender, recipient, third) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var directory = new Directory([sender, recipient, third]) { AllowedTask = Guid.NewGuid() };
+        var signal = new OutboxSignal();
+        var store = new DirectChatStore(db, directory, new EphemeralDataProtectionProvider(), TimeProvider.System, signal);
+        var writer = await Data<ChatContext>(store.ExecuteAsync(sender, new(ChatOperation.Context, recipient), default));
+        var reader = await Data<ChatContext>(store.ExecuteAsync(recipient, new(ChatOperation.Context, sender), default));
+        var send = Send(recipient, "sensitive", task: directory.AllowedTask) with { Context = writer.Context };
+        var pulse = signal.WaitAsync(TimeSpan.FromSeconds(30), default);
+        var receipt = await Data<ChatSent>(store.ExecuteAsync(sender, send, default));
+        Assert.True(pulse.IsCompletedSuccessfully || await Task.WhenAny(pulse, Task.Delay(1000)) == pulse);
+        Assert.True((await Data<ChatSent>(store.ExecuteAsync(sender, send, default))).Replayed);
+        var read = new ChatRequest(ChatOperation.Read, sender, Context: reader.Context, Sequence: receipt.Seq);
+        await Data<ChatReadAck>(store.ExecuteAsync(recipient, read, default));
+        await Data<ChatReadAck>(store.ExecuteAsync(recipient, read, default));
+        var remove = new ChatRequest(ChatOperation.Delete, recipient, Context: writer.Context, Sequence: receipt.Seq);
+        Assert.True((await store.ExecuteAsync(sender, remove, default)).IsSuccess);
+        Assert.True((await store.ExecuteAsync(sender, remove, default)).IsSuccess);
+
+        var rows = await db.OutboxMessages.ToListAsync();
+        Assert.Equal(4, rows.Count);
+        Assert.All(rows, row =>
+        {
+            Assert.DoesNotContain("sensitive", row.Content);
+            Assert.DoesNotContain(directory.AllowedTask!.Value.ToString(), row.Content);
+            Assert.DoesNotContain(receipt.Id.ToString(), row.Content);
+            Assert.DoesNotContain(third.ToString(), row.Content);
+        });
+        var notification = Assert.Single(rows, row => row.Type == typeof(NotificationEvent).AssemblyQualifiedName);
+        Assert.Equal(recipient, JsonSerializer.Deserialize<NotificationEvent>(notification.Content)!.UserId);
+        var signals = rows.Where(row => row.Type == typeof(RealtimeSyncIntegrationEvent).AssemblyQualifiedName)
+            .Select(row => JsonSerializer.Deserialize<RealtimeSyncIntegrationEvent>(row.Content)!).ToArray();
+        Assert.All(signals, item =>
+        {
+            Assert.Equal(RealtimeSyncAction.ChatChanged, item.Action);
+            Assert.Equal(Guid.Empty, item.ActorId);
+            Assert.Equal(Guid.Empty, item.EntityId);
+            Assert.Equal(Guid.Empty, item.BranchTaskId);
+        });
+        Assert.Single(signals, item => item.AudienceUserIds.SequenceEqual([sender]));
+        Assert.Single(signals, item => item.AudienceUserIds.SequenceEqual([recipient]));
+        Assert.Single(signals, item => item.AudienceUserIds.SequenceEqual([sender, recipient]));
+    }
+
     [PostgresFact]
     public async Task New_pair_retries_threads_reads_delete_authority_and_account_erasure()
     {
@@ -155,7 +204,9 @@ public sealed class DirectChatPostgresTests
         Assert.Equal(results[0].Id, results[1].Id);
         Assert.Equal(1, results[0].Seq);
         Assert.Single(await first.Set<DirectChat>().ToListAsync());
-        var stored = Assert.Single(await first.OutboxMessages.ToListAsync());
+        var outbox = await first.OutboxMessages.ToListAsync();
+        Assert.Equal(2, outbox.Count);
+        var stored = Assert.Single(outbox, item => item.Type == typeof(NotificationEvent).AssemblyQualifiedName);
         Assert.DoesNotContain("confidential", stored.Content);
         Assert.DoesNotContain("private title", stored.Content);
         Assert.DoesNotContain(task.ToString(), stored.Content);

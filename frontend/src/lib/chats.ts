@@ -1,8 +1,11 @@
 import { api, fetchTaskById, parseApiResponse, type ApiResponse } from "@/lib/api"
 import { calendarDayOf } from "@/lib/calendar-date"
+import { chatTaskAudience, validChatId } from "@/lib/chat-access"
 import { COMMENT_MAX } from "@/lib/limits"
 import { readTaskPage } from "@/lib/task-pages"
-import { EMPTY_GUID, isTodoOwner, sameUserId, type Todo } from "@/types/todo"
+import { sameUserId } from "@/types/todo"
+
+export { chatTaskAudience, validChatId }
 
 export type ChatSummary = { friendId: string; lastSeq: number; lastAtUtc: string; unread: number }
 export type ChatList = { items: ChatSummary[]; nextCursor: string | null }
@@ -31,8 +34,6 @@ const seq = (n: unknown) => count(n) && n !== 0
 const validUtc = (value: string) => typeof value === "string"
   && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,7})?(?:Z|\+00:00)$/.test(value)
   && calendarDayOf(value) === value.slice(0, 10)
-export const validChatId = (id: string) => typeof id === "string" && id !== EMPTY_GUID
-  && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)
 
 function requireFriendId(friendId: string) {
   if (!validChatId(friendId)) throw invalid()
@@ -129,14 +130,6 @@ export async function removeMessage(friend: string, sequence: number, signal: Ab
   if (!seq(sequence)) throw invalid()
   requireFriendId(friend)
   await api.delete(`/messaging/api/v1/chats/${friend}/${sequence}`, { signal, headers: headers(context) })
-}
-
-// "All friends" is a snapshot too. A later friend must not see an older task
-// just because the owner kept that setting. Messaging checks both rights again.
-export function chatTaskAudience(todo: Todo, viewer: string) {
-  if (!todo || !validChatId(todo.id) || !isTodoOwner(todo, viewer) || todo.hidden
-    || todo.isCompleted || todo.parentTodoId || !Array.isArray(todo.sharedWithUserIds)) return []
-  return todo.sharedWithUserIds.filter(validChatId)
 }
 
 // A draft ID is retained in memory across a hidden tab. Resolve it only on an explicit

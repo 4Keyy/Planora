@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { CheckCheck, Loader2, Paperclip, RefreshCw, Reply, Send, X } from "lucide-react"
-import { PageHeader } from "@/components/layout/page-header"
+import { CheckCheck, Loader2, LockKeyhole, Paperclip, Reply, Send, X } from "lucide-react"
 import { CommentFormatting } from "@/components/todos/edit-todo-modal/comment-formatting"
+import { FriendAvatar } from "@/components/todos/edit-todo-modal/friend-avatar"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Overlay } from "@/components/ui/overlay"
@@ -11,6 +11,7 @@ import { getSharedTasks, reviewDraftTask, type ChatTask } from "@/lib/chats"
 import { COMMENT_MAX } from "@/lib/limits"
 import { sessionEpoch, sessionSignal } from "@/lib/session-epoch"
 import { cn } from "@/lib/utils"
+import type { FriendDto } from "@/types/auth"
 import { chatAction as action, excerpt, firstUnread, MessageList, useMessageReader } from "./message-list"
 import { useConversation } from "./use-conversation"
 
@@ -117,7 +118,8 @@ function ReviewAttachment({ viewer, friend, chat, context }: {
   )
 }
 
-export function Conversation({ viewer, friend, name }: { viewer: string; friend: string; name: string }) {
+export function Conversation({ viewer, recipient, name }: { viewer: string; recipient: FriendDto; name: string }) {
+  const friend = recipient.id
   const chat = useConversation(viewer, friend)
   const { page, selection, select, busy, pending, draft, setDraft, attachment, setAttachment, target, setReply } = chat
   const { threadSeq, afterSeq, beforeSeq } = selection
@@ -167,15 +169,20 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
   const newer = beforeSeq ? !!page?.items.length : afterSeq && page?.hasMore
 
   return (
-    <>
-      <PageHeader title={<span className="[overflow-wrap:anywhere]">{name}</span>} className="flex-row items-start justify-between gap-3"
-        description={page && threadSeq ? "Thread #" + threadSeq : "Direct messages"} actions={
-          <button className={action} disabled={!page || busy} aria-busy={!page || undefined} onClick={() => void chat.read(true)}>
-            <RefreshCw size={15} aria-hidden className={cn(!page && "motion-safe:animate-spin")} /> Refresh
-          </button>
-        } />
-      {!page ? <p role="status" className="text-body-sm text-ink-muted">Loading messages…</p> : (
-        <section className="min-w-0 rounded-xl border border-line bg-paper px-3 pb-3 pt-2 shadow-sm sm:px-6 sm:pb-5 sm:pt-4" aria-label="Conversation">
+    <section aria-label="Conversation" data-chat-conversation className="flex h-[calc(100dvh-var(--bar-clearance)-5rem)] min-h-[32rem] min-w-0 flex-col overflow-y-auto rounded-xl border border-line bg-paper p-3 shadow-sm sm:px-5 sm:pb-4 sm:pt-3">
+      <header className="mb-1 flex shrink-0 items-center gap-3 border-b border-line pb-3 sm:gap-4">
+        <FriendAvatar friend={recipient} size={48} />
+        <div className="min-w-0">
+          <h1 className="line-clamp-2 text-body font-bold tracking-tight text-ink [overflow-wrap:anywhere] sm:text-title-sm" title={name}>{name}</h1>
+          <p className="flex items-center gap-1.5 text-caption font-medium text-ink-muted">
+            <LockKeyhole size={13} aria-hidden /> {page && threadSeq ? "Thread #" + threadSeq : "Direct messages"}
+          </p>
+        </div>
+      </header>
+      {!page ? <p role="status" className="m-auto flex items-center gap-2 text-body-sm text-ink-muted">
+        <Loader2 size={16} aria-hidden className="motion-safe:animate-spin" /> Loading messages…
+      </p> : (
+        <>
           <MessageList reader={reader} page={page} chat={chat} viewer={viewer} name={name} pinned={pinned}
             disabled={disabled} removing={removing} remove={setRemove} reply={seq => { setReply(seq); input.current?.focus() }}>
             {threadSeq && <button className={action} disabled={disabled} onClick={() => select({})}>All messages</button>}
@@ -199,7 +206,7 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
             )}
           </MessageList>
 
-          <form className="mt-3 min-w-0 space-y-3 border-t border-line pt-3 sm:mt-4 sm:pt-4" onSubmit={event => {
+          <form className="mt-2 min-w-0 shrink-0 space-y-2 border-t border-line pt-2 sm:mt-3 sm:pt-3" onSubmit={event => {
             event.preventDefault()
             if (busy) return
             if (pending?.taskId) {
@@ -258,7 +265,7 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
             <CommentFormatting input={input} source={draft} disabled={disabled} onChange={setDraft} />
             <textarea ref={input} rows={2} value={draft} aria-label="Message" disabled={!!pending} readOnly={busy}
               aria-describedby={target ? "chat-reply" : undefined}
-              className="field-box block min-h-20 w-full resize-y rounded-lg border border-line-strong bg-paper p-3 text-body text-ink disabled:bg-paper-sunken sm:min-h-24 sm:px-4"
+              className="field-box block max-h-[35dvh] min-h-16 w-full resize-y rounded-lg border border-line-strong bg-paper px-3 py-2 text-body text-ink disabled:bg-paper-sunken sm:px-4"
               maxLength={COMMENT_MAX} onChange={e => setDraft(e.target.value)}
               aria-keyshortcuts={chat.reply && !disabled ? "Control+Enter Meta+Enter Escape" : "Control+Enter Meta+Enter"}
               onKeyDown={event => {
@@ -329,8 +336,8 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
               setRemoving(remove)
               void chat.change({ remove }).finally(() => setRemoving(undefined))
             }} />
-        </section>
+        </>
       )}
-    </>
+    </section>
   )
 }

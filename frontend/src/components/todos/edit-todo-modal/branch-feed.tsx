@@ -5,7 +5,7 @@ import { AnimatePresence, LayoutGroup, useIsPresent } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { FIELD_LABEL_CLASS } from "@/components/ui/field-label"
 import { cn } from "@/lib/utils"
-import { Pencil, Trash2, Send, Plus, FileText, X, ChevronUp, Zap, LogOut, CheckCircle2, Loader2, Check, Play, Circle, ListTree, Reply, RotateCcw, Copy, type LucideIcon } from "lucide-react"
+import { Pencil, Trash2, Send, Plus, FileText, X, ChevronUp, Zap, LogOut, CheckCircle2, Loader2, Check, Play, Circle, ListTree, Reply, RotateCcw, Copy, UserPlus, type LucideIcon } from "lucide-react"
 import {
   addComment, updateComment, deleteComment,
   fetchSubtasks, createSubtask, updateSubtask, deleteSubtask,
@@ -193,6 +193,7 @@ interface BranchFeedProps {
   onCompleteTask?: () => Promise<void>
   // Duplicate the task into a fresh copy (owner-only; surfaced once the task is completed).
   onDuplicate?: () => Promise<void>
+  onInvite?: () => void
 }
 
 // Compose modes — a plain branch message, the task description, or a new subtask. Subtasks are
@@ -453,7 +454,7 @@ function BranchTimeline({
   todoId, isOwner, refreshKey, onSaveDescription,
   inProgress = false, isCompleted = false, ownerCompleted = false,
   openSubtaskCount: seedOpenSubtaskCount = 0, onOpenSubtaskCountChange,
-  onStartWork, onStopWork, onCompleteTask, onDuplicate,
+  onStartWork, onStopWork, onCompleteTask, onDuplicate, onInvite,
 }: BranchFeedProps) {
   // One listener for the whole feed. A touch user cannot hover over the delete strip.
   const [compactActions, setCompactActions] = useState(false)
@@ -1354,7 +1355,8 @@ function BranchTimeline({
   // Any branch participant (owner or a friend the task is shared with) can add a subtask — the
   // backend authorises access; completion/"in work" are already collaborator-capable.
   const menuShowsSubtask          = !isCompleted
-  const menuShowsActions          = (showWorkAction || showCompleteAction) && !isCompleted
+  const inviteFriend              = isOwner && !isCompleted ? onInvite : undefined
+  const menuShowsActions          = (showWorkAction || showCompleteAction || !!inviteFriend) && !isCompleted
   const menuShowsCompletedActions = isCompleted && (canRestore || showDuplicate)
   const hasMenuItems              = menuShowsDescription || menuShowsSubtask || menuShowsActions || menuShowsCompletedActions
   // The attach menu folds back into the + button instead of vanishing (`.dropdown-surface`).
@@ -2031,6 +2033,20 @@ function BranchTimeline({
                   )}
                   <MenuSectionLabel>Actions</MenuSectionLabel>
 
+                  {inviteFriend && (
+                    <MenuActionItem
+                      icon={<UserPlus size={15} aria-hidden />}
+                      iconBg="var(--pl-accent-surface)"
+                      title="Invite a friend"
+                      subtitle="Share this task in chat"
+                      disabled={actionPending !== null}
+                      onClick={() => {
+                        plusBtnRef.current?.focus({ preventScroll: true })
+                        setPlusMenuOpen(false)
+                        inviteFriend()
+                      }}
+                    />
+                  )}
                   {showWorkAction && (
                     inProgress ? (
                       <MenuActionItem

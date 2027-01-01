@@ -21,6 +21,17 @@ public sealed class RealtimeSyncEventHandlerTests
     }
 
     [Fact]
+    public async Task ChatChanges_NeverEnterTaskChannels()
+    {
+        var (handler, broadcaster) = Build();
+        var audience = new[] { Guid.NewGuid() };
+        await handler.HandleAsync(new RealtimeSyncIntegrationEvent(
+            RealtimeSyncAction.ChatChanged, Guid.Empty, Guid.Empty, audienceUserIds: audience));
+        broadcaster.Verify(x => x.ChatChangedAsync(audience, It.IsAny<CancellationToken>()), Times.Once);
+        broadcaster.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     [Trait("TestType", "Functional")]
     public async Task FeedScopedEvent_PushesFeedOnly()
     {

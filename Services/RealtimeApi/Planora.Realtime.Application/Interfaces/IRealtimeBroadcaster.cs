@@ -8,6 +8,9 @@ namespace Planora.Realtime.Application.Interfaces
     /// </summary>
     public interface IRealtimeBroadcaster
     {
+        /// <summary>Ask personal clients to reconcile their active chat view without sending message data.</summary>
+        Task ChatChangedAsync(IReadOnlyList<Guid> userIds, CancellationToken cancellationToken = default);
+
         /// <summary>
         /// Notifies each recipient's task list / dashboard that a task they can see changed.
         /// Sent to the <c>user:{id}</c> group for every id in <paramref name="userIds"/>.

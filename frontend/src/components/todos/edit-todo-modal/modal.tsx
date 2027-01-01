@@ -1,17 +1,20 @@
 "use client"
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import { lazy, Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import Link from "next/link"
 import { useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { X, ExternalLink, ArrowLeft } from "lucide-react"
 import { ModalPortal }      from "@/components/ui/modal-portal"
-import { useAutosave }      from "@/hooks/use-autosave"
+import { isDemoSession } from "@/lib/demo/flag"
+import { validChatId } from "@/lib/chat-access"
+import { useExitPresence } from "@/hooks/use-exit-presence"
+import { useAutosave, type UseAutosaveResult }      from "@/hooks/use-autosave"
 import { useFocusTrap }     from "@/hooks/use-focus-trap"
 import { useAuthStore }     from "@/store/auth"
 import { useCategories } from "@/hooks/use-categories"
 import { useFriendList }       from "@/hooks/use-friends"
-import { DURATION_FAST, DURATION_UI, EASE_STANDARD, SPRING_LAYOUT, TWEEN_FAST } from "@/lib/animations"
+import { DURATION_FAST, DURATION_UI, EASE_STANDARD, TWEEN_FAST, TWEEN_UI } from "@/lib/animations"
 import { editorDialogRect, originTransform, takeOrigin } from "@/lib/shared-origin"
 import { EMPTY_GUID, Todo, type UpdateTodoPayload, isTodoOwner, knownPriorityLevel } from "@/types/todo"
 import { Category }         from "@/types/category"
@@ -22,11 +25,13 @@ import { useScrollLock } from "@/hooks/use-scroll-lock"
 import { PresenceRow } from "@/components/ui/presence-row"
 import { TASK_TITLE_MAX } from "@/lib/limits"
 import { sessionSignal } from "@/lib/session-epoch"
-import { Button } from "@/components/ui/button"
 import {
   getPriorityString,
   todoToOwnerPayload,
 } from "./utils"
+
+const InviteFriendDialog = lazy(() => import("@/app/(app)/chats/invite-friend")
+  .then(module => ({ default: module.InviteFriendDialog })))
 
 type OpenPopover = "priority" | "date" | "category" | "visibility" | null
 
@@ -133,6 +138,15 @@ function createDraft(todo: Todo) {
     id,
     session,
     enqueue,
+    autosave: undefined as Pick<UseAutosaveResult<UpdateTodoPayload>, "flush" | "reset"> | undefined,
+    matches: (payload: UpdateTodoPayload) => samePayloadExceptDescription(audience, payload),
+    acceptShare(friend: string) {
+      // Preserve direct sharing even when the recipient is the owner's only friend.
+      const direct = { isPublic: false, sharedWithUserIds: [friend], requiredWorkers: 2, clearRequiredWorkers: false }
+      audience = { ...audience, ...direct }
+      if (baseline) baseline = { ...baseline, ...direct }
+      this.autosave?.reset(audience)
+    },
     close(flush: () => Promise<void>) {
       if (!tail || session.aborted) return
       const pending = closing.get(session) ?? new Map<string, Promise<void>>()
@@ -201,6 +215,13 @@ function EditorAutosave({
     enabled: !isOwner && canManageViewerCategory,
     onSave: viewerCategoryId => draft.enqueue(() => onSaveViewerPreference({ viewerCategoryId })),
   })
+
+  const { flush: flushOwner, reset: resetOwner } = ownerAutosave
+  useLayoutEffect(() => {
+    if (!isOwner) return
+    draft.autosave = { flush: flushOwner, reset: resetOwner }
+    return () => { draft.autosave = undefined }
+  }, [draft, isOwner, flushOwner, resetOwner])
 
   const flush = isOwner ? ownerAutosave.flush : viewerAutosave.flush
   useEffect(() => () => draft.close(flush), [draft, flush])
@@ -390,7 +411,12 @@ export function TodoEditor({
   // Seed the fields once per task, before the next task's autosave mounts.
   // Same-id refreshes must preserve local edits, including an empty friends picker.
   const [draft, setDraft] = useState(() => createDraft(todo))
+  const [inviting, setInviting] = useState(false)
+  const [inviteRun, setInviteRun] = useState(0)
+  const { mounted: inviteMounted } = useExitPresence(inviting)
   if (draft.id !== todo.id) {
+    setInviting(false)
+    setInviteRun(0)
     setDraft(createDraft(todo))
     setDescription(todo.description ?? "")
     setTitle(todo.title)
@@ -405,8 +431,9 @@ export function TodoEditor({
     setAllFriendsIds(frozenCircleOf(todo))
   }
 
-  // Escape key — peel back popover, then title edit, then (modal only) close.
+  // Escape belongs to the topmost dialog, including while its chunk is loading.
   useEffect(() => {
+    if (inviting) return
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229) {
         if (openPopover) { setOpenPopover(null); return }
@@ -416,7 +443,7 @@ export function TodoEditor({
     }
     window.addEventListener("keydown", handler)
     return () => window.removeEventListener("keydown", handler)
-  }, [onClose, openPopover, editingTitle, title])
+  }, [onClose, openPopover, editingTitle, title, inviting])
 
   // Auto-height for the title textarea — sized BEFORE paint (useLayoutEffect) so entering edit mode
   // never shows a one-frame single-row textarea that then jumps to the full height. Focus after.
@@ -577,54 +604,86 @@ export function TodoEditor({
     )
   }
 
-  /*
-   * "In progress", and the way out of it. The pill used to swap its own label for a
-   * "Leave" button on hover — invisible and unreachable from a keyboard (the button sat at
-   * opacity 0 on top of the label), turning red under the pointer, and pulsing forever at
-   * rest. Now the state is the same chip the task card shows ("· you" in accent-surface),
-   * and leaving is a plain button beside it.
-   */
+  // One fixed-width action keeps the header still. Touch exposes the exit icon at rest.
   const pillNode = effectiveInProgress && onLeave ? (
-    <div className="flex flex-shrink-0 items-center gap-1">
-      <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-accent/30 bg-accent-surface px-3 text-caption font-semibold text-accent">
-        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-accent" />
-        In progress
+    <button
+      type="button"
+      aria-label="Leave"
+      title="Leave this task"
+      disabled={pendingWork !== null}
+      onClick={event => {
+        event.stopPropagation()
+        void changeWork(false, onLeave).catch(() => undefined)
+      }}
+      className="group/work inline-flex min-h-11 items-center rounded-full disabled:cursor-wait disabled:opacity-60"
+    >
+      <span className="grid items-center justify-items-center rounded-full border border-accent/30 bg-accent-surface px-3 py-1.5 text-caption font-semibold text-accent transition-colors duration-fast group-hover/work:border-alert/30 group-hover/work:bg-alert-surface group-hover/work:text-alert group-focus-visible/work:bg-alert-surface group-focus-visible/work:text-alert">
+        <span className="col-start-1 row-start-1 inline-flex items-center gap-1.5 transition-opacity duration-fast group-hover/work:opacity-0 group-focus-visible/work:opacity-0">
+          <span aria-hidden className="size-1.5 rounded-full bg-current" />
+          In progress
+          <X aria-hidden size={13} className="[@media(hover:hover)_and_(pointer:fine)]:hidden" />
+        </span>
+        <span aria-hidden className="col-start-1 row-start-1 inline-flex items-center gap-1 opacity-0 transition-opacity duration-fast group-hover/work:opacity-100 group-focus-visible/work:opacity-100">
+          <X size={13} /> Leave
+        </span>
       </span>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="px-3"
-        disabled={pendingWork !== null}
-        onClick={(e) => {
-          e.stopPropagation()
-          // The page reports the error. This button has no BranchFeed action boundary.
-          void changeWork(false, onLeave).catch(() => undefined)
-        }}
-      >
-        Leave
-      </Button>
-    </div>
+    </button>
   ) : null
+
+  const canInvite = isOwner && !isDemoSession() && validChatId(todo.userId) && validChatId(todo.id) &&
+    !isCompleted && !todo.isCompleted && !todo.ownerCompleted &&
+    !todo.hidden && !todo.parentTodoId && !todo.hasSharedAudience && !isFriendVisible && visMode === "private"
+
+  const acceptShare = (friend: string) => {
+    if (!draft.autosave || draft.session.aborted) return
+    draft.acceptShare(friend)
+    setSharedIds([friend])
+    setAllFriends(false)
+    changeVisMode("friends")
+  }
+
+  const grant = async (friend: string) => {
+    if (!canInvite || !draft.autosave) throw new Error("Task unavailable")
+    // Drain any edits queued before the dialog. Only the audience belongs in this PUT.
+    await draft.autosave.flush()
+    await draft.enqueue(async () => {
+      // Flush also settles on failure. Never reveal a previous, unsaved version of the task.
+      if (!draft.autosave || !draft.matches(ownerPayload)) throw new Error("Save changes before sharing")
+      await onSave({
+        isPublic: false, sharedWithUserIds: [friend], requiredWorkers: 2, clearRequiredWorkers: false,
+        expectedIsPublic: false, expectedSharedWithUserIds: [],
+      })
+      acceptShare(friend)
+    })
+  }
 
   // The branch timeline (flex-fills its column).
   const branchNode = (
-    <BranchFeed
-      todoId={todo.id}
-      isOwner={isOwner}
-      refreshKey={commentsRefreshKey}
-      onSaveDescription={isOwner ? handleSaveDescription : undefined}
-      inProgress={effectiveInProgress}
-      isCompleted={isCompleted}
-      ownerCompleted={todo.ownerCompleted ?? false}
-      openSubtaskCount={todo.openSubtaskCount}
-      onOpenSubtaskCountChange={onOpenSubtaskCountChange}
-      onStartWork={onStartWork ? () => changeWork(true, onStartWork) : undefined}
-      onStopWork={onLeave ? () => changeWork(false, onLeave) : undefined}
-      // The modal closes after complete/duplicate; the page stays (duplicate navigates itself).
-      onCompleteTask={onCompleteTask ? async () => { await onCompleteTask(); onClose?.() } : undefined}
-      onDuplicate={onDuplicate ? async () => { await onDuplicate(); onClose?.() } : undefined}
-    />
+    <>
+      {inviteMounted && inviteRun > 0 && isOwner && (
+        <Suspense fallback={<p role="status" className="text-caption text-ink-muted">Loading invitation…</p>}>
+          <InviteFriendDialog key={inviteRun} open={inviting} task={{ ...todo, title }} viewer={todo.userId} onClose={() => setInviting(false)}
+            grant={grant} onGranted={acceptShare} />
+        </Suspense>
+      )}
+      <BranchFeed
+        onInvite={canInvite ? () => { setInviteRun(n => n + 1); setInviting(true) } : undefined}
+        todoId={todo.id}
+        isOwner={isOwner}
+        refreshKey={commentsRefreshKey}
+        onSaveDescription={isOwner ? handleSaveDescription : undefined}
+        inProgress={effectiveInProgress}
+        isCompleted={isCompleted}
+        ownerCompleted={todo.ownerCompleted ?? false}
+        openSubtaskCount={todo.openSubtaskCount}
+        onOpenSubtaskCountChange={onOpenSubtaskCountChange}
+        onStartWork={onStartWork ? () => changeWork(true, onStartWork) : undefined}
+        onStopWork={onLeave ? () => changeWork(false, onLeave) : undefined}
+        // The modal closes after complete/duplicate; the page stays (duplicate navigates itself).
+        onCompleteTask={onCompleteTask ? async () => { await onCompleteTask(); onClose?.() } : undefined}
+        onDuplicate={onDuplicate ? async () => { await onDuplicate(); onClose?.() } : undefined}
+      />
+    </>
   )
 
   // A missing catalog entry during restore does not mean the viewer cleared
@@ -822,9 +881,9 @@ export function EditTodoModal(props: EditTodoModalProps) {
    * The surface moves on the compositor. framer-motion runs `x`, `y` and `scale` on the main
    * thread — the thread that is mounting the editor and its branch at that very moment — and
    * the open stuttered: frames of 83–100ms at the 95th percentile on a desktop (measured,
-   * 2026-10-12). Written as one `transform`, the same spring is handed to the browser as a Web
-   * Animation (framer samples it into keyframes), so the surface glides however busy the page
-   * is. Reduced motion keeps the fade alone, as MotionConfig did for the individual values.
+   * 2026-10-12). Written as one `transform`, the movement is handed to the browser as a Web
+   * Animation with a short, non-overshooting tween while the editor mounts. The final
+   * pose needs no measurement. Reduced motion keeps the fade alone.
    */
   const away = reduce
     ? { opacity: 0 }
@@ -847,7 +906,7 @@ export function EditTodoModal(props: EditTodoModalProps) {
           exit={{ opacity: 0 }}
           transition={TWEEN_FAST}
           // The same scrim as every other dialog (`Overlay`).
-          className="absolute inset-0 bg-ink/40 backdrop-blur-sm"
+          className="absolute inset-0 bg-ink/45"
         />
 
         {/* Modal card — fixed size; the branch in the middle flex-fills and scrolls internally. */}
@@ -867,9 +926,7 @@ export function EditTodoModal(props: EditTodoModalProps) {
            * accelerating exit would end in a snap.
            */
           exit={{ ...away, transition: { duration: entrance ? DURATION_UI : DURATION_FAST, ease: EASE_STANDARD } }}
-          // Critically damped: a 660px surface growing out of a card must not swing past
-          // its size and the centre on the way in.
-          transition={SPRING_LAYOUT}
+          transition={{ ...TWEEN_UI, opacity: TWEEN_FAST }}
           onClick={(e) => e.stopPropagation()}
           style={{
             position: "relative",

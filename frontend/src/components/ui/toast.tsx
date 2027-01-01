@@ -9,7 +9,7 @@ import { useToastStore, type ToastState, type ToastType } from "@/store/toast"
 import { SPRING_LAYOUT, SPRING_STANDARD, DURATION_FAST, EASE_EXIT, EASE_OUT_EXPO } from "@/lib/animations"
 
 /**
- * Every on-screen notice, in one stack at the bottom of the screen.
+ * Every on-screen notice in one stack.
  *
  * Each is a drop of ink — the surface the navigation's active tab is drawn in — with its
  * kind said by a small mark on the left (a check, a warning, an "i", the undo arrow), its
@@ -18,9 +18,9 @@ import { SPRING_LAYOUT, SPRING_STANDARD, DURATION_FAST, EASE_EXIT, EASE_OUT_EXPO
  * fans the deck out into a list and stops every clock until you leave. A notice can be
  * flicked away sideways. The same notice said twice counts ("×2") instead of stacking.
  *
- * At the bottom, centred, on every screen: where an undo has always been, in reach of a
- * thumb, and clear of the bar at the top. It rises above whatever is docked down there —
- * the selection bar — through `--pl-dock-clearance`.
+ * Most screens keep the stack at the bottom, above the selection bar through
+ * `--pl-dock-clearance`. An open chat puts it over the conversation header to
+ * leave the composer, send button and newest message clear.
  */
 
 /** Gap between notices when the deck is fanned out. */
@@ -145,7 +145,7 @@ export function Toaster() {
       aria-label="Notifications"
       aria-live="polite"
       aria-relevant="additions"
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-toast flex justify-center px-4"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-toast flex justify-center px-4 [body:has([data-chat-conversation])_&]:bottom-auto [body:has([data-chat-conversation])_&]:top-[calc(var(--bar-clearance)+3.5rem)]"
       style={{
         paddingBottom: "max(calc(env(safe-area-inset-bottom) + 16px), calc(var(--pl-dock-clearance, 0px) + 12px))",
         // Keep SSR and client styles identical. The reduced-motion rule disables both transitions.

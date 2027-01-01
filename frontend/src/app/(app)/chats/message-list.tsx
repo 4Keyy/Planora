@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react"
 import Link from "next/link"
-import { ArrowDown, ArrowUpRight, ChevronDown, ChevronUp, Loader2, MessageCircle, Reply, Search, Trash2, X } from "lucide-react"
+import { ArrowDown, ArrowUpRight, ChevronDown, ChevronUp, ListChecks, Loader2, MessageCircle, Reply, Search, Trash2, X } from "lucide-react"
 import { FormattedMessage } from "@/components/todos/edit-todo-modal/comment-formatting"
 import type { ChatMessage, ChatPage } from "@/lib/chats"
 import { formatDateTime } from "@/lib/datetime"
@@ -133,7 +133,7 @@ export function MessageList({ page, chat, pinned, viewer, name, disabled, reply,
 
   return (
     <>
-      <div className={cn("relative mb-2 flex flex-wrap items-center gap-1 empty:hidden sm:gap-x-2", !!page.items.length && "pr-12")}>
+      <div className={cn("relative mb-1 flex shrink-0 flex-wrap items-center gap-1 empty:hidden sm:gap-x-2", !!page.items.length && "pr-12")}>
         {!!page.items.length && <button ref={trigger} className={cn(chatAction, find && "bg-accent-surface text-accent forced-colors:underline")}
           aria-expanded={find} aria-label="Find in messages" disabled={!reader}
           onKeyDown={find ? closeOnEscape : undefined} onClick={() => find ? close() : setFind(true)}>
@@ -180,19 +180,22 @@ export function MessageList({ page, chat, pinned, viewer, name, disabled, reply,
         </div>
       )}
       {!page.items.length && (
-        <div className="grid justify-items-center gap-3 rounded-lg bg-paper-sunken px-4 py-8 text-body-sm text-ink-muted sm:py-12">
-          <MessageCircle aria-hidden size={24} />
-          <p>No messages here yet.</p>
+        <div className="grid min-h-44 flex-1 content-center justify-items-center gap-2 rounded-lg bg-gradient-to-b from-paper via-paper-sunken to-paper p-4 text-center text-body-sm text-ink-muted">
+          <span className="mb-1 grid size-14 place-items-center rounded-full border border-line bg-paper text-ink shadow-sm motion-safe:animate-scale-in">
+            <MessageCircle aria-hidden size={25} strokeWidth={1.7} />
+          </span>
+          <p className="text-body font-bold text-ink">No messages here yet.</p>
+          <p>Write a message or attach a shared task.</p>
         </div>
       )}
       <ol ref={list} aria-label="Messages" hidden={!page.items.length}
-        className="max-h-[clamp(12rem,calc(100dvh-var(--bar-clearance)-27rem),36rem)] space-y-4 overflow-y-auto p-1 [scrollbar-gutter:stable] sm:space-y-5 sm:overscroll-contain"
+        className="min-h-40 flex-1 space-y-3 overflow-y-auto rounded-lg bg-paper-sunken p-2 [scrollbar-gutter:stable] sm:space-y-4 sm:overscroll-contain sm:p-4"
         onScroll={event => trackPosition(event.currentTarget)}>
         {page.items.map(m => {
           const mine = sameUserId(m.senderId, viewer)
           return (
             <li key={m.id} tabIndex={-1} id={"message-" + m.seq} aria-current={hit === m.seq || undefined}
-              className="group/message scroll-my-2 rounded-xl">
+              className="group/message scroll-my-2 rounded-xl motion-safe:animate-fade-in">
               {m.seq === unread && (
                 <div className="mb-3 flex items-center gap-3 text-caption font-semibold text-accent">
                   <span className="h-px flex-1 bg-line" />
@@ -200,9 +203,9 @@ export function MessageList({ page, chat, pinned, viewer, name, disabled, reply,
                   <span className="h-px flex-1 bg-line" />
                 </div>
               )}
-              <div className={cn("w-fit max-w-full rounded-xl border p-3 [overflow-wrap:anywhere] duration-fast motion-safe:transition-colors sm:max-w-[80%] sm:p-4",
+              <div className={cn("w-fit max-w-[94%] rounded-xl border px-3 pb-1.5 pt-3 shadow-sm [overflow-wrap:anywhere] duration-fast motion-safe:transition-colors sm:max-w-[76%] sm:px-4",
                 "group-focus/message:outline group-focus/message:outline-2 group-focus/message:outline-offset-2 group-focus/message:outline-focus",
-                mine ? "ml-auto rounded-br-sm bg-accent-surface" : "rounded-bl-sm bg-paper-sunken",
+                mine ? "ml-auto rounded-br-sm bg-accent-surface" : "rounded-bl-sm bg-paper",
                 hit === m.seq ? "border-accent ring-1 ring-inset ring-accent forced-colors:border-dashed" : "border-line")}>
                 <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-caption tabular-nums text-ink-muted sm:mb-3">
                   <strong className="min-w-0 text-body-sm text-ink">{mine ? "You" : name}</strong>
@@ -222,9 +225,16 @@ export function MessageList({ page, chat, pinned, viewer, name, disabled, reply,
                     {m.body && <FormattedMessage source={m.body} />}
                     {m.kind === "task" && (m.task ? (
                       <Link href={"/branch/" + m.task.id} prefetch={false}
-                        className="group/task mt-2 flex min-h-12 items-center justify-between gap-3 rounded-md border border-line bg-paper p-3 text-body-sm font-semibold text-accent duration-fast hover:border-line-strong active:bg-paper-sunken motion-safe:transition-colors">
-                        <span className="min-w-0">{m.task.displayTitle}</span>
-                        <ArrowUpRight size={16} className="shrink-0 duration-fast motion-safe:transition-transform motion-safe:group-hover/task:-translate-y-0.5 motion-safe:group-hover/task:translate-x-0.5" aria-hidden />
+                        className="group/task mt-2 flex min-h-16 items-center gap-3 rounded-lg bg-ink px-3 py-3 text-body-sm text-paper duration-fast hover:bg-gray-800 active:bg-gray-900 motion-safe:transition-colors sm:min-w-72 sm:px-4">
+                        <ListChecks size={20} aria-hidden className="shrink-0" />
+                        <span className="grid min-w-0 flex-1 gap-1">
+                          <span className="text-caption font-medium opacity-80">Shared task</span>
+                          <span className="font-bold">{m.task.displayTitle}</span>
+                          <span className="mt-1 flex items-center gap-1 text-caption font-semibold">
+                            Open task
+                            <ArrowUpRight size={15} className="shrink-0 duration-fast motion-safe:transition-transform motion-safe:group-hover/task:-translate-y-0.5 motion-safe:group-hover/task:translate-x-0.5" aria-hidden />
+                          </span>
+                        </span>
                       </Link>
                     ) : <p className="mt-1 text-body-sm text-ink-muted">Task unavailable</p>)}
                   </>
