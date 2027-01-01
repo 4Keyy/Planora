@@ -30,6 +30,7 @@ import { QuickFilterBar } from "@/components/todos/quick-filter-bar"
 import { DateFilterPopover } from "@/components/todos/date-filter-popover"
 import { formatDueRange } from "@/components/todos/edit-todo-modal/utils"
 import { buildCompletionWindow } from "@/utils/completion-window"
+import { getDeletionCountdown, parseArchiveRetention, type ArchiveRetention } from "@/utils/deletion-countdown"
 import { StatusPanel } from "@/components/ui/status-panel"
 import { Pagination } from "@/components/ui/pagination"
 import { PageHeader } from "@/components/layout/page-header"
@@ -67,6 +68,8 @@ export default function CompletedTasksPage() {
   const user = useAuthStore(s => s.user)
 
   const [todos, setTodos] = useState<Todo[]>([])
+  const [retention, setRetention] = useState<ArchiveRetention>(null)
+  const [now, setNow] = useState(() => new Date())
   // Shared with every screen and read as soon as the session is restored (`use-categories.ts`).
   const { categories, status: categoryStatus, reload: fetchCategories, onCategoryCreated } = useCategories(hasHydrated && isAuthenticated)
   const [loading, setLoading] = useState(true)
@@ -123,6 +126,22 @@ export default function CompletedTasksPage() {
   const loadedRef = useRef(loaded)
   loadedRef.current = loaded
   const hasLoadedTodos = !!query && !!loaded && loaded.userId === query.userId && loaded.categoryKey === categoryKey
+
+  // One timer for the page. A badge can change at midnight or when its window
+  // ends during the day, even if the user never reloads the archive.
+  useEffect(() => {
+    if (!hasLoadedTodos || typeof retention !== "number" || !todos.length) return
+    const midnight = new Date(now)
+    midnight.setHours(24, 0, 0, 0)
+    let next = midnight.getTime()
+    for (const todo of todos) {
+      const countdown = getDeletionCountdown(todo.completedAt, retention, now)
+      if (countdown && !countdown.expired) next = Math.min(next, countdown.eligibleAt.getTime())
+    }
+    const timer = setTimeout(() => setNow(new Date()), Math.max(1, next - Date.now()))
+    return () => clearTimeout(timer)
+  }, [hasLoadedTodos, retention, todos, now])
+
   const changingResults = hasLoadedTodos && (
     loaded.page !== currentPage || loaded.start !== searchStart || loaded.end !== searchEnd
   )
@@ -224,6 +243,8 @@ export default function CompletedTasksPage() {
       if (!isCurrent()) return
 
       setTodos(enriched)
+      setRetention(parseArchiveRetention(res.headers?.["x-completed-task-retention"]))
+      setNow(new Date())
       setTotalCount(res.data.totalCount ?? 0)
       setLoaded(request)
       // Each successful write starts a newer request, superseding all earlier reads.
@@ -403,7 +424,9 @@ export default function CompletedTasksPage() {
           actionsReady={hasLoadedTodos && !error}
           eyebrow="Archive"
           title="Completed tasks"
-          description="Everything you have finished, newest first. Restore a task or copy it to start again."
+          description={hasLoadedTodos && !error && !categoryError && retention === "paused"
+            ? "Automatic cleanup is paused. You can still restore or copy a task."
+            : "Everything you have finished, newest first. Restore a task or copy it to start again."}
           actions={error || categoryError ? null : !hasLoadedTodos ? (
             <div aria-hidden="true" className="h-9 w-44 rounded-full bg-paper-sunken" />
           ) : (
@@ -538,9 +561,11 @@ export default function CompletedTasksPage() {
                       onEdit={() => openTask(todo.id, "click")}
                       onToggleHidden={() => handleToggleHidden(todo.id)}
                     />
-                    {!awaitingRefresh.has(todo.id) && (
+                    {!awaitingRefresh.has(todo.id) && typeof retention === "number" && (
                       <TaskDeletionBadge
                         completedAt={todo.completedAt}
+                        retentionDays={retention}
+                        now={now}
                         personal={todo.isCompletedByViewer === true && !todo.ownerCompleted}
                         className="ml-1 mt-2 min-h-6 max-w-full py-1"
                       />

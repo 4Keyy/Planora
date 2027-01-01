@@ -22,7 +22,6 @@ vi.mock("@/components/todos/category-filter-modal", () => ({
     </div>
   ),
 }))
-vi.mock("@/components/todos/task-deletion-badge", () => ({ TaskDeletionBadge: () => null }))
 vi.mock("@/components/todos/todo-skeleton", () => ({ TodoSkeleton: () => <div data-testid="skeleton" /> }))
 vi.mock("@/components/ui/masonry-columns", () => ({
   MasonryColumns: <T,>({ items, renderItem, getKey }: {
@@ -137,6 +136,56 @@ describe("Completed page stable loading", () => {
       refreshTokenExpiresAt: "2099-01-01T00:00:00Z", roles: ["User"], emailVerified: true,
       isAuthenticated: true, hasHydrated: true, hasRestoredSession: true,
     })
+  })
+
+  it("reports a retention pause once and drops stale countdowns when the API no longer reports a window", async () => {
+    const requests = requestsWith(Promise.resolve(response(catalog)))
+    const completedAt = new Date(2026, 9, 6, 12).toISOString()
+    const page = (retention?: string) => ({
+      ...todosResponse([{ ...task, completedAt }, { ...other, completedAt }]),
+      headers: retention ? { "x-completed-task-retention": retention } : {},
+    })
+    render(<CompletedTasksPage />)
+    await waitFor(() => expect(requests).toHaveLength(1))
+    await act(async () => { requests[0].resolve(page("paused")) })
+    expect(await screen.findByText(/Automatic cleanup is paused/)).toBeInTheDocument()
+    expect(screen.queryByText(/deletes today|cleanup pending/i)).not.toBeInTheDocument()
+
+    clickButton("Date A")
+    await waitFor(() => expect(requests).toHaveLength(2))
+    await act(async () => { requests[1].resolve(page("10")) })
+    expect(screen.queryByText(/Automatic cleanup is paused/)).not.toBeInTheDocument()
+    expect(screen.getAllByTitle(/October 16, 2026/)).toHaveLength(2)
+
+    clickButton("Date B")
+    await waitFor(() => expect(requests).toHaveLength(3))
+    await act(async () => { requests[2].resolve(page()) })
+    expect(screen.queryByTitle(/October 16, 2026/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/deletes today|cleanup pending/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Automatic cleanup is paused/)).not.toBeInTheDocument()
+  })
+
+  it("updates an open archive at midnight and at the expiry instant without polling", async () => {
+    const requests = requestsWith(Promise.resolve(response(catalog)))
+    render(<CompletedTasksPage />)
+    await waitFor(() => expect(requests).toHaveLength(1))
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 9, 6, 23, 59, 59))
+      const completedAt = new Date(2026, 9, 6, 0, 0, 1).toISOString()
+      await act(async () => { requests[0].resolve({
+        ...todosResponse([{ ...task, completedAt }]),
+        headers: { "x-completed-task-retention": "1" },
+      }) })
+      expect(screen.getByText("expires tomorrow")).toBeInTheDocument()
+      act(() => { vi.advanceTimersByTime(1000) })
+      expect(screen.getByText("expires today")).toBeInTheDocument()
+      act(() => { vi.advanceTimersByTime(1000) })
+      expect(screen.getByText("cleanup pending")).toBeInTheDocument()
+      expect(requests).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it.each([

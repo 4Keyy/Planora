@@ -1,4 +1,5 @@
 using Planora.BuildingBlocks.Application.Pagination;
+using Planora.BuildingBlocks.Infrastructure.Retention;
 using Planora.Todo.Api.Controllers;
 using Planora.Todo.Application.DTOs;
 using Planora.Todo.Application.Features.Todos.Commands.CreateTodo;
@@ -29,23 +30,55 @@ namespace Planora.UnitTests.Services.TodoApi.Controllers;
 
 public class TodosControllerTests
 {
-    [Fact]
-    [Trait("TestType", "Regression")]
-    public async Task GetTodos_BindsRepeatedCategoryIdsAndRejectsAnInvalidIdOverHttp()
+    [Theory]
+    [InlineData(true, false, true, "14")]
+    [InlineData(false, false, true, "paused")]
+    [InlineData(true, true, true, "paused")]
+    [InlineData(true, false, false, "paused")]
+    public async Task GetTodos_OnlyReportsEffectiveCleanupWindowForArchive(
+        bool enabled, bool dryRun, bool purge, string expected)
     {
         var mediator = new Mock<IMediator>();
         mediator.Setup(m => m.Send(It.IsAny<GetUserTodosQuery>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PagedResult<TodoItemDto>([], 1, 20, 0));
+            .ReturnsAsync(PagedResult<TodoItemDto>.Empty(1, 20));
+        await using var app = BuildTodosApp(mediator.Object, options =>
+        {
+            options.Enabled = enabled;
+            options.DryRun = dryRun;
+            options.PurgeCompletedTasks = purge;
+            options.CompletedTaskDays = 14;
+        });
+        await app.StartAsync();
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(10) };
+            const string header = "X-Completed-Task-Retention";
+            using var archive = await client.GetAsync("/api/v1/todos?isCompleted=true");
+            archive.EnsureSuccessStatusCode();
+            Assert.Equal(expected, Assert.Single(archive.Headers.GetValues(header)));
+            using var active = await client.GetAsync("/api/v1/todos?isCompleted=false");
+            active.EnsureSuccessStatusCode();
+            Assert.False(active.Headers.Contains(header));
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    private static WebApplication BuildTodosApp(IMediator mediator, Action<RetentionOptions>? configure = null)
+    {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
         builder.Configuration.Sources.Clear();
         builder.Configuration.AddInMemoryCollection();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Services.AddSingleton(mediator.Object);
+        builder.Services.AddSingleton(mediator);
+        if (configure is not null) builder.Services.Configure(configure);
         builder.Services.AddControllers().AddApplicationPart(typeof(TodosController).Assembly);
-        await using var app = builder.Build();
+        var app = builder.Build();
         app.UseRouting();
-        // Only the MVC query binding is under test. Supply an authenticated fixture principal.
+        // Supply an authenticated fixture principal only inside the test server.
         app.Use((context, next) =>
         {
             context.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity("Test"));
@@ -53,6 +86,17 @@ public class TodosControllerTests
         });
         app.UseAuthorization();
         app.MapControllers();
+        return app;
+    }
+
+    [Fact]
+    [Trait("TestType", "Regression")]
+    public async Task GetTodos_BindsRepeatedCategoryIdsAndRejectsAnInvalidIdOverHttp()
+    {
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(m => m.Send(It.IsAny<GetUserTodosQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<TodoItemDto>([], 1, 20, 0));
+        await using var app = BuildTodosApp(mediator.Object);
         await app.StartAsync();
         try
         {

@@ -6,6 +6,8 @@ import { formatDateLong } from "@/lib/datetime"
 interface TaskDeletionBadgeProps {
   /** When the task became completed for the reader (`todo.completedAt`). */
   completedAt?: string | null
+  retentionDays: number
+  now?: Date
   /**
    * The reader completed a friend's task only for themselves. When the window ends it leaves the
    * reader's lists, not the author's, and the tooltip says so.
@@ -14,38 +16,30 @@ interface TaskDeletionBadgeProps {
   className?: string
 }
 
-/**
- * Small, non-intrusive pill on a completed task that tells the user it will be auto-deleted, and when.
- * Renders nothing without a completion time. A friend's task the reader completed only for themselves
- * carries the reader's own completion time as `completedAt`, because retention counts their 30 days
- * from that moment and then removes the task from their lists — so it shows the same countdown, with a
- * tooltip saying it stays with its author. The colour warms up in the final three days. The exact date
- * lives in the tooltip / aria-label.
- */
-export function TaskDeletionBadge({ completedAt, personal = false, className }: TaskDeletionBadgeProps) {
-  const info = getDeletionCountdown(completedAt)
+export function TaskDeletionBadge({ completedAt, retentionDays, now, personal = false, className }: TaskDeletionBadgeProps) {
+  const info = getDeletionCountdown(completedAt, retentionDays, now)
   if (!info) return null
 
-  const { daysLeft, deleteAt } = info
-  const urgent = daysLeft <= 3
+  const { daysLeft, eligibleAt, expired } = info
+  const urgent = !expired && daysLeft <= 3
 
   const label =
-    daysLeft === 0 ? "deletes today"
-    : daysLeft === 1 ? "deletes tomorrow"
-    : `deletes in ${daysLeft} days`
+    expired ? "cleanup pending"
+    : daysLeft === 0 ? "expires today"
+    : daysLeft === 1 ? "expires tomorrow"
+    : `expires in ${daysLeft} days`
 
-  const exactDate = formatDateLong(deleteAt.toISOString())
+  const instant = eligibleAt.toISOString()
+  const exactDate = formatDateLong(instant)
   const title = personal
-    ? `Leaves your completed tasks automatically on ${exactDate}. It stays with its author.`
-    : `This task is deleted automatically on ${exactDate}`
-  const spoken = personal
-    ? `Leaves your completed tasks on ${exactDate}`
-    : `This task is deleted on ${exactDate}`
+    ? `This task can leave your archive on or after ${exactDate}. It stays with its author.`
+    : `Eligible for automatic deletion from ${exactDate}.`
 
   return (
-    <span
+    <time
+      dateTime={instant}
       title={title}
-      aria-label={spoken}
+      aria-label={`${label}. ${title}`}
       className={cn(
         "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-caption font-medium leading-none select-none",
         urgent
@@ -56,6 +50,6 @@ export function TaskDeletionBadge({ completedAt, personal = false, className }: 
     >
       <Clock className="h-3 w-3" aria-hidden="true" />
       {label}
-    </span>
+    </time>
   )
 }

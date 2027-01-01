@@ -19,48 +19,50 @@ describe("TaskDeletionBadge", () => {
   })
 
   it("renders nothing when the task has no global completion timestamp", () => {
-    const { container } = render(<TaskDeletionBadge completedAt={null} />)
+    const { container } = render(<TaskDeletionBadge completedAt={null} retentionDays={30} />)
     expect(container.firstChild).toBeNull()
   })
 
   it("shows a day countdown for a globally-completed task", () => {
     const completed = new Date(Date.now() - 20 * DAY).toISOString() // 10 days left
-    render(<TaskDeletionBadge completedAt={completed} />)
-    expect(screen.getByText("deletes in 10 days")).toBeTruthy()
+    render(<TaskDeletionBadge completedAt={completed} retentionDays={25} />)
+    expect(screen.getByText("expires in 5 days")).toBeTruthy()
   })
 
-  it("exposes the exact deletion date on the accessible label", () => {
+  it("exposes the eligibility date on the accessible label", () => {
     const completed = new Date(Date.now() - 5 * DAY).toISOString()
-    render(<TaskDeletionBadge completedAt={completed} />)
-    const badge = screen.getByLabelText(/This task is deleted on/)
+    render(<TaskDeletionBadge completedAt={completed} retentionDays={30} />)
+    const badge = screen.getByLabelText(/Eligible for automatic deletion from October 31, 2026/)
     expect(badge).toBeTruthy()
   })
 
-  it("reads 'deletes today' when the window ends later today", () => {
+  it("reads 'expires today' when the window ends later today", () => {
     // Eight hours away. Rounding hours up into whole days used to call this "tomorrow".
-    render(<TaskDeletionBadge completedAt={completedFor(new Date(2026, 9, 6, 18, 0))} />)
-    expect(screen.getByText("deletes today")).toBeTruthy()
+    render(<TaskDeletionBadge completedAt={completedFor(new Date(2026, 9, 6, 18, 0))} retentionDays={30} />)
+    expect(screen.getByText("expires today")).toBeTruthy()
   })
 
-  it("reads 'deletes tomorrow' for any time tomorrow (urgent styling)", () => {
+  it("reads 'expires tomorrow' for any time tomorrow (urgent styling)", () => {
     // 37 hours away is still tomorrow, not "in 2 days".
-    render(<TaskDeletionBadge completedAt={completedFor(new Date(2026, 9, 7, 23, 0))} />)
-    const badge = screen.getByText("deletes tomorrow")
+    render(<TaskDeletionBadge completedAt={completedFor(new Date(2026, 9, 7, 23, 0))} retentionDays={30} />)
+    const badge = screen.getByText("expires tomorrow")
     expect(badge.className).toContain("text-warn")
   })
 
   it("counts a friend's task the reader completed for themselves, and says it stays with its author", () => {
     // The API reports the reader's own completion time as completedAt for such a task.
     const completed = new Date(Date.now() - 25 * DAY).toISOString() // 5 days left
-    render(<TaskDeletionBadge completedAt={completed} personal />)
-    const badge = screen.getByText("deletes in 5 days")
-    expect(badge.getAttribute("title")).toMatch(/Leaves your completed tasks automatically on .+\. It stays with its author\./)
-    expect(screen.getByLabelText(/^Leaves your completed tasks on /)).toBe(badge)
+    render(<TaskDeletionBadge completedAt={completed} retentionDays={30} personal />)
+    const badge = screen.getByText("expires in 5 days")
+    expect(badge.getAttribute("title")).toMatch(/your archive.*It stays with its author\./)
+    expect(screen.getByLabelText(/It stays with its author\./)).toBe(badge)
   })
 
-  it("keeps reading 'deletes today' once the window has ended, until the hourly pass removes it", () => {
-    const completed = new Date(Date.now() - 35 * DAY).toISOString() // past the window
-    render(<TaskDeletionBadge completedAt={completed} />)
-    expect(screen.getByText("deletes today")).toBeTruthy()
+  it.each([0, 1, 5 * DAY])("shows pending cleanup once the window has ended (%i ms ago)", (elapsed) => {
+    const completed = new Date(Date.now() - 30 * DAY - elapsed).toISOString()
+    render(<TaskDeletionBadge completedAt={completed} retentionDays={30} />)
+    const badge = screen.getByText("cleanup pending")
+    expect(badge.className).not.toContain("text-warn")
+    expect(screen.queryByText("deletes today")).not.toBeInTheDocument()
   })
 })

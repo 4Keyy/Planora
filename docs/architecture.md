@@ -678,7 +678,8 @@ removal). Design decisions (ADR):
   continuous UTC grid from `1970-01-01` at `RunAtHourUtc` (`RunEveryHours`, default 1; 24 gives one
   off-peak pass a day) plus a catch-up pass shortly after every start, instead of a poll loop. The grid
   stays identical across replicas/restarts and does not shorten intervals that do not divide 24 at
-  midnight. It was once a day; the archive's "deletes today" could then be a day early.
+  midnight. The archive uses the effective server policy to estimate eligibility. An elapsed window
+  does not guarantee deletion on a specific day. A paused worker leaves the rows in place.
 - **Safety by construction (`RetentionExecutor`).** Every pass takes a Postgres session-level advisory lock
   (the single-instance guard — there is no other leader election), aborts via a tripwire if more than
   `MaxDeletionsPerRun` rows are eligible, supports a dry-run mode, and deletes in batches. `planora.retention.*`

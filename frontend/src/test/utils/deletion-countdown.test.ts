@@ -1,10 +1,21 @@
 import { describe, it, expect } from "vitest"
-import { getDeletionCountdown, COMPLETED_TASK_RETENTION_DAYS } from "@/utils/deletion-countdown"
+import { getDeletionCountdown, parseArchiveRetention } from "@/utils/deletion-countdown"
 
 const DAY = 24 * 60 * 60 * 1000
 
 /** A completion timestamp whose deletion instant is `deleteAt`, under the default 30-day window. */
 const completedFor = (deleteAt: Date) => new Date(deleteAt.getTime() - 30 * DAY).toISOString()
+
+describe("parseArchiveRetention", () => {
+  it("uses only the effective window advertised by the API", () => {
+    expect(parseArchiveRetention("paused")).toBe("paused")
+    expect(parseArchiveRetention("14")).toBe(14)
+    expect(parseArchiveRetention("0")).toBe(0)
+    for (const header of [undefined, null, "", " ", "paused, 14", "-1", "3.5", "1e2", "2147483648"]) {
+      expect(parseArchiveRetention(header)).toBeNull()
+    }
+  })
+})
 
 describe("getDeletionCountdown", () => {
   // Local wall-clock times, so the calendar-day assertions hold in any time zone the suite runs in.
@@ -20,13 +31,14 @@ describe("getDeletionCountdown", () => {
     expect(getDeletionCountdown("not-a-date", 30, now)).toBeNull()
   })
 
-  it("computes days left and the deletion instant", () => {
+  it("computes days left and the eligibility instant", () => {
     const completed = new Date(now.getTime() - 20 * DAY).toISOString() // completed 20 days ago
     const info = getDeletionCountdown(completed, 30, now)!
 
     expect(info).not.toBeNull()
     expect(info.daysLeft).toBe(10) // 30 - 20
-    expect(info.deleteAt.getTime()).toBe(new Date(completed).getTime() + 30 * DAY)
+    expect(info.eligibleAt.getTime()).toBe(new Date(completed).getTime() + 30 * DAY)
+    expect(info.expired).toBe(false)
   })
 
   it("counts calendar days: a window ending this evening is today, not tomorrow", () => {
@@ -39,14 +51,16 @@ describe("getDeletionCountdown", () => {
     expect(getDeletionCountdown(completedFor(new Date(2026, 9, 7, 23, 0)), 30, now)!.daysLeft).toBe(1)
   })
 
-  it("stays at today once the window has passed, until the hourly pass removes it", () => {
-    const completed = new Date(now.getTime() - 40 * DAY).toISOString()
-    expect(getDeletionCountdown(completed, 30, now)!.daysLeft).toBe(0)
+  it("distinguishes later today from a window that already ended", () => {
+    const completed = completedFor(now)
+    expect(getDeletionCountdown(completed, 30, new Date(+now - 1))?.expired).toBe(false)
+    expect(getDeletionCountdown(completed, 30, now)?.expired).toBe(true)
+    expect(getDeletionCountdown(completed, 30, new Date(+now + 5 * DAY))?.expired).toBe(true)
   })
 
-  it("defaults to the backend retention window", () => {
-    expect(COMPLETED_TASK_RETENTION_DAYS).toBe(30)
-    const completedNow = new Date(now.getTime()).toISOString()
-    expect(getDeletionCountdown(completedNow, undefined, now)!.daysLeft).toBe(30)
+  it("omits a badge for invalid dates and impossible windows", () => {
+    for (const days of [-1, NaN, 1.5, 2_147_483_647]) {
+      expect(getDeletionCountdown(now.toISOString(), days, now)).toBeNull()
+    }
   })
 })

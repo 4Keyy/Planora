@@ -426,7 +426,7 @@ a `layout.tsx` only — a gap worth closing rather than a convention.
 |---|---|
 | `category-filter.ts` | the per-user persisted category filter |
 | `completion-window.ts` | picker selection → inclusive `completedFrom` / `completedTo` |
-| `deletion-countdown.ts` | mirrors the backend retention default for the archive's "deletes in N days" hint |
+| `deletion-countdown.ts` | reads the completed-list retention header for archive estimates, paused and pending states |
 | `sort-tasks.ts` | the task ordering used by every list |
 | `todo-utils.ts` | `applyCategoryPatch` — folds a category change into a task without dropping the fields the patch does not carry |
 

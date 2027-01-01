@@ -117,14 +117,14 @@ public class Program
                             IsLoopbackOrPrivateLanOrigin(origin))
                         .AllowAnyMethod()
                         .AllowAnyHeader()
-                        .WithExposedHeaders("Retry-After", "X-Next-Cursor")
+                        .WithExposedHeaders("Retry-After", "X-Next-Cursor", "X-Completed-Task-Retention")
                         .AllowCredentials());
 
                 options.AddPolicy("Production", policy =>
                     policy.WithOrigins(origins)
                         .AllowAnyMethod()
                         .AllowAnyHeader()
-                        .WithExposedHeaders("Retry-After", "X-Next-Cursor")
+                        .WithExposedHeaders("Retry-After", "X-Next-Cursor", "X-Completed-Task-Retention")
                         .AllowCredentials());
             });
 

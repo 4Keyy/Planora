@@ -1,6 +1,9 @@
+using System.Globalization;
+using Microsoft.Extensions.Options;
 using Planora.BuildingBlocks.Application.Pagination;
 using Planora.BuildingBlocks.Domain;
 using Planora.BuildingBlocks.Infrastructure.Extensions;
+using Planora.BuildingBlocks.Infrastructure.Retention;
 using Planora.Todo.Application.DTOs;
 using Planora.Todo.Application.Features.Todos.Commands.CreateTodo;
 using Planora.Todo.Application.Features.Todos.Commands.DuplicateTodo;
@@ -53,7 +56,8 @@ namespace Planora.Todo.Api.Controllers
             [FromQuery] DateTime? completedTo = null,
             CancellationToken cancellationToken = default,
             [FromQuery] bool revealHidden = false,
-            [FromQuery] Guid[]? categoryIds = null)
+            [FromQuery] Guid[]? categoryIds = null,
+            [FromServices] IOptions<RetentionOptions>? retention = null)
         {
             var query = new GetUserTodosQuery(
                 null, pageNumber, pageSize, status, categoryId, isCompleted, includeSubtasks, completedFrom, completedTo, revealHidden)
@@ -61,6 +65,17 @@ namespace Planora.Todo.Api.Controllers
                 CategoryIds = categoryIds,
             };
             var result = await _mediator.Send(query, cancellationToken);
+
+            // The archive needs the same effective window as the scheduler. Do not
+            // expose why cleanup is paused or promise a specific deletion time.
+            if (isCompleted == true && retention is not null)
+            {
+                var options = retention.Value;
+                Response.Headers["X-Completed-Task-Retention"] =
+                    options.Enabled && !options.DryRun && options.PurgeCompletedTasks
+                        ? options.CompletedTaskDays.ToString(CultureInfo.InvariantCulture)
+                        : "paused";
+            }
 
             return Ok(result);
         }
