@@ -140,6 +140,8 @@ Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/**
 !Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20261227231557_TrackSystemActivityActor.Designer.cs
 !Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20261231093818_AddCommentFormat.cs
 !Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20261231093818_AddCommentFormat.Designer.cs
+!Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20270101215419_AttributeDotComments.cs
+!Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/20270101215419_AttributeDotComments.Designer.cs
 !Services/CollaborationApi/Planora.Collaboration.Infrastructure/Migrations/CollaborationDbContextModelSnapshot.cs
 !Services/MessagingApi/Planora.Messaging.Infrastructure/Migrations
 Services/MessagingApi/Planora.Messaging.Infrastructure/Migrations/**

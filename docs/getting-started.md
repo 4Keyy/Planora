@@ -160,7 +160,9 @@ errors on a restored copy before attempting an upgrade.
 | Todo | `TodoDatabaseStartup` validates its reviewed chain and legacy schema before migration or adoption |
 | Realtime | `RealtimeDatabaseStartup` prepares the optional durable store and verifies compatible model-created schemas without adopting their history |
 
-New migration files must match the explicit exceptions in `.gitignore`.
+List new migration files and their designers in both `.gitignore` and `.dockerignore`.
+Run `tests/PublishConfiguration.Tests.ps1` to check the lists. Pass `-DockerContext`
+with the name of a local Docker context to verify the resulting copy as well.
 Review the [database startup rules](database.md#startup-and-schema-initialization).
 
 ## 3. Verify The System

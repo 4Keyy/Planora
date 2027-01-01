@@ -5,6 +5,16 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
 $temp = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).ProviderPath
 $work = Join-Path $temp ('planora-publish-' + [Guid]::NewGuid().ToString('N'))
+# Both release lists are explicit. A missing designer can compile successfully
+# but leave the container with an older EF target than the running model.
+$migrations = @(Get-Content -LiteralPath (Join-Path $root '.gitignore') |
+    Where-Object { $_ -cmatch '^!/Services/[A-Za-z0-9]+/[A-Za-z0-9]+[A-Za-z0-9.]+/Migrations/[A-Za-z0-9_][A-Za-z0-9_.]+\.cs$' } |
+    ForEach-Object { $_.Substring(2) })
+$dockerRules = Get-Content -LiteralPath (Join-Path $root '.dockerignore')
+if (!$migrations.Count) { throw 'No reviewed service migration paths found.' }
+$missing = @($migrations | Where-Object { $dockerRules -cnotcontains "!$_" -or ![IO.File]::Exists((Join-Path $root $_)) })
+if ($missing.Count) { throw "Reviewed migrations missing from the Docker context: $($missing -join ', ')" }
+"Checked $($migrations.Count) migration source paths against the Docker context."
 $null = New-Item -ItemType Directory -Path $work
 $public = @('appsettings.json', 'appsettings.Docker.json')
 $privateFiles = @('appsettings.Development.json', 'appsettings.Staging.json', 'appsettings.Production.json')
@@ -57,13 +67,21 @@ try {
         $context = New-Item -ItemType Directory -Path (Join-Path $work 'context')
         $service = New-Item -ItemType Directory -Path (Join-Path $context.FullName 'Services/TestApi/Planora.Test.Api') -Force
         New-PlanoraPublishInputs $service.FullName
+        foreach ($file in $migrations) {
+            $inputPath = Join-Path $context.FullName $file
+            [void][IO.Directory]::CreateDirectory((Split-Path $inputPath -Parent))
+            [IO.File]::WriteAllText($inputPath,'fixture')
+        }
         Copy-Item -LiteralPath (Join-Path $root '.dockerignore') -Destination $context.FullName
         Set-Content -LiteralPath (Join-Path $context.FullName 'Dockerfile') -Encoding Ascii -Value @('FROM scratch', 'COPY Services/ Services/')
         $result = Join-Path $work 'image'
         docker --context $DockerContext buildx build --network=none --output "type=local,dest=$result" $context.FullName
         if ($LASTEXITCODE) { throw 'Synthetic Docker build failed' }
         Test-PlanoraPublishedSettings $result -Prefix 'Services/TestApi/Planora.Test.Api/'
-        'Docker directory context excludes local settings and runtime uploads.'
+        foreach ($file in $migrations) {
+            if (![IO.File]::Exists((Join-Path $result $file))) { throw "Migration missing from Docker COPY: $file" }
+        }
+        'Docker directory context includes reviewed migrations and excludes local settings and runtime uploads.'
     }
 } finally {
     $resolved = (Resolve-Path -LiteralPath $work).ProviderPath

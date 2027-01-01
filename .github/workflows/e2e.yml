@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/e2e.yml'
+      - '.dockerignore'
       - 'BuildingBlocks/**'
       - 'GrpcContracts/**'
       - 'Planora.ApiGateway/**'
@@ -17,6 +18,7 @@ on:
     branches: [main, develop]
     paths:
       - '.github/workflows/e2e.yml'
+      - '.dockerignore'
       - 'BuildingBlocks/**'
       - 'GrpcContracts/**'
       - 'Planora.ApiGateway/**'
