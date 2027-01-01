@@ -198,7 +198,7 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
   useEffect(() => {
     if (!open || !creating) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || !PRINTABLE_KEY.test(event.key)) return
+      if (submission.current || event.defaultPrevented || event.isComposing || !PRINTABLE_KEY.test(event.key)) return
       if ((event.ctrlKey || event.metaKey || event.altKey) && !event.getModifierState("AltGraph")) return
       if (isTextEntry(document.activeElement)) return
       nameRef.current?.focus({ preventScroll: true })
@@ -279,6 +279,7 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
               ref={nameRef}
               id={`${headingId}-name`}
               value={name}
+              readOnly={creatingNow}
               maxLength={NAME_MAX}
               autoComplete="off"
               placeholder="Category name"
@@ -304,6 +305,7 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
             <input
               id={`${headingId}-description`}
               value={description}
+              readOnly={creatingNow}
               maxLength={DESCRIPTION_MAX}
               autoComplete="off"
               placeholder="Description"
@@ -342,10 +344,12 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
 
       {/* ── Look, and what the category holds ──────────────────────────────── */}
       <div className="grid grid-cols-1 gap-6 px-4 py-5 sm:gap-8 sm:px-8 sm:py-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-10">
-        <div className="min-w-0 space-y-6 sm:space-y-7">
-          <ColourField key={opening} value={color} onChange={setColor} reduce={reduce} />
+        {/* The custom colour canvas handles pointer events outside native form controls. */}
+        <fieldset disabled={creatingNow} inert={creatingNow}
+          className="min-w-0 space-y-6 motion-safe:transition-opacity duration-fast disabled:opacity-60 sm:space-y-7">
+          <ColourField key={opening} value={color} onChange={hex => { if (!submission.current) setColor(hex) }} reduce={reduce} />
           <IconField value={icon} onChange={setIcon} accent={accent} reduce={reduce} />
-        </div>
+        </fieldset>
 
         {/* What the existing category holds comes first on a phone, above the pickers. */}
         <div className={cn("min-w-0", !creating && "order-first lg:order-none")}>
@@ -370,8 +374,8 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
       <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line bg-paper/95 px-4 py-3 backdrop-blur-sm sm:px-8 sm:py-4">
         {creating ? (
           <>
-            <p className="hidden items-center gap-2 text-caption text-ink-muted sm:flex">
-              <Kbd>Enter</Kbd> in the name creates it
+            <p role="status" className="sr-only text-caption text-ink-muted sm:not-sr-only sm:flex sm:min-h-6 sm:items-center sm:gap-2">
+              {creatingNow ? "Creating category…" : <><Kbd>Enter</Kbd> in the name creates it</>}
             </p>
             <div className="hidden flex-1 sm:block" />
             <Button size="lg" className="w-full sm:w-auto" onClick={() => void create()} loading={creatingNow} disabled={!formData.name}>

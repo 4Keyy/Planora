@@ -55,7 +55,7 @@ export function VisibilityPopover({
   const count = audience.allFriends ? null : audience.mode === "private" ? 0 : audience.sharedIds.length
   const selection = friendStatus === "ready" ? `${count} of ${friends.length}` : `${count} selected`
   return (
-    <Popover open={open} onClose={onClose} width={368} align={align} containerRef={containerRef} portal={portal}>
+    <Popover open={open} onClose={onClose} label="Task access" width={368} align={align} containerRef={containerRef} portal={portal}>
       <PopoverHeader
         label="Task access"
         sub={
@@ -101,7 +101,7 @@ function AudienceContent({ audience, size, chips }: {
           <button
             type="button"
             onClick={retryFriends}
-            className="touch-target rounded-full px-3 text-ink hover:bg-ink/5 focus-visible:ring-2 focus-visible:ring-ink"
+            className="min-h-11 rounded-full px-4 text-ink transition-colors duration-fast hover:bg-ink/5 active:bg-line"
           >
             Retry friends
           </button>

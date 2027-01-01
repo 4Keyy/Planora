@@ -77,7 +77,7 @@ export function WeekBars({ chart, className, entranceAt = 0, ready = true, inter
               onFocus={() => setTabStop(index)}
               aria-keyshortcuts="ArrowLeft ArrowRight Home End"
               onKeyDown={event => {
-                if (event.altKey || event.metaKey || event.ctrlKey) return
+                if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
                 const next = { ArrowRight: (index + 1) % 7, ArrowLeft: (index + 6) % 7, Home: 0, End: 6 }[event.key]
                 if (next === undefined) return
                 event.preventDefault()

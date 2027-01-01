@@ -794,6 +794,7 @@ function SessionPalette({ pending }: HostProps) {
       if (owner && owner !== panelRef.current) return
       event.preventDefault()
       event.stopPropagation()
+      if (event.repeat) return
       press("esc")
       stepBack.current()
     }
@@ -826,6 +827,7 @@ function SessionPalette({ pending }: HostProps) {
         return
       case "Enter": {
         event.preventDefault()
+        if (event.repeat) return
         const newTab = event.metaKey || event.ctrlKey
         if (newTab) press("mod", "enter")
         else press("enter")
@@ -843,6 +845,7 @@ function SessionPalette({ pending }: HostProps) {
       case "Backspace":
         if (query !== "" || !scope) return
         event.preventDefault()
+        if (event.repeat) return
         setScope(null)
         setHighlight(TOP)
         return
@@ -1072,6 +1075,7 @@ function SessionPalette({ pending }: HostProps) {
           <motion.div
             ref={attachPanel}
             data-command-palette=""
+            inert={!open}
             role="dialog"
             aria-modal="true"
             aria-label="Command palette"
@@ -1119,26 +1123,24 @@ function SessionPalette({ pending }: HostProps) {
                     </span>
                   ) : null}
                 </div>
-                {query ? (
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    onMouseDown={keepFocus}
-                    onClick={() => {
-                      setQuery("")
-                      setHighlight(TOP)
-                      inputRef.current?.focus()
-                    }}
-                    aria-label="Clear search"
-                    className="-mr-2 flex size-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-ink/5 hover:text-ink active:bg-line"
-                  >
-                    <X className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                ) : (
-                  <span aria-hidden="true" className="hidden flex-shrink-0 sm:inline-flex">
-                    <Kbd>Esc</Kbd>
-                  </span>
-                )}
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onMouseDown={keepFocus}
+                  onClick={() => {
+                    if (!query) return close()
+                    setQuery("")
+                    setHighlight(TOP)
+                    inputRef.current?.focus()
+                  }}
+                  aria-label={query ? "Clear search" : "Close search"}
+                  className="-mr-2 flex size-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-ink/5 hover:text-ink active:bg-line"
+                >
+                  <X className={cn("h-4 w-4", !query && !scope && "sm:hidden")} aria-hidden="true" />
+                  {!query && !scope && (
+                    <span aria-hidden="true" className="hidden sm:inline-flex"><Kbd>Esc</Kbd></span>
+                  )}
+                </button>
               </div>
 
               {/* Where to look */}

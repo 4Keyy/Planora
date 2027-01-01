@@ -76,23 +76,23 @@ export function ConfirmDialog({
             hideHeader
             labelledBy={titleId}
             describedBy={descId}
-            className="max-w-sm border border-line p-6"
+            className="max-w-sm border border-line p-4 sm:p-6"
         >
-            <div className="flex items-start gap-4">
-                <div className={`h-12 w-12 rounded-xl flex items-center justify-center flex-shrink-0 ${variantStyles.bg} ${variantStyles.border} border`}>
+            <div className="flex items-center gap-3">
+                <div className={`size-10 rounded-xl flex items-center justify-center shrink-0 ${variantStyles.bg} ${variantStyles.border} border`}>
                     <AlertTriangle className={`h-6 w-6 ${variantStyles.icon}`} />
                 </div>
-                <div className="flex-1">
-                    <h3 id={titleId} className="text-title-sm font-bold text-ink leading-tight mb-2">{title}</h3>
-                    <p id={descId} className="text-body-sm text-ink-subtle leading-relaxed">{description}</p>
-                </div>
-                <button onClick={onClose} aria-label="Close" className="h-8 w-8 rounded-md hover:bg-paper-sunken flex items-center justify-center text-ink-subtle">
+                <h3 id={titleId} className="min-w-0 flex-1 text-title-sm font-bold leading-tight text-ink [overflow-wrap:anywhere]">{title}</h3>
+                <button type="button" onClick={onClose} aria-label="Close"
+                    className="flex size-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-line">
                     <X className="h-4 w-4" />
                 </button>
             </div>
 
+            <p id={descId} className="mt-4 text-body-sm leading-relaxed text-ink-muted [overflow-wrap:anywhere]">{description}</p>
+
             {dontAskAgainLabel && (
-                <label className="flex items-center gap-2.5 mt-6 cursor-pointer select-none">
+                <label className="mt-3 flex min-h-11 cursor-pointer select-none items-center gap-2.5 rounded-md transition-colors duration-fast hover:bg-paper-sunken">
                     <input
                         type="checkbox"
                         checked={dontAskAgain}
@@ -103,13 +103,14 @@ export function ConfirmDialog({
                 </label>
             )}
 
-            <div className={`flex gap-3 ${dontAskAgainLabel ? "mt-4" : "mt-8"}`}>
-                <Button variant="secondary" className="flex-1 rounded-xl" onClick={onClose}>
+            <div className={`flex flex-col gap-2 min-[380px]:flex-row ${dontAskAgainLabel ? "mt-3" : "mt-6"}`}>
+                <Button variant="secondary" type="button" className="h-auto min-h-11 flex-1 whitespace-normal rounded-xl px-3 py-2" onClick={onClose}>
                     {cancelText}
                 </Button>
                 <Button
                     variant={variantStyles.button}
-                    className="flex-1 rounded-xl font-bold"
+                    type="button"
+                    className="h-auto min-h-11 flex-1 whitespace-normal rounded-xl px-3 py-2 font-bold"
                     onClick={() => {
                         onConfirm(dontAskAgain)
                         onClose()

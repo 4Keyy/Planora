@@ -57,10 +57,29 @@ describe('seat rail input and initial geometry', () => {
   it('preserves every slider key and clamps repeated arrows', () => {
     render(<Control />)
     const rail = screen.getByRole('slider')
+    expect(fireEvent.keyDown(rail, { key: 'ArrowRight', altKey: true })).toBe(true)
+    expect(rail).toHaveAttribute('aria-valuenow', '0')
     for (const [key, value] of [['End', 10], ['ArrowUp', 10], ['PageDown', 7], ['ArrowLeft', 6], ['Home', 0], ['ArrowDown', 0], ['PageUp', 3], ['ArrowRight', 4]] as const) {
       fireEvent.keyDown(rail, { key, repeat: true })
       expect(rail).toHaveAttribute('aria-valuenow', String(value))
     }
+  })
+
+  it('ignores a vertical swipe even when the browser sends pointerup instead of cancel', () => {
+    render(<Control />)
+    const rail = screen.getByRole('slider')
+    vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 110 } as DOMRect)
+    pointer(rail, 'pointerdown', 55)
+    pointer(rail, 'pointermove', 60, 30)
+    pointer(rail, 'pointermove', 95, 10)
+    pointer(rail, 'pointerup', 95, 10)
+    expect(rail).toHaveAttribute('aria-valuenow', '0')
+    pointer(rail, 'pointerdown', 55)
+    pointer(rail, 'pointerup', 55, 30)
+    expect(rail).toHaveAttribute('aria-valuenow', '0')
+    pointer(rail, 'pointerdown', 55)
+    pointer(rail, 'pointerup', 55)
+    expect(rail).toHaveAttribute('aria-valuenow', '5')
   })
 
   it('waits for horizontal touch intent, keeps vertical scrolling and handles cancellation', () => {

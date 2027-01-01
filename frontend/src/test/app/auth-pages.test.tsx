@@ -14,7 +14,7 @@ import { RESET_EMAIL_KEY, RESET_SENT_AT_KEY } from "@/lib/auth-flow"
 import { useAuthStore } from "@/store/auth"
 
 /**
- * The five auth screens, by behaviour: what each one sends, and where each refusal lands.
+ * The six auth screens, by behaviour: what each one sends, and where each refusal lands.
  */
 
 const nav = vi.hoisted(() => ({
@@ -136,6 +136,16 @@ describe("sign in", () => {
     expect(screen.getByLabelText("Email")).toHaveValue("alex@gmail.com")
   })
 
+  it("removes a correction as soon as the address changes", () => {
+    render(<LoginPage />)
+    const email = screen.getByLabelText("Email")
+    fireEvent.change(email, { target: { value: "alex@gmial.com" } })
+    fireEvent.blur(email)
+    expect(screen.getByRole("button", { name: "alex@gmail.com" })).toBeVisible()
+    fireEvent.change(email, { target: { value: "other@example.com" } })
+    expect(screen.queryByRole("button", { name: "alex@gmail.com" })).toBeNull()
+  })
+
   it("moves to six code cells when the server asks, and submits on the sixth digit", async () => {
     const user = userEvent.setup()
     post.mockRejectedValueOnce(twoFactor()).mockResolvedValueOnce(LOGIN_OK)
@@ -166,6 +176,45 @@ describe("sign in", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("That code didn't match")
     expect(screen.getByLabelText("6-digit code")).toHaveValue("")
+  })
+
+  it("coalesces sixth-digit and form submits and preserves a newer code after rejection", async () => {
+    const pending = Promise.withResolvers<never>()
+    post.mockRejectedValueOnce(twoFactor()).mockReturnValue(pending.promise)
+    render(<LoginPage />)
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "alex@example.com" } })
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Correct1!horse" } })
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }))
+    const code = await screen.findByLabelText("6-digit code")
+    await act(async () => {
+      fireEvent.change(code, { target: { value: "123456" } })
+      fireEvent.submit(code.closest("form")!)
+    })
+    expect(post).toHaveBeenCalledTimes(2)
+    fireEvent.change(code, { target: { value: "987" } })
+    await act(async () => pending.reject(twoFactor("Invalid two-factor authentication code")))
+    expect(code).toHaveValue("987")
+    expect(screen.queryByText(/That code didn't match/)).toBeNull()
+    expect(screen.getByRole("button", { name: "Verify and sign in" })).toBeEnabled()
+  })
+
+  it("focuses the code field for a partial submission", async () => {
+    post.mockRejectedValueOnce(twoFactor())
+    render(<LoginPage />)
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "alex@example.com" } })
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Correct1!horse" } })
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }))
+    const code = await screen.findByLabelText("6-digit code")
+    fireEvent.change(code, { target: { value: "123" } })
+    const submit = screen.getByRole("button", { name: "Verify and sign in" })
+    act(() => submit.focus())
+    expect(submit).toHaveFocus()
+    fireEvent.click(submit)
+    const alert = await screen.findByText("Enter all 6 digits.")
+    expect(code).toHaveFocus()
+    // The error can mount on the first frame of the code step's entrance.
+    await waitFor(() => expect(alert).toBeVisible())
+    expect(post).toHaveBeenCalledOnce()
   })
 
   it("takes a recovery code instead, and goes back to the password", async () => {
@@ -267,6 +316,24 @@ describe("create account", () => {
     await user.click(screen.getByRole("button", { name: "Create account" }))
     expect(await screen.findByText(/already exists/)).toBeInTheDocument()
     expect(screen.getByLabelText("Email")).toHaveAttribute("aria-invalid", "true")
+    expect(screen.getByLabelText("Email")).toHaveFocus()
+  })
+
+  it("does not apply an old registration refusal to the corrected address", async () => {
+    const pending = Promise.withResolvers<never>()
+    post.mockReturnValue(pending.promise)
+    render(<RegisterPage />)
+    await fill(userEvent.setup())
+    const email = screen.getByLabelText("Email")
+    await act(async () => {
+      fireEvent.submit(email.closest("form")!)
+      fireEvent.submit(email.closest("form")!)
+    })
+    expect(post).toHaveBeenCalledOnce()
+    fireEvent.change(email, { target: { value: "second@example.com" } })
+    await act(async () => pending.reject({ response: { status: 409 } }))
+    expect(email).not.toHaveAttribute("aria-invalid")
+    expect(email).toHaveValue("second@example.com")
   })
 
   it.each([
@@ -342,6 +409,39 @@ describe("email length", () => {
 })
 
 describe("password recovery", () => {
+  it("leaves a corrected email editable when a previous request completes", async () => {
+    const pending = Promise.withResolvers<{ data: object }>()
+    post.mockReturnValueOnce(pending.promise)
+    render(<ForgotPasswordPage />)
+    const email = screen.getByLabelText("Email")
+    fireEvent.change(email, { target: { value: "alex@example.com" } })
+    fireEvent.submit(email.closest("form")!)
+    await waitFor(() => expect(post).toHaveBeenCalledOnce())
+    fireEvent.change(email, { target: { value: "other@example.com" } })
+    await act(async () => pending.resolve({ data: {} }))
+    expect(nav.push).not.toHaveBeenCalled()
+    expect(screen.getByRole("status")).toHaveTextContent(/previous address/)
+    expect(email).toHaveValue("other@example.com")
+    expect(screen.getByRole("button", { name: "Send the link" })).toBeEnabled()
+  })
+
+  it("submits a recovery request only once and ignores its result after leaving", async () => {
+    const pending = Promise.withResolvers<{ data: object }>()
+    post.mockReturnValue(pending.promise)
+    const { unmount } = render(<ForgotPasswordPage />)
+    const email = screen.getByLabelText("Email")
+    fireEvent.change(email, { target: { value: "alex@example.com" } })
+    await act(async () => {
+      fireEvent.submit(email.closest("form")!)
+      fireEvent.submit(email.closest("form")!)
+    })
+    expect(post).toHaveBeenCalledOnce()
+    unmount()
+    await act(async () => pending.resolve({ data: {} }))
+    expect(nav.push).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(RESET_EMAIL_KEY)).toBeNull()
+  })
+
   it("sends the link and moves to the inbox step, carrying the address", async () => {
     const user = userEvent.setup()
     post.mockResolvedValueOnce({ data: {} })
@@ -388,6 +488,20 @@ describe("password recovery", () => {
     expect(post).toHaveBeenCalledWith("/auth/api/v1/auth/request-password-reset", { email: "alex@example.com" })
   })
 
+  it("keeps a different inbox's cooldown intact after leaving during resend", async () => {
+    const pending = Promise.withResolvers<{ data: object }>()
+    post.mockReturnValueOnce(pending.promise)
+    sessionStorage.setItem(RESET_EMAIL_KEY, "alex@example.com")
+    const view = render(<ResetLinkSentPage />)
+    fireEvent.click(await screen.findByRole("button", { name: "Send it again" }))
+    expect(post).toHaveBeenCalledOnce()
+    view.unmount()
+    sessionStorage.setItem(RESET_EMAIL_KEY, "other@example.com")
+    sessionStorage.setItem(RESET_SENT_AT_KEY, "1234")
+    await act(async () => pending.resolve({ data: {} }))
+    expect(sessionStorage.getItem(RESET_SENT_AT_KEY)).toBe("1234")
+  })
+
   it("does without the address after a direct visit", async () => {
     render(<ResetLinkSentPage />)
     expect(await screen.findByText(/If that address has an account/)).toBeInTheDocument()
@@ -407,6 +521,23 @@ describe("choosing a new password", () => {
     render(<ResetPasswordPage />)
     expect(screen.getByRole("heading", { level: 1, name: "Open the link from your email" })).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "Send a new link" })).toHaveAttribute("href", "/auth/forgot-password")
+  })
+
+  it("separates form values and late results when another reset link opens in the same page", async () => {
+    const pending = Promise.withResolvers<{ data: object }>()
+    nav.params = new URLSearchParams("token=first")
+    post.mockReturnValueOnce(pending.promise)
+    const { rerender } = render(<ResetPasswordPage />)
+    await fillReset(userEvent.setup())
+    expect(post).toHaveBeenCalledOnce()
+    nav.params = new URLSearchParams("resetToken=next")
+    rerender(<ResetPasswordPage />)
+    expect(screen.getByLabelText("New password")).toHaveValue("")
+    sessionStorage.setItem(RESET_EMAIL_KEY, "new@example.com")
+    await act(async () => pending.resolve({ data: {} }))
+    expect(screen.getByLabelText("New password")).toHaveValue("")
+    expect(screen.getByRole("button", { name: "Save new password" })).toBeEnabled()
+    expect(sessionStorage.getItem(RESET_EMAIL_KEY)).toBe("new@example.com")
   })
 
   it("saves with the token from the link and ends on Password changed", async () => {

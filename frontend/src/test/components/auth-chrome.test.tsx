@@ -192,6 +192,22 @@ describe("OneTimeCodeInput", () => {
     expect(onComplete).toHaveBeenCalledTimes(1)
   })
 
+  it("edits the tapped cell without losing the remaining digits or submitting again", async () => {
+    const user = userEvent.setup()
+    const onComplete = vi.fn()
+    render(<Harness onComplete={onComplete} />)
+    const field = screen.getByLabelText<HTMLInputElement>("6-digit code")
+    vi.spyOn(field, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 300, 48))
+    await user.type(field, "123456")
+    fireEvent.click(field, { clientX: 85, detail: 1 })
+    expect([field.selectionStart, field.selectionEnd]).toEqual([1, 2])
+    await user.keyboard("8")
+    expect(field).toHaveValue("183456")
+    expect(onComplete).toHaveBeenCalledOnce()
+    await user.keyboard("{Home}{ArrowRight}")
+    expect(field.selectionStart).toBe(1)
+  })
+
   it("is one real input the platform can fill", () => {
     render(<OneTimeCodeInput value="" onChange={() => {}} />)
     const input = screen.getByLabelText("6-digit code")

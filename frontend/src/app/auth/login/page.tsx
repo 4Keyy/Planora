@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useDashboardRedirect } from "../use-dashboard-redirect"
 import { useForm } from "react-hook-form"
+import { useAuthSubmission } from "../use-auth-submission"
 import { z } from "zod/mini"
 import { zodResolver } from "@hookform/resolvers/zod"
 import Link from "next/link"
@@ -62,7 +63,7 @@ export default function LoginPage() {
   const addToast = useToastStore((s) => s.addToast)
   const reduce = useReducedMotion() ?? false
 
-  const [submitting, setSubmitting] = useState(false)
+  const { submitting, begin, finish } = useAuthSubmission()
   const [error, setError] = useState<string | null>(null)
   const [rememberMe, setRememberMe] = useState(false)
   const [blurredEmail, setBlurredEmail] = useState("")
@@ -71,6 +72,8 @@ export default function LoginPage() {
   const [code, setCode] = useState("")
   const [codeError, setCodeError] = useState<string | null>(null)
   const returnedToCredentials = useRef(false)
+  const codeField = useRef<HTMLInputElement>(null)
+  const codeRevision = useRef(0)
 
   const {
     register,
@@ -88,20 +91,23 @@ export default function LoginPage() {
     }
   }, [stage, setFocus])
 
-  const signIn = async (data: FormData, codeOverride?: string) => {
+  const signIn = async (data: FormData, revision: number, codeOverride?: string) => {
+    if (revision !== codeRevision.current) return
     const secondFactor = stage === "code" ? (codeOverride ?? code).trim() : undefined
     if (stage === "code") {
       if (codeMode === "app" && (secondFactor ?? "").length < CODE_LENGTH) {
         setCodeError("Enter all 6 digits.")
+        codeField.current?.focus()
         return
       }
       if (codeMode === "recovery" && !secondFactor) {
         setCodeError("Enter one of your recovery codes.")
+        codeField.current?.focus()
         return
       }
     }
 
-    setSubmitting(true)
+    if (!begin()) return
     setError(null)
     setCodeError(null)
     try {
@@ -126,6 +132,8 @@ export default function LoginPage() {
       addToast({ type: "success", title: "Welcome back" })
       openDashboard()
     } catch (err: unknown) {
+      // A late refusal belongs to the submitted code, even if a different one is being typed.
+      if (revision !== codeRevision.current) return
       if (isTwoFactorChallenge(err)) {
         if (stage === "credentials") {
           setStage("code")
@@ -144,24 +152,32 @@ export default function LoginPage() {
         setError(getLoginErrorMessage(err))
       }
     } finally {
-      setSubmitting(false)
+      finish()
     }
   }
 
-  const submit = (codeOverride?: string) => handleSubmit((data) => signIn(data, codeOverride))()
+  const submit = (codeOverride?: string) => {
+    const revision = codeRevision.current
+    return handleSubmit((data) => signIn(data, revision, codeOverride))()
+  }
+
+  const editCode = (next: string) => {
+    codeRevision.current++
+    setCode(next)
+    setCodeError(null)
+  }
 
   const switchCodeMode = () => {
     setCodeMode((m) => (m === "app" ? "recovery" : "app"))
-    setCode("")
-    setCodeError(null)
+    editCode("")
+    setError(null)
   }
 
   const back = () => {
     returnedToCredentials.current = true
     setStage("credentials")
     setCodeMode("app")
-    setCode("")
-    setCodeError(null)
+    editCode("")
     setError(null)
   }
 
@@ -208,7 +224,7 @@ export default function LoginPage() {
             <motion.div key="credentials" {...stageMotion} className="space-y-5">
               <Field label="Email" error={errors.email?.message}>
                 {(field) => {
-                  const reg = register("email", { onBlur: (e) => setBlurredEmail(e.target.value) })
+                  const reg = register("email", { onChange: () => setBlurredEmail(""), onBlur: (e) => setBlurredEmail(e.target.value) })
                   return (
                     <div>
                       <Input
@@ -268,11 +284,9 @@ export default function LoginPage() {
               {codeMode === "app" ? (
                 <div className="space-y-2">
                   <OneTimeCodeInput
+                    ref={codeField}
                     value={code}
-                    onChange={(next) => {
-                      setCode(next)
-                      if (codeError) setCodeError(null)
-                    }}
+                    onChange={editCode}
                     onComplete={(full) => void submit(full)}
                     invalid={Boolean(codeError)}
                     aria-describedby={codeError ? codeHintId : undefined}
@@ -290,11 +304,9 @@ export default function LoginPage() {
                   {(field) => (
                     <Input
                       {...field}
+                      ref={codeField}
                       value={code}
-                      onChange={(e) => {
-                        setCode(e.target.value)
-                        if (codeError) setCodeError(null)
-                      }}
+                      onChange={(e) => editCode(e.target.value)}
                       autoComplete="one-time-code"
                       autoCapitalize="characters"
                       spellCheck={false}

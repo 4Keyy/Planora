@@ -1,11 +1,10 @@
-import { useState } from "react"
 import { ArrowRight, ArrowUpRight, ChevronDown } from "lucide-react"
 import { formatDay } from "@/lib/calendar-date"
 import { UI_LOCALE } from "@/lib/datetime"
 import { countFor, type StatisticsFilter, type TaskStatistics } from "@/lib/task-statistics"
 import { cn } from "@/lib/utils"
 import { ArchiveChart, fullDay, linkStyle, panel, shortDate } from "./archive-chart"
-import { Disclosure, SegmentMarker } from "./chart-controls"
+import { Disclosure, SegmentMarker, useDisclosure } from "./chart-controls"
 import { selectionTitle } from "./task-detail"
 
 type Props = {
@@ -48,17 +47,16 @@ function difference(current: number, previous: number) {
 }
 
 function Weekdays({ report, filter, inspect, index }: Omit<Props, "select" | "change">) {
-  const [open, setOpen] = useState<boolean>()
+  const { open, button, panel, onEscape } = useDisclosure("comparison-days")
   const start = index * 7
   return (
     <div className="mt-3 border-t border-line">
-      <button type="button" className={cn(linkStyle, "w-full justify-between")}
-        aria-expanded={!!open} aria-controls="comparison-days" onClick={() => setOpen(!open)}>
+      <button type="button" className={cn(linkStyle, "w-full justify-between")} {...button}>
         {open ? "Hide weekdays" : "Compare weekdays"}
         <ChevronDown size={16} aria-hidden className={cn("transition-transform duration-fast motion-reduce:transition-none",
           open && "rotate-180")} />
       </button>
-      <Disclosure id="comparison-days" open={open}>
+      <Disclosure {...panel}>
         {open !== undefined && <div className="p-1">
           <table className="w-full table-fixed text-left text-caption tabular-nums sm:text-body-sm">
             <caption className="sr-only">Closed by weekday. Change is selected minus previous.</caption>
@@ -79,6 +77,7 @@ function Weekdays({ report, filter, inspect, index }: Omit<Props, "select" | "ch
                   {[current, previous].map(({ date, closed }, position) => (
                     <td key={position} className="py-1">
                       <button type="button" aria-controls="task-detail" aria-label={fullDay(date) + ", " + closed + " closed"}
+                        onKeyDown={onEscape}
                         aria-pressed={filter.bucket === "closedDay" && filter.date === date}
                         onClick={() => inspect({ bucket: "closedDay", date })}
                         className="flex min-h-11 w-full flex-wrap items-center justify-center gap-x-2 rounded-md p-1 transition-colors duration-fast hover:bg-paper-sunken active:bg-accent-surface aria-pressed:bg-accent-surface aria-pressed:underline aria-pressed:underline-offset-2 motion-reduce:transition-none">

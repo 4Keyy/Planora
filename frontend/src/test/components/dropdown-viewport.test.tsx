@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useRef, useState } from "react"
 import { Popover } from "@/components/todos/edit-todo-modal/popover"
+import { PriorityPopover } from "@/components/todos/edit-todo-modal/popovers/priority"
 import { DateFilterPopover } from "@/components/todos/date-filter-popover"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { IconPicker } from "@/components/ui/icon-picker"
@@ -33,7 +34,9 @@ function Picker({ portal = false }: { portal?: boolean }) {
   const [open, setOpen] = useState(true)
   return <div ref={ref}>
     <button aria-expanded={open}>Picker</button>
-    <Popover open={open} onClose={() => setOpen(false)} containerRef={ref} portal={portal}>Choices</Popover>
+    <Popover open={open} onClose={() => setOpen(false)} containerRef={ref} portal={portal}>
+      <button>Choices</button>
+    </Popover>
   </div>
 }
 
@@ -49,6 +52,57 @@ afterEach(() => {
 })
 
 describe("dropdowns follow their visible trigger", () => {
+  it("focuses the selected priority inside a portal and returns on selection", () => {
+    const change = vi.fn()
+    function PortalPicker() {
+      const ref = useRef<HTMLDivElement>(null)
+      const [open, setOpen] = useState(true)
+      return <div ref={ref}>
+        <button aria-expanded={open}>Priority</button>
+        <PriorityPopover open={open} containerRef={ref} portal value="Medium" onChange={change} onClose={() => setOpen(false)} />
+      </div>
+    }
+    render(<PortalPicker />)
+    const selected = screen.getByRole("button", { name: "Priority Medium" })
+    expect(selected).toHaveFocus()
+    fireEvent.keyDown(selected, { key: "5" })
+    expect(change).toHaveBeenCalledExactlyOnceWith("Urgent")
+    expect(screen.getByRole("button", { name: "Priority" })).toHaveFocus()
+  })
+
+  it.each([false, true])("returns Escape to its own picker without closing the outer editor (portal=%s)", portal => {
+    render(<Picker portal={portal} />)
+    const choice = screen.getByRole("button", { name: "Choices" })
+    const trigger = screen.getByRole("button", { name: "Picker" })
+    choice.focus()
+    fireEvent.keyDown(choice, { key: "Escape", isComposing: true })
+    fireEvent.keyDown(choice, { key: "Escape", keyCode: 229 })
+    expect(trigger).toHaveAttribute("aria-expanded", "true")
+    const parent = vi.fn()
+    window.addEventListener("keydown", parent)
+    try {
+      fireEvent.keyDown(choice, { key: "Escape" })
+      expect(parent).not.toHaveBeenCalled()
+      expect(trigger).toHaveFocus()
+      expect(trigger).toHaveAttribute("aria-expanded", "false")
+      expect(screen.getByRole("dialog")).toHaveAttribute("inert")
+    } finally { window.removeEventListener("keydown", parent) }
+  })
+
+  it("respects a consumed Escape and leaves focus with another control on dismissal", () => {
+    render(<><Picker /><button>Other</button></>)
+    const choice = screen.getByRole("button", { name: "Choices" })
+    choice.focus()
+    choice.addEventListener("keydown", event => event.preventDefault(), { once: true })
+    fireEvent.keyDown(choice, { key: "Escape" })
+    expect(screen.getByRole("button", { name: "Picker" })).toHaveAttribute("aria-expanded", "true")
+    const other = screen.getByRole("button", { name: "Other" })
+    other.focus()
+    fireEvent.mouseDown(other)
+    expect(other).toHaveFocus()
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-state", "closed")
+  })
+
   it.each([false, true])("closes an %s portal picker through its normal exit when the field leaves view", (portal) => {
     render(<Picker portal={portal} />)
     intersection(true)

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useForm } from "react-hook-form"
+import { useAuthSubmission } from "../use-auth-submission"
 import { z } from "zod/mini"
 import { zodResolver } from "@hookform/resolvers/zod"
 import Link from "next/link"
@@ -35,13 +36,15 @@ type FormData = z.infer<typeof schema>
 
 export default function ForgotPasswordPage() {
   const router = useRouter()
-  const [submitting, setSubmitting] = useState(false)
+  const { submitting, begin, finish, isCurrent } = useAuthSubmission()
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [blurredEmail, setBlurredEmail] = useState("")
 
   const {
     register,
     handleSubmit,
+    getValues,
     setValue,
     formState: { errors },
   } = useForm<FormData>({ resolver: zodResolver(schema) })
@@ -58,10 +61,17 @@ export default function ForgotPasswordPage() {
   }, [setValue])
 
   const onSubmit = async ({ email }: FormData) => {
-    setSubmitting(true)
+    if (!begin()) return
     setError(null)
+    setNotice(null)
     try {
       await api.post("/auth/api/v1/auth/request-password-reset", { email })
+      if (!isCurrent()) return
+      if (getValues("email").trim() !== email) {
+        setNotice("The request used the previous address. Send again to use the current one.")
+        finish()
+        return
+      }
       try {
         sessionStorage.setItem(RESET_EMAIL_KEY, email)
         sessionStorage.setItem(RESET_SENT_AT_KEY, String(Date.now()))
@@ -71,7 +81,7 @@ export default function ForgotPasswordPage() {
       router.push("/auth/forgot-password/sent")
     } catch (err: unknown) {
       setError(getLinkRequestMessage(err))
-      setSubmitting(false)
+      finish()
     }
   }
 
@@ -94,7 +104,7 @@ export default function ForgotPasswordPage() {
           {(field) => (
             <div>
               <Input
-                {...register("email", { onBlur: (e) => setBlurredEmail(e.target.value) })}
+                {...register("email", { onChange: () => setBlurredEmail(""), onBlur: (e) => setBlurredEmail(e.target.value) })}
                 {...field}
                 type="email"
                 inputMode="email"
@@ -113,6 +123,7 @@ export default function ForgotPasswordPage() {
         </Field>
 
         <AuthBanner message={error} />
+        <AuthBanner tone="info" message={notice} />
 
         <Button type="submit" size="lg" loading={submitting} className="w-full">
           Send the link

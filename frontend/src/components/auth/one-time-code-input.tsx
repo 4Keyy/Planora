@@ -46,15 +46,21 @@ export const OneTimeCodeInput = forwardRef<HTMLInputElement, OneTimeCodeInputPro
   ref,
 ) {
   const reduce = useReducedMotion() ?? false
-  const [focused, setFocused] = useState(false)
-  const caret = Math.min(value.length, CODE_LENGTH - 1)
+  const [selection, setSelection] = useState<{ start: number; end: number } | null>(null)
+  const caret = Math.min(selection?.start ?? 0, value.length, CODE_LENGTH - 1)
+  const syncSelection = (input: HTMLInputElement) => {
+    if (document.activeElement !== input) return
+    const start = input.selectionStart ?? input.value.length
+    const end = input.selectionEnd ?? start
+    setSelection(previous => previous?.start === start && previous.end === end ? previous : { start, end })
+  }
 
   return (
     <div className="relative">
       <div aria-hidden="true" className="grid grid-cols-6 gap-1.5 sm:gap-2">
         {Array.from({ length: CODE_LENGTH }, (_, i) => {
           const digit = value[i]
-          const active = focused && i === caret
+          const active = selection !== null && (i === caret || (i > caret && i < selection.end && i < value.length))
           return (
             <span
               key={i}
@@ -92,13 +98,27 @@ export const OneTimeCodeInput = forwardRef<HTMLInputElement, OneTimeCodeInputPro
         aria-invalid={invalid || aria["aria-invalid"] || undefined}
         value={value}
         onChange={(event) => {
+          syncSelection(event.currentTarget)
           const next = normaliseCode(event.target.value)
           if (next === value) return
           onChange(next)
           if (next.length === CODE_LENGTH && value.length < CODE_LENGTH) onComplete?.(next)
         }}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
+        onFocus={event => syncSelection(event.currentTarget)}
+        onSelect={event => syncSelection(event.currentTarget)}
+        onClick={event => {
+          // The native text is transparent and narrower than the painted cells. A tap
+          // should edit the visible digit, while a drag or double-click keeps its range.
+          const input = event.currentTarget
+          if (event.detail !== 1 || input.selectionStart !== input.selectionEnd) return
+          const { left, width } = input.getBoundingClientRect()
+          if (!width) return
+          const cell = Math.floor((event.clientX - left) * CODE_LENGTH / width)
+          const start = Math.max(0, Math.min(cell, value.length))
+          input.setSelectionRange(start, Math.min(start + 1, value.length))
+          syncSelection(input)
+        }}
+        onBlur={() => setSelection(null)}
         // eslint-disable-next-line jsx-a11y/no-autofocus -- the caller's choice, passed through: sign-in sets it when the code step appears
         autoFocus={autoFocus}
         inputMode="numeric"

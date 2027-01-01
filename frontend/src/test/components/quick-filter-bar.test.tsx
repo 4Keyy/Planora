@@ -34,10 +34,12 @@ describe("QuickFilterBar", () => {
       </>
     }
     render(<Filter />)
-    fireEvent.click(screen.getByRole("button", { name: "Choose categories" }))
+    const trigger = screen.getByRole("button", { name: "Choose categories" })
+    fireEvent.click(trigger)
     expect(screen.getByRole("dialog")).toHaveAccessibleName("Filter Views by category")
     expect(screen.getByRole("dialog").style.animation).toBe("none")
     fireEvent.keyDown(document, { key: "Escape" })
+    expect(trigger).toHaveFocus()
     expect(screen.getByRole("dialog")).toHaveAttribute("data-state", "closed")
     expect(screen.getByRole("dialog").parentElement).toHaveClass("pointer-events-none")
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
@@ -66,6 +68,20 @@ describe("QuickFilterBar", () => {
     expect(container.textContent).toContain("1 category")
     fireEvent.click(screen.getByLabelText("Clear category filter"))
     expect(onClear).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole("button", { name: "Choose categories" })).toHaveFocus()
+  })
+
+  it("keeps keyboard focus in the category list when Reset All disappears", async () => {
+    function Filter() {
+      const [selected, setSelected] = useState(["a"])
+      return <CategoryFilterModal isOpen onClose={vi.fn()} categories={cats} selected={selected} onChange={setSelected} />
+    }
+    render(<Filter />)
+    const reset = await screen.findByRole("button", { name: "Reset All" })
+    reset.focus()
+    fireEvent.click(reset)
+    expect(reset).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Show All Tasks", pressed: true })).toHaveFocus()
   })
 
   it("active (many): pluralises, caps chips at 4, and shows a +N overflow", () => {

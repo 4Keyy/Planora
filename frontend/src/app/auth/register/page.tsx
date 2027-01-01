@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { useDashboardRedirect } from "../use-dashboard-redirect"
 import { useForm } from "react-hook-form"
+import { useAuthSubmission } from "../use-auth-submission"
 import { z } from "zod/mini"
 import { zodResolver } from "@hookform/resolvers/zod"
 import Link from "next/link"
@@ -60,13 +61,14 @@ export default function RegisterPage() {
   const openDashboard = useDashboardRedirect()
   const setAuth = useAuthStore((s) => s.setAuth)
   const addToast = useToastStore((s) => s.addToast)
-  const [submitting, setSubmitting] = useState(false)
+  const { submitting, begin, finish, isCurrent } = useAuthSubmission()
   const [error, setError] = useState<string | null>(null)
   const [blurredEmail, setBlurredEmail] = useState("")
 
   const {
     register,
     handleSubmit,
+    getValues,
     watch,
     setValue,
     setError: setFieldError,
@@ -77,7 +79,7 @@ export default function RegisterPage() {
   const confirmPassword = watch("confirmPassword") ?? ""
 
   const onSubmit = async (data: FormData) => {
-    setSubmitting(true)
+    if (!begin()) return
     setError(null)
     try {
       // The current API contract also validates the confirmation; keep both sides aligned.
@@ -109,21 +111,23 @@ export default function RegisterPage() {
       })
       openDashboard()
     } catch (err: unknown) {
+      if (!isCurrent()) return
       const status =
         typeof err === "object" && err !== null && "response" in err
           ? ((err as { response?: { status?: number } }).response?.status ?? null)
           : null
       const msg = getRegisterErrorMessage(err)
       if (status === 409) {
+        if (getValues("email").trim() !== data.email) return
         // The offending field is the email, so the message belongs on it: `Field` marks
         // it aria-invalid and announces through role="alert". A banner alone leaves the
         // user hunting for which of five fields the server meant.
-        setFieldError("email", { message: msg })
+        setFieldError("email", { message: msg }, { shouldFocus: true })
       } else {
         setError(msg)
       }
     } finally {
-      setSubmitting(false)
+      finish()
     }
   }
 
@@ -155,7 +159,7 @@ export default function RegisterPage() {
           {(field) => (
             <div>
               <Input
-                {...register("email", { onBlur: (e) => setBlurredEmail(e.target.value) })}
+                {...register("email", { onChange: () => setBlurredEmail(""), onBlur: (e) => setBlurredEmail(e.target.value) })}
                 {...field}
                 type="email"
                 inputMode="email"

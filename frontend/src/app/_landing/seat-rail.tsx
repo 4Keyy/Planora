@@ -100,7 +100,7 @@ export function SeatRail({
    * intent — a sideways drag past a few pixels starts a drag, a lift without one is a tap, and
    * a vertical swipe is handed to the browser (`touch-action: pan-y`), which cancels ours.
    */
-  const gesture = useRef<{ id: number; x: number; y: number; touch: boolean; active: boolean } | null>(null)
+  const gesture = useRef<{ id: number; x: number; y: number; intent: "pending" | "drag" | "scroll" } | null>(null)
 
   const beginDrag = (e: PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -111,7 +111,7 @@ export function SeatRail({
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (gesture.current || e.button !== 0) return
     const touch = e.pointerType === "touch"
-    gesture.current = { id: e.pointerId, x: e.clientX, y: e.clientY, touch, active: !touch }
+    gesture.current = { id: e.pointerId, x: e.clientX, y: e.clientY, intent: touch ? "pending" : "drag" }
     if (touch) return
     beginDrag(e)
     pick(columnAt(e.clientX))
@@ -120,11 +120,18 @@ export function SeatRail({
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const g = gesture.current
     if (g && g.id === e.pointerId) {
-      if (!g.active) {
-        const dx = e.clientX - g.x
-        const dy = e.clientY - g.y
-        if (Math.abs(dx) < TOUCH_SLOP || Math.abs(dx) <= Math.abs(dy)) return
-        g.active = true
+      if (g.intent === "scroll") return
+      if (g.intent === "pending") {
+        const dx = Math.abs(e.clientX - g.x)
+        const dy = Math.abs(e.clientY - g.y)
+        if (Math.max(dx, dy) < TOUCH_SLOP) return
+        // A vertical swipe at the page boundary can end with pointerup,
+        // without the browser ever sending pointercancel.
+        if (dy >= dx) {
+          g.intent = "scroll"
+          return
+        }
+        g.intent = "drag"
         beginDrag(e)
       }
       pick(columnAt(e.clientX))
@@ -136,7 +143,9 @@ export function SeatRail({
   const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
     const g = gesture.current
     // A finger that lifted without dragging was a tap on a seat.
-    if (g && g.id === e.pointerId && g.touch && !g.active) pick(columnAt(e.clientX))
+    if (g?.id === e.pointerId && g.intent === "pending" && Math.abs(e.clientY - g.y) < TOUCH_SLOP) {
+      pick(columnAt(e.clientX))
+    }
     onPointerEnd(e)
   }
 
@@ -148,6 +157,7 @@ export function SeatRail({
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return
     const step: Record<string, number> = {
       ArrowRight: value + 1,
       ArrowUp: value + 1,

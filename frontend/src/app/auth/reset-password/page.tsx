@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import { useForm } from "react-hook-form"
+import { useAuthSubmission } from "../use-auth-submission"
 import { z } from "zod/mini"
 import { zodResolver } from "@hookform/resolvers/zod"
 import Link from "next/link"
@@ -65,15 +66,20 @@ function NewLinkAction() {
 function ResetPasswordContent() {
   const params = useSearchParams()
   const token = params.get("token") || params.get("resetToken") || ""
+  return <ResetForm key={token} token={token} />
+}
+
+function ResetForm({ token }: { token: string }) {
   const markDone = useRecoveryDone()
   const [state, setState] = useState<"form" | "dead-link" | "done">("form")
   const [notificationFailed, setNotificationFailed] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
+  const { submitting, begin, finish, isCurrent } = useAuthSubmission()
   const [error, setError] = useState<string | null>(null)
 
   const {
     register,
     handleSubmit,
+    getValues,
     watch,
     setError: setFieldError,
     formState: { errors },
@@ -87,7 +93,7 @@ function ResetPasswordContent() {
   }, [state, markDone])
 
   const onSubmit = async (data: FormData) => {
-    setSubmitting(true)
+    if (!begin()) return
     setError(null)
     try {
       const response = await api.post<{ notificationFailed?: boolean }>("/auth/api/v1/auth/reset-password", {
@@ -95,6 +101,7 @@ function ResetPasswordContent() {
         newPassword: data.newPassword,
         confirmPassword: data.confirmPassword,
       })
+      if (!isCurrent()) return
       try {
         sessionStorage.removeItem(RESET_EMAIL_KEY)
         sessionStorage.removeItem(RESET_SENT_AT_KEY)
@@ -104,15 +111,17 @@ function ResetPasswordContent() {
       setNotificationFailed(response.data?.notificationFailed === true)
       setState("done")
     } catch (err: unknown) {
+      if (!isCurrent()) return
       const kind = getResetErrorKind(err)
       if (kind === "invalid-token") setState("dead-link")
-      else if (kind === "weak-password")
-        setFieldError("newPassword", { message: EASY_TO_GUESS_MESSAGE })
-      else if (kind === "compromised-password")
-        setFieldError("newPassword", { message: "This password has appeared in a data breach. Choose a different one." })
-      else setError(getAuthRequestMessage(kind))
+      else if (kind === "weak-password" || kind === "compromised-password") {
+        if (getValues("newPassword") !== data.newPassword) return
+        const message = kind === "weak-password" ? EASY_TO_GUESS_MESSAGE
+          : "This password has appeared in a data breach. Choose a different one."
+        setFieldError("newPassword", { message }, { shouldFocus: true })
+      } else setError(getAuthRequestMessage(kind))
     } finally {
-      setSubmitting(false)
+      finish()
     }
   }
 

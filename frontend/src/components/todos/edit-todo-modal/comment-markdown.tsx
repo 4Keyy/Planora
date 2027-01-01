@@ -125,7 +125,10 @@ function MessageLink({ link, children }: { link: Destination; children: ReactNod
   }
   const anchor = { href: link.href, target: "_blank", rel: "noopener noreferrer nofollow ugc", onKeyDown }
   return (
-    <span>
+    <span onBlur={event => {
+      // Selecting the address by touch can blur the control without a new focus target.
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+    }}>
       {link.inspectFirst ? (
         <button ref={toggle} type="button" className={styles.inspect} aria-expanded={open} onClick={onToggle} onKeyDown={onKeyDown}>
           {label}

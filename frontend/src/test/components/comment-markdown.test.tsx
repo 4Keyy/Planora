@@ -77,6 +77,20 @@ describe("task comment Markdown", () => {
     expect(screen.queryByText("https://example.org/a?k=two")).toBeNull()
   })
 
+  it("keeps the address open for its controls and folds it away when Tab leaves the link", async () => {
+    const user = userEvent.setup()
+    render(<><CommentMarkdown source="https://example.org/doc?v=first" /><button type="button">Next</button></>)
+    const inspect = screen.getByRole("button", { name: /Inspect/ })
+    await user.click(inspect)
+    await user.tab()
+    expect(screen.getByRole("link", { name: "Open link" })).toHaveFocus()
+    screen.getByRole("button", { name: "Close" }).focus()
+    await user.tab()
+    expect(screen.getByRole("button", { name: "Next" })).toHaveFocus()
+    expect(inspect).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByText("https://example.org/doc?v=first")).toBeNull()
+  })
+
   it("requires a second action for HTTP and exposes the real host, regardless of caption", async () => {
     const user = userEvent.setup()
     render(<CommentMarkdown source="[example.com](http://example.org:8080/doc)" />)
@@ -213,6 +227,31 @@ describe("comment formatting", () => {
     expect(region).not.toBeInTheDocument()
     expect(box).toHaveFocus()
     expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe("Two")
+  })
+
+  it("closes a preview link and the preview on separate Escapes before the host editor", async () => {
+    const user = userEvent.setup()
+    const dismiss = vi.fn()
+    render(<div onKeyDown={dismiss}><Editor /></div>)
+    const input = screen.getByRole("textbox") as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: "Docs https://example.org/doc?v=first" } })
+    input.setSelectionRange(0, 4)
+    await user.click(screen.getByRole("button", { name: "Preview" }))
+    const inspect = await screen.findByRole("button", { name: /Inspect/ })
+    await user.click(inspect)
+    await user.keyboard("{Escape}")
+    expect(inspect).toHaveFocus()
+    const region = screen.getByRole("region", { name: "Message preview" })
+    fireEvent.keyDown(region, { key: "Escape", isComposing: true })
+    expect(region).toBeInTheDocument()
+    dismiss.mockClear()
+    await user.keyboard("{Escape}")
+    expect(dismiss).not.toHaveBeenCalled()
+    expect(region).not.toBeInTheDocument()
+    expect(input).toHaveFocus()
+    expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe("Docs")
+    await user.keyboard("{Escape}")
+    expect(dismiss).toHaveBeenCalledTimes(1)
   })
 
   it.each([

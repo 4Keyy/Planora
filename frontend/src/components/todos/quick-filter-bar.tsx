@@ -1,5 +1,6 @@
 "use client"
 
+import { useRef } from "react"
 import { AnimatePresence, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { SlidersHorizontal, X } from "lucide-react"
@@ -41,6 +42,7 @@ interface QuickFilterBarProps {
  */
 export function QuickFilterBar({ categories, selectedIds, onOpen, onClear, dateControl }: QuickFilterBarProps) {
   const reduce = useReducedMotion() ?? false
+  const chooseRef = useRef<HTMLButtonElement>(null)
   const active = selectedIds.length > 0
   const selectedCats = selectedIds
     .map((id) => categories.find((c) => c.id === id))
@@ -53,7 +55,7 @@ export function QuickFilterBar({ categories, selectedIds, onOpen, onClear, dateC
     initial: reduce ? { opacity: 0 } : { opacity: 0, y: 8 },
     animate: { opacity: 1, y: 0 },
     exit: reduce ? { opacity: 0 } : { opacity: 0, y: -8 },
-    transition: TWEEN_FAST,
+    transition: reduce ? { duration: 0 } : TWEEN_FAST,
   }
 
   return (
@@ -61,8 +63,8 @@ export function QuickFilterBar({ categories, selectedIds, onOpen, onClear, dateC
     // paint above the task grid that follows this plate in the DOM (a later non-positioned sibling).
     <div className={cn(PLATE_SURFACE, "relative z-30")}>
       <div className={cn(PLATE_ROW, "flex-col items-stretch gap-4 py-4 sm:flex-row sm:items-center sm:py-0")}>
-        <div className="flex min-w-0 flex-1 items-center gap-4">
-          <span aria-hidden="true" className={PLATE_ICON}>
+        <div className="flex min-w-0 flex-1 items-center gap-2 md:gap-4">
+          <span aria-hidden="true" className={cn(PLATE_ICON, dateControl && "sm:hidden md:flex")}>
             <SlidersHorizontal className="h-5 w-5" />
           </span>
           <div className="min-w-0 flex-1">
@@ -70,10 +72,10 @@ export function QuickFilterBar({ categories, selectedIds, onOpen, onClear, dateC
             {/* Fixed-height subtitle row — children are absolutely positioned so the crossfade
                 between the idle hint and the active-filter summary never changes the plate height. */}
             <div className="relative mt-0.5 h-5">
-              <AnimatePresence mode="wait" initial={false}>
+              <AnimatePresence initial={false}>
                 {active ? (
                   <motion.div key="active" {...swap} className="absolute inset-0 flex items-center gap-2">
-                    <div className="flex min-w-0 items-center -space-x-1 overflow-clip py-1">
+                    <div className={cn("flex min-w-0 items-center -space-x-1 overflow-clip py-1", dateControl && "sm:hidden md:flex")}>
                       {shownCats.map((cat) => {
                         const CatIcon = cat.icon ? (ICON_MAP[cat.icon] ?? null) : null
                         return (
@@ -95,24 +97,16 @@ export function QuickFilterBar({ categories, selectedIds, onOpen, onClear, dateC
                         )
                       })}
                     </div>
-                    <span className="whitespace-nowrap text-caption font-semibold text-ink-muted">
-                      {overflow > 0 && <span>+{overflow} · </span>}
+                    <span className="shrink-0 whitespace-nowrap text-caption font-semibold text-ink-muted">
+                      {overflow > 0 && <span className={dateControl ? "sm:hidden md:inline" : undefined}>+{overflow} · </span>}
                       {selectedCats.length === 1 ? "1 category" : `${selectedCats.length} categories`}
                     </span>
-                    <button
-                      type="button"
-                      onClick={onClear}
-                      aria-label="Clear category filter"
-                      className="flex size-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-line"
-                    >
-                      <X className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />
-                    </button>
                   </motion.div>
                 ) : (
                   <motion.p
                     key="idle"
                     {...swap}
-                    className="absolute inset-0 flex items-center text-caption font-medium text-ink-muted"
+                    className="absolute inset-0 truncate text-caption font-medium leading-5 text-ink-muted"
                   >
                     Filter tasks by category.
                   </motion.p>
@@ -120,6 +114,15 @@ export function QuickFilterBar({ categories, selectedIds, onOpen, onClear, dateC
               </AnimatePresence>
             </div>
           </div>
+          {/* Keep the 44px action outside the 20px fading caption. It leaves the tab
+              order immediately when cleared, including during a rapid second press. */}
+          {active && (
+            <button type="button" aria-label="Clear category filter"
+              onClick={() => { chooseRef.current?.focus({ preventScroll: true }); onClear() }}
+              className="group/clear flex size-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-line">
+              <X className="size-4 motion-safe:transition-transform motion-safe:duration-fast motion-safe:group-active/clear:scale-90" strokeWidth={2.5} aria-hidden />
+            </button>
+          )}
         </div>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -130,7 +133,13 @@ export function QuickFilterBar({ categories, selectedIds, onOpen, onClear, dateC
             </kbd>
             to filter
           </span>
-          <Button variant="outline" onClick={onOpen} className="shrink-0" aria-keyshortcuts="f">
+          <Button ref={chooseRef} type="button" variant="outline" aria-haspopup="dialog"
+            onClick={event => {
+              // WebKit can leave the previous text field focused after a pointer press.
+              event.currentTarget.focus({ preventScroll: true })
+              onOpen()
+            }}
+            className="min-h-11 shrink-0 motion-reduce:active:scale-100" aria-keyshortcuts="f">
             Choose categories
           </Button>
         </div>

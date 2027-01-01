@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { Navbar } from "@/components/layout/navbar"
 import { OPEN_PALETTE_EVENT } from "@/components/command-palette"
+import { listenForPalette } from "@/components/command-palette/request"
 import { api } from "@/lib/api"
 import { clearCsrfToken } from "@/lib/csrf"
 import { advanceSessionEpoch } from "@/lib/session-epoch"
@@ -179,6 +180,33 @@ describe("Navbar", () => {
     await act(async () => pending.resolve({ data: {} }))
     expect(api.post).toHaveBeenCalledOnce()
     expect(routerMocks.push).toHaveBeenCalledOnce()
+  })
+
+  it.each([/Ada Lovelace/i, /Open menu/])("folds %s when keyboard focus moves to another bar control", async name => {
+    const user = userEvent.setup()
+    render(<Navbar />)
+    const trigger = await screen.findByRole("button", { name })
+    await user.click(trigger)
+    const bell = screen.getByRole("button", { name: /^Notifications/ })
+    act(() => bell.focus())
+    expect(trigger).toHaveAttribute("aria-expanded", "false")
+    expect(bell).toHaveFocus()
+  })
+
+  it("gives search a durable return target when opened from an account action", async () => {
+    const user = userEvent.setup()
+    render(<Navbar />)
+    const trigger = await screen.findByRole("button", { name: /Ada Lovelace/i })
+    await user.click(trigger)
+    act(() => screen.getByRole("button", { name: "Sign out" }).focus())
+    const capture = vi.fn(() => document.activeElement)
+    const stop = listenForPalette(capture)
+    try {
+      await user.keyboard("{Control>}k{/Control}")
+      expect(capture).toHaveReturnedWith(trigger)
+    } finally {
+      stop()
+    }
   })
 
   it("closes the account menu when keyboard focus reaches the next page control", async () => {

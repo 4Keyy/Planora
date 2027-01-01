@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react"
 import { AnimatePresence, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import { SPRING_STANDARD, TWEEN_FAST, TWEEN_UI } from "@/lib/animations"
-import { Popover, PopoverHeader } from "../popover"
+import { focusPopoverTrigger, Popover, PopoverHeader } from "../popover"
 import { EN_MONTHS_LONG, EN_DAYS_SHORT, computeNextDueRange, type DueRange } from "../utils"
 import { addDays, calendarDayOf, localDay } from "@/lib/calendar-date"
 
@@ -41,8 +41,11 @@ function todayISO(): string { return localDay() }
 
 export function DatePopover({ open, onClose, start, end, onChange, containerRef, readOnly, align = "left", portal }: DatePopoverProps) {
   return (
-    <Popover open={open} onClose={onClose} width={364} align={align} containerRef={containerRef} portal={portal}>
-      <DateCalendar start={start} end={end} onChange={onChange} readOnly={readOnly} autoClose={onClose} />
+    <Popover open={open} onClose={onClose} label="Due date" width={364} align={align} containerRef={containerRef} portal={portal}>
+      <DateCalendar start={start} end={end} onChange={onChange} readOnly={readOnly} autoClose={() => {
+        focusPopoverTrigger(containerRef)
+        onClose()
+      }} />
     </Popover>
   )
 }
@@ -153,17 +156,9 @@ export function DateCalendar({ start, end, onChange, readOnly, autoClose, headle
 
   const clearAction = (startN || endN) && !readOnly ? (
     <button
+      type="button"
       onClick={() => commit({ start: null, end: null })}
-      className="touch-target"
-      style={{
-        background: "none", border: "none", cursor: "pointer",
-        display: "inline-flex", alignItems: "center", minHeight: 36, padding: "0 8px",
-        borderRadius: 8,
-        fontSize: 12, fontWeight: 700, letterSpacing: "0.05em",
-        textTransform: "uppercase", color: "var(--pl-ink-muted)",
-      }}
-      onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = "var(--pl-ink)" }}
-      onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = "var(--pl-ink-muted)" }}
+      className="inline-flex min-h-11 items-center rounded-sm px-2 text-caption font-bold uppercase tracking-wider text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-line"
     >
       CLEAR
     </button>
@@ -176,23 +171,16 @@ export function DateCalendar({ start, end, onChange, readOnly, autoClose, headle
 
       {/* Quick picks — owner only, suppressed entirely in the always-open sidebar. */}
       {!readOnly && !hideQuickPicks && (
-        <div style={{
-          padding: "10px 12px", borderBottom: "1px solid var(--pl-gray-100)",
-          display: "flex", gap: 4, flexWrap: "wrap",
-        }}>
+        <div className="grid grid-cols-2 gap-1 border-b border-line p-2 sm:grid-cols-4">
           {quickPicks.map((q) => {
             const isActive = !startN && endN === q.iso
             return (
               <button
                 key={q.label}
+                type="button"
                 onClick={() => pickQuick(q.iso)}
-                style={{
-                  padding: "6px 10px", borderRadius: 100, border: "none", cursor: "pointer",
-                  fontSize: 12, fontWeight: 700, letterSpacing: "-0.01em",
-                  background: isActive ? "var(--pl-ink)" : "var(--pl-paper-sunken)",
-                  color: isActive ? "var(--pl-paper)" : "var(--pl-ink)",
-                  transition: "background 120ms, color 120ms",
-                }}
+                aria-pressed={isActive}
+                className="min-h-11 rounded-md bg-paper-sunken px-1 text-caption font-bold text-ink transition-colors duration-fast hover:bg-line active:bg-line-strong aria-pressed:bg-ink aria-pressed:text-paper aria-pressed:hover:bg-ink"
               >
                 {q.label}
               </button>
@@ -218,13 +206,11 @@ export function DateCalendar({ start, end, onChange, readOnly, autoClose, headle
           {/* Nav row */}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
             <button
+              type="button"
+              disabled={readOnly}
               onClick={() => goMonth(-1)}
               aria-label="Previous month"
-              className="touch-target"
-              style={{
-                width: 36, height: 36, display: "flex", alignItems: "center", justifyContent: "center",
-                background: "var(--pl-paper-sunken)", border: "none", borderRadius: 8, cursor: "pointer",
-              }}
+              className="grid h-11 w-11 place-items-center rounded-md bg-paper-sunken transition-colors duration-fast hover:bg-line active:bg-line-strong"
             >
               <ChevronLeft size={13} color="var(--pl-ink-muted)" />
             </button>
@@ -247,13 +233,11 @@ export function DateCalendar({ start, end, onChange, readOnly, autoClose, headle
               </AnimatePresence>
             </div>
             <button
+              type="button"
+              disabled={readOnly}
               onClick={() => goMonth(1)}
               aria-label="Next month"
-              className="touch-target"
-              style={{
-                width: 36, height: 36, display: "flex", alignItems: "center", justifyContent: "center",
-                background: "var(--pl-paper-sunken)", border: "none", borderRadius: 8, cursor: "pointer",
-              }}
+              className="grid h-11 w-11 place-items-center rounded-md bg-paper-sunken transition-colors duration-fast hover:bg-line active:bg-line-strong"
             >
               <ChevronRight size={13} color="var(--pl-ink-muted)" />
             </button>
@@ -313,6 +297,7 @@ export function DateCalendar({ start, end, onChange, readOnly, autoClose, headle
                 return (
                   <button
                     key={iso}
+                    disabled={readOnly}
                     onClick={() => pickDay(iso)}
                     onMouseEnter={() => setHoverDay(iso)}
                     aria-label={iso}

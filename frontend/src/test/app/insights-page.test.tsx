@@ -34,6 +34,12 @@ function weeklyReport(closed: number[], end = "2026-03-11", timeZone = "UTC"): T
     closedInWindow: closed.reduce((a, b) => a + b, 0),
   }
 }
+function laterPage(id: string, nextCursor: string | null) {
+  return {
+    bucket: "later" as const, snapshot: "sensitive-snapshot", total: 2, nextCursor,
+    items: [{ id, displayTitle: id, completedAt: null, dueDay: "2026-03-16" }],
+  }
+}
 beforeEach(() => {
   viewer.user.userId = "owner"
   vi.mocked(getTaskStatistics).mockImplementation(async days => report(days))
@@ -138,6 +144,23 @@ describe("Insights", () => {
     expect(location.search).toBe("?days=28&bucket=closedDay&date=2026-02-25")
     expect(compare.getByRole("radio", { name: "Mar 4" })).toBeChecked()
     expect(getStatisticsItems).toHaveBeenCalledTimes(1)
+  })
+
+  it("returns focus from each expanded chart on Escape without resetting the chosen day", async () => {
+    history.replaceState(null, "", "/insights?days=28&bucket=closedDay&date=2026-03-03")
+    render(<Insights />)
+    for (const name of ["Explore 28 days", "View table", "Compare weekdays"]) {
+      const trigger = await screen.findByRole("button", { name })
+      fireEvent.click(trigger)
+      const region = document.getElementById(trigger.getAttribute("aria-controls")!)!
+      const row = region.querySelector("button")!
+      row.focus()
+      fireEvent.keyDown(row, { key: "Escape" })
+      expect(trigger).toHaveFocus()
+      expect(trigger).toHaveAttribute("aria-expanded", "false")
+      expect(region).toHaveAttribute("inert")
+      expect(location.search).toContain("date=2026-03-03")
+    }
   })
 
   it("shows a closure in the report zone and compares calendar dates across the spring clock change", async () => {
@@ -358,12 +381,8 @@ describe("Insights", () => {
 
   it("appends variable pages and focuses the first item on the next page", async () => {
     history.replaceState(null, "", "/insights?bucket=later")
-    const response = (id: string, nextCursor: string | null) => ({
-      bucket: "later" as const, snapshot: "sensitive-snapshot", total: 2, nextCursor,
-      items: [{ id, displayTitle: id, completedAt: null, dueDay: "2026-03-16" }],
-    })
-    vi.mocked(getStatisticsItems).mockResolvedValueOnce(response("One", "sensitive-cursor"))
-      .mockResolvedValueOnce(response("Two", null))
+    vi.mocked(getStatisticsItems).mockResolvedValueOnce(laterPage("One", "sensitive-cursor"))
+      .mockResolvedValueOnce(laterPage("Two", null))
     render(<Insights />)
     fireEvent.click(await screen.findByRole("button", { name: "Show more" }))
     const second = await screen.findByRole("link", { name: /^Two/ })
@@ -372,6 +391,59 @@ describe("Insights", () => {
     expect(screen.getByText("2 of 2 tasks")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull()
     expect(location.search).not.toContain("sensitive")
+  })
+
+  it("cancels the next page without losing rows and ignores its late response", async () => {
+    history.replaceState(null, "", "/insights?bucket=later")
+    let finish!: (value: ReturnType<typeof laterPage>) => void
+    const request = vi.mocked(getStatisticsItems).mockResolvedValueOnce(laterPage("One", "next"))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce(laterPage("Two", null))
+    render(<Insights />)
+    const button = await screen.findByRole("button", { name: "Show more" })
+    button.focus()
+    fireEvent.click(button)
+    fireEvent.click(screen.getByRole("button", { name: "Cancel loading" }))
+    expect(request.mock.calls[1][2].aborted).toBe(true)
+    expect(button).toHaveFocus()
+    expect(button).toHaveAccessibleName("Show more")
+    expect(screen.getByText("1 of 2 tasks")).toBeInTheDocument()
+    fireEvent.click(button)
+    expect(await screen.findByText("Two")).toBeInTheDocument()
+    await act(async () => finish(laterPage("Cancelled task", null)))
+    expect(screen.queryByText("Cancelled task")).toBeNull()
+    expect(screen.getByText("One")).toBeInTheDocument()
+    expect(request.mock.calls.map(call => call[3])).toEqual([undefined, "next", "next"])
+  })
+
+  it("retries the next page in place without stealing focus from a previous row", async () => {
+    history.replaceState(null, "", "/insights?bucket=later")
+    const request = vi.mocked(getStatisticsItems).mockResolvedValueOnce(laterPage("One", "next"))
+      .mockRejectedValueOnce({ response: { status: 503 } })
+      .mockResolvedValueOnce(laterPage("Two", null))
+    render(<Insights />)
+    const first = await screen.findByRole("link", { name: /^One/ })
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }))
+    const retry = await screen.findByRole("button", { name: "Retry loading" })
+    expect(first).toBeInTheDocument()
+    expect(screen.getByText(/1 of 2 tasks.*load more/)).toBeInTheDocument()
+    fireEvent.click(retry)
+    first.focus()
+    expect(await screen.findByText("Two")).toBeInTheDocument()
+    await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+    expect(first).toHaveFocus()
+    expect(request.mock.calls.map(call => call[3])).toEqual([undefined, "next", "next"])
+  })
+
+  it("removes all pages if access changes while loading more", async () => {
+    history.replaceState(null, "", "/insights?bucket=later")
+    vi.mocked(getStatisticsItems).mockResolvedValueOnce(laterPage("Private", "next"))
+      .mockRejectedValueOnce({ response: { status: 403 } })
+    render(<Insights />)
+    fireEvent.click(await screen.findByRole("button", { name: "Show more" }))
+    expect(await screen.findByRole("button", { name: "Refresh report" })).toBeInTheDocument()
+    expect(screen.queryByText("Private")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Retry loading" })).toBeNull()
   })
 
   it("drops the entire selection on a repeated row between pages", async () => {

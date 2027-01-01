@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type FormEvent } from "react"
+import { useRef, useState, type FormEvent } from "react"
 import { api } from "@/lib/api"
 import { sessionSignal } from "@/lib/session-epoch"
 import { getAccountChangeErrorKind, getAuthRequestMessage } from "@/lib/errors"
@@ -35,6 +35,9 @@ export function ChangePasswordForm({ onChanged }: { onChanged: (notificationFail
   const [errors, setErrors] = useState<FieldErrors>({})
   const [banner, setBanner] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const lock = useRef(false)
+  // Keep the fields editable without storing another copy of either password.
+  const edits = useRef({ currentPassword: 0, newPassword: 0 })
 
   const validate = (): FieldErrors => {
     const next: FieldErrors = {}
@@ -47,15 +50,21 @@ export function ChangePasswordForm({ onChanged }: { onChanged: (notificationFail
     return next
   }
 
-  const submit = async (event: FormEvent) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (saving) return
+    if (lock.current) return
     setBanner(null)
     const found = validate()
     setErrors(found)
-    if (Object.keys(found).length > 0) return
+    const first = Object.keys(found)[0]
+    if (first) {
+      event.currentTarget.querySelector<HTMLInputElement>(`[data-field="${first}"]`)?.focus()
+      return
+    }
 
+    const submitted = { ...edits.current }
     const session = sessionSignal()
+    lock.current = true
     setSaving(true)
     try {
       const { data } = await api.post<{ notificationFailed?: boolean }>("/auth/api/v1/users/me/change-password", {
@@ -69,7 +78,11 @@ export function ChangePasswordForm({ onChanged }: { onChanged: (notificationFail
     } catch (err: unknown) {
       if (session.aborted) return
       const kind = getAccountChangeErrorKind(err)
-      if (kind === "wrong-password") setErrors({ currentPassword: "That isn't your current password." })
+      const field = kind === "wrong-password" ? "currentPassword"
+        : kind === "weak-password" || kind === "compromised-password" || kind === "reused-password" ? "newPassword" : null
+      if (field && edits.current[field] !== submitted[field]) {
+        setBanner("Your password was not changed. Review your edits and try again.")
+      } else if (kind === "wrong-password") setErrors({ currentPassword: "That isn't your current password." })
       else if (kind === "weak-password")
         setErrors({ newPassword: "Too easy to guess. Avoid runs like 1234 or abcd, and repeats like aaaa." })
       else if (kind === "compromised-password")
@@ -77,19 +90,24 @@ export function ChangePasswordForm({ onChanged }: { onChanged: (notificationFail
       else if (kind === "reused-password") setErrors({ newPassword: "You've used this password before. Choose a new one." })
       else setBanner(getAuthRequestMessage(kind === "rate-limited" || kind === "network" ? kind : "unknown"))
     } finally {
+      lock.current = false
       setSaving(false)
     }
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex min-w-0 flex-1 flex-col">
+    <form onSubmit={submit} aria-busy={saving} noValidate className="flex min-w-0 flex-1 flex-col">
       <div className="space-y-4 sm:space-y-5">
         <Field label="Current password" error={errors.currentPassword}>
           {(field) => (
             <PasswordInput
               {...field}
+              data-field="currentPassword"
               value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
+              onChange={(e) => {
+                edits.current.currentPassword++
+                setCurrentPassword(e.target.value)
+              }}
               capsLockHint
               autoComplete="current-password"
             />
@@ -101,8 +119,12 @@ export function ChangePasswordForm({ onChanged }: { onChanged: (notificationFail
               <PasswordInput
                 {...field}
                 aria-describedby={[field["aria-describedby"], CHECKLIST_ID].filter(Boolean).join(" ")}
+                data-field="newPassword"
                 value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
+                onChange={(e) => {
+                  edits.current.newPassword++
+                  setNewPassword(e.target.value)
+                }}
                 capsLockHint
                 autoComplete="new-password"
               />
@@ -115,6 +137,7 @@ export function ChangePasswordForm({ onChanged }: { onChanged: (notificationFail
             <div>
               <PasswordInput
                 {...field}
+                data-field="confirmNewPassword"
                 value={confirmNewPassword}
                 onChange={(e) => setConfirmNewPassword(e.target.value)}
                 capsLockHint

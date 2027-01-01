@@ -35,6 +35,29 @@ afterEach(() => {
 })
 
 describe("CreateTodoPanel shortcuts", () => {
+  it("leaves Escape and submit shortcuts to an unrelated text field", () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    const onToggle = vi.fn()
+    render(<>
+      <CreateTodoPanel isOpen categories={[]} onSubmit={onSubmit} onToggle={onToggle}
+        onCreateCategory={vi.fn()} onDeleteCategory={vi.fn()} />
+      <textarea aria-label="Separate editor" />
+    </>)
+    const title = screen.getByPlaceholderText("What needs to be done?")
+    fireEvent.change(title, { target: { value: "Keep this draft" } })
+    fireEvent.keyDown(title, { key: "Escape", keyCode: 229 })
+    fireEvent.keyDown(title, { key: "Enter", ctrlKey: true, isComposing: true })
+    fireEvent.keyDown(title, { key: "Enter", metaKey: true, keyCode: 229 })
+    const editor = screen.getByRole("textbox", { name: "Separate editor" })
+    editor.focus()
+    fireEvent.keyDown(editor, { key: "Escape" })
+    fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true })
+    expect(onToggle).not.toHaveBeenCalled()
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(editor).toHaveFocus()
+    expect(title).toHaveValue("Keep this draft")
+  })
+
   it("yields even before a dialog takes focus and ignores its closed exit", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     const onToggle = vi.fn()

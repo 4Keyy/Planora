@@ -176,7 +176,8 @@ export function Navbar() {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) setOpen(null)
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return
+      if (e.key !== "Escape" || e.isComposing || e.repeat || e.defaultPrevented) return
+      e.preventDefault()
       setOpen(null)
       menuTriggerRef.current?.focus()
     }
@@ -193,7 +194,8 @@ export function Navbar() {
   useEffect(() => {
     if (!sheetOpen) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return
+      if (e.key !== "Escape" || e.isComposing || e.repeat || e.defaultPrevented) return
+      e.preventDefault()
       setOpen(null)
       sheetToggleRef.current?.focus()
     }
@@ -260,12 +262,12 @@ export function Navbar() {
   const morph = reduce ? { duration: 0 } : SPRING_STANDARD
 
   const onBlur = (e: FocusEvent<HTMLElement>) => {
-    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-      setFocused(false)
-      // On Safari a pointer press can blur a button without focusing another.
-      // Let the outside-pointer listener handle that case without swallowing a click.
-      if (e.relatedTarget && (menuOpen || sheetOpen)) setOpen(null)
-    }
+    const next = e.relatedTarget as Node | null
+    if (!e.currentTarget.contains(next)) setFocused(false)
+    // Safari can blur a button without focusing the pointer target. Let the click finish.
+    if (!next) return
+    if (menuOpen && !menuRef.current?.contains(next)) setOpen(null)
+    if (sheetOpen && next !== sheetToggleRef.current && !document.getElementById("navbar-sheet")?.contains(next)) setOpen(null)
   }
 
 
@@ -438,7 +440,10 @@ export function Navbar() {
               type="button"
               // The palette grows out of this button and folds back into it. Its reads start on
               // the way in, so the rows are there with its first frame.
-              onClick={(event) => requestPalette(event.currentTarget)}
+              onClick={(event) => {
+                event.currentTarget.focus({ preventScroll: true })
+                requestPalette(event.currentTarget)
+              }}
               onPointerEnter={requestPreparation}
               onFocus={requestPreparation}
               whileTap={reduce ? undefined : TAP_PRESS}

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { Clock, Inbox, MailCheck } from "lucide-react"
+import { useAuthSubmission } from "../../use-auth-submission"
 import { api } from "@/lib/api"
 import { getLinkRequestMessage } from "@/lib/errors"
 import {
@@ -38,7 +39,7 @@ export default function ResetLinkSentPage() {
   const [email, setEmail] = useState<string | null>(null)
   const [sentAt, setSentAt] = useState<number | null>(null)
   const [left, setLeft] = useState(0)
-  const [sending, setSending] = useState(false)
+  const { submitting: sending, begin, finish, isCurrent } = useAuthSubmission()
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -46,31 +47,39 @@ export default function ResetLinkSentPage() {
     try {
       setEmail(sessionStorage.getItem(RESET_EMAIL_KEY))
       const at = Number(sessionStorage.getItem(RESET_SENT_AT_KEY))
-      setSentAt(Number.isFinite(at) && at > 0 ? at : null)
+      const stamp = Number.isFinite(at) && at > 0 ? at : null
+      setSentAt(stamp)
+      setLeft(cooldownLeft(stamp, Date.now()))
     } catch {
       // Storage blocked: the screen uses the wording that does not need the address.
     }
   }, [])
 
   useEffect(() => {
-    const tick = () => setLeft(cooldownLeft(sentAt, Date.now()))
-    tick()
-    if (cooldownLeft(sentAt, Date.now()) === 0) return
-    const timer = window.setInterval(() => {
+    if (!sentAt) return
+    const tick = () => {
       const next = cooldownLeft(sentAt, Date.now())
       setLeft(next)
       if (next === 0) window.clearInterval(timer)
-    }, 1000)
-    return () => window.clearInterval(timer)
+    }
+    const timer = window.setInterval(tick, 1000)
+    tick()
+    window.addEventListener("pageshow", tick)
+    document.addEventListener("visibilitychange", tick)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener("pageshow", tick)
+      document.removeEventListener("visibilitychange", tick)
+    }
   }, [sentAt])
 
   const resend = async () => {
-    if (!email) return
-    setSending(true)
+    if (!email || cooldownLeft(sentAt, Date.now()) > 0 || !begin()) return
     setNotice(null)
     setError(null)
     try {
       await api.post("/auth/api/v1/auth/request-password-reset", { email })
+      if (!isCurrent()) return
       const now = Date.now()
       try {
         sessionStorage.setItem(RESET_SENT_AT_KEY, String(now))
@@ -78,11 +87,12 @@ export default function ResetLinkSentPage() {
         // The cooldown still runs for this page; it just will not survive a reload.
       }
       setSentAt(now)
+      setLeft(cooldownLeft(now, now))
       setNotice("Sent again. It can take a minute to arrive.")
     } catch (err: unknown) {
       setError(getLinkRequestMessage(err))
     } finally {
-      setSending(false)
+      finish()
     }
   }
 

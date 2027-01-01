@@ -212,6 +212,22 @@ describe("NotificationBell", () => {
     expect(bell).toHaveFocus()
   })
 
+  it("keeps the bell open through composition but closes when focus leaves the list", () => {
+    seed({ totalUnread: 1, items: [item({ title: "Shared with you" })] })
+    render(<><NotificationBell /><button>Next section</button></>)
+    const trigger = screen.getByRole("button", { name: /1 unread/ })
+    fireEvent.click(trigger)
+    const row = screen.getByRole("button", { name: /Shared with you/ })
+    act(() => row.focus())
+    fireEvent.keyDown(row, { key: "Escape", isComposing: true })
+    expect(trigger).toHaveAttribute("aria-expanded", "true")
+    expect(trigger).toHaveAttribute("aria-controls", screen.getByRole("dialog").id)
+    const next = screen.getByRole("button", { name: "Next section" })
+    act(() => next.focus())
+    expect(trigger).toHaveAttribute("aria-expanded", "false")
+    expect(next).toHaveFocus()
+  })
+
   it("closes on Escape", async () => {
     render(<NotificationBell />)
     fireEvent.click(screen.getByRole("button", { name: "Notifications" }))

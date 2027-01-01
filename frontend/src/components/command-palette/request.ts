@@ -52,7 +52,12 @@ export function listenForPalette(
       return pendingKey?.(event)
     }
     event.preventDefault()
-    if (!event.repeat) open({}, true)
+    if (event.repeat) return
+    // Opening search dismisses the bar's disclosure. Save its trigger for
+    // focus restoration, since the current row will no longer be mounted.
+    const popup = document.activeElement?.closest("header .dropdown-surface[id]")
+    if (popup) document.querySelector<HTMLElement>(`[aria-controls="${popup.id}"]`)?.focus({ preventScroll: true })
+    open({}, true)
   }
   const onRequest = (event: Event) => open((event as CustomEvent<PaletteRequest>).detail ?? {}, false)
   window.addEventListener("keydown", onKey, true)

@@ -43,6 +43,7 @@ export function ChangeEmailForm({
   const [errors, setErrors] = useState<FieldErrors>({})
   const [banner, setBanner] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const lock = useRef(false)
   // Both fields stay editable during the POST, including the domain suggestion.
   const edits = useRef({ email: 0, password: 0 })
   const editEmail = (value: string) => {
@@ -50,9 +51,9 @@ export function ChangeEmailForm({
     setNewEmail(value)
   }
 
-  const submit = async (event: FormEvent) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (saving) return
+    if (lock.current) return
     setBanner(null)
     const email = newEmail.trim()
     const found: FieldErrors = {}
@@ -61,10 +62,15 @@ export function ChangeEmailForm({
     else if (email.toLowerCase() === (currentEmail ?? "").toLowerCase()) found.newEmail = "That is already your email"
     if (!password) found.password = "Enter your password to confirm"
     setErrors(found)
-    if (Object.keys(found).length > 0) return
+    const first = Object.keys(found)[0]
+    if (first) {
+      event.currentTarget.querySelector<HTMLInputElement>(`[data-field="${first}"]`)?.focus()
+      return
+    }
 
     const submitted = { ...edits.current }
     const session = sessionSignal()
+    lock.current = true
     setSaving(true)
     try {
       const { data } = await api.post<{ notificationFailed?: boolean }>("/auth/api/v1/users/me/change-email", { newEmail: email, password })
@@ -78,20 +84,22 @@ export function ChangeEmailForm({
     } catch (err: unknown) {
       if (session.aborted) return
       const kind = getAccountChangeErrorKind(err)
-      if (kind === "wrong-password") {
-        if (edits.current.password === submitted.password) setErrors({ password: "That password isn't right." })
+      if ((kind === "wrong-password" && edits.current.password !== submitted.password) ||
+        ((kind === "email-taken" || kind === "invalid-email") && edits.current.email !== submitted.email)) {
+        setBanner("Your email was not changed. Review your edits and try again.")
+      } else if (kind === "wrong-password") {
+        setErrors({ password: "That password isn't right." })
       } else if (kind === "email-taken" || kind === "invalid-email") {
-        if (edits.current.email === submitted.email) {
-          setErrors({ newEmail: kind === "email-taken" ? "Another account already uses this address." : "Enter a valid email address" })
-        }
+        setErrors({ newEmail: kind === "email-taken" ? "Another account already uses this address." : "Enter a valid email address" })
       } else setBanner(getAuthRequestMessage(kind === "rate-limited" || kind === "network" ? kind : "unknown"))
     } finally {
+      lock.current = false
       setSaving(false)
     }
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex min-w-0 flex-1 flex-col">
+    <form onSubmit={submit} aria-busy={saving} noValidate className="flex min-w-0 flex-1 flex-col">
       <div className="space-y-4 sm:space-y-5">
         <div
           className={cn(
@@ -125,6 +133,7 @@ export function ChangeEmailForm({
               <Input
                 {...field}
                 type="email"
+                data-field="newEmail"
                 inputMode="email"
                 autoComplete="email"
                 placeholder="you@example.com"
@@ -146,6 +155,7 @@ export function ChangeEmailForm({
           {(field) => (
             <PasswordInput
               {...field}
+              data-field="password"
               value={password}
               onChange={(e) => {
                 edits.current.password++

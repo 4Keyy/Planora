@@ -132,6 +132,41 @@ describe("private focus and weekly plan", () => {
     expect(stats).toHaveBeenCalledTimes(2)
   })
 
+  it.each([true, false])("rechecks the timer choice after a failed page and only restores a live match (%s)", async eligible => {
+    render(<Focus />)
+    fireEvent.click(await button("Choose task"))
+    fireEvent.click(await screen.findByRole("radio", { name: /Draft/ }))
+    items.mockRejectedValueOnce(new Error("offline"))
+    const more = await button("Load more")
+    more.focus()
+    fireEvent.click(more)
+    const reload = await button("Reload tasks")
+    await waitFor(() => expect(reload).toHaveFocus())
+    expect(screen.queryByText(/Draft/)).toBeNull()
+    expect(await button("Start timer")).toBeDisabled()
+
+    stats.mockResolvedValueOnce({ open: { ...open, today: 1 }, snapshot: "fresh" } as TaskStatistics)
+    items.mockResolvedValueOnce({ bucket: "today", snapshot: "fresh", total: 1, nextCursor: null,
+      items: [{ id: eligible ? "task-a" : "other", displayTitle: "Revised", dueDay: localDay(), completedAt: null }] })
+    fireEvent.click(reload)
+    const row = await screen.findByRole("radio", { name: /Revised/ })
+    expect(screen.queryByText(/Draft/)).toBeNull()
+    expect(write).not.toHaveBeenCalled()
+    if (eligible) {
+      expect(row).toBeChecked()
+      fireEvent.click(await button("Start timer"))
+      await waitFor(() => expect(write).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "start", taskId: "task-a" }), zone, expect.any(AbortSignal)))
+    } else {
+      expect(row).not.toBeChecked()
+      expect(await button("Start timer")).toBeDisabled()
+      expect(screen.getByText(/selected task is no longer available/i)).toBeInTheDocument()
+      fireEvent.click(row)
+      expect(screen.queryByText(/selected task is no longer available/i)).toBeNull()
+      expect(await button("Start timer")).toBeEnabled()
+    }
+  })
+
   it("switches directly to another task without issuing a separate stop", async () => {
     read.mockResolvedValue(report(session()))
     render(<Focus />)
@@ -294,6 +329,17 @@ describe("private focus and weekly plan", () => {
     expect(write.mock.calls[0][0]).toMatchObject({
       action: "plan", taskIds: rows.map(r => r.id), expectedWeekStart: "2026-03-09",
     })
+  })
+
+  it("returns to the plan trigger when a tap opened it without first focusing the button", async () => {
+    render(<Focus />)
+    const trigger = await button("Plan this week")
+    fireEvent.click(trigger)
+    const cancel = await button("Cancel")
+    act(() => cancel.focus())
+    fireEvent.click(cancel)
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(write).not.toHaveBeenCalled()
   })
 
   it("keeps only draft IDs on a failed second page and restores them after fresh validation", async () => {

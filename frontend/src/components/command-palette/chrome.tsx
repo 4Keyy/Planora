@@ -73,7 +73,12 @@ export function RollingHint({ scopeLabel }: { scopeLabel?: string | null }) {
   }, [reduce, scopeLabel])
 
   if (scopeLabel) return <span className="truncate">Search in {scopeLabel}…</span>
-  if (reduce) return <span className="truncate">Search tasks, categories, people and shortcuts…</span>
+  if (reduce) return (
+    <>
+      <span className="truncate sm:hidden">Search Planora</span>
+      <span className="hidden sm:inline">Search tasks, categories, people and shortcuts…</span>
+    </>
+  )
 
   const rows = [...HINTS, HINTS[0]]
   return (
@@ -198,7 +203,7 @@ export const TabBar = memo(function TabBar({ tab, counts, onSelect }: { tab: Tab
     // Full row height, so the tabs' 44px hit areas fit inside the strip and it never
     // grows a vertical scrollbar; the horizontal one (a phone) is hidden — the strip
     // is swiped, and a 4px bar under five words is noise.
-    <div ref={strip} role="group" aria-label="Show" className="relative flex h-full min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div ref={strip} role="group" aria-label="Show" className="relative flex h-full min-w-0 items-center gap-0.5 overflow-x-auto max-sm:w-full sm:gap-1 overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {TABS.map((t) => {
         const selected = tab === t.id
         const count = t.id === "all" ? null : counts?.[t.id] ?? null
@@ -211,7 +216,7 @@ export const TabBar = memo(function TabBar({ tab, counts, onSelect }: { tab: Tab
             onMouseDown={keepFocus}
             onClick={() => onSelect(t.id)}
             className={cn(
-              "touch-target relative inline-flex h-8 flex-shrink-0 items-center gap-1.5 rounded-full px-3 text-body-sm font-semibold transition-colors duration-fast",
+              "relative inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-caption font-semibold transition-colors duration-fast active:bg-ink/10 max-sm:grow max-sm:flex-col max-sm:px-1 sm:gap-1.5 sm:px-3 sm:text-body-sm",
               selected ? "text-paper" : count === 0 ? "text-ink-subtle hover:text-ink" : "text-ink-muted hover:bg-ink/5 hover:text-ink",
             )}
           >
@@ -219,7 +224,7 @@ export const TabBar = memo(function TabBar({ tab, counts, onSelect }: { tab: Tab
               <motion.span
                 layoutId="palette-tab"
                 aria-hidden="true"
-                className="absolute inset-0 rounded-full bg-ink shadow-sm"
+                className="absolute inset-x-0 inset-y-0.5 rounded-full bg-ink shadow-sm sm:inset-y-1.5"
                 transition={reduce ? { duration: 0 } : SPRING_STANDARD}
               />
             ) : null}
@@ -276,7 +281,7 @@ export function ViewChips({ views, onPick }: { views: Array<SmartView & { count:
   return (
     // One swipeable line on a phone, where three wrapped lines of chips would push the
     // first result below the keyboard; wrapped from `sm`, where every chip fits in view.
-    <div role="group" aria-label="Views" className="-mx-2 flex gap-1.5 overflow-x-auto px-3 pb-1 pt-3 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-1 [&::-webkit-scrollbar]:hidden">
+    <div role="group" aria-label="Views" className="-mx-2 flex snap-x gap-x-1.5 overflow-x-auto overscroll-x-contain px-3 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-1 [&::-webkit-scrollbar]:hidden">
       {shown.map((view) => {
         const Icon = VIEW_GLYPH[view.id]
         return (
@@ -286,13 +291,15 @@ export function ViewChips({ views, onPick }: { views: Array<SmartView & { count:
             aria-label={`${view.label}, ${view.count} ${view.count === 1 ? "task" : "tasks"}`}
             onMouseDown={keepFocus}
             onClick={() => onPick(view)}
-            className="inline-flex h-7 flex-shrink-0 items-center gap-1.5 rounded-full border border-line bg-paper pl-1 pr-2.5 text-caption font-semibold text-ink-muted shadow-sm transition-[transform,border-color,color] duration-fast hover:-translate-y-px hover:border-line-strong hover:text-ink active:translate-y-0"
+            className="group/view inline-flex h-11 shrink-0 snap-center items-center rounded-full focus-visible:-outline-offset-2"
           >
-            <span aria-hidden="true" className={cn("flex h-5 w-5 items-center justify-center rounded-full", TONE_GLYPH[view.tone])}>
-              <Icon className="h-3 w-3" />
+            <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-paper pl-1 pr-2.5 text-caption font-semibold text-ink-muted shadow-sm max-[380px]:px-2 transition-[translate,background-color,border-color,color] duration-fast motion-safe:group-hover/view:-translate-y-px group-hover/view:border-line-strong group-hover/view:text-ink group-active/view:translate-y-0 group-active/view:bg-paper-sunken">
+              <span aria-hidden="true" className={cn("flex h-5 w-5 items-center justify-center rounded-full max-[380px]:hidden", TONE_GLYPH[view.tone])}>
+                <Icon className="h-3 w-3" />
+              </span>
+              {view.label}
+              <span className="tabular-nums text-ink">{view.count}</span>
             </span>
-            {view.label}
-            <span className="tabular-nums text-ink">{view.count}</span>
           </button>
         )
       })}

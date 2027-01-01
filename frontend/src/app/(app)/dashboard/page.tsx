@@ -120,6 +120,8 @@ export default function DashboardPage() {
   const [todos, setTodos] = useState<Todo[]>([])
   const { week, refresh: fetchStats, invalidate: invalidateStats, refreshOpen, stamp } = useDashboardWeek()
   const [retryingWeek, setRetryingWeek] = useState(false)
+  const weekSummary = useRef<HTMLDivElement>(null)
+  const returnToWeek = useRef(false)
   const listCalendar = useRef(stamp)
   /** The first active read settled. Even on failure the status must make its entrance. */
   const [todosLoaded, setTodosLoaded] = useState(false)
@@ -353,6 +355,15 @@ export default function DashboardPage() {
   }, [isAuthenticated, hasHydrated, mounted, fetchTodos, fetchStats, clearAuth, router])
 
   const archive = week?.archive
+  // The disabled retry loses focus and may disappear altogether on success.
+  useEffect(() => {
+    if (retryingWeek || !returnToWeek.current) return
+    returnToWeek.current = false
+    const summary = weekSummary.current
+    if (!summary || document.activeElement !== document.body || document.visibilityState !== "visible") return
+    const target = summary.querySelector<HTMLElement>("a, button:enabled") ?? summary
+    target.focus({ preventScroll: true })
+  }, [retryingWeek])
   // The list below also includes shared tasks. Never use that larger count as
   // a placeholder for the owner's sum while the four buckets are in flight.
   const activeStatsCount = archive ? DUE_FILTERS.reduce((n, item) => n + archive.open[item.id], 0) : totalCount
@@ -727,7 +738,8 @@ export default function DashboardPage() {
           </div>
 
           <div className="min-w-0 border-t border-line pt-5 sm:pt-6 lg:w-96 lg:flex-shrink-0 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
-            <div className="min-h-44 min-w-0" aria-busy={week === undefined} data-dashboard-week="">
+            <div ref={weekSummary} role="group" aria-label="Weekly stats" tabIndex={-1}
+              className="min-h-44 min-w-0 rounded-md" aria-busy={week === undefined} data-dashboard-week="">
               <Enter as="p" tier="text" at={DASH.weekLabel}
                 className={cn(FIELD_LABEL_CLASS, "flex flex-wrap items-center justify-between gap-x-2 gap-y-7 max-[375px]:tracking-normal")}>
                 {archive ? (
@@ -743,11 +755,14 @@ export default function DashboardPage() {
                 ) : "Last 7 days"}
               </Enter>
               {week === null ? (
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <p role="status" className="text-body-sm text-ink-muted">Weekly stats unavailable</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2 motion-safe:animate-fade-in">
+                  <p role="status" className="text-body-sm text-ink-muted">
+                    {retryingWeek ? "Retrying weekly stats…" : "Weekly stats unavailable"}
+                  </p>
                   <Button size="sm" variant="ghost" className="h-auto min-h-11 whitespace-normal"
                     loading={retryingWeek}
-                    onClick={async () => {
+                    onClick={async event => {
+                      returnToWeek.current = document.activeElement === event.currentTarget
                       setRetryingWeek(true)
                       try { await fetchStats() } finally { setRetryingWeek(false) }
                     }}>

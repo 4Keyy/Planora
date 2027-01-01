@@ -12,6 +12,7 @@ interface PopoverProps {
   open: boolean
   onClose: () => void
   children: ReactNode
+  label?: string
   width?: number
   align?: "left" | "right" | "center"
   /** Ref to the containing wrapper — clicks inside it don't trigger close. */
@@ -31,6 +32,10 @@ interface PopoverProps {
   portal?: boolean
 }
 
+export function focusPopoverTrigger(containerRef?: RefObject<HTMLElement | null>) {
+  containerRef?.current?.querySelector<HTMLButtonElement>(":scope > button[aria-expanded]")?.focus({ preventScroll: true })
+}
+
 /** The floating sheet itself, the same in both rendering modes. */
 const SURFACE_STYLE = {
   background: "var(--pl-paper)",
@@ -47,7 +52,7 @@ const SURFACE_STYLE = {
  * settled in two waves, and framer's hand-off from the Web Animations API left the sheet
  * at its starting `opacity: 0` for a frame — see the hook for the measurements.
  */
-export function Popover({ open, onClose, children, width = 300, align = "left", containerRef, portal = false }: PopoverProps) {
+export function Popover({ open, onClose, children, label, width = 300, align = "left", containerRef, portal = false }: PopoverProps) {
   const ref = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const { mounted, presenceProps } = useExitPresence(open)
@@ -135,7 +140,15 @@ export function Popover({ open, onClose, children, width = 300, align = "left", 
       if (ref.current?.contains(t)) return
       onClose()
     }
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose() }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+      // Only this layer closes. A pointer dismissal or an offscreen anchor
+      // must not pull the user back from the next control.
+      e.preventDefault()
+      e.stopPropagation()
+      if (ref.current?.contains(document.activeElement)) focusPopoverTrigger(containerRef)
+      onClose()
+    }
     document.addEventListener("mousedown", onMouseDown)
     document.addEventListener("keydown", onKey)
     return () => {
@@ -151,6 +164,8 @@ export function Popover({ open, onClose, children, width = 300, align = "left", 
       <div
         ref={ref}
         role="dialog"
+        aria-label={label}
+        inert={!open}
         {...presenceProps}
         className={cn("dropdown-surface dropdown-frame", pos.above && "dropdown-above")}
         style={{
@@ -190,6 +205,8 @@ export function Popover({ open, onClose, children, width = 300, align = "left", 
       <div
         ref={ref}
         role="dialog"
+        aria-label={label}
+        inert={!open}
         {...presenceProps}
         className="dropdown-surface"
         style={{

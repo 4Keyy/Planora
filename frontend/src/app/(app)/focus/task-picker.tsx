@@ -80,6 +80,7 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
   const [phase, setPhase] = useState<"loading" | "ready" | "failed" | "checking">("loading")
   const request = useRef<AbortController | null>(null)
   const firstNewRow = useRef<HTMLInputElement | null>(null)
+  const retry = useRef<HTMLButtonElement>(null)
   const [first, setFirst] = useState(0)
 
   const recheck = useCallback(async (signal: AbortSignal) => {
@@ -159,6 +160,11 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
     return () => request.current?.abort()
   }, [open, load])
 
+  useEffect(() => {
+    // A failed read removes the focused row or paging control. Respect a move to Cancel.
+    if (open && phase === "failed" && document.activeElement === document.body) retry.current?.focus()
+  }, [open, phase])
+
   const blocked = !open || phase !== "ready" || !selected.length
   function save() {
     if (blocked) return
@@ -231,7 +237,14 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
                           draftIds.current = next.map(s => s.id)
                           onDraft?.(draftIds.current)
                         }} />
-                      ) : <input type="radio" {...control} onChange={() => setSelected([item])} />}
+                      ) : (
+                        <input type="radio" {...control} onChange={() => {
+                          // Keep only the ID for a failed page retry, scoped to this open picker.
+                          draftIds.current = [item.id]
+                          setUnavailable([])
+                          setSelected([item])
+                        }} />
+                      )}
                       <span className="min-w-0 [overflow-wrap:anywhere]">
                         {item.displayTitle}
                         {current ? <span className="mt-1 block text-caption">Current task</span>
@@ -252,17 +265,21 @@ export function TaskPicker({ open, mode, active, onCancel, submit, draft, onDraf
         {phase === "loading" && <p role="status" className="text-body-sm text-ink-muted">Loading tasks…</p>}
         {phase === "checking" && (
           <div className="space-y-2 text-body-sm">
-            <p role="status">Verified {progress} of {draft?.length} selections. More tasks need checking.</p>
+            <p role="status">{multiple
+              ? `Verified ${progress} of ${draft?.length} selections. More tasks need checking.`
+              : "More tasks need checking to verify your timer selection."}</p>
             <Button onClick={() => { if (request.current) void recheck(request.current.signal) }}>Check more tasks</Button>
           </div>
         )}
         {unavailable.length > 0 && (
-          <p role="status" className="text-body-sm">Unavailable selections removed: {unavailable.join(", ")} (positions in your original draft).</p>
+          <p role="status" className="text-body-sm">{multiple
+            ? `Unavailable selections removed: ${unavailable.join(", ")} (positions in your original draft).`
+            : "The selected task is no longer available. Choose another task."}</p>
         )}
         {phase === "failed" && (
           <div role="status" className="space-y-2 text-body-sm">
             <p>Couldn’t verify this selection. Reload to check which tasks are still available.</p>
-            <Button variant="outline" onClick={() => void load()}>Reload tasks</Button>
+            <Button ref={retry} variant="outline" onClick={() => void load()}>Reload tasks</Button>
           </div>
         )}
         {!multiple && selected.length > 0 && <p role="status" className="text-body-sm [overflow-wrap:anywhere]">Selected · {selected[0].displayTitle}</p>}

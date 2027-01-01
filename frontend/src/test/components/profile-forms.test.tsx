@@ -59,6 +59,7 @@ describe("ChangePasswordForm", () => {
     render(<ChangePasswordForm onChanged={vi.fn()} />)
     await fill(user, "Correct1!horse", "Correct1!horsf")
     expect(await screen.findByText("The two passwords don't match.")).toBeInTheDocument()
+    expect(screen.getByLabelText("Confirm new password")).toHaveFocus()
     expect(post).not.toHaveBeenCalled()
   })
 
@@ -73,6 +74,43 @@ describe("ChangePasswordForm", () => {
     await fill(user)
     expect(await screen.findByText(message)).toBeInTheDocument()
     expect(screen.getByLabelText(label)).toHaveAttribute("aria-invalid", "true")
+  })
+
+  it.each([
+    ["INVALID_PASSWORD", "Current password"],
+    ["COMPROMISED_PASSWORD", "New password"],
+  ])("keeps edits after a late %s without marking the updated field invalid", async (code, label) => {
+    const pending = Promise.withResolvers<{ data: object }>()
+    post.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ data: {} })
+    const changed = vi.fn()
+    render(<ChangePasswordForm onChanged={changed} />)
+    const current = screen.getByLabelText("Current password")
+    const next = screen.getByLabelText("New password")
+    const confirm = screen.getByLabelText("Confirm new password")
+    const submit = screen.getByRole("button", { name: "Change password" })
+    fireEvent.change(current, { target: { value: "Old1!password" } })
+    fireEvent.change(next, { target: { value: "Correct1!horse" } })
+    fireEvent.change(confirm, { target: { value: "Correct1!horse" } })
+    fireEvent.click(submit)
+    expect(submit).toBeDisabled()
+    const edited = screen.getByLabelText(label)
+    edited.focus()
+    fireEvent.change(edited, { target: { value: "Updated1!horse" } })
+    if (edited === next) fireEvent.change(confirm, { target: { value: "Updated1!horse" } })
+    fireEvent.submit(submit.closest("form")!)
+    expect(post).toHaveBeenCalledOnce()
+    await act(async () => pending.reject(refusal(code)))
+    expect(edited).toHaveFocus()
+    expect(edited).toHaveValue("Updated1!horse")
+    expect(edited).not.toHaveAttribute("aria-invalid", "true")
+    expect(screen.getByRole("alert")).toHaveTextContent("Your password was not changed")
+    expect(changed).not.toHaveBeenCalled()
+    fireEvent.click(submit)
+    await waitFor(() => expect(changed).toHaveBeenCalledOnce())
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(current).toHaveValue("")
+    expect(next).toHaveValue("")
+    expect(confirm).toHaveValue("")
   })
 
   it("puts a network failure in the banner", async () => {
@@ -145,6 +183,7 @@ describe("ChangeEmailForm", () => {
     expect(password).toHaveValue(result === "success" ? "" : "first password")
     expect(email).not.toHaveAttribute("aria-invalid", "true")
     expect(screen.queryByText("Another account already uses this address.")).toBeNull()
+    if (result === "EMAIL_EXISTS") expect(screen.getByRole("alert")).toHaveTextContent("Your email was not changed")
     if (result === "success") expect(onChanged).toHaveBeenCalledExactlyOnceWith("first@example.com", false)
     else expect(onChanged).not.toHaveBeenCalled()
 
@@ -192,6 +231,7 @@ describe("ChangeEmailForm", () => {
     await user.type(screen.getByLabelText("New email"), "ALEX@example.com")
     await user.click(screen.getByRole("button", { name: "Change email" }))
     expect(await screen.findByText("That is already your email")).toBeInTheDocument()
+    expect(screen.getByLabelText("New email")).toHaveFocus()
     expect(screen.getByText("Enter your password to confirm")).toBeInTheDocument()
     expect(post).not.toHaveBeenCalled()
   })

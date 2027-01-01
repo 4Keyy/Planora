@@ -4,6 +4,7 @@ import { ArrowUpRight, Check, Circle } from "lucide-react"
 import { FIELD_LABEL_CLASS } from "@/components/ui/field-label"
 import { StatusPanel } from "@/components/ui/status-panel"
 import { daysBetween, formatDay } from "@/lib/calendar-date"
+import { getResponseStatus, isServerUnavailableError } from "@/lib/errors"
 import { localDate } from "@/lib/task-statistics-summary"
 import {
   countFor, getStatisticsItems, type DeadlineBucket, type OpenBucket, type StatisticsFilter, type StatisticsItem, type TaskStatistics,
@@ -29,12 +30,6 @@ export function selectionTitle(r: TaskStatistics, f: StatisticsFilter): string {
     }
     default: return deadlineLabels[f.bucket]
   }
-}
-
-function inspectStatus(error: unknown) {
-  if (!error || typeof error !== "object" || !("response" in error)) return
-  const response = error.response
-  if (response && typeof response === "object" && "status" in response) return response.status
 }
 
 type DetailProps = {
@@ -71,16 +66,17 @@ export function TaskDetail({ report, filter, refresh, refreshing }: DetailProps)
   const [verified, setVerified] = useState(report.snapshot)
   const checking = verified !== report.snapshot
   const [cursor, setCursor] = useState<string>()
-  const [phase, setPhase] = useState<"loading" | "ready" | "failed" | "stale">(total ? "loading" : "ready")
+  const [phase, setPhase] = useState<"loading" | "appending" | "retry" | "ready" | "failed" | "stale">(total ? "loading" : "ready")
+  const appending = phase === "appending"
   const request = useRef<AbortController | null>(null)
   const firstNewRow = useRef<HTMLAnchorElement | null>(null)
   const depth = useRef(0)
   const [firstIndex, setFirstIndex] = useState(0)
-  const load = useCallback(async (after?: string, current: StatisticsItem[] = []) => {
+  const load = useCallback(async (after?: string, current: StatisticsItem[] = [], trigger?: HTMLButtonElement) => {
     request.current?.abort()
     const controller = new AbortController()
     request.current = controller
-    setPhase("loading")
+    setPhase(after ? "appending" : "loading")
     try {
       // Rebuild an expanded list from page one when the snapshot changes.
       // Commit the new rows together so the scroll container never collapses.
@@ -109,11 +105,19 @@ export function TaskDetail({ report, filter, refresh, refreshing }: DetailProps)
       setVerified(report.snapshot)
       setPhase("ready")
       if (after) requestAnimationFrame(() => {
-        if (!controller.signal.aborted) firstNewRow.current?.focus()
+        // The user may already be reading another row or navigating the report.
+        if (!controller.signal.aborted && (document.activeElement === trigger || document.activeElement === document.body)) {
+          firstNewRow.current?.focus()
+        }
       })
     } catch (error) {
       if (controller.signal.aborted) return
-      const status = inspectStatus(error)
+      const status = getResponseStatus(error)
+      // Only a transient append failure can reuse a verified page and its cursor.
+      if (after && (isServerUnavailableError(error) || status === 408 || status === 429 || (status ?? 0) >= 500)) {
+        setPhase("retry")
+        return
+      }
       setRows([])
       setCursor(undefined)
       setPhase(status === 409 || status === 401 || status === 403 ? "stale" : "failed")
@@ -140,7 +144,8 @@ export function TaskDetail({ report, filter, refresh, refreshing }: DetailProps)
       <p className="mt-1 text-body-sm text-ink-muted" role="status">
         {phase === "stale" ? "The selection is out of date." : total === 0 ? "No tasks in this selection."
           : phase === "loading" ? "Loading tasks…" : phase === "failed" ? "Details unavailable."
-            : rows.length + " of " + total + (total === 1 ? " task" : " tasks")}
+            : rows.length + " of " + total + (total === 1 ? " task" : " tasks")
+              + (appending ? " · Loading more…" : phase === "retry" ? " · Couldn’t load more." : "")}
       </p>
       {phase === "stale" || phase === "failed" ? (
         <StatusPanel as="p" tone="alert" size="compact" className="mt-5"
@@ -150,7 +155,7 @@ export function TaskDetail({ report, filter, refresh, refreshing }: DetailProps)
       ) : (
         <>
           <ul className="mt-4 max-h-80 divide-y divide-line overflow-y-auto p-1" inert={checking}
-            aria-busy={phase === "loading" || checking} aria-hidden={checking || undefined}>
+            aria-busy={phase === "loading" || appending || checking} aria-hidden={checking || undefined}>
             {!rows.length && phase === "loading" &&
               Array.from({ length: Math.min(total, 5) }, (_, i) => <li key={i} aria-hidden className="py-2">
                 <span className="skeleton block h-12 rounded-md" />
@@ -175,8 +180,14 @@ export function TaskDetail({ report, filter, refresh, refreshing }: DetailProps)
               )
             })}
           </ul>
-          {cursor && <button className={linkStyle} disabled={checking || phase === "loading"} onClick={() => void load(cursor, rows)}>
-            Show more
+          {cursor && <button type="button" className={linkStyle + " mt-2 min-w-32 justify-center border border-line px-3 hover:bg-paper-sunken"}
+            disabled={checking || phase === "loading"} onClick={event => {
+              if (appending) {
+                request.current?.abort()
+                setPhase("ready")
+              } else void load(cursor, rows, event.currentTarget)
+            }}>
+            {appending ? "Cancel loading" : phase === "retry" ? "Retry loading" : "Show more"}
           </button>}
         </>
       )}

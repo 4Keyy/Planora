@@ -1,6 +1,6 @@
 "use client"
 
-import { lazy, Suspense, useCallback, useEffect, useId, useState, type ComponentType, type RefObject } from "react"
+import { lazy, Suspense, useCallback, useEffect, useId, useState, type ComponentType, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react"
 import { Bold, Code, Eye, Italic, Link2 } from "lucide-react"
 import { COMMENT_MAX } from "@/lib/limits"
 import styles from "./comment-markdown.module.css"
@@ -54,8 +54,9 @@ export function CommentFormatting({ source, input, disabled, onChange }: Formatt
     setPreview(false)
     input.current?.focus()
   }, [input])
-  const onEscape = useCallback((event: KeyboardEvent) => {
-    if (!preview || event.key !== "Escape" || event.isComposing || event.defaultPrevented) return
+  const onEscape = useCallback((event: KeyboardEvent | ReactKeyboardEvent) => {
+    if (!preview || event.key !== "Escape" || event.defaultPrevented) return
+    if (("nativeEvent" in event ? event.nativeEvent : event).isComposing) return
     event.preventDefault()
     event.stopPropagation()
     closePreview()
@@ -113,13 +114,13 @@ export function CommentFormatting({ source, input, disabled, onChange }: Formatt
       <div role="group" aria-label="Markdown formatting" className={styles.tools}>
         {actions.map(({ title, marker, icon: Icon }) => (
           <button key={marker} type="button" aria-label={title} title={title} disabled={disabled}
-            onKeyDown={event => onEscape(event.nativeEvent)}
+            onKeyDown={onEscape}
             onMouseDown={event => event.preventDefault()} onClick={() => insert(marker)}>
             <Icon size={16} aria-hidden />
           </button>
         ))}
         <button type="button" disabled={disabled} aria-label="Preview" title="Preview" aria-pressed={preview} aria-controls={preview ? previewId : undefined}
-          onKeyDown={event => onEscape(event.nativeEvent)}
+          onKeyDown={onEscape}
           onMouseDown={event => { if (document.activeElement === input.current) event.preventDefault() }}
           onClick={() => preview ? closePreview() : setPreview(true)}>
           <Eye size={15} aria-hidden /><span>Preview</span>
@@ -129,7 +130,7 @@ export function CommentFormatting({ source, input, disabled, onChange }: Formatt
       {preview && (
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex, jsx-a11y/no-noninteractive-element-interactions -- this named region supports keyboard scrolling and Escape returns focus to the draft
         <div className={styles.preview} id={previewId} role="region" aria-label="Message preview" tabIndex={0}
-          onKeyDown={event => onEscape(event.nativeEvent)}>
+          onKeyDown={onEscape}>
           {source.trim() ? <FormattedMessage source={source} /> : <span className={styles.note}>Write a message to preview it.</span>}
         </div>
       )}

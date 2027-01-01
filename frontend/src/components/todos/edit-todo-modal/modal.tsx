@@ -383,7 +383,8 @@ export function TodoEditor({
 
 
   const titleTextareaRef = useRef<HTMLTextAreaElement>(null)
-  const titleH1Ref       = useRef<HTMLHeadingElement>(null)
+  const titleButtonRef   = useRef<HTMLButtonElement>(null)
+  const returnToTitle    = useRef(false)
   const [titleDraft, setTitleDraft] = useState(title)
 
   // Seed the fields once per task, before the next task's autosave mounts.
@@ -407,7 +408,7 @@ export function TodoEditor({
   // Escape key — peel back popover, then title edit, then (modal only) close.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing) {
+      if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229) {
         if (openPopover) { setOpenPopover(null); return }
         if (editingTitle) { setEditingTitle(null); setTitleDraft(title); return }
         onClose?.()
@@ -420,6 +421,10 @@ export function TodoEditor({
   // Auto-height for the title textarea — sized BEFORE paint (useLayoutEffect) so entering edit mode
   // never shows a one-frame single-row textarea that then jumps to the full height. Focus after.
   useLayoutEffect(() => {
+    if (!editingTitle && returnToTitle.current) {
+      returnToTitle.current = false
+      titleButtonRef.current?.focus({ preventScroll: true })
+    }
     if (editingTitle && titleTextareaRef.current) {
       const el = titleTextareaRef.current
       el.style.height = "auto"
@@ -516,6 +521,7 @@ export function TodoEditor({
       display: "block",
       width: `calc(100% + ${inset}px)`,
       marginLeft: -inset,
+      minHeight: 44,
       padding: `${vpad}px ${inset}px`,
       boxSizing: "border-box",
       fontSize, fontWeight: 700, lineHeight: 1.22, letterSpacing: "-0.025em",
@@ -525,6 +531,7 @@ export function TodoEditor({
       <textarea
         ref={titleTextareaRef}
         data-task-title=""
+        aria-label="Task title"
         value={titleDraft}
         onChange={(e) => {
           setTitleDraft(e.target.value)
@@ -532,9 +539,13 @@ export function TodoEditor({
           e.target.style.height = e.target.scrollHeight + e.target.offsetHeight - e.target.clientHeight + "px"
         }}
         onKeyDown={(e) => {
-          if (e.defaultPrevented || e.nativeEvent.isComposing) return
-          if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); commitTitle() }
-          if (e.key === "Escape") { e.preventDefault(); setEditingTitle(null); setTitleDraft(title) }
+          if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return
+          if (e.key !== "Escape" && (e.key !== "Enter" || e.shiftKey)) return
+          e.preventDefault()
+          // A normal Tab or pointer blur must leave focus at its new destination.
+          returnToTitle.current = true
+          if (e.key === "Enter") commitTitle()
+          else { setEditingTitle(null); setTitleDraft(title) }
         }}
         onBlur={commitTitle}
         maxLength={TASK_TITLE_MAX}
@@ -546,22 +557,22 @@ export function TodoEditor({
         style={{ ...box, resize: "none", fontFamily: "inherit", overflow: "hidden" }}
       />
     ) : (
-      // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- a pointer shortcut into title editing; from the keyboard, E on a focused task opens the editor in it (openInTitleEdit)
       <h1
-        ref={titleH1Ref}
-        onClick={() => isOwner && setEditingTitle("inline")}
-        style={{
-          ...box,
-          // The same 1px edge as the field it turns into, so swapping them moves nothing.
-          border: "1px solid transparent",
-          marginTop: 0, marginRight: 0, marginBottom: 0,
-          cursor: isOwner ? "text" : "default",
-          background: "transparent", transition: "background 140ms", wordBreak: "break-word",
-        }}
-        onMouseEnter={(e) => { if (isOwner) (e.currentTarget as HTMLHeadingElement).style.background = "var(--pl-paper-sunken)" }}
-        onMouseLeave={(e) => { (e.currentTarget as HTMLHeadingElement).style.background = "transparent" }}
+        aria-label={isOwner ? title : undefined}
+        style={isOwner ? { margin: 0 } : { ...box, wordBreak: "break-word", border: "1px solid transparent" }}
       >
-        {title}
+        {isOwner ? (
+          <button
+            ref={titleButtonRef}
+            type="button"
+            aria-label="Edit task title"
+            onClick={() => setEditingTitle("inline")}
+            className="cursor-text border border-transparent text-left transition-colors duration-fast hover:bg-paper-sunken focus-visible:bg-paper-sunken active:bg-line"
+            style={{ ...box, wordBreak: "break-word" }}
+          >
+            {title}
+          </button>
+        ) : title}
       </h1>
     )
   }

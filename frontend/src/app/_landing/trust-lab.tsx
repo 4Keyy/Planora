@@ -246,6 +246,7 @@ function ProofIndex({
   }, [active, reduce, tabs])
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return
     const i = PROOFS.findIndex((p) => p.id === active)
     let next = -1
     if (event.key === "ArrowDown" || event.key === "ArrowRight") next = (i + 1) % PROOFS.length

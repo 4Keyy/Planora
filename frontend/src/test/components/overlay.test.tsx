@@ -205,6 +205,7 @@ describe("Overlay's exit", () => {
     const dialog = screen.getByRole("dialog")
     expect(dialog).toHaveAttribute("data-state", "closed")
     expect(dialog.parentElement).toHaveClass("pointer-events-none")
+    expect(dialog.parentElement).toHaveAttribute("inert")
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   })

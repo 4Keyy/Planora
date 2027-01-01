@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import Image from "next/image"
 import Link from "next/link"
-import { ArrowLeft, Check, QrCode, UserPlus } from "lucide-react"
+import { ArrowLeft, Check, QrCode, UserPlus, X } from "lucide-react"
 import { AppShell } from "@/components/layout/app-shell"
 import { Enter } from "@/components/animated/entrance"
 import { Button } from "@/components/ui/button"
@@ -15,7 +15,7 @@ type Issued = { version: string; image: string; expiresAtUtc: string }
 type Preview = { displayName: string; proof: string }
 
 export default function Connect() {
-  const [entry, setEntry] = useState<{ hash: string; version: number }>()
+  const [entry, setEntry] = useState<{ hash: string; version: number; dismissed?: boolean }>()
   useLayoutEffect(() => {
     function consume() {
       if (location.pathname !== "/connect") return
@@ -40,7 +40,10 @@ export default function Connect() {
         </Link>
         <Enter tier="panel" at={80}>
           <section aria-live="polite" className="mt-2 flex flex-col items-center gap-4 rounded-xl border border-line bg-paper p-4 text-center shadow-sm sm:mt-4 sm:gap-5 sm:p-8">
-            {entry.hash ? <Confirm key={entry.version} hash={entry.hash} /> : <Issue />}
+            {entry.hash ? (
+              <Confirm key={entry.version} hash={entry.hash}
+                dismiss={() => setEntry({ hash: "", version: entry.version, dismissed: true })} />
+            ) : <Issue restoreFocus={entry.dismissed} />}
           </section>
         </Enter>
       </div>
@@ -48,7 +51,7 @@ export default function Connect() {
   )
 }
 
-function Confirm({ hash }: { hash: string }) {
+function Confirm({ hash, dismiss }: { hash: string; dismiss: () => void }) {
   const [preview, setPreview] = useState<Preview>()
   const [phase, setPhase] = useState<"loading" | "ready" | "sending" | "sent" | "failed">("loading")
   const code = hash.slice(1)
@@ -86,8 +89,17 @@ function Confirm({ hash }: { hash: string }) {
   }
   return (
     <>
-      <div className="grid h-14 w-14 place-items-center rounded-full bg-paper-sunken" aria-hidden>
-        {phase === "sent" ? <Check size={26} className="motion-safe:animate-fade-in" /> : <UserPlus size={26} />}
+      <div className="relative flex w-full items-center justify-center">
+        <div className="grid h-14 w-14 place-items-center rounded-full bg-paper-sunken" aria-hidden>
+          {phase === "sent" ? <Check size={26} className="motion-safe:animate-fade-in" /> : <UserPlus size={26} />}
+        </div>
+        <div className="absolute right-0">
+          <Button type="button" className="h-11 w-11 p-0" variant="ghost"
+            aria-label={phase === "sent" || phase === "failed" ? "Close result" : "Cancel scan"}
+            disabled={phase === "sending"} onClick={dismiss}>
+            <X size={18} aria-hidden />
+          </Button>
+        </div>
       </div>
       <h1 className="w-full text-balance text-title font-bold tracking-tight [overflow-wrap:anywhere]">
         {phase === "failed" ? "Code unavailable" : phase === "sent" ? "Request sent"
@@ -103,28 +115,43 @@ function Confirm({ hash }: { hash: string }) {
   )
 }
 
-function Issue() {
-  const [pass, setPass] = useState<Issued>()
+function Issue({ restoreFocus }: { restoreFocus?: boolean }) {
+  // Keep the version for a repeat revocation even when the image can no longer be trusted.
+  const [pass, setPass] = useState<Omit<Issued, "image"> & { image?: string }>()
   const [busy, setBusy] = useState<"issue" | "revoke" | null>(null)
   const [notice, setNotice] = useState("")
   const pending = useRef(false)
+  const issueButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (restoreFocus) issueButton.current?.focus()
+  }, [restoreFocus])
   useEffect(() => {
     if (!pass) return
-    const timeout = setTimeout(() => {
+    const expires = Date.parse(pass.expiresAtUtc)
+    const expire = () => {
+      if (Date.now() < expires) return
       setPass(undefined)
       setNotice("Code expired")
-    }, Math.max(0, Date.parse(pass.expiresAtUtc) - Date.now()))
-    return () => clearTimeout(timeout)
+    }
+    const timeout = setTimeout(expire, Math.max(0, expires - Date.now()))
+    window.addEventListener("pageshow", expire)
+    document.addEventListener("visibilitychange", expire)
+    return () => {
+      clearTimeout(timeout)
+      window.removeEventListener("pageshow", expire)
+      document.removeEventListener("visibilitychange", expire)
+    }
   }, [pass])
 
   async function change(revoke: boolean) {
-    if (pending.current) return
+    if (pending.current || (revoke && !pass)) return
     pending.current = true
     setBusy(revoke ? "revoke" : "issue")
     setNotice("")
     const signal = sessionSignal()
     try {
       if (revoke && pass) {
+        setPass({ version: pass.version, expiresAtUtc: pass.expiresAtUtc })
         await api.post("/friendships/codes/revoke", { version: pass.version }, { signal })
         if (!signal.aborted) {
           setPass(undefined)
@@ -136,13 +163,14 @@ function Issue() {
         const issued = parseApiResponse(data)
         if (!issued || !/^data:image\/png;base64,[a-zA-Z0-9+/]+=*$/.test(issued.image)
           || !issued.version || !(Date.parse(issued.expiresAtUtc) > Date.now())) throw new Error("Invalid code")
+        setNotice("")
         setPass(issued)
       }
     } catch {
       if (!signal.aborted) {
         // The server might already have replaced this version when the response was lost.
         if (!revoke) setPass(undefined)
-        setNotice(revoke ? "Couldn’t confirm revocation. Try again."
+        setNotice(revoke ? "Couldn’t confirm revocation. Retry or replace the code before sharing."
           : pass ? "Couldn’t confirm the replacement. Create a fresh code before sharing."
             : "Couldn’t create a code. Check your verified email and connection.")
       }
@@ -158,7 +186,7 @@ function Issue() {
       {/* Keep the scan area in place. A code being replaced or revoked must
           vanish immediately, even while the server is confirming the change. */}
       <div className="grid aspect-square w-full max-w-64 place-items-center rounded-lg border border-line bg-paper-sunken">
-        {pass && !busy ? (
+        {pass?.image && !busy ? (
           <Image unoptimized src={pass.image} alt="One-time friend request code" width={252} height={252}
             className="aspect-square h-auto w-full rounded-lg motion-safe:animate-fade-in" />
         ) : (
@@ -168,7 +196,7 @@ function Issue() {
           </div>
         )}
       </div>
-      {pass ? (
+      {pass?.image ? (
         <>
           <p className="text-body-sm font-semibold tabular-nums">One request · Expires at <time dateTime={pass.expiresAtUtc}>{new Date(pass.expiresAtUtc).toLocaleTimeString(UI_LOCALE)}</time></p>
           <p className="text-pretty text-body-sm text-ink-muted">Have your friend sign in on their phone and scan with the camera. You still choose whether to accept.</p>
@@ -176,8 +204,10 @@ function Issue() {
       ) : <p className="text-pretty text-body-sm text-ink-muted">Show a friend a one-time QR code for five minutes. A new code replaces your previous one.</p>}
       {notice && <p role="status" className="text-pretty text-body-sm font-semibold motion-safe:animate-fade-in">{notice}</p>}
       <div className="flex w-full flex-col gap-2 sm:flex-row sm:gap-3">
-        <Button className="flex-auto" disabled={!!busy} loading={busy === "issue"} onClick={() => change(false)}>{pass ? "Replace code" : "Show my QR code"}</Button>
-        {pass && <Button className="flex-auto" variant="outline" disabled={!!busy} loading={busy === "revoke"} onClick={() => change(true)}>Revoke code</Button>}
+        <Button ref={issueButton} className="flex-auto" disabled={!!busy} loading={busy === "issue"} onClick={() => change(false)}>{pass ? "Replace code" : "Show my QR code"}</Button>
+        {pass && <Button className="flex-auto" variant="outline" disabled={!!busy} loading={busy === "revoke"} onClick={() => change(true)}>
+          {pass.image || busy === "revoke" ? "Revoke code" : "Retry revocation"}
+        </Button>}
       </div>
     </>
   )

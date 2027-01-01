@@ -94,7 +94,7 @@ function ShareDialog({ open, task, viewer, close }: Props & { open: boolean; clo
   return (
     <Overlay open={open} title="Share in chat" onClose={() => { if (!request.current) close() }}
       description="Only existing recipients can open the link. Sending it doesn’t change access or assign work.">
-      <div inert={!open} className="space-y-3 p-5 text-body-sm sm:p-6">
+      <div inert={!open} className="space-y-3 p-4 text-body-sm sm:p-6">
         {phase === "sent" ? <p role="status">Task link sent.</p>
           : phase === "unknown" ? <p role="status">Delivery not confirmed. Check the chat or retry the same link.</p>
           : phase === "failed" ? <p role="status">Can’t send this task link. Check the task’s audience and your friendship.</p>

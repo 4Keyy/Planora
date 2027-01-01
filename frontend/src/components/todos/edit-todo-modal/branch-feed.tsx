@@ -476,8 +476,8 @@ function BranchTimeline({
   const editContent = editor?.content ?? ""
   const setEditContent = (content: string) => setEditor(prev => prev && { ...prev, content })
   const [formatting, setFormatting] = useState(false)
-  const [editingGenesis,   setEditingGenesis]   = useState(false)
-  const [genesisEditContent, setGenesisEditContent] = useState("")
+  const [genesisDraft, setGenesisDraft] = useState<{ source: TodoComment; content: string } | null>(null)
+  const editingGenesis = genesisDraft !== null
   const [error, setError] = useState<string | null>(null)
   const [composeMode, setComposeMode] = useState<ComposeMode>("text")
   const [plusMenuOpen, setPlusMenuOpen] = useState(false)
@@ -604,6 +604,11 @@ function BranchTimeline({
   // only the IDs removed during that one write, never the removed message text.
   const deletionsDuringPost = useRef<Set<string> | null>(null)
   const redactMessage = useCallback((id: string) => {
+    // Keep keyboard navigation in the branch without opening the mobile keyboard.
+    // An unrelated removal must leave an active draft or dialog alone.
+    if (itemNodes.current.get("c-" + id)?.contains(document.activeElement)) {
+      plusBtnRef.current?.focus({ preventScroll: true })
+    }
     deletionsDuringPost.current?.add(id)
     setEditor(prev => prev?.source.id === id ? null : prev)
     setReplyDraft(prev => prev?.type === "comment" && prev.id === id ? null : prev)
@@ -816,7 +821,7 @@ function BranchTimeline({
     ),
   )
 
-  const genesis = comments.find((c) => c.isGenesisComment) ?? null
+  const genesis = comments.find((c) => c.isGenesisComment) ?? (isOwner ? genesisDraft?.source : null)
   // Keep suppressed rows in the raw page until the server cascade changes its offsets.
   const stream = comments.filter(c => !c.isGenesisComment && !suppressedCommentIds.current.has(c.id))
 
@@ -929,7 +934,10 @@ function BranchTimeline({
     composeRef.current?.focus()
   }, [])
 
-  const cancelReply = useCallback(() => setReplyDraft(null), [])
+  const cancelReply = () => {
+    setReplyDraft(null)
+    composeRef.current?.focus()
+  }
 
   useLayoutEffect(() => {
     if (unloadedQuote && itemNodes.current.has(unloadedQuote)) setUnloadedQuote(null)
@@ -959,6 +967,8 @@ function BranchTimeline({
   // Run a compose-panel task action (take/leave/complete/restore/duplicate) with a pending indicator.
   const runAction = async (kind: "work" | "complete" | "duplicate", fn?: () => Promise<void>) => {
     if (!fn || actionPending) return
+    if (plusMenuRef.current?.contains(document.activeElement)) plusBtnRef.current?.focus({ preventScroll: true })
+    setError(null)
     setActionPending(kind)
     try {
       await fn()
@@ -986,6 +996,7 @@ function BranchTimeline({
   const requestComplete = () => {
     if (!onCompleteTask || actionPending) return
     if (openSubtaskCount > 0 && !getBoolPreference(SUPPRESS_INCOMPLETE_SUBTASK_WARNING)) {
+      plusBtnRef.current?.focus({ preventScroll: true })
       setPlusMenuOpen(false)
       setCompleteWarnOpen(true)
       return
@@ -1152,8 +1163,8 @@ function BranchTimeline({
   }
 
   const handleGenesisSave = async () => {
-    if (submitting || !onSaveDescription) return
-    const content = genesisEditContent.trim()
+    if (submitting || !onSaveDescription || !genesisDraft) return
+    const content = genesisDraft.content.trim()
     setSubmitting(true)
     setError(null)
     try {
@@ -1162,7 +1173,8 @@ function BranchTimeline({
       // Keep the view at the top (the note lives there) instead of pinning to the bottom.
       await onSaveDescription(content)
       await reload()
-      setEditingGenesis(false)
+      // Typing, or cancelling and opening a fresh edit, creates a different draft.
+      setGenesisDraft(current => current === genesisDraft ? null : current)
     } catch (e) {
       setError(getApiErrorMessage(e))
     } finally {
@@ -1194,19 +1206,21 @@ function BranchTimeline({
     el.focus()
   }, [editingGenesis])
 
-  // Close plus menu on outside click
-  useEffect(() => {
+  // The trigger precedes the panel in tab order. Leaving either by Tab or by
+  // pointer dismisses the panel without pulling focus back to the trigger.
+  useLayoutEffect(() => {
     if (!plusMenuOpen) return
-    const handle = (e: MouseEvent) => {
-      if (
-        plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node) &&
-        plusBtnRef.current  && !plusBtnRef.current.contains(e.target as Node)
-      ) {
-        setPlusMenuOpen(false)
-      }
+    plusMenuRef.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true })
+    const handle = ({ target }: Event) => {
+      if (target instanceof Node && !plusMenuRef.current?.contains(target) &&
+          !plusBtnRef.current?.contains(target)) setPlusMenuOpen(false)
     }
-    document.addEventListener("mousedown", handle)
-    return () => document.removeEventListener("mousedown", handle)
+    document.addEventListener("pointerdown", handle)
+    document.addEventListener("focusin", handle)
+    return () => {
+      document.removeEventListener("pointerdown", handle)
+      document.removeEventListener("focusin", handle)
+    }
   }, [plusMenuOpen])
 
   const enterComposeMode = (mode: ComposeMode) => {
@@ -1225,6 +1239,7 @@ function BranchTimeline({
   const exitComposeMode = () => {
     // Return to a plain message but keep the text — the draft becomes a normal branch message.
     setComposeMode("text")
+    composeRef.current?.focus()
   }
 
   const handleSubmitWithMode = async () => {
@@ -1471,7 +1486,7 @@ function BranchTimeline({
               // two handlers writing inline background colours.
               <button
                 type="button"
-                onClick={() => { setEditingGenesis(true); setGenesisEditContent(genesis.content) }}
+                onClick={() => setGenesisDraft({ source: genesis, content: genesis.content })}
                 className="touch-target inline-flex h-8 items-center gap-1.5 rounded-sm border border-line bg-paper px-3 text-caption font-semibold uppercase tracking-wider text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink"
               >
                 <Pencil size={12} aria-hidden="true" />
@@ -1481,13 +1496,14 @@ function BranchTimeline({
           </div>
 
           {/* Body */}
-          {editingGenesis ? (
+          {genesisDraft ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <textarea
                 ref={genesisEditRef}
-                value={genesisEditContent}
+                aria-label="Task description"
+                value={genesisDraft.content}
                 onChange={(e) => {
-                  setGenesisEditContent(e.target.value)
+                  setGenesisDraft({ ...genesisDraft, content: e.target.value })
                   e.target.style.height = "auto"
                   e.target.style.height = e.target.scrollHeight + "px"
                 }}
@@ -1496,7 +1512,7 @@ function BranchTimeline({
                   if (e.defaultPrevented || e.nativeEvent.isComposing) return
                   // Enter saves; Shift+Enter inserts a newline (project-wide convention).
                   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleGenesisSave() }
-                  if (e.key === "Escape") { e.stopPropagation(); setEditingGenesis(false) }
+                  if (e.key === "Escape") { e.stopPropagation(); setGenesisDraft(null) }
                 }}
                 // A boxed field: ink edge and halo on focus (globals.css "Field focus").
                 className="field-box border border-line hover:border-line-strong transition-[border-color,background-color,box-shadow] duration-base ease-emphasized"
@@ -1510,7 +1526,7 @@ function BranchTimeline({
               <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                 <button
                   type="button"
-                  onClick={() => setEditingGenesis(false)}
+                  onClick={() => setGenesisDraft(null)}
                   className={CANCEL_EDIT}
                 >
                   Cancel
@@ -1521,7 +1537,7 @@ function BranchTimeline({
                   disabled={submitting}
                   className={SAVE_EDIT}
                 >
-                  {submitting ? "…" : genesisEditContent.trim() ? "Save" : "Delete"}
+                  {submitting ? "…" : genesisDraft.content.trim() ? "Save" : "Delete"}
                 </button>
               </div>
             </div>
@@ -1530,7 +1546,7 @@ function BranchTimeline({
               onDoubleClick={() => {
                 // Double-click to edit the description, mirroring subtask titles. Owner-only,
                 // matching the Edit button's gating. Works in both the modal and the page.
-                if (isOwner) { setEditingGenesis(true); setGenesisEditContent(genesis.content) }
+                if (isOwner) setGenesisDraft({ source: genesis, content: genesis.content })
               }}
               title={isOwner ? "Double-click to edit" : undefined}
               style={{
@@ -1727,11 +1743,27 @@ function BranchTimeline({
         </p>
       )}
       {error && (
-        <p style={{ fontSize: 12, color: "var(--pl-alert)", padding: "4px 0" }}>{error}</p>
+        <p role="alert" className="px-1.5 py-1 text-caption text-alert-ink [overflow-wrap:anywhere]">{error}</p>
       )}
 
       {/* ── Compose ── */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape bubbles from the composer controls after nested panels have had the first chance to close. */}
       <div className={formatting && composeMode === "text" ? markdownStyles.formatComposer : undefined}
+        role="group" aria-label="Branch composer"
+        onKeyDown={event => {
+          if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return
+          if (plusMenuOpen) {
+            setPlusMenuOpen(false)
+            plusBtnRef.current?.focus({ preventScroll: true })
+          } else if (replyDraft) cancelReply()
+          else if (composeMode !== "text") exitComposeMode()
+          else if (formatting) {
+            setFormatting(false)
+            composeRef.current?.focus()
+          } else return
+          event.preventDefault()
+          event.stopPropagation()
+        }}
         style={{ position: "relative", marginTop: 8 }}>
 
         {/* Reply chip — the quoted target the next message will answer. Animates its height so
@@ -1923,12 +1955,30 @@ function BranchTimeline({
           style={{ position: "relative", borderRadius: 14, padding: "4px 0", display: "flex", alignItems: "center" }}
         >
 
+          <button
+            ref={plusBtnRef}
+            type="button"
+            aria-label="Add a subtask or attachment"
+            aria-expanded={plusMenuOpen && hasMenuItems}
+            disabled={!hasMenuItems || submitting}
+            className={COMPOSE_BUTTON}
+            onClick={() => setPlusMenuOpen((v) => !v)}
+            title="Attach"
+          >
+            <span className={cn(COMPOSE_TILE, plusMenuOpen ? "bg-line text-ink" : "text-ink-subtle group-hover/compose:bg-gray-100 group-hover/compose:text-ink-muted")}>
+              <Plus size={16} strokeWidth={2.2} aria-hidden />
+            </span>
+          </button>
+
           {/* Attach menu — absolutely above the compose box (empty/closed on a completed task).
               It unfolds upwards out of the + button and its rows follow it out. */}
           {plusMenu.mounted && (
             <div
               ref={plusMenuRef}
               {...plusMenu.presenceProps}
+              inert={!plusMenuOpen || !hasMenuItems}
+              role="group"
+              aria-label="Attachments and actions"
               data-cascade
               className="dropdown-surface dropdown-above"
               style={{
@@ -1941,6 +1991,7 @@ function BranchTimeline({
                 boxShadow: "var(--pl-shadow-lg)",
                 padding: 6,
                 minWidth: 200,
+                maxWidth: "100%",
                 maxHeight: "min(18rem, 45dvh)",
                 overflowY: "auto",
                 overscrollBehavior: "contain",
@@ -1948,86 +1999,27 @@ function BranchTimeline({
                 transformOrigin: "bottom left",
               }}
             >
-              {/* Author-only: add the task description (disabled once one exists) */}
-              {menuShowsDescription && (
-                <>
-                  <MenuSectionLabel>Attach</MenuSectionLabel>
-                  <button
-                    onClick={() => { if (!genesis) enterComposeMode("description") }}
-                    disabled={!!genesis}
-                    style={{
-                      width: "100%", display: "flex", alignItems: "center", gap: 10,
-                      padding: "8px 10px", borderRadius: 10, border: "none",
-                      cursor: genesis ? "not-allowed" : "pointer",
-                      background: "transparent", textAlign: "left",
-                      opacity: genesis ? 0.45 : 1,
-                      transition: "background 100ms, opacity 100ms",
-                    }}
-                    onMouseEnter={(e) => {
-                      if (!genesis) (e.currentTarget as HTMLButtonElement).style.background = "var(--pl-gray-100)"
-                    }}
-                    onMouseLeave={(e) => {
-                      (e.currentTarget as HTMLButtonElement).style.background = "transparent"
-                    }}
-                  >
-                    <div style={{
-                      width: 28, height: 28, borderRadius: 8, flexShrink: 0,
-                      background: genesis ? "var(--pl-gray-100)" : "var(--pl-accent-surface)",
-                      display: "flex", alignItems: "center", justifyContent: "center",
-                    }}>
-                      <FileText size={13} color={genesis ? "var(--pl-ink-subtle)" : "var(--pl-accent)"} strokeWidth={1.8} />
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: genesis ? "var(--pl-ink-subtle)" : "var(--pl-ink)", letterSpacing: "-0.01em" }}>
-                        Description
-                      </div>
-                      <div style={{ fontSize: 12, fontWeight: 500, color: "var(--pl-ink-muted)", marginTop: 1 }}>
-                        {genesis ? "Already added" : "Task description"}
-                      </div>
-                    </div>
-                    {genesis && (
-                      <div style={{
-                        marginLeft: "auto", fontSize: 12, fontWeight: 700,
-                        letterSpacing: "0.05em", textTransform: "uppercase",
-                        color: "var(--pl-accent)", background: "var(--pl-accent-surface)",
-                        padding: "2px 7px", borderRadius: 6,
-                      }}>
-                        Added
-                      </div>
-                    )}
-                  </button>
-                </>
-              )}
-
-              {/* Add a subtask (any branch participant) — authored in the same field, appears inline in the branch */}
+              {/* Only the author can add a description. Any participant can add a step. */}
               {menuShowsSubtask && (
                 <>
-                  {!menuShowsDescription && <MenuSectionLabel>Attach</MenuSectionLabel>}
-                  <button
+                  <MenuSectionLabel>Attach</MenuSectionLabel>
+                  {menuShowsDescription && (
+                    <MenuActionItem
+                      icon={<FileText size={14} strokeWidth={1.9} aria-hidden />}
+                      iconBg="var(--pl-gray-100)"
+                      title="Description"
+                      subtitle={genesis ? "Already added" : "Task description"}
+                      disabled={!!genesis}
+                      onClick={() => enterComposeMode("description")}
+                    />
+                  )}
+                  <MenuActionItem
+                    icon={<ListTree size={14} strokeWidth={1.9} aria-hidden />}
+                    iconBg="var(--pl-gray-100)"
+                    title="Subtask"
+                    subtitle="Add a step to this task"
                     onClick={() => enterComposeMode("subtask")}
-                    style={{
-                      width: "100%", display: "flex", alignItems: "center", gap: 10,
-                      padding: "8px 10px", borderRadius: 10, border: "none", cursor: "pointer",
-                      background: "transparent", textAlign: "left", transition: "background 100ms",
-                    }}
-                    onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--pl-gray-100)" }}
-                    onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "transparent" }}
-                  >
-                    <div style={{
-                      width: 28, height: 28, borderRadius: 8, flexShrink: 0,
-                      background: "var(--pl-accent-surface)", display: "flex", alignItems: "center", justifyContent: "center",
-                    }}>
-                      <ListTree size={14} color="var(--pl-accent)" strokeWidth={1.9} />
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: "var(--pl-ink)", letterSpacing: "-0.01em" }}>
-                        Subtask
-                      </div>
-                      <div style={{ fontSize: 12, fontWeight: 500, color: "var(--pl-ink-muted)", marginTop: 1 }}>
-                        Add a step to this task
-                      </div>
-                    </div>
-                  </button>
+                  />
                 </>
               )}
 
@@ -2111,21 +2103,6 @@ function BranchTimeline({
             </div>
           )}
 
-          {/* + button — direct flex child, no wrapper div */}
-          <button
-            ref={plusBtnRef}
-            type="button"
-            aria-label="Add a subtask or attachment"
-            aria-expanded={plusMenuOpen}
-            className={COMPOSE_BUTTON}
-            onClick={() => setPlusMenuOpen((v) => !v)}
-            title="Attach"
-          >
-            <span className={cn(COMPOSE_TILE, plusMenuOpen ? "bg-line text-ink" : "text-ink-subtle group-hover/compose:bg-gray-100 group-hover/compose:text-ink-muted")}>
-              <Plus size={16} strokeWidth={2.2} aria-hidden />
-            </span>
-          </button>
-
           <textarea
             ref={composeRef}
             aria-label={composerText.label}
@@ -2142,13 +2119,6 @@ function BranchTimeline({
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault()
                 handleSubmitWithMode()
-              }
-              if (e.key === "Escape" && (replyDraft || composeMode !== "text")) {
-                // Escape peels affordances back one layer: first the reply chip, then the mode.
-                // Consume the event so the modal's global Escape handler doesn't also close.
-                e.stopPropagation()
-                if (replyDraft) cancelReply()
-                else exitComposeMode()
               }
             }}
             rows={1}
@@ -2218,11 +2188,7 @@ function BranchTimeline({
 /* ── Compose "+" menu helpers ── */
 function MenuSectionLabel({ children }: { children: ReactNode }) {
   return (
-    <div style={{
-      fontSize: 12, fontWeight: 700, letterSpacing: "0.05em",
-      textTransform: "uppercase", color: "var(--pl-ink-muted)",
-      padding: "4px 10px 8px",
-    }}>
+    <div className="px-2.5 pb-2 pt-1 text-caption font-bold uppercase tracking-wider text-ink-muted">
       {children}
     </div>
   )
@@ -2242,37 +2208,20 @@ function MenuActionItem({ icon, iconBg, title, subtitle, pending, disabled, onCl
   const muted = disabled && !pending
   return (
     <button
+      type="button"
       onClick={onClick}
       disabled={disabled}
-      style={{
-        width: "100%", display: "flex", alignItems: "center", gap: 10,
-        padding: "8px 10px", borderRadius: 10, border: "none",
-        cursor: disabled ? "default" : "pointer",
-        background: "transparent", textAlign: "left",
-        opacity: muted ? 0.45 : 1,
-        transition: "background 100ms, opacity 100ms",
-      }}
-      onMouseEnter={(e) => { if (!disabled) (e.currentTarget as HTMLButtonElement).style.background = "var(--pl-gray-100)" }}
-      onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "transparent" }}
+      aria-busy={pending}
+      className={cn("flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-ink transition-colors duration-fast enabled:hover:bg-gray-100 focus-visible:bg-gray-100 enabled:active:bg-line disabled:cursor-default", muted && "opacity-60")}
     >
-      <div style={{
-        width: 28, height: 28, borderRadius: 8, flexShrink: 0,
-        background: iconBg,
-        display: "flex", alignItems: "center", justifyContent: "center",
-      }}>
+      <div className="grid h-7 w-7 shrink-0 place-items-center rounded-sm" style={{ background: iconBg }}>
         {icon}
       </div>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 14, fontWeight: 700, color: "var(--pl-ink)", letterSpacing: "-0.01em" }}>
-          {title}
-        </div>
-        <div style={{ fontSize: 12, fontWeight: 500, color: "var(--pl-ink-muted)", marginTop: 1 }}>
-          {subtitle}
-        </div>
+      <div className="min-w-0 flex-1">
+        <div className="text-body-sm font-bold">{title}</div>
+        <div className="text-caption font-medium text-ink-muted">{subtitle}</div>
       </div>
-      {pending && (
-        <Loader2 size={14} color="var(--pl-ink-subtle)" className="animate-spin" style={{ marginLeft: "auto", flexShrink: 0 }} />
-      )}
+      {pending && <Loader2 size={14} className="shrink-0 text-ink-muted motion-safe:animate-spin" />}
     </button>
   )
 }
@@ -3113,7 +3062,7 @@ function ReplyQuote({
       <span style={{
         flex: 1, minWidth: 0,
         fontSize: 12, fontWeight: 500, lineHeight: 1.35,
-        color: deleted ? "var(--pl-ink-subtle)" : "var(--pl-ink-subtle)",
+        color: deleted ? "var(--pl-ink-subtle)" : "var(--pl-ink-muted)",
         fontStyle: deleted ? "italic" : "normal",
         whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
       }}>
@@ -3157,7 +3106,7 @@ interface ReplyThreadProps {
   onEditCancel: () => void
   onEditSave: (id: string) => void
   onEditContentChange: (v: string) => void
-  onDelete: (id: string) => void
+  onDelete: (id: string) => Promise<void>
   onReplyTo: (c: TodoComment) => void
   onQuoteJump: (type: ReplyTargetType, id: string) => void
 }
@@ -3294,7 +3243,7 @@ interface MessageItemProps {
   onEditCancel: () => void
   onEditSave: (id: string) => void
   onEditContentChange: (v: string) => void
-  onDelete: (id: string) => void
+  onDelete: (id: string) => Promise<void>
   onReply: () => void
   onQuoteJump?: (type: ReplyTargetType, id: string) => void
 }
@@ -3305,14 +3254,24 @@ function MessageItem({
   onEditStart, onEditCancel, onEditSave, onEditContentChange, onDelete, onReply, onQuoteJump,
 }: MessageItemProps) {
   const editRef = useRef<HTMLTextAreaElement>(null)
+  const editButton = useRef<HTMLButtonElement>(null)
+  const wasEditing = useRef(false)
+  const isEditing = editingId === c.id
+  const [deleting, setDeleting] = useState(false)
+  useLayoutEffect(() => {
+    // A late save must not take focus from a different field.
+    if (wasEditing.current && !isEditing && document.activeElement === document.body) {
+      editButton.current?.focus({ preventScroll: true })
+    }
+    wasEditing.current = isEditing
+  }, [isEditing])
   const [hovered, setHovered] = useState(false)
   const compactActions = useContext(CompactActions)
   const [actionsFocused, setActionsFocused] = useState(false)
   const present = useIsPresent()
   if (!present) return retiredRow()
-  const showActions = compactActions || hovered || actionsFocused
-  const actionClass = "flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent transition-colors duration-fast hover:bg-line focus-visible:bg-line active:bg-line-strong"
-  const isEditing = editingId === c.id
+  const showActions = compactActions || hovered || actionsFocused || deleting
+  const actionClass = "grid h-11 w-11 shrink-0 place-items-center rounded-md transition-colors duration-fast enabled:hover:bg-line focus-visible:bg-line enabled:active:bg-line-strong disabled:cursor-default disabled:opacity-50 aria-busy:cursor-wait"
   const canAct    = c.isOwn || isOwner
   // Default: show the quote whenever this comment is a reply (main rail / orphan). Threads override.
   const quoteVisible = showQuote ?? !!c.replyToType
@@ -3329,6 +3288,7 @@ function MessageItem({
       <button
         type="button"
         onClick={onReply}
+        disabled={deleting || submitting}
         aria-label="Reply"
         title="Reply"
         className={actionClass}
@@ -3337,7 +3297,9 @@ function MessageItem({
       </button>
       {c.isOwn && (
         <button
+          ref={editButton}
           type="button"
+          disabled={deleting}
           onClick={() => onEditStart(c.id, c.content)}
           aria-label="Edit message"
           title="Edit"
@@ -3349,12 +3311,18 @@ function MessageItem({
       {canAct && (
         <button
           type="button"
-          onClick={() => onDelete(c.id)}
+          onClick={() => {
+            if (deleting) return
+            setDeleting(true)
+            void onDelete(c.id).finally(() => setDeleting(false))
+          }}
+          aria-busy={deleting}
+          aria-disabled={deleting}
           aria-label="Delete message"
           title="Delete"
           className={actionClass}
         >
-          <Trash2 size={15} color="var(--pl-ink-muted)" />
+          {deleting ? <Loader2 size={15} className="text-ink-muted motion-safe:animate-spin" /> : <Trash2 size={15} color="var(--pl-ink-muted)" />}
         </button>
       )}
     </div>
@@ -3457,7 +3425,7 @@ function MessageItem({
             }}
           />
           <div style={{ display: "flex", gap: 6 }}>
-            <button type="button" className={SAVE_EDIT} onClick={() => onEditSave(c.id)} disabled={submitting}>Save</button>
+            <button type="button" className={SAVE_EDIT} onClick={() => onEditSave(c.id)} disabled={submitting || !editContent.trim()}>Save</button>
             <button type="button" className={CANCEL_EDIT} onClick={onEditCancel}>Cancel</button>
           </div>
         </div>

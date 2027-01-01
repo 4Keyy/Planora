@@ -3,7 +3,7 @@
 import { RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { AnimatePresence, LayoutGroup, animate, useReducedMotion } from "framer-motion"
 import { Check, Folder, Plus, Search, X } from "lucide-react"
-import { Popover } from "../popover"
+import { focusPopoverTrigger, Popover } from "../popover"
 import { motion } from "@/components/ui/motion"
 import { NewCategoryForm, type NewCategoryDraft } from "@/components/categories/new-category-form"
 import { DURATION_FAST, DURATION_UI, EASE_OUT_EXPO, SPRING_LAYOUT, SPRING_RESPONSIVE, TAP_PRESS, TWEEN_FAST } from "@/lib/animations"
@@ -19,8 +19,6 @@ import { api, parseApiResponse, type ApiResponse } from "@/lib/api"
  * into the other, and the form's nine-across icon grid fits it exactly.
  */
 const POPOVER_WIDTH = 344
-/** Tiles per row. The arrow keys move by one across and by this much up and down. */
-const COLUMNS = 2
 /** One visible character in any layout. Space is not one: on a tile, Space presses it. */
 const PRINTABLE_KEY = /^\S$/u
 /** A category without a colour of its own is drawn in the muted ink. */
@@ -186,15 +184,11 @@ export function CategoryPopover({
   // "No category" is a choice, not a name: it stays out of a search.
   const showNone = !folded
 
-  const focusTrigger = () => {
-    containerRef.current?.querySelector<HTMLButtonElement>(":scope > button[aria-expanded]")?.focus({ preventScroll: true })
-  }
-
   const selectCategory = (id: string | null) => {
-    if (!canEdit) return
+    if (!open || !canEdit) return
     onChange(id)
     onClose()
-    focusTrigger()
+    focusPopoverTrigger(containerRef)
   }
 
   const startCreating = (name = "") => {
@@ -231,7 +225,7 @@ export function CategoryPopover({
   useEffect(() => {
     if (!open || creating) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) return
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       const active = document.activeElement
       const inSearch = active === searchRef.current
       const all = tiles()
@@ -246,7 +240,9 @@ export function CategoryPopover({
         if (!owns) return
         event.preventDefault()
         event.stopPropagation()
-        const step = event.key === "ArrowDown" ? COLUMNS : event.key === "ArrowUp" ? -COLUMNS : event.key === "ArrowRight" ? 1 : -1
+        // Follow the rendered grid after a resize. Each button fills its own tile wrapper.
+        const columns = all[1]?.parentElement?.offsetTop === all[0]?.parentElement?.offsetTop ? 2 : 1
+        const step = event.key === "ArrowDown" ? columns : event.key === "ArrowUp" ? -columns : event.key === "ArrowRight" ? 1 : -1
         if (at < 0) {
           all[event.key === "ArrowUp" ? all.length - 1 : 0]?.focus()
           return
@@ -277,7 +273,8 @@ export function CategoryPopover({
     const field = searchRef.current
     if (!field) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || !field.value) return
+      if (event.key !== "Escape" || !field.value || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      event.preventDefault()
       event.stopPropagation()
       setQuery("")
     }
@@ -309,7 +306,7 @@ export function CategoryPopover({
   const noMatch = !!folded && found.length === 0
 
   return (
-    <Popover open={open} onClose={onClose} width={POPOVER_WIDTH} align={align} containerRef={containerRef} portal={portal}>
+    <Popover open={open} onClose={onClose} label="Category" width={POPOVER_WIDTH} align={align} containerRef={containerRef} portal={portal}>
       <AnimatePresence initial={false} mode="popLayout">
       {creating ? (
         /* ── CREATE PANEL ── */
@@ -322,10 +319,6 @@ export function CategoryPopover({
           key="list"
           {...face(-1)}
           inert={!open}
-          onKeyDown={(event) => {
-            // A non-empty search consumes its first Escape at the field.
-            if (event.key === "Escape") focusTrigger()
-          }}
         >
           {/* Header: the label, and the search — a field shell, never a grey box. */}
           <div className="flex h-12 items-center gap-3 border-b border-gray-100 pl-3.5 pr-2">
@@ -338,7 +331,7 @@ export function CategoryPopover({
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key !== "Enter" || event.nativeEvent.isComposing) return
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return
                     if (!folded) return
                     event.preventDefault()
                     const best = found[0]?.cat
@@ -424,8 +417,8 @@ export function CategoryPopover({
                   aria-label="Categories"
                   data-cascade
                   // pb-3: the rows drift 4px on the way in and must drift inside their own box, and the last
-                  // row's coloured glow needs the room below it. `relative`: popLayout pins a leaving tile.
-                  className="relative grid max-h-[18.5rem] grid-cols-2 gap-1.5 overflow-y-auto overflow-x-hidden overscroll-contain px-2 pb-3 pt-2"
+                  // row needs clearance for keyboard focus. The grid anchors any tile animating out.
+                  className="relative grid max-h-[18.5rem] grid-cols-2 max-[380px]:grid-cols-1 gap-1.5 overflow-y-auto overflow-x-hidden overscroll-contain px-2 pb-3 pt-2"
                 >
                   <AnimatePresence initial={false} mode="popLayout">
                     {found.map(({ cat, start }) => (
@@ -576,7 +569,7 @@ function CategoryTile({ name, label, color, icon: Glyph, selected, disabled, hal
           )}
         </AnimatePresence>
       </span>
-      <span className={cn("min-w-0 flex-1 truncate text-body-sm font-bold tracking-tight", none ? "text-ink-muted" : "text-ink")}>
+      <span className={cn("min-w-0 flex-1 line-clamp-2 text-body-sm font-bold tracking-tight [overflow-wrap:anywhere]", none ? "text-ink-muted" : "text-ink")}>
         {label}
       </span>
     </motion.button>

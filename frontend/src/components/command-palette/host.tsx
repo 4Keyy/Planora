@@ -1,7 +1,7 @@
 "use client"
 
 import { useLayoutEffect, useRef, useState } from "react"
-import { Search } from "lucide-react"
+import { Search, X } from "lucide-react"
 import { useScrollLock } from "@/hooks/use-scroll-lock"
 import { sessionEpoch } from "@/lib/session-epoch"
 import { useAuthStore } from "@/store/auth"
@@ -58,10 +58,10 @@ function SessionHost() {
       load()
     }, undefined, event => {
       if (!pending.current) return
-      // The field is the only control. Keep the page's shortcuts out of it.
+      // The field is the only tab stop. Keep the page's shortcuts out of it.
       event.stopPropagation()
       if (event.key === "Tab" || event.key === "Escape") event.preventDefault()
-      if (event.key === "Escape") cancel()
+      if (event.key === "Escape" && !event.repeat) cancel()
     })
     load()
     return () => {
@@ -101,6 +101,10 @@ function SessionHost() {
           onCompositionEnd={() => setDraft("editing")}
           className="field-naked h-12 w-full min-w-0 bg-transparent text-body font-medium tracking-tight text-ink sm:text-title-sm"
         />
+        <button type="button" aria-label="Close search" tabIndex={-1} onClick={cancel}
+          className="-mr-2 flex size-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors duration-fast hover:bg-ink/5 hover:text-ink active:bg-line">
+          <X className="size-4" aria-hidden="true" />
+        </button>
       </div>
     </div>
   )

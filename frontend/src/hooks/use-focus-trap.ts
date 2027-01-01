@@ -8,6 +8,17 @@ const activeTraps: { container: HTMLElement; returnTo: HTMLElement | null }[] = 
 const FOCUSABLE_SELECTOR =
   ':is(a[href], button, textarea, input, select, [tabindex]):not(:disabled, [type="hidden"], [tabindex^="-"])'
 
+// An exiting view can still have layout and a responsive control can be
+// display:none without a hidden attribute. Opacity is deliberate during entry.
+function available(element: HTMLElement) {
+  return !element.closest("[hidden], [inert]") && !element.matches(":disabled") &&
+    element.checkVisibility?.({ visibilityProperty: true }) !== false
+}
+
+function tabStops(container: HTMLElement) {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(available)
+}
+
 /**
  * Focus management for a custom modal dialog. When `active` becomes true it remembers the element
  * that had focus, moves focus into the dialog (preferred field, first focusable, or container), and traps
@@ -61,8 +72,7 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
     // NB: do NOT filter by `offsetParent` — it is null for position:fixed nodes (modals live in
     // fixed/portal containers) in real browsers and for everything in jsdom, which would wrongly
     // empty the list. The selector already drops disabled and tabindex="-1" elements.
-    const focusable = () =>
-      Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+    const focusable = () => tabStops(container)
 
     // Move focus into the dialog (deferred a frame so the entrance animation has mounted children).
     const raf = requestAnimationFrame(() => {
@@ -71,7 +81,7 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
       // Initial focus is only a fallback while focus is still outside.
       if (container.contains(document.activeElement)) return
       const preferred = initialFocusSelector ? container.querySelector<HTMLElement>(initialFocusSelector) : null
-      const target = preferred ?? focusable()[0] ?? container
+      const target = preferred && available(preferred) ? preferred : focusable()[0] ?? container
       target.focus()
     })
 
@@ -87,7 +97,7 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
       const last = items[items.length - 1]
       const activeEl = document.activeElement
       if (e.shiftKey) {
-        if (activeEl === first || !container.contains(activeEl)) {
+        if (activeEl === first || activeEl === container || !container.contains(activeEl)) {
           e.preventDefault()
           last.focus()
         }
@@ -117,9 +127,9 @@ export function useFocusTrap<T extends HTMLElement = HTMLElement>(
       }
 
       const below = activeTraps.at(-1)?.container
-      if (below && !below.contains(trap.returnTo)) {
+      if (below && (!trap.returnTo || !below.contains(trap.returnTo) || !available(trap.returnTo))) {
         // Help can open before the lower dialog's first frame or outlive its trigger.
-        const first = below.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
+        const first = tabStops(below)[0]
         ;(first ?? below).focus()
       } else if (trap.returnTo?.isConnected) {
         trap.returnTo.focus()

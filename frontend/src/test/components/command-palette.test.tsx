@@ -235,7 +235,7 @@ describe("PaletteHost", () => {
     expect(dialog()).toBeInTheDocument()
   })
 
-  it.each(["Escape", "backdrop"])("restores focus when %s dismisses the loading dialog", async cancel => {
+  it.each(["Escape", "backdrop", "close button"])("restores focus when %s dismisses the loading dialog", async cancel => {
     render(<><button onClick={e => requestPalette(e.currentTarget)}>Search</button><PaletteHost /></>)
     const trigger = screen.getByRole("button", { name: "Search" })
     trigger.focus()
@@ -249,6 +249,7 @@ describe("PaletteHost", () => {
     expect(fireEvent.keyDown(draft, { key: "Tab" })).toBe(false)
     expect(draft).toHaveFocus()
     if (cancel === "Escape") fireEvent.keyDown(draft, { key: "Escape" })
+    else if (cancel === "close button") fireEvent.click(within(loading).getByRole("button", { name: "Close search" }))
     else fireEvent.click(backdrop)
     expect(trigger).toHaveFocus()
     await act(async () => { await vi.dynamicImportSettled() })
@@ -545,6 +546,8 @@ describe("CommandPalette — opening and closing", () => {
     await user.keyboard("{Tab}")
     await user.type(field(), "boo")
     await user.keyboard("{Escape}")
+    fireEvent.keyDown(field(), { key: "Escape", repeat: true })
+    fireEvent.keyDown(field(), { key: "Backspace", repeat: true })
     expect(field()).toHaveValue("")
     expect(screen.getByRole("button", { name: "Stop narrowing to Travel" })).toBeInTheDocument()
     await user.keyboard("{Escape}")
@@ -554,12 +557,19 @@ describe("CommandPalette — opening and closing", () => {
     await waitFor(() => expect(dialog()).toBeNull())
   })
 
+  it("offers a pointer close action on an empty search", async () => {
+    const user = await openPalette()
+    await user.click(screen.getByRole("button", { name: "Close search" }))
+    await waitFor(() => expect(dialog()).toBeNull())
+  })
+
   it("locks page scroll through the fold and releases it on detach", async () => {
     await openPalette()
     const surface = dialog()
     expect(document.documentElement.style.overflow).toBe("hidden")
     fireEvent.keyDown(field(), { key: "Escape" })
     expect(surface).toBeInTheDocument()
+    expect(surface).toHaveAttribute("inert")
     expect(document.documentElement.style.overflow).toBe("hidden")
     await waitFor(() => expect(surface).not.toBeInTheDocument())
     await waitFor(() => expect(document.documentElement.style.overflow).toBe(""))
@@ -574,6 +584,7 @@ describe("CommandPalette — opening and closing", () => {
     expect(list).toBeInTheDocument()
     act(() => requestPalette())
     expect(screen.getByRole("listbox").parentElement).toBe(list)
+    expect(dialog()).not.toHaveAttribute("inert")
     await waitFor(() => expect(screen.queryByText("Loading tasks")).toBeNull())
     expect(activeOption()).toBe(options()[0])
     expect(list.scrollTop).toBe(0)
@@ -719,6 +730,7 @@ describe("CommandPalette — searching", () => {
     await user.type(field(), "flights")
     await user.keyboard("{Control>}{Enter}{/Control}")
     expect(open).toHaveBeenCalledWith("/branch/t1", "_blank", "noopener,noreferrer")
+    fireEvent.keyDown(field(), { key: "Enter", ctrlKey: true, repeat: true })
     fireEvent(options()[0], new MouseEvent("auxclick", { bubbles: true, button: 1 }))
     expect(open).toHaveBeenCalledTimes(2)
     expect(push).not.toHaveBeenCalled()

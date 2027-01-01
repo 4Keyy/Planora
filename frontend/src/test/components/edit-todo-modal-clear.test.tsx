@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { AnimatePresence } from "framer-motion"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -119,6 +119,74 @@ describe("EditTodoModal lifecycle, category and Author's Note", () => {
     expect(onSave).not.toHaveBeenCalled()
   })
 
+  it("edits a title from the keyboard, restores focus on Escape or Enter and respects blur", async () => {
+    const user = userEvent.setup()
+    renderModal(ownerTodo(), vi.fn().mockResolvedValue(undefined))
+    const edit = () => screen.getByRole("button", { name: "Edit task title" })
+    const field = () => screen.getByRole("textbox", { name: "Task title" })
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open page" })).toHaveFocus())
+    edit().focus()
+    await user.keyboard("{Enter}")
+    expect(field()).toHaveFocus()
+    fireEvent.change(field(), { target: { value: "Cancelled" } })
+    fireEvent.keyDown(field(), { key: "Escape", keyCode: 229 })
+    expect(field()).toHaveFocus()
+    await user.keyboard("{Escape}")
+    expect(edit()).toHaveFocus()
+    expect(screen.getByRole("heading", { name: "Plan the week" })).toBeVisible()
+    await user.keyboard(" ")
+    fireEvent.change(field(), { target: { value: "Updated" } })
+    await user.keyboard("{Enter}")
+    expect(screen.getByRole("heading", { name: "Updated" })).toBeVisible()
+    expect(edit()).toHaveFocus()
+    await user.keyboard("{Enter}")
+    await user.tab()
+    expect(screen.getByRole("button", { name: "Medium" })).toHaveFocus()
+  })
+
+  it("selects priority by number from another row and returns to the token", async () => {
+    const user = userEvent.setup()
+    renderModal(ownerTodo(), vi.fn().mockResolvedValue(undefined))
+    await user.click(screen.getByRole("button", { name: "Medium" }))
+    const medium = screen.getByRole("button", { name: "Priority Medium" })
+    expect(medium).toHaveFocus()
+    fireEvent.keyDown(medium, { key: "Escape", keyCode: 229 })
+    expect(screen.getByRole("button", { name: "Medium" })).toHaveAttribute("aria-expanded", "true")
+    fireEvent.keyDown(medium, { key: "4", ctrlKey: true })
+    expect(medium).toHaveFocus()
+    await user.keyboard("4")
+    const trigger = screen.getByRole("button", { name: "High" })
+    expect(trigger).toHaveAttribute("aria-expanded", "false")
+    expect(trigger).toHaveFocus()
+  })
+
+  it("returns focus to the date token after a quick pick", async () => {
+    const user = userEvent.setup()
+    renderModal(ownerTodo(), vi.fn().mockResolvedValue(undefined))
+    const trigger = screen.getByRole("button", { name: "Due date" })
+    await user.click(trigger)
+    await user.click(screen.getByRole("button", { name: "Tomorrow" }))
+    expect(trigger).toHaveFocus()
+    expect(trigger).toHaveAttribute("aria-expanded", "false")
+  })
+
+  it("shows a viewer the existing priority without offering disabled choices in Tab order", async () => {
+    const user = userEvent.setup()
+    renderModal(ownerTodo({ userId: "someone-else", isPublic: true }), vi.fn())
+    expect(screen.queryByRole("button", { name: "Edit task title" })).toBeNull()
+    await user.click(screen.getByRole("button", { name: "Medium" }))
+    const selected = screen.getByRole("button", { name: "Priority Medium" })
+    expect(selected).toBeDisabled()
+    expect(selected).toHaveAttribute("aria-pressed", "true")
+    await user.click(screen.getByRole("button", { name: "Due date" }))
+    const calendar = within(screen.getByRole("dialog", { name: "Due date" }))
+    expect(calendar.getByRole("button", { name: "Previous month" })).toBeDisabled()
+    expect(calendar.getByRole("button", { name: "Next month" })).toBeDisabled()
+    for (const day of calendar.getAllByRole("button", { name: /^\d{4}-\d{2}-\d{2}$/ })) {
+      expect(day).toBeDisabled()
+    }
+  })
+
   it("exits without rebuilding the branch or saving and returns focus to the trigger", async () => {
     const onSave = vi.fn()
     const frame = (open: boolean) => (
@@ -177,7 +245,7 @@ describe("EditTodoModal lifecycle, category and Author's Note", () => {
       await saving
     })
 
-    fireEvent.click(screen.getByRole("heading", { name: "Next" }))
+    fireEvent.click(within(screen.getByRole("heading", { name: "Next" })).getByRole("button"))
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Renamed" } })
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
     view.unmount()
@@ -191,7 +259,7 @@ describe("EditTodoModal lifecycle, category and Author's Note", () => {
     const first = vi.fn().mockResolvedValue(undefined)
     const second = vi.fn().mockResolvedValue(undefined)
     const view = renderModal(ownerTodo(), first)
-    fireEvent.click(screen.getByRole("heading", { name: "Plan the week" }))
+    fireEvent.click(within(screen.getByRole("heading", { name: "Plan the week" })).getByRole("button"))
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Before switch" } })
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
     const close = screen.getByRole("button", { name: "Close task" })
@@ -256,7 +324,7 @@ describe("EditTodoModal lifecycle, category and Author's Note", () => {
   }
 
   function rename() {
-    fireEvent.click(screen.getByRole("heading", { name: "Plan the week" }))
+    fireEvent.click(within(screen.getByRole("heading", { name: "Plan the week" })).getByRole("button"))
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Edited" } })
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
   }
@@ -297,7 +365,7 @@ describe("EditTodoModal lifecycle, category and Author's Note", () => {
     const view = renderModal(ownerTodo(), save)
     rename()
     act(() => { window.dispatchEvent(new Event("pagehide")) })
-    fireEvent.click(screen.getByRole("heading", { name: "Edited" }))
+    fireEvent.click(within(screen.getByRole("heading", { name: "Edited" })).getByRole("button"))
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Before close" } })
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
     view.unmount()

@@ -50,6 +50,7 @@ export function NewCategoryForm({
   const [color, setColor] = useState(DEFAULT_CATEGORY_COLOR)
   const [icon, setIcon] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const submitting = useRef(false)
   const [error, setError] = useState("")
 
   const trimmed = name.trim()
@@ -69,7 +70,7 @@ export function NewCategoryForm({
   useEffect(() => {
     if (!interactive) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || !PRINTABLE_KEY.test(event.key)) return
+      if (submitting.current || event.defaultPrevented || event.isComposing || !PRINTABLE_KEY.test(event.key)) return
       if ((event.ctrlKey || event.metaKey || event.altKey) && !event.getModifierState("AltGraph")) return
       if (isTextEntry(document.activeElement)) return
       nameRef.current?.focus({ preventScroll: true })
@@ -80,17 +81,19 @@ export function NewCategoryForm({
   }, [interactive])
 
   const create = async () => {
+    if (!interactive || submitting.current) return
     if (!trimmed) {
       setError("Give the category a name first.")
       nameRef.current?.focus()
       return
     }
-    if (saving) return
+    submitting.current = true
     setSaving(true)
     setError("")
     try {
       await onCreate({ name: trimmed, color, icon })
     } catch {
+      submitting.current = false
       setError("Couldn't create the category. Try again.")
       setSaving(false)
     }
@@ -136,11 +139,13 @@ export function NewCategoryForm({
             <input
               ref={nameRef}
               value={name}
+              readOnly={saving}
               maxLength={NAME_MAX}
               autoComplete="off"
               placeholder="Category name"
               aria-label="Category name"
               aria-invalid={error ? true : undefined}
+              aria-describedby={interactive && error ? `${titleId}-error` : undefined}
               onChange={(event) => {
                 setName(event.target.value)
                 if (error) setError("")
@@ -159,6 +164,7 @@ export function NewCategoryForm({
           {interactive && error && (
             <motion.p
               key={error}
+              id={`${titleId}-error`}
               role="alert"
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
@@ -173,19 +179,22 @@ export function NewCategoryForm({
       </div>
 
       {/* ── Look ── */}
-      <div className="space-y-4 px-3.5 py-3.5">
-        <ColourField value={color} onChange={setColor} reduce={reduce} compact />
+      <fieldset disabled={saving} inert={saving}
+        className="min-w-0 space-y-4 px-3.5 py-3.5 motion-safe:transition-opacity duration-fast disabled:opacity-60">
+        <ColourField value={color} onChange={hex => { if (!submitting.current) setColor(hex) }} reduce={reduce} compact />
         <IconField value={icon} onChange={setIcon} accent={color} reduce={reduce} compact />
-      </div>
+      </fieldset>
 
       {/* ── The foot ── pinned to the bottom of the popover while the pickers scroll under it:
           on a short screen the popover is capped to the room it has, and Create stays in reach. */}
       <div className="sticky bottom-0 z-10 flex items-center justify-between gap-2 border-t border-line bg-paper/95 px-3.5 py-2 backdrop-blur-sm">
-        <p className="flex flex-wrap items-center gap-1.5 text-caption text-ink-muted">
-          <kbd className="inline-flex h-6 min-w-6 items-center justify-center rounded-sm border border-line bg-paper-sunken px-1.5 font-sans text-caption font-semibold text-ink-muted">
-            Enter
-          </kbd>
-          creates it
+        <p role="status" className="flex min-h-6 flex-wrap items-center gap-1.5 text-caption text-ink-muted">
+          {saving ? "Creating category…" : <>
+            <kbd className="inline-flex h-6 min-w-6 items-center justify-center rounded-sm border border-line bg-paper-sunken px-1.5 font-sans text-caption font-semibold text-ink-muted">
+              Enter
+            </kbd>
+            creates it
+          </>}
         </p>
         <Button size="sm" onClick={() => void create()} loading={saving} disabled={!trimmed} className="h-11 shrink-0 rounded-full px-4">
           <Plus className="h-4 w-4" aria-hidden="true" />

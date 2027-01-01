@@ -72,6 +72,7 @@ export function NotificationBell({
   const requestedPage = useRef(false)
   useDismissHiddenAnchor(open, triggerRef, () => setOpen(false))
   const headingId = useId()
+  const panelId = useId()
   const unreadId = useId()
   // The listeners below are attached once per opening; they read the latest setter
   // through this ref instead of re-subscribing on every render.
@@ -115,7 +116,8 @@ export function NotificationBell({
     // Escape puts focus back on the bell: the focused row unmounts with the panel, and
     // focus would otherwise fall to <body>.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return
+      if (e.key !== "Escape" || e.isComposing || e.repeat || e.defaultPrevented) return
+      e.preventDefault()
       setOpenRef.current(false)
       triggerRef.current?.focus()
     }
@@ -157,7 +159,13 @@ export function NotificationBell({
   return (
     // Positioned only from `sm` up. On a phone the panel resolves against the app bar
     // instead, so it spans the bar's width rather than hanging off the bell.
-    <div ref={ref} className={cn("sm:relative", className)}>
+    <div
+      ref={ref}
+      className={cn("sm:relative", className)}
+      onBlur={event => {
+        if (open && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setOpen(false)
+      }}
+    >
       <button
         ref={triggerRef}
         type="button"
@@ -165,6 +173,7 @@ export function NotificationBell({
         onClick={() => setOpen(!open)}
         aria-label={totalUnread > 0 ? `Notifications, ${totalUnread} unread` : "Notifications"}
         aria-haspopup="dialog"
+        aria-controls={panel.mounted ? panelId : undefined}
         aria-expanded={open}
         className={cn(ICON_BUTTON, triggerClassName)}
       >
@@ -188,20 +197,21 @@ export function NotificationBell({
 
       {panel.mounted && (
         <div
+          id={panelId}
           {...panel.presenceProps}
           inert={!open}
           className={cn(
             POPOVER_SURFACE,
             // 8px under the droplet's edge at every width: the phone panel hangs from the droplet
             // itself, the desktop one from this 44px button, 6px inside the 56px capsule.
-            "dropdown-surface absolute inset-x-0 top-full z-dropdown mt-2 origin-top overflow-hidden sm:inset-x-auto sm:right-0 sm:mt-3.5 sm:w-96 sm:origin-top-right",
+            "dropdown-surface absolute inset-x-0 top-full z-dropdown mt-2 flex max-h-[calc(100dvh-var(--bar-clearance)-2rem)] origin-top flex-col overflow-hidden sm:inset-x-auto sm:right-0 sm:mt-3.5 sm:w-96 sm:origin-top-right",
           )}
           // A dialog, not an ARIA menu: it holds a heading, an action and a list of rows —
           // a menu may contain only menu items, and an empty one is an empty menu.
           role="dialog"
           aria-labelledby={headingId}
         >
-          <div className="flex h-12 items-center justify-between border-b border-line pl-4 pr-2">
+          <div className="flex h-12 shrink-0 items-center justify-between border-b border-line pl-4 pr-2">
             <h2 id={headingId} className="text-body-sm font-bold text-ink">Notifications</h2>
             <span id={unreadId} hidden>Unread</span>
             {totalUnread > 0 && (
@@ -217,7 +227,7 @@ export function NotificationBell({
                   }
                   void markAllRead()
                 }}
-                className="touch-target inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-caption font-semibold text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink"
+                className="inline-flex h-11 items-center gap-1.5 rounded-md px-2.5 text-caption font-semibold text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-line"
               >
                 <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 Mark all read
@@ -225,14 +235,14 @@ export function NotificationBell({
             )}
           </div>
 
-          <div ref={listRef} data-cascade aria-busy={pending} className="max-h-96 overflow-y-auto overscroll-contain">
+          <div ref={listRef} data-cascade aria-busy={pending} className="min-h-0 max-h-96 overflow-y-auto overscroll-contain">
             {unavailable && (
               <div className="flex items-center justify-between gap-2 px-4 py-3 text-body-sm text-ink-muted">
                 <span role="status">{items.length ? "Couldn't refresh notifications" : "Notifications unavailable"}</span>
                 <button
                   type="button"
                   aria-label="Retry notifications"
-                  className="touch-target rounded-md px-2 py-1 font-semibold text-ink hover:bg-paper-sunken"
+                  className="h-11 rounded-md px-2 font-semibold text-ink transition-colors duration-fast hover:bg-paper-sunken active:bg-line"
                   onClick={() => changePage("retry")}
                 >
                   Retry
@@ -254,8 +264,8 @@ export function NotificationBell({
                   aria-describedby={n.isRead ? undefined : unreadId}
                   onClick={() => openItem(n)}
                   className={cn(
-                    "flex w-full items-start gap-3 border-b border-line px-4 py-3 text-left transition-colors duration-fast last:border-b-0 hover:bg-paper-sunken",
-                    !n.isRead && "bg-paper-sunken",
+                    "flex w-full items-start gap-3 border-b border-line px-4 py-3 text-left transition-colors duration-fast last:border-b-0 focus-visible:-outline-offset-2 active:bg-line",
+                    n.isRead ? "hover:bg-paper-sunken" : "bg-paper-sunken hover:bg-ink/10",
                   )}
                 >
                   <span
@@ -272,9 +282,11 @@ export function NotificationBell({
                     </span>
                     <span className="mt-0.5 line-clamp-2 block text-caption text-ink-muted">{n.message}</span>
                   </span>
-                  {!n.isRead && (
-                    <span aria-hidden="true" className="mt-1.5 h-2 w-2 flex-shrink-0 rounded-full" style={{ background: kind.tint }} />
-                  )}
+                  <span
+                    aria-hidden="true"
+                    className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full transition-opacity duration-fast", n.isRead && "opacity-0")}
+                    style={{ background: kind.tint }}
+                  />
                 </button>
               )
             })}
@@ -282,7 +294,7 @@ export function NotificationBell({
               <div className="flex items-center justify-between gap-2 px-3 py-1 text-caption font-semibold text-ink-muted">
                 {hasNewer && (
                   <button type="button" aria-label="Newer notifications" aria-disabled={pending}
-                    className="touch-target rounded-md px-2 hover:bg-paper-sunken hover:text-ink"
+                    className="h-11 rounded-md px-2 transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-line aria-disabled:cursor-wait"
                     onClick={() => changePage("newer")}>
                     Newer
                   </button>
@@ -290,7 +302,7 @@ export function NotificationBell({
                 {pending && <span role="status">Loading…</span>}
                 {hasOlder && (
                   <button type="button" aria-label="Older notifications" aria-disabled={pending}
-                    className="touch-target ml-auto rounded-md px-2 hover:bg-paper-sunken hover:text-ink"
+                    className="ml-auto h-11 rounded-md px-2 transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-line aria-disabled:cursor-wait"
                     onClick={() => changePage("older")}>
                     Older
                   </button>

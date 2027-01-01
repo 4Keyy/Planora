@@ -846,6 +846,11 @@ or to **Details** when the preview scrolls. The chip’s remove button and the
 
 ## 10. Performance
 
+The root layout mounts `ui/toast-host.tsx` on every route. Its dynamic import
+keeps the animated notification stack in a separate chunk while retaining server
+rendering of the live region. The host mounts immediately, before the first toast.
+Check the per-route and total gzip limits together when adjusting chunk sizes.
+
 Measure the current production build with the [bundle report](testing.md#bundle-size-report-and-budgets).
 Record the commit, environment and command alongside measurements; old counts do not establish release performance.
 
@@ -1045,6 +1050,15 @@ Two traps this machine has hit before, recorded in
 ---
 
 ## 13. Personal reports, focus and chats
+
+**Focus after asynchronous work.** Keep the opener for an expanded chart,
+pending task picker or message action. A retry or late response must respect
+a user who has moved to another field. The next statistics page uses an
+abortable request tied to the active snapshot. A transient append failure keeps
+the verified rows and cursor. An expired snapshot or denied access drops them.
+In a branch, the title is a button for editors. Enter commits the edit, Escape
+discards it, and either key restores focus to that button. Tab continues to the
+next control. Composition events stay with the text input.
 
 **Dashboard.** The personal headline adds the four open buckets returned by
 `getTaskStatistics(7)`. They cover the viewer’s visible top-level tasks.

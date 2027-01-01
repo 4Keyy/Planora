@@ -130,21 +130,26 @@ function SelectorCard({
   clearLabel?: string
   children?: React.ReactNode
 }) {
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const reduce = useReducedMotion()
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className={cn(
+      "relative flex min-w-0 items-center rounded-lg border bg-paper shadow-sm transition-[border-color,box-shadow,background-color] duration-base",
+      open ? "border-line-strong shadow-md" : "border-line hover:border-line-strong hover:shadow-md focus-within:border-line-strong",
+    )}>
       <motion.button
+        ref={triggerRef}
         type="button"
         onClick={onToggle}
         aria-label={ariaLabel ?? label}
+        aria-description={ariaLabel ? undefined : value}
         aria-expanded={open}
-        whileTap={{ scale: 0.98 }}
+        aria-haspopup="dialog"
+        whileTap={reduce ? undefined : { scale: 0.98 }}
         transition={SPRING_RESPONSIVE}
         className={cn(
-          "group flex w-full items-center gap-3 rounded-lg border bg-paper p-3 text-left shadow-sm",
-          "transition-[border-color,box-shadow,background-color] duration-base",
-          open
-            ? "border-line-strong shadow-md"
-            : "border-line hover:border-line-strong hover:shadow-md"
+          "group flex min-w-0 flex-1 items-center gap-3 rounded-lg p-3 text-left focus-visible:-outline-offset-2",
+          onClear && "pr-1",
         )}
       >
         <span
@@ -161,14 +166,15 @@ function SelectorCard({
             {label}
           </span>
           {/* Fixed-height value row so the crossfade never resizes the card. */}
-          <span className="relative block h-5 overflow-hidden">
+          <span className="relative block h-5 overflow-hidden" title={value}>
             <AnimatePresence mode="popLayout" initial={false}>
               <motion.span
                 key={valueKey}
-                initial={{ y: 8, opacity: 0 }}
+                aria-hidden="true"
+                initial={reduce ? false : { y: 8, opacity: 0 }}
                 animate={{ y: 0, opacity: 1 }}
-                exit={{ y: -8, opacity: 0 }}
-                transition={TWEEN_FAST}
+                exit={{ y: reduce ? 0 : -8, opacity: 0 }}
+                transition={reduce ? { duration: 0 } : TWEEN_FAST}
                 className={cn(
                   "block truncate text-body-sm font-bold leading-5 tracking-tight",
                   muted ? "text-ink-subtle" : "text-ink"
@@ -179,15 +185,14 @@ function SelectorCard({
             </AnimatePresence>
           </span>
         </span>
-        <motion.span
+        {!onClear && <motion.span
           aria-hidden="true"
           animate={{ rotate: open ? 180 : 0 }}
-          transition={TWEEN_UI}
-          // Reserve the same icon slot whether it holds the arrow or the sibling clear button.
+          transition={reduce ? { duration: 0 } : TWEEN_UI}
           className="flex h-4 w-4 flex-shrink-0 items-center justify-center text-ink-muted transition-colors duration-fast group-hover:text-ink"
         >
-          {!onClear && <ChevronDown data-selector-chevron="" className="h-4 w-4" strokeWidth={2.2} />}
-        </motion.span>
+          <ChevronDown data-selector-chevron="" className="h-4 w-4" strokeWidth={2.2} />
+        </motion.span>}
       </motion.button>
 
       {/*
@@ -200,21 +205,22 @@ function SelectorCard({
        * pointer. The `stopPropagation` it carried was the tell: a control that has to
        * stop its own parent from also firing is a control in the wrong place.
        *
-       * Its wrapper aligns with the arrow inside the trigger's hairline border. Keep the
-       * positioning on the wrapper: `.touch-target` makes the button relative and
-       * extends its hit area to 44px without enlarging the visible icon slot.
+       * Its own 44px column never covers the trigger or its value. Put focus back on
+       * the stable trigger before the clear button disappears.
        */}
       {onClear && (
-        <span className="absolute right-3 top-1/2 mr-px -translate-y-1/2">
-          <button
-            type="button"
-            aria-label={clearLabel}
-            onClick={onClear}
-            className="touch-target flex h-4 w-4 items-center justify-center rounded-md text-ink-subtle transition-colors duration-fast hover:bg-gray-100 hover:text-ink-muted"
-          >
-            <X className="h-3.5 w-3.5" strokeWidth={2.5} />
-          </button>
-        </span>
+        <button
+          type="button"
+          aria-label={clearLabel}
+          onClick={() => {
+            triggerRef.current?.focus({ preventScroll: true })
+            if (open) onToggle()
+            onClear()
+          }}
+          className="group/clear mr-1 grid size-11 shrink-0 place-items-center rounded-md text-ink-muted transition-colors duration-fast hover:bg-paper-sunken hover:text-ink active:bg-accent-surface"
+        >
+          <X className="size-4 motion-safe:transition-transform motion-safe:duration-fast motion-safe:group-active/clear:scale-90" strokeWidth={2.5} aria-hidden />
+        </button>
       )}
       {children}
     </div>
@@ -385,7 +391,7 @@ export function CreateTodoPanel({
   useEffect(() => {
     if (!isOpen || openPopover || creating) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || !PRINTABLE_KEY.test(e.key)) return
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !PRINTABLE_KEY.test(e.key)) return
       if ((e.ctrlKey || e.metaKey || e.altKey) && !e.getModifierState("AltGraph")) return
       const title = titleRef.current
       const panel = panelRef.current
@@ -454,7 +460,8 @@ export function CreateTodoPanel({
     const handler = (e: KeyboardEvent) => {
       const submit = (e.metaKey || e.ctrlKey) && e.key === "Enter"
       if (!submit && e.key !== "Escape") return
-      if (e.defaultPrevented || e.isComposing || openPopover || hasActiveDialog()) return
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || openPopover || hasActiveDialog()) return
+      if (e.target instanceof Node && isTextEntry(e.target) && !panelRef.current?.contains(e.target)) return
       if (submit) {
         e.preventDefault()
         // Holding the keys repeats the event; one press is one task.
@@ -634,7 +641,7 @@ export function CreateTodoPanel({
             {/* Separator between header and form */}
             <div className="h-px bg-gray-100 mx-4" />
 
-            <div className="space-y-6 p-5 sm:p-6">
+            <div className="space-y-4 p-4 sm:space-y-6 sm:p-6">
               {/* Title + details behind a single left rule, exactly like the
                   mock: naked oversized inputs, no boxed fields. The rule IS the
                   focus indicator: while either field has focus an ink rule draws
@@ -648,12 +655,13 @@ export function CreateTodoPanel({
                   <input
                     ref={titleRef}
                     value={title}
+                    aria-label="Task title"
                     readOnly={creating}
                     onChange={e => setTitle(e.target.value)}
                     placeholder="What needs to be done?"
                     maxLength={TITLE_MAX_LENGTH}
                     className={cn(
-                      "field-naked min-h-control w-full border-none bg-transparent p-0 text-title font-bold tracking-tight sm:text-display-sm sm:leading-tight",
+                      "field-naked min-h-control min-w-0 flex-1 border-none bg-transparent p-0 text-title font-bold tracking-tight sm:text-display-sm sm:leading-tight",
                       "placeholder:text-ink-subtle",
                       titleNearLimit ? "text-alert" : "text-ink"
                     )}
@@ -665,12 +673,13 @@ export function CreateTodoPanel({
                 <div className="mt-2 flex items-start gap-3">
                   <textarea
                     value={description}
+                    aria-label="Task details"
                     readOnly={creating}
                     onChange={e => setDescription(e.target.value)}
                     placeholder="Add details — optional."
                     rows={2}
                     maxLength={DESCRIPTION_MAX_LENGTH}
-                    className="field-naked min-h-control max-h-40 w-full resize-none border-none bg-transparent p-0 text-body-sm font-medium text-ink-muted placeholder:text-ink-subtle"
+                    className="field-naked min-h-control min-w-0 max-h-40 flex-1 resize-none border-none bg-transparent p-0 text-body-sm font-medium text-ink-muted placeholder:text-ink-subtle"
                   />
                   <span className="flex-shrink-0">
                     <LimitCounter value={description.length} max={DESCRIPTION_MAX_LENGTH} />
@@ -680,7 +689,7 @@ export function CreateTodoPanel({
 
               {/* Selector plates — auto-fit so the row is 4-up on the wide
                   tasks page and stacks gracefully in the dashboard sidebar. */}
-              <fieldset disabled={creating} className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-3">
+              <fieldset disabled={creating} className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,190px),1fr))] gap-3">
                 <motion.div {...fieldMotion(0.08)}>
                   <SelectorCard
                     containerRef={priorityCardRef}
@@ -849,20 +858,22 @@ export function CreateTodoPanel({
                   variant="secondary"
                   onClick={onToggle}
                   disabled={creating}
-                  className="h-10 flex-1 rounded-lg border border-line bg-paper px-5 font-bold text-ink-muted shadow-sm hover:bg-paper-sunken sm:flex-none"
+                  className="min-h-11 flex-1 rounded-lg border border-line bg-paper px-3 font-bold text-ink-muted shadow-sm hover:bg-paper-sunken motion-reduce:active:scale-100 sm:flex-none sm:px-5"
                 >
                   Cancel
                 </Button>
                 <Button
                   className={cn(
-                    "group h-10 flex-1 rounded-lg bg-ink px-6 font-bold text-paper shadow-lg shadow-black/15 hover:bg-ink sm:flex-none",
+                    "group min-h-11 flex-1 rounded-lg bg-ink px-3 font-bold text-paper shadow-lg shadow-black/15 hover:bg-ink motion-reduce:active:scale-100 motion-reduce:hover:translate-y-0 sm:flex-none sm:px-6",
                     "disabled:bg-gray-200 disabled:text-ink-muted disabled:shadow-none"
                   )}
                   onClick={handleSubmit}
-                  disabled={creating || !title.trim()}
+                  disabled={!title.trim()}
+                  loading={creating}
+                  aria-keyshortcuts="Control+Enter Meta+Enter"
                 >
-                  <ArrowRight className="h-4 w-4 transition-transform duration-base group-hover:translate-x-0.5" strokeWidth={2.5} />
-                  {creating ? "Creating..." : "Create task"}
+                  <ArrowRight className="size-4 duration-fast motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" strokeWidth={2.5} aria-hidden />
+                  Create task
                 </Button>
               </div>
             </motion.div>

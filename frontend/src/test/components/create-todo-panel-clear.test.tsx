@@ -170,6 +170,7 @@ describe("CreateTodoPanel selector clear controls", { timeout: 15_000 }, () => {
     clear.focus()
     expect(clear).toHaveFocus()
     await user.keyboard(selector.key)
+    expect(getTrigger(selector.label)).toHaveFocus()
 
     await waitFor(() => {
       expect(getTrigger(selector.label)).toHaveTextContent(selector.placeholder)

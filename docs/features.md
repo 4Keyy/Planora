@@ -90,6 +90,11 @@ Protect browser state-changing requests that rely on cookies.
 
 Let users manage profile data, password/email changes, email verification, sessions, login history, and TOTP-based 2FA.
 
+During sign-in, select a digit to correct it. Submitting a partial code returns focus
+to the input. A late refusal leaves newer digits intact. In the profile, Enter confirms
+a complete setup code. Escape cancels setup and returns to the control that opened it.
+Email and password forms focus the first invalid field and prevent duplicate submissions.
+
 ### Implementation
 
 - `Services/AuthApi/Planora.Auth.Api/Controllers/UsersController.cs`
@@ -144,6 +149,11 @@ while signed in. Both accounts need verified email addresses. The scanner
 checks the displayed name and submits a request. Accept it in **Friends**.
 If sign-in interrupts the scan, scan again after signing in. The code
 expires after five minutes and can be replaced or revoked earlier.
+
+**Cancel scan** works until the request is sent. It returns to **Show my QR code**.
+If the server does not confirm revocation, the image stays hidden. Use **Retry
+revocation** to check the outcome before sharing a code again. A pending block
+disables conflicting actions for the same contact.
 
 Blocking a friend or an incoming request closes pending requests and ends
 friendship in both directions. While either person maintains a block, neither
@@ -2013,6 +2023,10 @@ notifications from June were still in the bell.
   that window. With no dated closures there is no percentage. Rescheduling can
   change this measure because it uses the current deadline. Overdue tasks split
   at seven days. The due calendar opens the tasks on each of the next seven dates.
+- **Inspect results.** Escape closes the calendar, date table or weekday comparison
+  and returns to its button. **Cancel loading** stops the next page. After a temporary
+  error, **Retry loading** continues from the last verified row. A stale report or a
+  change in access clears the list.
 - **Compare weeks.** Select one of the last three seven-day groups to compare
   it with the preceding seven days. The latest group ends yesterday. The cards
   show the difference in tasks, average per day including zeroes, and days with
@@ -2060,6 +2074,11 @@ Ctrl+Enter or Command+Enter sends a message and keeps focus in the composer.
 The read receipt and send status update independently. Search keeps the selected
 message as the conversation refreshes. An interrupted page load offers a retry
 with the current list and filter intact.
+
+Escape closes the attachment picker, Markdown preview and reply one layer at a time.
+**Retry tasks** reopens the same page of shared tasks. Failed read receipts and
+deletions leave the draft and attachment in place while the friendship remains active.
+An in-progress deletion blocks duplicate requests for that message.
 
 Each thread and the main conversation have their own drafts for this tab.
 Leaving and returning within the app restores a draft after the server confirms

@@ -418,6 +418,16 @@ up the disposable stack and `.env.e2e` after the run.
 
 The frontend suite runs in jsdom, which has no layout, no compositor and no platform. Every item below is a place where a test can pass while the component it covers is broken, so each one is written as the trap, the fix, and the file that exercises it.
 
+### Modal focus and delayed responses
+
+Exercise the actual title button inside the task heading. Include an IME session
+and test Escape before and after composition ends. With a dialog mounted in a
+portal, try both Tab directions, a hidden preferred field and a second open
+during exit. Check rendered focus separately from the visibility of an entering
+hint. In the browser, include a narrow portrait viewport and a short landscape
+viewport. Use a deferred response to change the code, draft or selection while a
+request is pending. Assert the resulting value, active element and request count.
+
 ### Global stubs and shuffled order
 
 Use `vi.stubGlobal` with `vi.unstubAllGlobals()` for browser globals. When changing a

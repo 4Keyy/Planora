@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { CheckCheck, Loader2, Paperclip, RefreshCw, Reply, Send, X } from "lucide-react"
 import { PageHeader } from "@/components/layout/page-header"
 import { CommentFormatting } from "@/components/todos/edit-todo-modal/comment-formatting"
@@ -18,24 +18,32 @@ function Attach({ open, viewer, friend, close, choose }: {
   open: boolean
   viewer: string; friend: string; close: () => void; choose: (t: ChatTask) => void
 }) {
-  const [number, setNumber] = useState(1)
+  const [request, setRequest] = useState({ number: 1 })
+  const panel = useRef<HTMLDivElement>(null)
   const [list, setList] = useState<Awaited<ReturnType<typeof getSharedTasks>> | null>()
   useEffect(() => {
     if (!open) return
     const controller = new AbortController()
-    void getSharedTasks(viewer, friend, number, controller.signal).then(result => {
+    void getSharedTasks(viewer, friend, request.number, controller.signal).then(result => {
       if (!controller.signal.aborted) setList(result)
     }).catch(() => { if (!controller.signal.aborted) setList(null) })
     return () => controller.abort()
-  }, [open, number, friend, viewer])
-  function move(delta: number) {
+  }, [open, request, friend, viewer])
+  useLayoutEffect(() => {
+    if (open && list !== undefined && document.activeElement === panel.current) {
+      panel.current?.querySelector("button")?.focus()
+    }
+  }, [open, list])
+  function load(number: number) {
+    // Keep focus inside the dialog while the page button disappears. A move to Cancel wins.
+    panel.current?.focus({ preventScroll: true })
     setList(undefined)
-    setNumber(n => n + delta)
+    setRequest({ number })
   }
   return (
     <Overlay open={open} title="Attach task" onClose={close} className="overscroll-contain"
       description="Choose one of your open tasks already shared with this friend. Sending a link doesn’t change access or assign work.">
-      <div inert={!open} className="space-y-4 p-4 sm:p-6">
+      <div ref={panel} tabIndex={-1} inert={!open} className="space-y-4 p-4 sm:p-6">
         {list ? (
           <>
             {list.tasks.length ? (
@@ -52,12 +60,17 @@ function Attach({ open, viewer, friend, close, choose }: {
               </ul>
             ) : <p role="status" className="text-body-sm">No shared tasks on this page.</p>}
             <div className="flex flex-wrap items-center justify-center gap-3 border-t border-line pt-3 text-body-sm tabular-nums">
-              {number > 1 && <button className={action} onClick={() => move(-1)}>Previous</button>}
-              <span>Page {number}</span>
-              {list.more && <button className={action} onClick={() => move(1)}>Next</button>}
+              {request.number > 1 && <button className={action} onClick={() => load(request.number - 1)}>Previous</button>}
+              <span>Page {request.number}</span>
+              {list.more && <button className={action} onClick={() => load(request.number + 1)}>Next</button>}
             </div>
           </>
-        ) : <p role="status">{list === null ? "Couldn’t load shared tasks." : "Loading tasks…"}</p>}
+        ) : list === null ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-paper-sunken px-3 py-2 text-body-sm">
+            <p role="status">Couldn’t load shared tasks.</p>
+            <button className={cn(action, "text-ink")} onClick={() => load(request.number)}>Retry tasks</button>
+          </div>
+        ) : <p role="status">Loading tasks…</p>}
         <Button variant="ghost" className="w-full" onClick={close}>Cancel</Button>
       </div>
     </Overlay>
@@ -120,19 +133,25 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
   const last = page?.items.at(-1)?.seq
   const pinned = useRef(true)
   const disabled = busy || !!pending
+  const [removing, setRemoving] = useState<number>()
   const afterRemoval = useRef<number | null>(null)
   useEffect(() => {
-    if (!page || !afterRemoval.current) return
-    const marker = document.getElementById("deleted-" + afterRemoval.current)
-    if (marker) {
-      marker.focus()
-      afterRemoval.current = null
-    }
-  }, [page])
+    // Consume this return target once, including when a failed delete leaves the row intact.
+    const seq = afterRemoval.current
+    if (!seq || removing) return
+    afterRemoval.current = null
+    if (!page) return
+    const active = document.activeElement
+    if (active !== document.body && !active?.closest('[role="dialog"][data-state="closed"]')) return
+    const marker = document.getElementById("deleted-" + seq)
+    const target = marker ?? document.getElementById("remove-" + seq)
+    target?.focus()
+  }, [page, removing])
 
   useEffect(() => {
     if (!page) {
       pinned.current = true
+      afterRemoval.current = null
       setPicker(false)
       setConfirmTask(false)
       setConfirmDiscard(false)
@@ -158,7 +177,7 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
       {!page ? <p role="status" className="text-body-sm text-ink-muted">Loading messages…</p> : (
         <section className="min-w-0 rounded-xl border border-line bg-paper px-3 pb-3 pt-2 shadow-sm sm:px-6 sm:pb-5 sm:pt-4" aria-label="Conversation">
           <MessageList reader={reader} page={page} chat={chat} viewer={viewer} name={name} pinned={pinned}
-            disabled={disabled} remove={setRemove} reply={seq => { setReply(seq); input.current?.focus() }}>
+            disabled={disabled} removing={removing} remove={setRemove} reply={seq => { setReply(seq); input.current?.focus() }}>
             {threadSeq && <button className={action} disabled={disabled} onClick={() => select({})}>All messages</button>}
             {older && <button className={action} disabled={disabled} aria-label="Older messages"
               onClick={() => select({ threadSeq, beforeSeq: page.items[0].seq })}>
@@ -231,7 +250,7 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
                 <Paperclip size={16} aria-hidden className="shrink-0 text-ink-muted" />
                 <span className="min-w-0 flex-1 py-1 font-semibold [overflow-wrap:anywhere]">{attachment.displayTitle}</span>
                 <button type="button" aria-label="Remove task" disabled={disabled}
-                  className={cn(action, "shrink-0 rounded-full")} onClick={() => setAttachment(undefined)}>
+                  className={cn(action, "shrink-0 rounded-full")} onClick={() => { setAttachment(undefined); input.current?.focus() }}>
                   <X size={15} aria-hidden />
                 </button>
               </div>
@@ -241,9 +260,16 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
               aria-describedby={target ? "chat-reply" : undefined}
               className="field-box block min-h-20 w-full resize-y rounded-lg border border-line-strong bg-paper p-3 text-body text-ink disabled:bg-paper-sunken sm:min-h-24 sm:px-4"
               maxLength={COMMENT_MAX} onChange={e => setDraft(e.target.value)}
-              aria-keyshortcuts="Control+Enter Meta+Enter"
+              aria-keyshortcuts={chat.reply && !disabled ? "Control+Enter Meta+Enter Escape" : "Control+Enter Meta+Enter"}
               onKeyDown={event => {
-                if (event.defaultPrevented || event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return
+                if (event.defaultPrevented || event.nativeEvent.isComposing) return
+                if (event.key === "Escape" && chat.reply && !disabled && !event.repeat && !picker && !confirmDiscard && !remove) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setReply(undefined)
+                  return
+                }
+                if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return
                 event.preventDefault()
                 if (!disabled && !chat.held && !event.repeat && !chat.unavailableTarget && (draft.trim() || attachment)) {
                   event.currentTarget.form?.requestSubmit()
@@ -298,9 +324,10 @@ export function Conversation({ viewer, friend, name }: { viewer: string; friend:
             description="The text and any task link will be removed. Replies stay in the thread."
             onClose={() => setRemove(undefined)}
             onConfirm={() => {
-              if (!remove) return
+              if (!remove || busy || pending || removing) return
               afterRemoval.current = remove
-              void chat.change({ remove })
+              setRemoving(remove)
+              void chat.change({ remove }).finally(() => setRemoving(undefined))
             }} />
         </section>
       )}

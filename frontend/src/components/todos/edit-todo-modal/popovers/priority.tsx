@@ -1,7 +1,7 @@
 "use client"
 
-import { RefObject } from "react"
-import { Popover, PopoverHeader } from "../popover"
+import { useCallback, type RefObject } from "react"
+import { focusPopoverTrigger, Popover, PopoverHeader } from "../popover"
 import { PRIORITY_LEVELS } from "../utils"
 
 interface PriorityPopoverProps {
@@ -19,41 +19,43 @@ interface PriorityPopoverProps {
 }
 
 export function PriorityPopover({ open, onClose, value, onChange, containerRef, readOnly, align = "left", portal }: PriorityPopoverProps) {
+  // Portalled rows mount after positioning. A stable ref focuses the choice
+  // on opening, without pulling focus back on unrelated editor updates.
+  const focusChoice = useCallback((button: HTMLButtonElement | null) => {
+    if (open && !readOnly) button?.focus({ preventScroll: true })
+  }, [open, readOnly])
+  const first = Math.max(0, PRIORITY_LEVELS.findIndex(option => option.key === value))
   const handleSelect = (key: string) => {
-    if (readOnly) return
+    if (!open || readOnly) return
+    focusPopoverTrigger(containerRef)
     onChange(key)
     onClose()
   }
 
   return (
-    <Popover open={open} onClose={onClose} width={300} align={align} containerRef={containerRef} portal={portal}>
+    <Popover open={open} onClose={onClose} label="Priority" width={300} align={align} containerRef={containerRef} portal={portal}>
       <PopoverHeader label="Priority" />
-      <div data-cascade style={{ padding: 6, opacity: readOnly ? 0.55 : 1, pointerEvents: readOnly ? "none" : "auto" }}>
+      <div data-cascade className="space-y-0.5 p-1.5">
         {PRIORITY_LEVELS.map((p, i) => {
           const isActive = value === p.key
           return (
             <button
               key={p.key}
+              ref={i === first ? focusChoice : undefined}
+              type="button"
+              disabled={readOnly || !open}
+              aria-pressed={isActive}
+              aria-keyshortcuts={readOnly ? undefined : String(i + 1)}
               onClick={() => handleSelect(p.key)}
               onKeyDown={(e) => {
-                if (e.key === String(i + 1)) handleSelect(p.key)
+                if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229 || e.repeat ||
+                  e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || !/^[1-5]$/.test(e.key)) return
+                e.preventDefault()
+                e.stopPropagation()
+                handleSelect(PRIORITY_LEVELS[Number(e.key) - 1].key)
               }}
               aria-label={`Priority ${p.label}`}
-              style={{
-                width: "100%",
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-                minHeight: 44, padding: "10px",
-                borderRadius: 11,
-                border: "none",
-                cursor: "pointer",
-                background: isActive ? "var(--pl-ink)" : "transparent",
-                transition: "background 120ms",
-                textAlign: "left",
-              }}
-              onMouseEnter={(e) => { if (!isActive) (e.currentTarget as HTMLButtonElement).style.background = "var(--pl-paper-sunken)" }}
-              onMouseLeave={(e) => { if (!isActive) (e.currentTarget as HTMLButtonElement).style.background = "transparent" }}
+              className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 py-2.5 text-left transition-colors duration-fast enabled:hover:bg-paper-sunken enabled:active:bg-line disabled:cursor-default aria-pressed:bg-ink aria-pressed:enabled:hover:bg-ink aria-pressed:enabled:active:bg-ink"
             >
               {/* Intensity bars */}
               <div style={{ display: "flex", alignItems: "flex-end", gap: 2, flexShrink: 0 }}>
@@ -90,7 +92,7 @@ export function PriorityPopover({ open, onClose, value, onChange, containerRef, 
                 <div style={{
                   fontSize: 12,
                   fontWeight: 600,
-                  color: isActive ? "color-mix(in srgb, var(--pl-paper) 55%, transparent)" : "var(--pl-ink-subtle)",
+                  color: isActive ? "color-mix(in srgb, var(--pl-paper) 80%, transparent)" : "var(--pl-ink-muted)",
                   marginTop: 2,
                 }}>
                   {p.desc}

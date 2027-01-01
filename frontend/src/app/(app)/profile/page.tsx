@@ -476,6 +476,19 @@ function TwoFactorControls({ enabled, loading, refresh }: {
   const [missing, setMissing] = useState(false)
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
+  const controls = useRef<HTMLDivElement>(null)
+  const returning = useRef(false)
+  const cancelSetup = () => {
+    if (lock.current) return
+    returning.current = true
+    setSetup(null)
+    setCode("")
+  }
+  const restoreEnable = useCallback((button: HTMLButtonElement | null) => {
+    if (!button || !returning.current) return
+    returning.current = false
+    button.focus()
+  }, [])
   // Focus on attachment, before the first paint. A status refresh must not
   // take focus back from the acknowledgement button.
   const focusCodes = useCallback((node: HTMLHeadingElement | null) => {
@@ -569,7 +582,8 @@ function TwoFactorControls({ enabled, loading, refresh }: {
 
   const qr = setup?.qrCodeUrl
   return (
-    <div className="min-w-0 space-y-4">
+    <div ref={controls} role="group" aria-label="Two-factor authentication" tabIndex={-1}
+      className="min-w-0 scroll-mt-[var(--bar-clearance)] space-y-4 rounded-lg">
       {codes && (
         <div className="mx-auto max-w-lg space-y-3">
           <h4 ref={focusCodes} tabIndex={-1} className="scroll-mt-[var(--bar-clearance)] text-body font-bold text-ink">
@@ -586,7 +600,10 @@ function TwoFactorControls({ enabled, loading, refresh }: {
               </li>
             ))}
           </ul>
-          <Button className="w-full whitespace-normal sm:w-auto" onClick={() => setCodes(null)}>I saved my codes</Button>
+          <Button className="w-full whitespace-normal sm:w-auto" onClick={() => {
+            setCodes(null)
+            controls.current?.focus()
+          }}>I saved my codes</Button>
         </div>
       )}
       {enabled === undefined || (codes && !enabled) ? (
@@ -636,7 +653,14 @@ function TwoFactorControls({ enabled, loading, refresh }: {
           </Enter>
         </>
       ) : setup ? (
-        <Enter key="setup" tier="row" at={CARD_BODY_AT} className="mx-auto grid min-w-0 max-w-3xl items-center gap-5 md:grid-cols-2 md:gap-6">
+        <Enter key="setup" tier="row" at={CARD_BODY_AT}
+          className="mx-auto grid min-w-0 max-w-3xl items-center gap-5 md:grid-cols-2 md:gap-6"
+          onKeyDown={event => {
+            if (event.key !== "Escape" || event.defaultPrevented || event.repeat || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            event.stopPropagation()
+            cancelSetup()
+          }}>
           <div className="flex min-w-0 flex-col items-center gap-4 sm:flex-row md:flex-col xl:flex-row">
             <div className="grid h-36 w-36 shrink-0 place-items-center rounded-lg border border-line bg-paper p-3">
               {qr && <Image src={qr.startsWith("data:") ? qr : `data:image/png;base64,${qr}`}
@@ -656,14 +680,20 @@ function TwoFactorControls({ enabled, loading, refresh }: {
               autoComplete="one-time-code"
               placeholder="000000"
               aria-label="Six-digit verification code"
+              enterKeyHint="done"
               value={code}
               disabled={busy}
+              onKeyDown={event => {
+                if (event.key !== "Enter" || event.defaultPrevented || event.repeat || event.nativeEvent.isComposing) return
+                event.preventDefault()
+                void submit("confirm")
+              }}
               onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
               className="text-center font-bold tracking-widest"
             />
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               <Button loading={busy} disabled={code.length !== 6} onClick={() => submit("confirm")}>Enable two-factor</Button>
-              <Button variant="secondary" disabled={busy} onClick={() => { setSetup(null); setCode("") }}>Cancel</Button>
+              <Button variant="secondary" disabled={busy} onClick={cancelSetup}>Cancel</Button>
             </div>
           </div>
         </Enter>
@@ -672,7 +702,7 @@ function TwoFactorControls({ enabled, loading, refresh }: {
           <p className="min-w-0 flex-1 basis-64 text-body-sm font-semibold text-ink-subtle">
             Add a second step at sign-in with any authenticator app for stronger protection.
           </p>
-          <Button className="max-sm:w-full" loading={busy} onClick={() => submit("enable")}>
+          <Button ref={restoreEnable} className="max-sm:w-full" loading={busy} onClick={() => submit("enable")}>
             <ShieldCheck className="h-4 w-4" aria-hidden />
             Enable two-factor
           </Button>
@@ -2349,7 +2379,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                               size="icon"
                               className="rounded-full"
                               title="Accept request"
-                              disabled={requestStates.has(request.friendshipId)}
+                              disabled={requestStates.has(request.friendshipId) || blocks.pendingId === request.userId}
                               loading={requestStates.get(request.friendshipId) === "accept"}
                               aria-label={`Accept request from ${personName(request)}`}
                               onClick={() => handleFriendRequest(request.friendshipId, "accept")}
@@ -2361,7 +2391,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                               className="rounded-full"
                               variant="secondary"
                               title="Reject request"
-                              disabled={requestStates.has(request.friendshipId)}
+                              disabled={requestStates.has(request.friendshipId) || blocks.pendingId === request.userId}
                               loading={requestStates.get(request.friendshipId) === "reject"}
                               aria-label={`Reject request from ${personName(request)}`}
                               onClick={() => handleFriendRequest(request.friendshipId, "reject")}
@@ -2491,6 +2521,7 @@ function ProfileContent({ securityOwner }: { securityOwner: string | null }) {
                               variant="ghost"
                               className="rounded-full text-ink-muted hover:text-alert"
                               title="Remove friend"
+                              disabled={blocks.pendingId === friend.id}
                               loading={removingIds.has(friend.id)}
                               aria-label={`Remove ${personName(friend)}`}
                               onClick={() => handleRemoveFriend(friend.id)}

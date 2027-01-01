@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react"
 import Link from "next/link"
-import { ArrowDown, ArrowUpRight, ChevronDown, ChevronUp, MessageCircle, Reply, Search, Trash2, X } from "lucide-react"
+import { ArrowDown, ArrowUpRight, ChevronDown, ChevronUp, Loader2, MessageCircle, Reply, Search, Trash2, X } from "lucide-react"
 import { FormattedMessage } from "@/components/todos/edit-todo-modal/comment-formatting"
 import type { ChatMessage, ChatPage } from "@/lib/chats"
 import { formatDateTime } from "@/lib/datetime"
@@ -46,10 +46,10 @@ type Props = {
   chat: ReturnType<typeof useConversation>
   pinned: RefObject<boolean>
   children: ReactNode
-  reply: (seq: number) => void; remove: (seq: number) => void
+  reply: (seq: number) => void; remove: (seq: number) => void; removing?: number
 }
 
-export function MessageList({ page, chat, pinned, viewer, name, disabled, reply, remove, reader, children }: Props) {
+export function MessageList({ page, chat, pinned, viewer, name, disabled, reply, remove, removing, reader, children }: Props) {
   const { jump, select, selection: { threadSeq } } = chat
   const list = useRef<HTMLOListElement>(null)
   const [away, setAway] = useState(false)
@@ -80,11 +80,19 @@ export function MessageList({ page, chat, pinned, viewer, name, disabled, reply,
   const last = page.items.at(-1)?.seq
   const unread = firstUnread(page, viewer)
 
+  function trackPosition(node: HTMLOListElement) {
+    pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 40
+    setAway(!pinned.current)
+  }
   function close(restoreFocus = true) {
     setFind(false)
     setSearch("")
     setSelected(undefined)
-    if (restoreFocus) trigger.current?.focus()
+    if (restoreFocus) {
+      // A match already in view may never have emitted a scroll event.
+      if (list.current) trackPosition(list.current)
+      trigger.current?.focus()
+    }
   }
   function closeOnEscape(event: KeyboardEvent<HTMLElement>) {
     if (event.defaultPrevented || event.key !== "Escape" || event.nativeEvent.isComposing) return
@@ -128,7 +136,7 @@ export function MessageList({ page, chat, pinned, viewer, name, disabled, reply,
       <div className={cn("relative mb-2 flex flex-wrap items-center gap-1 empty:hidden sm:gap-x-2", !!page.items.length && "pr-12")}>
         {!!page.items.length && <button ref={trigger} className={cn(chatAction, find && "bg-accent-surface text-accent forced-colors:underline")}
           aria-expanded={find} aria-label="Find in messages" disabled={!reader}
-          onClick={() => find ? close() : setFind(true)}>
+          onKeyDown={find ? closeOnEscape : undefined} onClick={() => find ? close() : setFind(true)}>
           <Search size={16} aria-hidden /> <span>Find<span className="hidden sm:inline"> in messages</span></span>
         </button>}
         {chat.jump?.back && <button className={cn(chatAction, "bg-paper-sunken text-ink")} disabled={disabled} onClick={chat.backToReply}>Back to reply</button>}
@@ -179,11 +187,7 @@ export function MessageList({ page, chat, pinned, viewer, name, disabled, reply,
       )}
       <ol ref={list} aria-label="Messages" hidden={!page.items.length}
         className="max-h-[clamp(12rem,calc(100dvh-var(--bar-clearance)-27rem),36rem)] space-y-4 overflow-y-auto p-1 [scrollbar-gutter:stable] sm:space-y-5 sm:overscroll-contain"
-        onScroll={event => {
-          const node = event.currentTarget
-          pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 40
-          setAway(!pinned.current)
-        }}>
+        onScroll={event => trackPosition(event.currentTarget)}>
         {page.items.map(m => {
           const mine = sameUserId(m.senderId, viewer)
           return (
@@ -234,9 +238,13 @@ export function MessageList({ page, chat, pinned, viewer, name, disabled, reply,
                     <MessageCircle size={14} aria-hidden /> View thread
                   </button>}
                   {mine && !m.deleted && (
-                    <button className={cn(icon, "ml-auto enabled:hover:bg-alert-surface enabled:hover:text-alert-ink")} disabled={disabled}
-                      aria-label="Delete message" onClick={() => remove(m.seq)}>
-                      <Trash2 size={15} aria-hidden />
+                    <button id={"remove-" + m.seq} className={cn(icon, "ml-auto enabled:hover:bg-alert-surface enabled:hover:text-alert-ink")}
+                      disabled={disabled || !!removing} aria-busy={removing === m.seq || undefined}
+                      aria-label="Delete message" onClick={event => {
+                        event.currentTarget.focus({ preventScroll: true })
+                        remove(m.seq)
+                      }}>
+                      {removing === m.seq ? <Loader2 size={15} aria-hidden className="motion-safe:animate-spin" /> : <Trash2 size={15} aria-hidden />}
                     </button>
                   )}
                 </div>

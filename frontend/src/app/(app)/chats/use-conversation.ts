@@ -302,7 +302,9 @@ export function useConversation(viewer: string, friend: string) {
         setNotice(pending ? "Delivery not confirmed. The reply or attached task may be unavailable."
           : "The message or attached task is no longer available. Review your draft before sending.")
       } else if (denied(code)) unavailable(code)
-      else if ("send" in action && (pending || !code || code === 408 || code === 429 || code >= 500)) {
+      else if ("read" in action) setNotice("Couldn’t mark messages as read. Try again.")
+      else if ("remove" in action) setNotice("Couldn’t confirm deletion. Refresh to check the message.")
+      else if (pending || !code || code === 408 || code === 429 || code >= 500) {
         // Even a later rate limit cannot prove that the first attempt was not committed.
         setPending(action.send)
         if (action.send.taskId) setAttachment(undefined)
@@ -329,7 +331,7 @@ export function useConversation(viewer: string, friend: string) {
     if ("send" in action && (selection.beforeSeq || selection.afterSeq)) {
       setPage(undefined)
       setSelection({ threadSeq: selection.threadSeq })
-    } else if (!refreshing && !("read" in action)) void read()
+    } else if (!refreshing && !("read" in action)) await read()
   }
 
   const target = pending ? pending.replyToSeq : reply ?? selection.threadSeq

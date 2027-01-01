@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { NewCategoryForm } from "@/components/categories/new-category-form"
@@ -33,6 +33,33 @@ describe("the compact new-category form", () => {
     fireEvent.change(name, { target: { value: "  Garden " } })
     fireEvent.keyDown(name, { key: "Enter" })
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith({ name: "Garden", color: "#10b981", icon: "Home" }))
+  })
+
+  it("protects the submitted draft in the compact category form until retry", async () => {
+    const request = Promise.withResolvers<void>()
+    const { name, onCreate } = renderForm(vi.fn().mockReturnValueOnce(request.promise).mockResolvedValue(undefined))
+    const submit = screen.getByRole("button", { name: "Create" })
+    const icon = screen.getByRole("radio", { name: "Home icon" })
+    fireEvent.change(name, { target: { value: "Garden" } })
+    name.focus()
+    fireEvent.keyDown(name, { key: "Enter" })
+    fireEvent.keyDown(name, { key: "Enter", repeat: true })
+    fireEvent.click(submit)
+    expect(onCreate).toHaveBeenCalledOnce()
+    expect(name).toHaveFocus()
+    expect(name).toHaveAttribute("readonly")
+    expect(icon).toBeDisabled()
+    expect(submit).toHaveAttribute("aria-busy", "true")
+    expect(screen.getByRole("button", { name: "Back to categories" })).toBeEnabled()
+
+    await act(async () => { request.reject(new Error("offline")) })
+    expect(name).not.toHaveAttribute("readonly")
+    expect(name).toHaveAccessibleDescription("Couldn't create the category. Try again.")
+    expect(icon).toBeEnabled()
+    fireEvent.click(icon)
+    fireEvent.click(submit)
+    expect(onCreate).toHaveBeenCalledTimes(2)
+    expect(onCreate).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Garden", icon: "Home" }))
   })
 
   it("tabs once per picker and moves the choice and focus together with arrow keys", async () => {

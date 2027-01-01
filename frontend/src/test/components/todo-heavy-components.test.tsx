@@ -1106,7 +1106,7 @@ describe("EditTodoModal", () => {
     expect(screen.queryByText("Changes save automatically")).toBeNull()
 
     // Title is an <h1>; click it to enter edit mode, then change the textarea value
-    await user.click(screen.getByRole("heading", { level: 1 }))
+    await user.click(screen.getByRole("button", { name: "Edit task title" }))
     // Title textarea has no placeholder; compose textarea does — first textbox is the title
     const titleTextarea = screen.getAllByRole("textbox")[0]
     fireEvent.change(titleTextarea, { target: { value: "Updated task" } })
@@ -1258,7 +1258,7 @@ describe("EditTodoModal", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Category name" }), { target: { value: "Planning" } })
     await user.click(screen.getByRole("radio", { name: "Custom colour" }))
     expect(screen.getByRole("radio", { name: "Custom colour" })).toHaveAttribute("aria-expanded", "true")
-    fireEvent.change(document.body.querySelector('input[maxlength="6"]') as HTMLInputElement, {
+    fireEvent.change(screen.getByRole("textbox", { name: "Hex colour" }), {
       target: { value: "654321" },
     })
     // Submit category creation inside the popover
@@ -1378,7 +1378,7 @@ describe("EditTodoModal — opened into title editing", () => {
     open({ onSave, onClose })
     await settleFocus()
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-    fireEvent.click(screen.getByRole("heading", { level: 1 }))
+    fireEvent.click(screen.getByRole("button", { name: "Edit task title" }))
     const field = screen.getByDisplayValue("Write coverage tests")
     fireEvent.compositionStart(field)
     fireEvent.change(field, { target: { value: "新しい題名" } })

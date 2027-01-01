@@ -1,4 +1,3 @@
-import { useState } from "react"
 import { ArrowUpRight, ChevronDown } from "lucide-react"
 import { useEnter } from "@/components/animated/entrance"
 import { FIELD_LABEL_CLASS } from "@/components/ui/field-label"
@@ -6,7 +5,7 @@ import { formatDay } from "@/lib/calendar-date"
 import { UI_LOCALE } from "@/lib/datetime"
 import { countFor, type StatisticsFilter, type TaskStatistics } from "@/lib/task-statistics"
 import { cn } from "@/lib/utils"
-import { chartKey, Disclosure } from "./chart-controls"
+import { chartKey, Disclosure, useDisclosure } from "./chart-controls"
 
 export const panel = "min-w-0 rounded-xl border border-line bg-paper p-4 shadow-sm sm:p-6 lg:p-8"
 export const linkStyle = "inline-flex min-h-11 items-center gap-1 rounded-sm text-body-sm font-semibold text-accent underline-offset-4 decoration-transparent underline transition-colors duration-fast hover:decoration-current focus-visible:decoration-current active:bg-paper-sunken motion-reduce:transition-none"
@@ -37,8 +36,8 @@ function ArchiveBar({ index, active, fraction }: { index: number; active: boolea
 
 export function ArchiveChart({ report, filter, select }: Props) {
   // Defer both sets of daily controls until first opened.
-  const [table, showTable] = useState<boolean>()
-  const [calendar, showCalendar] = useState<boolean>()
+  const table = useDisclosure("archive-table")
+  const calendar = useDisclosure("archive-calendar")
   const weekly = report.days.length === 28
   const days = report.days
   const represented = days.filter(day => day.closed > 0).length
@@ -120,14 +119,13 @@ export function ArchiveChart({ report, filter, select }: Props) {
       </dl>
       {weekly && (
         <div className="mb-2 border-t border-line">
-          <button type="button" className={linkStyle} aria-expanded={!!calendar} aria-controls="archive-calendar"
-            onClick={() => showCalendar(!calendar)}>
-            {calendar ? "Hide daily map" : "Explore 28 days"}
+          <button type="button" className={linkStyle} {...calendar.button}>
+            {calendar.open ? "Hide daily map" : "Explore 28 days"}
             <ChevronDown size={16} aria-hidden className={cn("transition-transform duration-fast motion-reduce:transition-none",
-              calendar && "rotate-180")} />
+              calendar.open && "rotate-180")} />
           </button>
-          <Disclosure id="archive-calendar" open={calendar}>
-            {calendar !== undefined && <div className="mb-4 grid grid-cols-7 gap-1 p-1" role="group" aria-label="Daily map">
+          <Disclosure {...calendar.panel}>
+            {calendar.open !== undefined && <div className="mb-4 grid grid-cols-7 gap-1 p-1" role="group" aria-label="Daily map">
               {days.slice(0, 7).map(d => (
                 <span key={d.date} className="py-1 text-center text-caption font-medium text-ink-muted">
                   {formatDay(d.date, { weekday: "narrow" })}
@@ -139,6 +137,7 @@ export function ArchiveChart({ report, filter, select }: Props) {
                   <button type="button" key={date} aria-pressed={active} aria-controls="task-detail"
                     tabIndex={i === mapEntry ? 0 : -1}
                     onKeyDown={e => {
+                      calendar.onEscape(e)
                       const next = chartKey(e, i, days.length, 7)
                       if (next !== undefined) select({ bucket: "closedDay", date: days[next].date })
                     }}
@@ -162,18 +161,19 @@ export function ArchiveChart({ report, filter, select }: Props) {
           onClick={() => select({ bucket: "closedWindow" })}>
           All {report.closedInWindow} {report.closedInWindow === 1 ? "task" : "tasks"} <ArrowUpRight size={16} aria-hidden />
         </button>
-        <button className={linkStyle} aria-expanded={!!table} aria-controls="archive-table" onClick={() => showTable(!table)}>
-          {table ? "Hide table" : "View table"} <ChevronDown size={16} aria-hidden
-            className={cn("transition-transform duration-fast motion-reduce:transition-none", table && "rotate-180")} />
+        <button type="button" className={linkStyle} {...table.button}>
+          {table.open ? "Hide table" : "View table"} <ChevronDown size={16} aria-hidden
+            className={cn("transition-transform duration-fast motion-reduce:transition-none", table.open && "rotate-180")} />
         </button>
       </div>
-      <Disclosure id="archive-table" open={table}>
-        {table !== undefined && <div className="max-h-96 overflow-y-auto p-1"><table className="w-full text-left text-body-sm tabular-nums">
+      <Disclosure {...table.panel}>
+        {table.open !== undefined && <div className="max-h-96 overflow-y-auto p-1"><table className="w-full text-left text-body-sm tabular-nums">
           <caption className="sr-only">Daily archive totals in {report.timeZone}</caption>
           <thead className="sticky top-0 bg-paper"><tr><th scope="col" className="py-2">Date</th><th scope="col" className="text-right">Closed</th></tr></thead>
           <tbody>{days.map(d => (
             <tr key={d.date} className="border-t border-line transition-colors duration-fast focus-within:bg-paper-sunken hover:bg-paper-sunken motion-reduce:transition-none">
               <th scope="row"><button className={cn(linkStyle, "w-full scroll-mt-12 text-left aria-pressed:decoration-current")}
+                onKeyDown={table.onEscape}
                 aria-controls="task-detail" aria-pressed={filter.bucket === "closedDay" && filter.date === d.date}
                 onClick={() => select({ bucket: "closedDay", date: d.date })}>
                 {fullDay(d.date)}

@@ -119,9 +119,14 @@ export function ColorPicker({ value, onChange }: ColorPickerProps) {
     emitColor(h, sat, bri)
   }
 
-  // Hex input (value arrives without the leading "#" because the input strips it)
-  const handleHexInput = (rawWithoutHash: string) => {
-    const raw = "#" + rawWithoutHash
+  // Autofill can replace the full string without dispatching a paste event.
+  // Check the replacement here. A native maxlength can truncate a selected
+  // value to a single hash as the opening panel scrolls the field into view.
+  const handleHexInput = (input: string) => {
+    if (input.length > 7) return
+    const digits = input.replace(/^#/, "")
+    if (digits.length > 6) return
+    const raw = "#" + digits
     setHexInput(raw)
     if (isValidHex(raw)) {
       const [h, s, v] = hexToHsv(raw)
@@ -188,10 +193,10 @@ export function ColorPicker({ value, onChange }: ColorPickerProps) {
       </div>
 
       {/* ── Hue slider ── */}
-      <div style={{ position: "relative", height: 14 }}>
+      <div className="relative my-0 h-11 rounded-sm has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus">
         {/* Rainbow strip */}
         <div style={{
-          position: "absolute", inset: 0, borderRadius: 7,
+          position: "absolute", inset: "15px 0", borderRadius: 7,
           background: "linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)",
         }} />
         {/* Thumb */}
@@ -212,6 +217,8 @@ export function ColorPicker({ value, onChange }: ColorPickerProps) {
         {/* Invisible range input for interaction */}
         <input
           type="range"
+          aria-label="Hue"
+          aria-valuetext={`${hue}°`}
           min="0"
           max="360"
           value={hue}
@@ -237,18 +244,24 @@ export function ColorPicker({ value, onChange }: ColorPickerProps) {
         }} />
         {/* Hex input. The grey box IS the field: its edge turns ink with a halo while the
             input inside has focus (globals.css `.field-shell`), and the input draws nothing. */}
-        <div className="field-shell flex flex-1 items-center rounded-sm border border-line bg-gray-100 px-2.5">
+        <div className="field-shell flex min-w-0 flex-1 items-center rounded-sm border border-line bg-paper px-2.5">
           <span style={{ fontSize: 12, fontWeight: 700, color: "var(--pl-ink-muted)", marginRight: 2 }}>#</span>
           <input
             value={hexInput.replace("#", "")}
             onChange={(e) => handleHexInput(e.target.value)}
-            maxLength={6}
+            onPaste={event => {
+              const text = event.clipboardData.getData("text/plain").trim()
+              if (!isValidHex(text)) return
+              // Replace a previous selection even if the cursor is at its end.
+              event.preventDefault()
+              handleHexInput(text)
+            }}
             spellCheck={false}
             aria-label="Hex colour"
-            className="field-naked"
+            className="field-naked h-11 min-w-0 text-body sm:text-body-sm"
             style={{
               flex: 1, border: "none", background: "transparent",
-              fontSize: 12, fontWeight: 700, color: "var(--pl-ink)", fontFamily: "monospace", letterSpacing: "0.04em",
+              fontWeight: 700, color: "var(--pl-ink)", fontFamily: "monospace", letterSpacing: "0.04em",
               padding: "8px 0",
             }}
           />
@@ -263,7 +276,7 @@ export function ColorPicker({ value, onChange }: ColorPickerProps) {
         }}>
           Presets
         </div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(44px,1fr))] justify-items-center gap-y-1">
           {CATEGORY_COLOR_SWATCHES.map((c) => {
             const isActive = value.toLowerCase() === c.toLowerCase()
             return (
@@ -271,21 +284,13 @@ export function ColorPicker({ value, onChange }: ColorPickerProps) {
                 key={c}
                 type="button"
                 aria-label={`Color ${c}`}
+                aria-pressed={isActive}
                 onClick={() => onChange(c)}
-                style={{
-                  width: 22, height: 22,
-                  borderRadius: "50%",
-                  border: "none",
-                  cursor: "pointer",
-                  background: c,
-                  flexShrink: 0,
-                  boxShadow: isActive
-                    ? `0 0 0 2px white, 0 0 0 3.5px ${c}`
-                    : "0 1px 3px rgba(0,0,0,0.18)",
-                  transform: isActive ? "scale(1.15)" : "scale(1)",
-                  transition: "box-shadow 100ms, transform 100ms",
-                }}
-              />
+                className="group/preset grid h-11 w-11 place-items-center rounded-full border-2 border-transparent transition-colors duration-fast hover:bg-paper aria-pressed:border-ink"
+              >
+                <span aria-hidden className="h-7 w-7 rounded-full shadow-sm transition-transform duration-fast ease-emphasized motion-safe:group-hover/preset:scale-110 motion-safe:group-active/preset:scale-95"
+                  style={{ backgroundColor: c }} />
+              </button>
             )
           })}
         </div>

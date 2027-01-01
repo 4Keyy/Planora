@@ -69,13 +69,9 @@ export interface OverlayProps {
 function OriginBackdrop({ open, ...props }: Omit<HTMLMotionProps<"div">, "animate" | "initial"> & { open: boolean }) {
   const controls = useAnimationControls()
   useLayoutEffect(() => {
-    if (open) {
-      controls.set({ opacity: 0 })
-      void controls.start({ opacity: 1 }, TWEEN_FAST)
-    } else {
-      controls.stop()
-      void controls.start({ opacity: 0 }, TWEEN_FAST)
-    }
+    // Reverse a pending exit at its current opacity. Only a fresh mount starts at zero.
+    controls.stop()
+    void controls.start({ opacity: open ? 1 : 0 }, TWEEN_FAST)
   }, [open, controls])
 
   return <motion.div {...props} initial={{ opacity: 0 }} animate={controls} style={{ animation: "none" }} />
@@ -224,15 +220,15 @@ export function Overlay({
     tabIndex: -1,
     "data-state": presenceProps["data-state"],
     className: cn(
-      "relative z-modal max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-paper shadow-xl outline-none will-change-[transform,opacity]",
+      "relative z-modal max-h-[90dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-xl bg-paper shadow-xl outline-none will-change-[transform,opacity]",
       className,
     ),
   }
   const content = (
     <>
       {!hideHeader && title ? (
-        <div className="flex items-start justify-between gap-4 p-6 pb-0">
-          <div>
+        <div className="px-4 pt-4 sm:px-6 sm:pt-6">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
             <h2 id={titleId} className="text-title-sm font-bold tracking-tight text-ink">
               {title}
             </h2>
@@ -249,7 +245,7 @@ export function Overlay({
   return (
     <ModalPortal>
       {mounted && (
-        <div className={cn("fixed inset-0 z-modal flex items-center justify-center p-4", !open && "pointer-events-none")}>
+        <div inert={!open} className={cn("fixed inset-0 z-modal flex items-center justify-center p-4", !open && "pointer-events-none")}>
           <OriginBackdrop open={open} {...backdropProps} />
           <OriginDialog
             open={open}

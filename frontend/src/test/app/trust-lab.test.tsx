@@ -47,6 +47,8 @@ describe("the reliability and privacy block", () => {
     render(<TrustLab />)
     const first = tab("Undo sends nothing")
     first.focus()
+    expect(fireEvent.keyDown(first, { key: "ArrowLeft", altKey: true })).toBe(true)
+    expect(first).toHaveFocus()
     fireEvent.keyDown(first, { key: "ArrowDown" })
     expect(tab("Saves as you type")).toHaveAttribute("aria-selected", "true")
     expect(tab("Saves as you type")).toHaveFocus()

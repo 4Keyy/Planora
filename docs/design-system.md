@@ -1205,6 +1205,20 @@ Some source comments and the focus contract's test title still use the older
 Source scanners and fixture-backed browser runs are partial checks, not a WCAG
 conformance or assistive-technology certification.
 
+### Dialogs, popovers and compact controls
+
+In a modal, Tab and Shift+Tab wrap among the visible, enabled controls of the
+top dialog. A closing overlay becomes inert as its exit starts. The original
+control regains focus if available. A date popover can dismiss on Tab at its
+boundary, while a modal keeps focus until dismissed. Escape reaches the
+innermost editor first. Allow composition to finish before handling it.
+
+Standard overlay headings and content share a 16 px inset below `sm` and 24 px
+from `sm`. Confirmation actions stack below 380 px. Give icon actions a real
+44 px target and leave long names room to wrap. In narrow search palettes the
+five section labels remain visible with result counts below them. The deadline
+shortcuts can scroll independently when the whole set exceeds one line.
+
 ### The focus indicator is declared once, and nothing may suppress it
 
 `globals.css` paints it, for every focusable element, through a `:where()` selector

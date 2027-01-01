@@ -164,7 +164,9 @@ function Workspace({ journal, afterSave, draft, setDraft, draftWeek, setDraftWee
   const monday = addDays(endOfWeek(today), -6)
   const editingPlan = !!draft && !plan && journal.phase === "ready"
   const planPicker = useExitPresence(editingPlan)
-  function choose(mode: "timer" | "plan") {
+  function choose(mode: "timer" | "plan", trigger: HTMLButtonElement) {
+    // Preserve a return target even when tapping a button does not focus it.
+    trigger.focus({ preventScroll: true })
     setDialogRun(n => n + 1)
     if (mode === "timer") setChoosingTimer(true)
     else {
@@ -224,7 +226,7 @@ function Workspace({ journal, afterSave, draft, setDraft, draftWeek, setDraftWee
                     </Button>
                   </div>
                   <div className="flex w-full items-center justify-between gap-3 sm:w-auto">
-                    <Button variant="ghost" className="px-3" disabled={saving} loading={pending?.action === "switch"} onClick={() => choose("timer")}>
+                    <Button variant="ghost" className="px-3" disabled={saving} loading={pending?.action === "switch"} onClick={event => choose("timer", event.currentTarget)}>
                       <ArrowRightLeft size={16} aria-hidden /> Switch task
                     </Button>
                     <Button variant="ghost" size="icon" aria-label="Delete active session" disabled={saving} loading={deleting === active.id}
@@ -233,7 +235,7 @@ function Workspace({ journal, afterSave, draft, setDraft, draftWeek, setDraftWee
                 </>
               ) : (
                 <Button disabled={saving} className="w-full sm:w-auto" loading={pending?.action === "start" && submitted?.viaPicker}
-                  onClick={() => choose("timer")}><Play size={16} aria-hidden /> Choose task</Button>
+                  onClick={event => choose("timer", event.currentTarget)}><Play size={16} aria-hidden /> Choose task</Button>
               )}
             </div>
           </section>
@@ -313,7 +315,7 @@ function Workspace({ journal, afterSave, draft, setDraft, draftWeek, setDraftWee
                   Pick open tasks for the week. Your list stays fixed, even if a deadline moves.
                 </p>
                 <Button variant="outline" className="mt-auto w-full self-start sm:w-auto" disabled={saving} loading={pending?.action === "plan"}
-                  onClick={() => choose("plan")}>Plan this week</Button>
+                  onClick={event => choose("plan", event.currentTarget)}>Plan this week</Button>
               </>
             )}
           </section>
