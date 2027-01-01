@@ -12,6 +12,7 @@ namespace Planora.Collaboration.Infrastructure.Persistence.Configurations
             builder.HasKey(x => x.Id);
 
             builder.Property(x => x.TaskId).IsRequired();
+            builder.HasIndex(x => x.DotRequestId).IsUnique().HasFilter("\"DotRequestId\" IS NOT NULL");
             builder.Property(x => x.AuthorId).IsRequired();
             builder.Property(x => x.SourceSubtaskId).IsRequired(false);
 

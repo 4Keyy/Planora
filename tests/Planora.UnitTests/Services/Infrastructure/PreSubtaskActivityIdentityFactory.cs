@@ -49,6 +49,7 @@ public sealed class PreSubtaskActivityIdentityModelCustomizer(ModelCustomizerDep
         comment.Ignore(value => value.SystemActorNameLength);
         comment.Ignore(value => value.Format);
         comment.Ignore(value => value.Revision);
+        comment.Ignore(value => value.DotRequestId);
     }
 }
 
@@ -67,6 +68,8 @@ public sealed class PreSubtaskActivityIdentityFactoryTests
         Assert.Null(legacy.Database.GetConnectionString());
         Assert.NotNull(currentComment.FindProperty(nameof(Comment.SourceSubtaskId)));
         Assert.Null(legacyComment.FindProperty(nameof(Comment.SourceSubtaskId)));
+        Assert.NotNull(currentComment.FindProperty(nameof(Comment.DotRequestId)));
+        Assert.Null(legacyComment.FindProperty(nameof(Comment.DotRequestId)));
         Assert.NotSame(current.GetService<IModelSource>(), legacy.GetService<IModelSource>());
 
         CollaborationFixtureAssertions.MatchesMigration(legacy, CollaborationDatabaseStartup.ReplyReferencesMigrationId);

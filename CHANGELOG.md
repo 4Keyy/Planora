@@ -6,6 +6,7 @@ All notable changes to Planora are documented here. Format follows [Keep a Chang
 
 ### Added
 
+- The [official Planora MCP server](https://github.com/4Keyy/Planora-MCP) can start and stop with the Windows launcher. A verified Dot comment shows who requested it. Collaboration checks the signature, requester and task access before saving the message.
 - Invite a friend from a private task and deliver an interactive card in chat. Clear earlier sign-ins from the profile while preserving security records.
 - Explore the running total and deadline mix in Insights and jump to the busiest day in Focus.
 - Direct task sharing is limited to 12 distinct non-empty friend IDs on create, audience update and duplicate; All friends remains unlimited. Requests above the limit return `400` (`InvalidArgument` over gRPC). Existing larger audiences remain readable and metadata updates and inherited sharing still work. Clients editing such an audience must reduce it to 12 friends or choose All friends before submitting the list.

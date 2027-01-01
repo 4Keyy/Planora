@@ -95,6 +95,21 @@ function serve(comments: TodoComment[], subtasks: Todo[] = []) {
 // Pointer tests position the mouse explicitly before clicking.
 const hoverUser = () => userEvent.setup({ skipHover: true })
 
+it("keeps verified agent messages distinct from ordinary own messages", async () => {
+  serve([message({
+    authorId: ME, authorName: "Grace Hopper", isOwn: true,
+    agent: { id: "planora.dot", name: "Dot", verified: true, requestedById: ME, requestedByName: "Grace Hopper" },
+  })])
+  renderFeed()
+  expect(await screen.findByRole("img", { name: "Verified Planora agent" })).toBeVisible()
+  expect(screen.getByText("Grace Hopper")).toBeVisible()
+  expect(screen.queryByRole("button", { name: "Edit message" })).toBeNull()
+  expect(screen.getByRole("button", { name: "Delete message" })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole("button", { name: "Reply" }))
+  await waitFor(() => expect(screen.getByText("Dot (Grace Hopper)")).toBeVisible())
+  expect(screen.getAllByText("DO")).toHaveLength(2)
+})
+
 function subtaskConversation() {
   const reply = message({
     id: "reply", content: "Venue reply", replyToType: "subtask", replyToId: "s-1", replyToPreview: "Original venue",

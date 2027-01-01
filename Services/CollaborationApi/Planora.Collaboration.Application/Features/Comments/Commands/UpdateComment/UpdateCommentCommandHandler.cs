@@ -56,7 +56,7 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.UpdateCom
             if (!access.HasAccess)
                 throw new ForbiddenException("You do not have access to this task");
 
-            if (userId != comment.AuthorId)
+            if (userId != comment.AuthorId || request.IsDot != comment.DotRequestId.HasValue)
                 throw new ForbiddenException("Only the author can edit this comment");
 
             // Legacy requests can edit plain comments only. Never reinterpret or silently
@@ -83,11 +83,13 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.UpdateCom
             var profiles = await _userService.GetUserProfilesAsync(idsToResolve, cancellationToken);
 
             var targetDeleted = comment.ReplyToDeleted;
+            var quotedDot = false;
             var preview = comment.ReplyToPreview;
             if (comment.ReplyToType == ReplyTargetType.Comment && comment.ReplyToId is Guid quotedId)
             {
                 var target = await _commentRepository.GetByIdAsync(quotedId, cancellationToken);
                 targetDeleted = target is null || target.IsDeleted || target.TaskId != request.TaskId;
+                quotedDot = !targetDeleted && target!.DotRequestId.HasValue;
                 preview = targetDeleted ? null : target!.GetQuotePreview();
             }
 
@@ -136,12 +138,13 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.UpdateCom
                 },
                 ReplyToId: comment.ReplyToId,
                 ReplyToAuthorId: comment.ReplyToAuthorId,
-                ReplyToAuthorName: replyAuthorName,
-                ReplyToAuthorAvatarUrl: replyAuthorAvatarUrl,
+                ReplyToAuthorName: quotedDot ? AgentAttribution.DotLabel(replyAuthorName) : replyAuthorName,
+                ReplyToAuthorAvatarUrl: quotedDot ? null : replyAuthorAvatarUrl,
                 ReplyToPreview: targetDeleted ? null : preview,
                 ReplyToDeleted: targetDeleted,
                 Format: comment.Format ?? Comment.Plain,
-                Revision: comment.Revision));
+                Revision: comment.Revision,
+                Agent: AgentAttribution.From(comment.DotRequestId, userId, authorName)));
         }
     }
 }

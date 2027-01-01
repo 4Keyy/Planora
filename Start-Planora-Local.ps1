@@ -62,6 +62,9 @@
     Start everything, verify health endpoints, then shut down. Intended for
     CI / smoke tests. Exit code is non-zero if any service failed its check.
 
+.PARAMETER SkipMcp
+    Skip the optional per-user Planora MCP service and its Dot key for this run.
+
 .PARAMETER SkipFrontend
     Start the backend stack only; do not launch the Next.js frontend.
 
@@ -152,6 +155,8 @@ param(
     [switch]$ExitAfterHealthCheck,
     # Do not start the Next.js frontend (backend-only run).
     [switch]$SkipFrontend,
+
+    [switch]$SkipMcp,
     # Do not open the browser once the frontend is healthy.
     [switch]$NoBrowser,
     # Reuse existing build output - skip the dotnet build step (fastest iteration).
@@ -343,11 +348,12 @@ function Show-Usage {
     Write-Host "  Health-gated startup; Ctrl+C stops this run's tracked jobs. Data volumes are preserved."
     Write-Host ""
     Write-Host "${BOLD}USAGE${RESET}"
-    Write-Host "  .\Start-Planora-Local.ps1 [-Clean] [-SkipBuild] [-SkipFrontend] [-NoBrowser]"
+    Write-Host "  .\Start-Planora-Local.ps1 [-Clean] [-SkipBuild] [-SkipFrontend] [-SkipMcp] [-NoBrowser]"
     Write-Host "                            [-Lan] [-Prod] [-ExitAfterHealthCheck] [-Stop] [-Help]"
     Write-Host ""
     Write-Host "${BOLD}OPTIONS${RESET}"
     Write-Host "  -Clean                 Wipe bin/obj/.next, restore, rebuild infra images (data preserved)."
+    Write-Host "  -SkipMcp               Skip the optional local Planora MCP service."
     Write-Host "  -SkipBuild             Reuse existing build output - skip 'dotnet build' (fastest restart)."
     Write-Host "  -SkipFrontend          Start the backend + gateway only; do not start the frontend."
     Write-Host "  -NoBrowser             Do not open the browser when the frontend is ready."
@@ -457,6 +463,8 @@ foreach ($svcName in $ServiceDefs.Keys) {
 $PortServiceNames[$FrontendPort] = "frontend"
 # Service names in reverse startup order for job termination.
 $ShutdownOrder    = @($ServiceDefs.Keys) ; [array]::Reverse($ShutdownOrder)
+$ShutdownOrder = @('planora-mcp') + $ShutdownOrder
+$script:LocalMcp = $null
 
 # ---------------------------------------------------------------------------
 #  -Help: print usage and exit before any side effects (no log file created)
@@ -488,6 +496,7 @@ Start-Transcript -Path $LogFile -Append | Out-Null
 function Import-LauncherModules {
     $requiredModules = @(
         @{ Name = "PidManager";    Path = (Join-Path $RepoRoot "scripts/PidManager.psm1") }
+        @{ Name = "LocalMcp";      Path = (Join-Path $RepoRoot "scripts/LocalMcp.psm1") }
         @{ Name = "PortChecker";   Path = (Join-Path $RepoRoot "scripts/PortChecker.psm1") }
         @{ Name = "HealthChecker"; Path = (Join-Path $RepoRoot "scripts/HealthChecker.psm1") }
     )
@@ -1151,10 +1160,14 @@ function Start-DotnetService {
     # Only the API wrapper inherits the override. Leave gateway and frontend alone.
     $holdApi = $RetentionHold -and $Name -ne 'api-gateway'
     $previousRetention = $env:Retention__Enabled
+    $useDot = $Name -eq 'collaboration-api' -and $script:LocalMcp -and $script:LocalMcp.PublicKey
+    $previousPublicKey = $env:AgentComments__DotPublicKey
     try {
+        if ($useDot) { $env:AgentComments__DotPublicKey = $script:LocalMcp.PublicKey }
         if ($holdApi) { Set-Item -LiteralPath Env:Retention__Enabled -Value 'false' -ErrorAction Stop }
         $wrapperId = Start-TrackedService -ServiceName $Name -Mode Local -RunId $script:LaunchId -Command $cmd -WorkingDirectory $RepoRoot
     } finally {
+        if ($useDot) { $env:AgentComments__DotPublicKey = $previousPublicKey }
         if ($holdApi) { $env:Retention__Enabled = $previousRetention }
     }
     if ($wrapperId -isnot [int] -or $wrapperId -le 4) { throw "Cannot confirm launch of $Name." }
@@ -1496,6 +1509,11 @@ if ($SkipBuild) {
 
 $exitCode = 0
 try {
+    if (-not $SkipMcp) {
+        try { $script:LocalMcp = Get-LocalMcpInstallation -Checkout $RepoRoot }
+        catch { Write-Warn "Planora MCP installation could not be verified. Reinstall it to enable local tools." }
+    }
+
     # -- Step 6: Start .NET backend services -------------------------------------
     Write-Host ""
     Write-Step "Starting .NET backend services..."
@@ -1525,6 +1543,20 @@ try {
     # -- Step 8: Wait for health endpoints ---------------------------------------
     Write-Host ""
     $healthResults = Invoke-AllHealthChecks
+    if ($script:LocalMcp) {
+        $readyForMcp = @($healthResults | Where-Object {
+            $_.ServiceName -in @('api-gateway','auth-api') -and $_.Status -eq 'Healthy'
+        })
+        if ($readyForMcp.Count -eq 2) {
+            try {
+                $mcpStatus = Start-LocalMcp -Installation $script:LocalMcp -RunId $script:LaunchId
+                Write-OK "Planora MCP ready ($($mcpStatus.tools) tools, local pipe)"
+                if (-not $mcpStatus.linked) {
+                    Write-Info "Connect your account once from Planora-MCP with .\windows\Manage.ps1 Connect"
+                }
+            } catch { Write-Warn "Planora MCP did not start. Check the local installation and try again." }
+        } else { Write-Warn "Planora MCP skipped because the gateway or authentication service is unavailable." }
+    }
 
     # -- Step 9: Open browser (if frontend is healthy) ---------------------------
     $frontendHealthy = $healthResults | Where-Object { $_.ServiceName -eq "frontend" -and $_.Status -eq "Healthy" }

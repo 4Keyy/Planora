@@ -1310,6 +1310,12 @@ Allow friends to claim participation slots on public or shared tasks. The task o
 
 ## Task Comments (Collaboration Service)
 
+A verified **Dot ✓ (name)** comment records a message sent through the
+[official MCP integration](https://github.com/4Keyy/Planora-MCP).
+The name identifies the account that requested the action. Its existing
+permissions govern which threads Dot can use. The requester can delete a post.
+Editing it requires the same account, a new signed request and the current revision.
+
 ### Purpose
 
 Provide a persistent discussion timeline on public and shared tasks: user comments, the

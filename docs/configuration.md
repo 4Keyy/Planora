@@ -237,6 +237,20 @@ whole seconds, including zero, to cover the last blocked second. The fallback is
 
 ## Service Ports
 
+The [optional MCP service](https://github.com/4Keyy/Planora-MCP) uses a Windows
+named pipe and this checkout's gateway on loopback port 5132. The local launcher
+looks for `%LOCALAPPDATA%\Planora\Mcp\installation.json` and checks the checkout,
+installed entry point and public key. It never installs dependencies at startup.
+A missing installation leaves the usual startup unchanged. A failed check
+disables the integration for that run and prints a warning.
+
+With the comment permission, the launcher supplies `AgentComments__DotPublicKey`
+(SPKI PEM, P-256) to Collaboration only. Keep the private key in the MCP
+installation. Other deployments configure the public key on Collaboration
+separately. Without it, the [Dot routes](API.md#verified-dot-comments) reject
+signed writes. The local MCP process uses a restricted environment and stops
+with the launcher. Use `-SkipMcp` to disable automatic startup.
+
 | Service | Local appsettings / Ocelot target | Docker host port | Notes |
 |---|---:|---:|---|
 | Frontend | `3000` | not in Compose | Next.js dev server. |

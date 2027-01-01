@@ -112,6 +112,17 @@ For a clean rebuild, use the command for your launch mode.
 `-Clean` rebuilds artifacts or images and preserves data volumes.
 It does not protect uploads stored only in a container's writable layer.
 
+### Optional MCP integration
+
+Install the [official Planora MCP server](https://github.com/4Keyy/Planora-MCP)
+once for this checkout, then start Planora locally as usual. On Windows the
+launcher waits for the gateway and Auth health checks and reports how many tools
+the service exposes. Complete the first sign-in in a separate terminal with
+`windows/Manage.ps1 Connect` from the MCP checkout. Use `windows/Manage.ps1 Status`
+to check discovery. The local service works with `-Prod` and `-SkipFrontend`.
+It has no LAN listener. Pass `-SkipMcp` to skip it for this run.
+The Docker launcher stays independent.
+
 ### Stopping and help
 
 Both launchers also accept `-Stop` and `-Help`:

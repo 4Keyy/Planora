@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Planora.BuildingBlocks.Application.Context;
 using Planora.BuildingBlocks.Application.Pagination;
 using Planora.Collaboration.Application.DTOs;
 using Planora.Collaboration.Application.Features.Comments.Commands.AddComment;
@@ -19,12 +22,14 @@ namespace Planora.Collaboration.Api.Controllers
     public sealed class CommentsController : ControllerBase
     {
         private readonly IMediator _mediator;
-        private readonly ILogger<CommentsController> _logger;
+        private readonly ICurrentUserContext _user;
+        private readonly IConfiguration _configuration;
 
-        public CommentsController(IMediator mediator, ILogger<CommentsController> logger)
+        public CommentsController(IMediator mediator, ICurrentUserContext user, IConfiguration configuration)
         {
             _mediator = mediator;
-            _logger = logger;
+            _user = user;
+            _configuration = configuration;
         }
 
         [HttpGet("{taskId}")]
@@ -39,6 +44,68 @@ namespace Planora.Collaboration.Api.Controllers
             var result = await _mediator.Send(new GetCommentsQuery(taskId, pageNumber, pageSize), cancellationToken);
             if (result.IsFailure)
                 return BadRequest(result.Error);
+            return Ok(result.Value);
+        }
+
+        private const int AgentBodyLimit = 32 * 1024;
+        private static readonly JsonSerializerOptions AgentJson = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            AllowDuplicateProperties = false,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+        };
+
+        private Guid? VerifyDot(Guid taskId, Guid? commentId, JsonElement message)
+        {
+            var key = _configuration["AgentComments:DotPublicKey"];
+            return DotProof.Verify(key, Request.Headers["X-Planora-Dot"].ToString(), _user.UserId,
+                taskId, commentId, message.GetRawText(), DateTimeOffset.UtcNow);
+        }
+
+        [HttpPost("{taskId:guid}/agents/dot")]
+        [RequestSizeLimit(AgentBodyLimit)]
+        [ProducesResponseType(StatusCodes.Status201Created)]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
+        [ProducesResponseType(StatusCodes.Status409Conflict)]
+        [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
+        public async Task<ActionResult<CommentDto>> AddDotComment(
+            [FromRoute] Guid taskId, [FromBody] JsonElement message, CancellationToken cancellationToken)
+        {
+            if (VerifyDot(taskId, null, message) is not { } id) return StatusCode(StatusCodes.Status403Forbidden);
+            AddCommentRequest? request;
+            try { request = message.Deserialize<AddCommentRequest>(AgentJson); }
+            catch (JsonException) { return BadRequest(); }
+            if (request?.Content is null) return BadRequest();
+            var result = await _mediator.Send(new AddCommentCommand(taskId, request.Content,
+                request.ReplyTo?.Type, request.ReplyTo?.Id, request.Format, id), cancellationToken);
+            if (result.Error?.Type == Planora.BuildingBlocks.Domain.ErrorType.Conflict)
+                return Conflict(result.Error);
+            if (result.IsFailure) return BadRequest(result.Error);
+            return StatusCode(StatusCodes.Status201Created, result.Value);
+        }
+
+        [HttpPut("{taskId:guid}/{commentId:guid}/agents/dot")]
+        [RequestSizeLimit(AgentBodyLimit)]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
+        [ProducesResponseType(StatusCodes.Status409Conflict)]
+        [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
+        public async Task<ActionResult<CommentDto>> EditDotComment(
+            [FromRoute] Guid taskId, [FromRoute] Guid commentId,
+            [FromBody] JsonElement message, CancellationToken cancellationToken)
+        {
+            if (!VerifyDot(taskId, commentId, message).HasValue) return StatusCode(StatusCodes.Status403Forbidden);
+            UpdateCommentRequest? request;
+            try { request = message.Deserialize<UpdateCommentRequest>(AgentJson); }
+            catch (JsonException) { return BadRequest(); }
+            if (request?.Content is null || request.ExpectedRevision is null) return BadRequest();
+            var result = await _mediator.Send(new UpdateCommentCommand(taskId, commentId,
+                request.Content, request.Format, request.ExpectedRevision, IsDot: true), cancellationToken);
+            if (result.Error?.Type == Planora.BuildingBlocks.Domain.ErrorType.Conflict)
+                return Conflict(result.Error);
+            if (result.IsFailure) return BadRequest(result.Error);
             return Ok(result.Value);
         }
 

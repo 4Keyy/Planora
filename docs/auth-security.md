@@ -267,6 +267,15 @@ Code:
 
 ## Authorization And Roles
 
+[Dot comment writes](API.md#verified-dot-comments) require the user's regular
+authorization and an additional P-256 signature checked by Collaboration.
+The server derives the requester from the authenticated identity. Each create
+has a unique request ID. Each edit requires an attributed comment and matching
+revision. The badge identifies the integration that submitted the post.
+It provides no independent evidence of a human reviewing the content.
+The Windows integration uses a dedicated sign-in. Keep the profile private
+and disconnect the session before handing the machine to another person.
+
 Most APIs require `[Authorize]`. Admin-only endpoints are marked with `[Authorize(Roles = "Admin")]`.
 
 Confirmed admin-only routes:

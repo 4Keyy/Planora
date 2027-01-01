@@ -1,4 +1,5 @@
 using System.Data;
+using Npgsql;
 using Planora.Collaboration.Application.Services;
 using Planora.Collaboration.Domain.Enums;
 
@@ -76,6 +77,12 @@ public sealed class BranchTimeline(
             if (result == TimelineAppendResult.Added)
                 db.ChangeTracker.AcceptAllChanges();
             return result;
+        }
+        catch (DbUpdateException ex) when (comment.DotRequestId.HasValue && ex.InnerException is PostgresException
+               { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_comments_DotRequestId" })
+        {
+            // The transaction has rolled back, including every staged delivery for this attempt.
+            return TimelineAppendResult.AlreadyAdded;
         }
         finally
         {

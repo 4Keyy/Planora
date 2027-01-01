@@ -161,6 +161,7 @@ export type TodoComment = {
   id: string
   todoItemId: string
   authorId: string
+  agent?: { id: string; name: string; verified: boolean; requestedById: string; requestedByName: string } | null
   authorName: string
   authorAvatarUrl?: string | null
   content: string

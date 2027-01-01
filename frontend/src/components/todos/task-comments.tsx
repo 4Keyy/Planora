@@ -1,5 +1,6 @@
 "use client"
 
+import { CommentAuthor, isDot } from "./comment-author"
 import { useEffect, useRef, useState } from "react"
 import { Pencil, Trash2, Send } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -247,8 +248,8 @@ function CommentThread({ todoId, isOwner, canComment, refreshKey }: TaskComments
                 {/* Avatar column */}
                 <div className="flex-shrink-0 pt-0.5">
                   <Avatar
-                    src={c.authorAvatarUrl}
-                    firstName={c.authorName}
+                    src={isDot(c) ? null : c.authorAvatarUrl}
+                    firstName={isDot(c) ? "Dot" : c.authorName}
                     size={22}
                     className="rounded-full"
                   />
@@ -257,7 +258,7 @@ function CommentThread({ todoId, isOwner, canComment, refreshKey }: TaskComments
                 {/* Content column */}
                 <div className="flex-1 min-w-0 flex flex-col gap-0.5">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-caption font-semibold text-gray-800">{c.authorName}</span>
+                  <span className="min-w-0 text-caption font-semibold text-gray-800"><CommentAuthor comment={c} /></span>
                   <span className="text-caption text-ink-muted shrink-0">
                     {formatRelative(c.createdAt)}
                     {c.isEdited && " · edited"}
@@ -293,7 +294,7 @@ function CommentThread({ todoId, isOwner, canComment, refreshKey }: TaskComments
 
                 {(c.isOwn || isOwner) && editingId !== c.id && (
                   <div className="flex gap-1 mt-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
-                    {c.isOwn && (
+                    {c.isOwn && !isDot(c) && (
                       <button
                         onClick={() => setDraft({ id: c.id, content: c.content })}
                         className="text-caption text-ink-muted hover:text-ink flex items-center gap-0.5"

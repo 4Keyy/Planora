@@ -1667,6 +1667,33 @@ An unavailable required Todo validation returns `503`.
 > comment endpoint — the description is a single source of truth in Todo, synthesised into the
 > timeline on read.
 
+### Verified Dot comments
+
+`POST /collaboration/api/v1/comments/{taskId}/agents/dot` and
+`PUT /collaboration/api/v1/comments/{taskId}/{commentId}/agents/dot` use the ordinary
+comment bodies with camelCase keys, no unknown or duplicate fields and a 32 KiB limit.
+Edits always require a revision. The same bearer account, CSRF pair,
+live task access and quote checks apply. The service additionally verifies
+`X-Planora-Dot` against the P-256 public key configured as `AgentComments__DotPublicKey`.
+Requests without a valid proof fail closed. An ordinary edit cannot change a Dot post
+and Dot cannot edit an ordinary post. The requester retains ordinary delete rights.
+Repeating a committed create request ID returns HTTP 409 (`DOT_REQUEST_ALREADY_APPLIED`)
+without creating another message or notification. Reload the discussion to reconcile.
+
+The proof is `requestUuid.unixSeconds.base64Signature`. The P1363 ES256 signature covers
+the following UTF-8 lines joined with LF, without a trailing newline. Use
+`planora.dot.v1`, requester UUID, task UUID, comment UUID (or `-` on creation),
+request UUID, Unix seconds and the exact JSON element. UUIDs are lowercase in D format.
+Proofs expire after 60 seconds with 15 seconds of forward skew. Keep the signing key
+on the trusted MCP service. Treat that key as a privileged application credential.
+
+An attributed comment includes `agent` with `id=planora.dot`, `name=Dot`, `verified=true`,
+`requestedById` and `requestedByName`. The requester stays in `authorId` for ownership,
+auditing and deletion. Display the verified mark only for that server-issued object.
+The designation authenticates the integration that submitted the message.
+Live quotes of these comments show `Dot (requester)` without the requester's avatar,
+including on the create and edit responses.
+
 ### `PUT /collaboration/api/v1/comments/{taskId}/{commentId}`
 
 Only the author may edit a regular comment. Send the original format and latest revision

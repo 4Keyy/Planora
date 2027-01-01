@@ -38,6 +38,15 @@ namespace Planora.Collaboration.Application.DTOs
         // Nullable on legacy activity and non-subtask entries; display text is not an identity.
         Guid? SourceSubtaskId = null,
         string Format = "plain",
-        int Revision = 0
+        int Revision = 0,
+        AgentAttribution? Agent = null
     );
+
+    public sealed record AgentAttribution(string Id, string Name, bool Verified, Guid RequestedById, string RequestedByName)
+    {
+        public static string DotLabel(string? name) => string.IsNullOrWhiteSpace(name) ? "Dot" : $"Dot ({name})";
+
+        public static AgentAttribution? From(Guid? request, Guid userId, string name) =>
+            request.HasValue ? new("planora.dot", "Dot", true, userId, name) : null;
+    }
 }

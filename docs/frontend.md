@@ -459,6 +459,11 @@ groups. Independent tasks and new logins do not wait for the old queue.
 This ordering applies within one browser context. A closed branch cannot
 start a new comment read on completion of an earlier note save.
 
+The branch feed and task comments use `CommentAuthor` for verified Dot messages.
+A server-issued `planora.dot` identity must match the requester and the comment author.
+The label includes the requester's name. The ordinary editor is hidden for these posts.
+Quotes use the live attribution supplied by Collaboration.
+
 Branch events refresh the conversation immediately. For comment creation,
 edits and deletions the editor reuses a successful subtask read less than
 nine seconds old while regular polling is active. It refreshes both lists

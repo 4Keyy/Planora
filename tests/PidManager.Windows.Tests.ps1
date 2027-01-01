@@ -9,7 +9,7 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
 $module = Import-Module (Join-Path $PSScriptRoot '../scripts/PidManager.psm1') -Force -PassThru
 $run = [guid]::NewGuid().ToString('N')
 $directory = Join-Path ([IO.Path]::GetTempPath()) "planora-wrapper-$run"
-$services = @('auth-api', 'category-api', 'todo-api', 'messaging-api',
+$services = @('planora-mcp', 'auth-api', 'category-api', 'todo-api', 'messaging-api',
     'collaboration-api', 'realtime-api', 'api-gateway', 'frontend')
 
 try {

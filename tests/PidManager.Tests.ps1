@@ -585,7 +585,14 @@ try {
     $PortServiceNames = @{ 3000 = 'frontend'; 5100 = 'todo-api' }
     $branchFile = Join-Path $dir 'launcher-branches.ps1'
     $stubs = @'
-param([switch]$Stop, [switch]$SkipFrontend, [switch]$ExitAfterHealthCheck)
+param([switch]$Stop, [switch]$SkipFrontend, [switch]$ExitAfterHealthCheck, [switch]$SkipMcp)
+$script:LocalMcp = $null
+$RepoRoot = 'fixture'
+function Get-LocalMcpInstallation { return @{ Root = 'fixture' } }
+function Start-LocalMcp {
+    $hostFixture.Mcp++
+    return @{ tools = 1; linked = $false }
+}
 $ErrorActionPreference = 'Continue'
 $script:LaunchId = $run
 $script:ShutdownResult = $null
@@ -603,7 +610,10 @@ function Start-Frontend {
 }
 function Invoke-AllHealthChecks {
     $hostFixture.HealthCalls++
-    if ($hostFixture.Unhealthy) { $Failures.Add('synthetic health failure') }
+    if ($hostFixture.Unhealthy) { $Failures.Add('synthetic health failure'); return }
+    foreach ($name in 'api-gateway','auth-api') {
+        [pscustomobject]@{ ServiceName = $name; Status = 'Healthy' }
+    }
 }
 function Show-Summary {}
 '@
@@ -677,6 +687,7 @@ function Show-Summary {}
         foreach ($scenario in 'healthy','unhealthy','shutdown failure','launch failure','interrupt','skip frontend') {
             Check "$mode lifecycle $scenario" {
                 $hostFixture.Backends = $hostFixture.Frontends = $hostFixture.Calls = $hostFixture.HealthCalls = 0
+                $hostFixture.Mcp = 0
                 $hostFixture.Interrupted = $false
                 $hostFixture.Ok = $scenario -ne 'shutdown failure'
                 $hostFixture.Unhealthy = $scenario -eq 'unhealthy'
@@ -687,6 +698,7 @@ function Show-Summary {}
                 & $branchFile -ExitAfterHealthCheck:(-not $interrupt) -SkipFrontend:$skip
                 Expect $LASTEXITCODE ([int]($scenario -ne 'healthy' -and -not $skip))
                 Expect $hostFixture.Interrupted $interrupt
+                Expect $hostFixture.Mcp ([int]($mode -eq 'Local' -and !$hostFixture.Unhealthy -and !$hostFixture.LaunchFailure))
                 Expect $hostFixture.HealthCalls ([int](-not $hostFixture.LaunchFailure))
                 Expect $hostFixture.Frontends ([int](-not $skip))
                 Expect $hostFixture.Backends (2 * [int]($mode -eq 'Local'))
@@ -699,6 +711,14 @@ function Show-Summary {}
                     Expect $hostFixture.Mode $mode
                     Expect ($hostFixture.Names -contains 'frontend') (-not $skip)
                 }
+            }
+        }
+        if ($mode -eq 'Local') {
+            Check 'Local lifecycle skips MCP on request' {
+                $hostFixture.Mcp = 0
+                & $branchFile -ExitAfterHealthCheck -SkipMcp
+                Expect $LASTEXITCODE 0
+                Expect $hostFixture.Mcp 0
             }
         }
         Check "$mode implicit shutdown is scoped and idempotent" {

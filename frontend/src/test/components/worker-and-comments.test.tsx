@@ -662,6 +662,21 @@ describe("TaskComments", () => {
     expect(more).not.toBeInTheDocument()
   })
 
+  it("labels only server-attributed Dot comments and retains the requester", async () => {
+    const agent = { id: "planora.dot", name: "Dot", verified: true, requestedById: "u", requestedByName: "Ada" }
+    mockFetch.mockResolvedValueOnce({
+      items: [
+        baseComment({ id: "dot", authorId: "u", authorName: "Ada", agent, isOwn: true }),
+        baseComment({ id: "other", authorId: "v", authorName: "Dot", agent, isOwn: false }),
+      ],
+      totalCount: 2,
+    })
+    render(<TaskComments todoId="todo-1" isOwner={false} canComment={true} />)
+    expect(await screen.findByText("Ada")).toBeInTheDocument()
+    expect(screen.getAllByRole("img", { name: "Verified Planora agent" })).toHaveLength(1)
+    expect(screen.queryByTitle("Edit")).toBeNull()
+  })
+
   it("displays 'X m ago' for comments a few minutes old", async () => {
     const minutesAgo = new Date(Date.now() - 5 * 60_000).toISOString()
     mockFetch.mockResolvedValueOnce({

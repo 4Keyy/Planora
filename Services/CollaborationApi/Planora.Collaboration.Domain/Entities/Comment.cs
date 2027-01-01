@@ -27,6 +27,14 @@ namespace Planora.Collaboration.Domain.Entities
         // Historical rows have a null format. Only explicit Markdown opts into parsing.
         public string? Format { get; private set; }
         public int Revision { get; private set; }
+        public Guid? DotRequestId { get; private set; }
+
+        public void AttributeToDot(Guid requestId)
+        {
+            if (requestId == Guid.Empty || DotRequestId.HasValue || IsSystemComment || IsGenesisComment)
+                throw new InvalidValueObjectException(nameof(Comment), "Invalid agent attribution");
+            DotRequestId = requestId;
+        }
 
         public static string NormalizeLineEndings(string content) => content.Replace("\r\n", "\n").Replace('\r', '\n');
 

@@ -142,7 +142,14 @@ namespace Planora.Collaboration.Application.Features.Comments.Queries.GetComment
                     {
                         // Live target → current text (edits propagate); missing → deleted.
                         if (liveTargets.TryGetValue(targetId, out var live))
+                        {
                             replyToPreview = live.GetQuotePreview();
+                            if (live.DotRequestId.HasValue)
+                            {
+                                replyToAuthorName = AgentAttribution.DotLabel(replyToAuthorName);
+                                replyToAuthorAvatarUrl = null;
+                            }
+                        }
                         else
                         {
                             replyToDeleted = true;
@@ -179,7 +186,8 @@ namespace Planora.Collaboration.Application.Features.Comments.Queries.GetComment
                     ReplyToDeleted: replyToDeleted,
                     SourceSubtaskId: c.SourceSubtaskId,
                     Format: c.Format ?? Comment.Plain,
-                    Revision: c.Revision));
+                    Revision: c.Revision,
+                    Agent: AgentAttribution.From(c.DotRequestId, c.AuthorId, authorName)));
             }
 
             return Result<PagedResult<CommentDto>>.Success(

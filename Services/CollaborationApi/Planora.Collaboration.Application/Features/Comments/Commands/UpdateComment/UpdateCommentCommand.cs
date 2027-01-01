@@ -9,5 +9,6 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.UpdateCom
         Guid CommentId,
         string Content,
         string? Format = null,
-        int? ExpectedRevision = null) : ICommand<Result<CommentDto>>;
+        int? ExpectedRevision = null,
+        bool IsDot = false) : ICommand<Result<CommentDto>>;
 }

@@ -21,6 +21,7 @@ import { NotificationBadge } from "@/components/notifications/notification-badge
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getBoolPreference, setBoolPreference, SUPPRESS_INCOMPLETE_SUBTASK_WARNING } from "@/lib/ui-preferences"
 import { INCOMPLETE_SUBTASK_DIALOG, incompleteSubtaskDescription } from "@/lib/subtask-warning"
+import { CommentAuthor, isDot } from "../comment-author"
 import { FriendAvatar } from "./friend-avatar"
 import { sessionSignal } from "@/lib/session-epoch"
 import { useCommentPages } from "@/hooks/use-comment-pages"
@@ -226,6 +227,22 @@ interface ReplyDraft {
   preview: string
 }
 
+function commentReply(c: TodoComment): ReplyDraft {
+  const dot = isDot(c)
+  return {
+    type: "comment", id: c.id, authorId: c.authorId,
+    authorName: dot ? `Dot (${c.authorName})` : c.authorName,
+    authorAvatarUrl: dot ? null : c.authorAvatarUrl,
+    preview: c.format === "markdown-v1" ? "Reply to message" : c.content,
+  }
+}
+
+// A parenthetical requester is not a surname. Keep the same initials on the quote and the post.
+function quoteAvatarName(name?: string | null) {
+  const [firstName, lastName] = name?.trim().split(/\s+/, 2) ?? []
+  return { firstName, lastName: lastName?.startsWith("(") ? undefined : lastName }
+}
+
 // Quote accents follow the branch surface, the subtask work state, or the
 // neutral divider for a deleted target.
 const QUOTE_ACCENT_COMMENT = "var(--pl-accent-surface)"
@@ -341,7 +358,7 @@ const SUBTASK_ACTIVITY = /^(.*?)\s+(added|completed) a subtask(?::|$)/i
 function sameBranchComment(a: TodoComment, b: TodoComment): boolean {
   return a.content === b.content && a.updatedAt === b.updatedAt && a.isEdited === b.isEdited &&
     a.format === b.format && a.revision === b.revision &&
-    a.authorName === b.authorName && (a.authorAvatarUrl ?? null) === (b.authorAvatarUrl ?? null) &&
+    isDot(a) === isDot(b) && a.authorName === b.authorName && (a.authorAvatarUrl ?? null) === (b.authorAvatarUrl ?? null) &&
     (a.sourceSubtaskId ?? null) === (b.sourceSubtaskId ?? null) &&
     (a.replyToType ?? null) === (b.replyToType ?? null) && (a.replyToId ?? null) === (b.replyToId ?? null) &&
     (a.replyToAuthorId ?? null) === (b.replyToAuthorId ?? null) &&
@@ -1332,11 +1349,7 @@ function BranchTimeline({
       onEditSave={handleEditSave}
       onEditContentChange={setEditContent}
       onDelete={handleDelete}
-      onReplyTo={(rc) => startReply({
-        type: "comment", id: rc.id,
-        authorId: rc.authorId, authorName: rc.authorName,
-        authorAvatarUrl: rc.authorAvatarUrl, preview: rc.format === "markdown-v1" ? "Reply to message" : rc.content,
-      })}
+      onReplyTo={(rc) => startReply(commentReply(rc))}
       onQuoteJump={jumpToQuoted}
     />
   )
@@ -1672,11 +1685,7 @@ function BranchTimeline({
                       onEditSave={handleEditSave}
                       onEditContentChange={setEditContent}
                       onDelete={handleDelete}
-                      onReply={() => startReply({
-                        type: "comment", id: c.id,
-                        authorId: c.authorId, authorName: c.authorName,
-                        authorAvatarUrl: c.authorAvatarUrl, preview: c.format === "markdown-v1" ? "Reply to message" : c.content,
-                      })}
+                      onReply={() => startReply(commentReply(c))}
                       onQuoteJump={c.replyToType === "subtask" ? undefined : jumpToQuoted}
                     />
                   )
@@ -1701,11 +1710,7 @@ function BranchTimeline({
                     onEditSave={handleEditSave}
                     onEditContentChange={setEditContent}
                     onDelete={handleDelete}
-                    onReply={() => startReply({
-                      type: "comment", id: c.id,
-                      authorId: c.authorId, authorName: c.authorName,
-                      authorAvatarUrl: c.authorAvatarUrl, preview: c.format === "markdown-v1" ? "Reply to message" : c.content,
-                    })}
+                    onReply={() => startReply(commentReply(c))}
                     onQuoteJump={jumpToQuoted}
                   />,
                   item.replies.length > 0
@@ -1793,8 +1798,7 @@ function BranchTimeline({
                 <FriendAvatar
                   friend={{
                     id: replyDraft.authorId ?? "",
-                    firstName: replyDraft.authorName?.split(" ")[0],
-                    lastName: replyDraft.authorName?.split(" ")[1],
+                    ...quoteAvatarName(replyDraft.authorName),
                     profilePictureUrl: replyDraft.authorAvatarUrl,
                   }}
                   size={20}
@@ -3056,8 +3060,7 @@ function ReplyQuote({
         <FriendAvatar
           friend={{
             id: c.replyToAuthorId ?? "",
-            firstName: c.replyToAuthorName?.split(" ")[0],
-            lastName: c.replyToAuthorName?.split(" ")[1],
+            ...quoteAvatarName(c.replyToAuthorName),
             profilePictureUrl: c.replyToAuthorAvatarUrl,
           }}
           size={16}
@@ -3311,7 +3314,7 @@ function MessageItem({
       >
         <Reply size={15} color="var(--pl-ink-muted)" strokeWidth={2.2} />
       </button>
-      {c.isOwn && (
+      {c.isOwn && !isDot(c) && (
         <button
           ref={editButton}
           type="button"
@@ -3372,9 +3375,9 @@ function MessageItem({
         <FriendAvatar
           friend={{
             id: c.authorId,
-            firstName: c.authorName?.split(" ")[0],
-            lastName: c.authorName?.split(" ")[1],
-            profilePictureUrl: c.authorAvatarUrl
+            firstName: isDot(c) ? "Dot" : c.authorName?.split(" ")[0],
+            lastName: isDot(c) ? undefined : c.authorName?.split(" ")[1],
+            profilePictureUrl: isDot(c) ? null : c.authorAvatarUrl
           }}
           size={avatarSize}
           style={{ boxShadow: "0 0 0 3px white" }}
@@ -3384,9 +3387,9 @@ function MessageItem({
       {/* Header row */}
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 7, marginBottom: 3 }}>
         <span className="max-w-full truncate" title={c.authorName} style={{ fontSize: 14, fontWeight: 700, letterSpacing: "-0.01em", color: "var(--pl-ink)" }}>
-          {c.authorName}
+          <CommentAuthor comment={c} />
         </span>
-        {c.isOwn && (
+        {c.isOwn && !isDot(c) && (
           <span style={{
             background: "var(--pl-gray-150)", color: "var(--pl-ink-muted)",
             padding: "1px 6px", borderRadius: 5,

@@ -358,6 +358,14 @@ current model, including its inline `Message` configuration.
 
 ## Collaboration Database
 
+`20270101215419_AttributeDotComments` adds nullable `comments.DotRequestId` and a unique
+partial index over non-NULL request IDs. Existing rows keep NULL and occupy no entries
+in this index. A duplicate request ID cannot insert a second message.
+Run the schema upgrade before enabling signed posts. Rollback acquires an exclusive
+table lock and refuses to discard existing attributions, including soft-deleted rows.
+Disable the signing integration and retain the schema if attributed comments exist.
+Do not roll application instances back to versions that allow unsigned edits of those rows.
+
 DbContext: `Services/CollaborationApi/Planora.Collaboration.Infrastructure/Persistence/CollaborationDbContext.cs`
 
 Default schema: `collaboration`

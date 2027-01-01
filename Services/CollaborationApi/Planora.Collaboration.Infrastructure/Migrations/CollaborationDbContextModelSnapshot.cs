@@ -183,6 +183,9 @@ namespace Planora.Collaboration.Infrastructure.Migrations
                     b.Property<Guid?>("DeletedBy")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("DotRequestId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Format")
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
@@ -259,6 +262,10 @@ namespace Planora.Collaboration.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("AuthorId");
+
+                    b.HasIndex("DotRequestId")
+                        .IsUnique()
+                        .HasFilter("\"DotRequestId\" IS NOT NULL");
 
                     b.HasIndex("SystemActorId")
                         .HasFilter("\"SystemActorId\" IS NOT NULL");

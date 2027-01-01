@@ -15,5 +15,6 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.AddCommen
         string Content,
         string? ReplyToType = null,
         Guid? ReplyToId = null,
-        string? Format = null) : ICommand<Result<CommentDto>>;
+        string? Format = null,
+        Guid? DotRequestId = null) : ICommand<Result<CommentDto>>;
 }

@@ -52,7 +52,7 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.AddCommen
                 throw new ForbiddenException("You do not have access to this task");
 
             var authorName = _currentUserContext.Name
-                ?? _currentUserContext.Email
+                ?? (request.DotRequestId.HasValue ? null : _currentUserContext.Email)
                 ?? userId.ToString();
 
             // ── Resolve + validate the reply target (server-side snapshot, never client data) ──
@@ -69,18 +69,25 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.AddCommen
                     request.TaskId, userId, authorName, request.Content,
                     target.Type, target.Id, target.AuthorId, target.AuthorName, target.Preview, request.Format);
 
+            if (request.DotRequestId is { } dotRequestId)
+                comment.AttributeToDot(dotRequestId);
+
             var append = await _timeline.AppendAsync(comment, cancellationToken, async token =>
             {
                 // The branch signal carries only IDs. Clients refetch through the authorized endpoint.
                 await _outboxRepository.StageIntegrationEventAsync(
                     new RealtimeSyncIntegrationEvent(
                         RealtimeSyncAction.CommentAdded, comment.Id, userId, branchTaskId: request.TaskId), token);
-                await StageNotificationsAsync(userId, authorName, request.TaskId, access.ParticipantIds, target, token);
+                var label = request.DotRequestId.HasValue ? AgentAttribution.DotLabel(authorName) : authorName;
+                await StageNotificationsAsync(userId, label, request.TaskId, access.ParticipantIds, target, token);
             });
             if (append == TimelineAppendResult.TaskDeleted)
                 throw new EntityNotFoundException("Task", request.TaskId);
             if (append == TimelineAppendResult.SubtaskDeleted)
                 throw new EntityNotFoundException("Subtask", comment.ReplyToId!.Value);
+            if (append == TimelineAppendResult.AlreadyAdded)
+                return Result<CommentDto>.Failure(Error.Conflict(
+                    "DOT_REQUEST_ALREADY_APPLIED", "This Dot request was already applied. Refresh the discussion."));
 
             // Avatar URL comes from the live caller context — this is the author themselves,
             // so their JWT claim is the freshest source available on the write path.
@@ -109,12 +116,13 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.AddCommen
                 },
                 ReplyToId: target?.Id,
                 ReplyToAuthorId: target?.AuthorId,
-                ReplyToAuthorName: target?.AuthorName,
-                ReplyToAuthorAvatarUrl: target?.AuthorAvatarUrl,
+                ReplyToAuthorName: target?.IsDot == true ? AgentAttribution.DotLabel(target.AuthorName) : target?.AuthorName,
+                ReplyToAuthorAvatarUrl: target?.IsDot == true ? null : target?.AuthorAvatarUrl,
                 ReplyToPreview: comment.ReplyToPreview,
                 ReplyToDeleted: false,
                 Format: comment.Format ?? Comment.Plain,
-                Revision: comment.Revision));
+                Revision: comment.Revision,
+                Agent: AgentAttribution.From(comment.DotRequestId, userId, authorName)));
         }
 
         /// <summary>The validated, server-captured snapshot of what a reply quotes.</summary>
@@ -124,7 +132,8 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.AddCommen
             Guid AuthorId,
             string? AuthorName,
             string? AuthorAvatarUrl,
-            string? Preview);
+            string? Preview,
+            bool IsDot = false);
 
         private async Task<ReplyTarget> ResolveReplyTargetAsync(
             Guid taskId, string replyToType, Guid replyToId, CancellationToken cancellationToken)
@@ -153,7 +162,8 @@ namespace Planora.Collaboration.Application.Features.Comments.Commands.AddCommen
                         // Live name when available; the stored name is the fallback snapshot.
                         string.IsNullOrWhiteSpace(profile?.DisplayName) ? targetComment.AuthorName : profile!.DisplayName,
                         profile?.AvatarUrl,
-                        targetComment.GetQuotePreview());
+                        targetComment.GetQuotePreview(),
+                        targetComment.DotRequestId.HasValue);
                 }
 
                 case "subtask":

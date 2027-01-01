@@ -9,7 +9,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $script:checkout = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$script:services = @('frontend', 'api-gateway', 'realtime-api', 'messaging-api',
+$script:services = @('planora-mcp', 'frontend', 'api-gateway', 'realtime-api', 'messaging-api',
     'collaboration-api', 'todo-api', 'category-api', 'auth-api')
 $script:owned = @{}
 
@@ -200,6 +200,17 @@ function New-WrapperStartInfo($Command, $WorkingDirectory, $ServiceName) {
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardInput = $true
+    if ($ServiceName -eq 'planora-mcp') {
+        # The local MCP process uses the public gateway. Do not pass backend
+        # connection strings, service credentials or runtime injection options.
+        $psi.EnvironmentVariables.Clear()
+        foreach ($name in @('SystemRoot','windir','ComSpec','TEMP','TMP','USERPROFILE','LOCALAPPDATA',
+                'APPDATA','ProgramData','ProgramFiles','ProgramFiles(x86)','OS','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS')) {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            if ($value) { $psi.EnvironmentVariables[$name] = $value }
+        }
+        $psi.EnvironmentVariables['Path'] = "$system;$env:SystemRoot;$([IO.Path]::GetDirectoryName($psi.FileName))"
+    }
     # cmd.exe drops inherited variables over 8191 characters. Leave room for
     # npm to prepend node_modules\.bin directories inside the frontend job.
     $pathLimit = 6144

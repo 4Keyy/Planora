@@ -23,6 +23,30 @@ public sealed class CommentCommandHandlerTests
     // ─── AddComment ─────────────────────────────────────────────────────────────
 
     [Fact]
+    public async Task DotIsBoundToTheRequesterAndCannotBeEditedThroughTheOrdinaryRoute()
+    {
+        var f = new Fixture();
+        f.GrantAccess(f.UserId);
+        var requestId = Guid.NewGuid();
+        var post = new AddCommentCommand(f.TaskId, "Done", DotRequestId: requestId);
+        var dto = (await f.AddHandler().Handle(post, default)).Value!;
+        Assert.Equal(f.UserId, dto.Agent!.RequestedById);
+        Assert.Equal("planora.dot", dto.Agent.Id);
+        Assert.True(dto.Agent.Verified);
+        var row = Comment.Create(f.TaskId, f.UserId, "Me", "Done");
+        row.AttributeToDot(requestId);
+        f.Comments.Setup(x => x.GetByIdAsync(row.Id, It.IsAny<CancellationToken>())).ReturnsAsync(row);
+        var edit = new UpdateCommentCommand(f.TaskId, row.Id, "Changed", "plain", 0);
+        await Assert.ThrowsAsync<ForbiddenException>(() => f.UpdateHandler().Handle(edit, default));
+        Assert.Equal("Done", row.Content);
+        var updated = (await f.UpdateHandler().Handle(edit with { IsDot = true }, default)).Value!;
+        Assert.Equal(1, updated.Revision);
+        Assert.Equal(f.UserId, updated.Agent!.RequestedById);
+        f.DenyAccess();
+        await Assert.ThrowsAsync<ForbiddenException>(() => f.AddHandler().Handle(post, default));
+    }
+
+    [Fact]
     public async Task Markdown_RepliesPreserveSourceWithoutCopyingQuotedUrlsIntoSnapshots()
     {
         var fixture = new Fixture();

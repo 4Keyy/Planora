@@ -12,7 +12,8 @@
 
 [Run locally](docs/getting-started.md) · [Product guide](docs/overview.md) ·
 [Architecture](ARCHITECTURE.md) · [Design](docs/design-system.md) ·
-[Tests](TESTING.md) · [All guides](docs/index.md)
+[Tests](TESTING.md) · [All guides](docs/index.md) ·
+[Official Planora MCP server](https://github.com/4Keyy/Planora-MCP)
 
 </div>
 
