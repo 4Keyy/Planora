@@ -99,31 +99,33 @@ function Weekdays({ report, filter, inspect, index }: Omit<Props, "select" | "ch
   )
 }
 
-function WeekComparison({ report, filter, inspect, index, change }: Omit<Props, "select">) {
+export function WeekComparison({ report, filter, inspect, index, change }: Omit<Props, "select">) {
   const current = week(report, index)
   const previous = week(report, index - 1)
   const peak = Math.max(1, ...current.values, ...previous.values)
 
   return (
-    <section className={cn(panel, "mt-4")} aria-labelledby="insights-comparison">
-      <h2 className="text-title-sm font-bold" id="insights-comparison">Compare weeks</h2>
-      <fieldset className="mt-3 min-w-0">
-        <legend className="mb-1 text-caption font-medium text-ink-muted">Week starting</legend>
-        <div className="relative grid grid-cols-3 rounded-full bg-paper-sunken p-1">
-          <SegmentMarker index={index - 1} count={3} />
-          {[1, 2, 3].map(i => (
-            <label key={i} className="relative min-w-0 cursor-pointer">
-              <input className="peer sr-only" type="radio" name="comparison-week" checked={index === i}
-                aria-controls="week-comparison" onChange={() => change(i)} />
-              <span className={cn("flex min-h-11 items-center justify-center rounded-full text-caption font-semibold tabular-nums sm:text-body-sm",
-                "transition-colors duration-fast motion-reduce:transition-none peer-focus-visible:outline-2 peer-focus-visible:outline-accent",
-                index === i ? "forced-colors:underline" : "text-ink-muted hover:text-ink active:bg-accent-surface")}>
-                {shortDate(report.days[i * 7].date)}
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
+    <section className={panel} aria-labelledby="insights-comparison">
+      <div className="grid items-center gap-3 sm:grid-cols-2">
+        <h2 className="text-title-sm font-bold" id="insights-comparison">Compare weeks</h2>
+        <fieldset className="min-w-0">
+          <legend className="mb-1 text-caption font-medium text-ink-muted">Week starting</legend>
+          <div className="relative grid grid-cols-3 rounded-full bg-paper-sunken p-1">
+            <SegmentMarker index={index - 1} count={3} />
+            {[1, 2, 3].map(i => (
+              <label key={i} className="relative min-w-0 cursor-pointer">
+                <input className="peer sr-only" type="radio" name="comparison-week" checked={index === i}
+                  aria-controls="week-comparison" onChange={() => change(i)} />
+                <span className={cn("flex min-h-11 items-center justify-center rounded-full text-caption font-semibold tabular-nums sm:text-body-sm",
+                  "transition-colors duration-fast motion-reduce:transition-none peer-focus-visible:outline-2 peer-focus-visible:outline-accent",
+                  index === i ? "forced-colors:underline" : "text-ink-muted hover:text-ink active:bg-accent-surface")}>
+                  {shortDate(report.days[i * 7].date)}
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      </div>
       <div id="week-comparison">
         <p role="status" aria-atomic="true" className="my-4 flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <strong className="break-words text-title-sm tabular-nums">{difference(current.total, previous.total)}</strong>
@@ -145,12 +147,17 @@ function WeekComparison({ report, filter, inspect, index, change }: Omit<Props, 
                 </span>
                 <span className={cn("mt-1 block text-body-sm font-semibold tabular-nums",
                   pressed && "underline underline-offset-4")}>{dates}</span>
-                <span aria-hidden className="my-3 grid h-8 grid-cols-7 gap-1 border-b border-line-strong">
+                <span aria-hidden className="mt-3 grid h-16 grid-cols-7 justify-items-center gap-1 border-b border-line-strong">
                   {values.map((n, day) => (
-                    <span key={day} className={cn("origin-bottom rounded-t-sm transition-transform duration-base motion-reduce:transition-none forced-colors:border",
+                    <span key={day} className={cn("w-3/4 max-w-10 origin-bottom rounded-t-sm transition-transform duration-base motion-reduce:transition-none forced-colors:border",
                       position === 0 ? "bg-ink" : "bg-ink-muted")}
                       style={{ transform: "scaleY(" + n / peak + ")" }} />
                   ))}
+                </span>
+                <span aria-hidden className="mb-3 mt-1 grid grid-cols-7 gap-1 text-center text-caption font-medium text-ink-muted">
+                  {values.map((_, day) => <span key={day}>
+                    {formatDay(report.days[query.weekIndex * 7 + day].date, { weekday: "short" })}
+                  </span>)}
                 </span>
                 <span className="block break-words text-body-sm font-bold tabular-nums">{total} closed</span>
                 <span className="mt-1 block break-words text-caption text-ink-muted tabular-nums">
@@ -170,7 +177,7 @@ function WeekComparison({ report, filter, inspect, index, change }: Omit<Props, 
   )
 }
 
-export function ArchiveExplorer({ report, filter, select, inspect, index, change }: Props) {
+export function ArchiveExplorer({ report, filter, select, inspect, change }: Omit<Props, "index">) {
   // Selecting a column moves the comparison. Inspecting its baseline must keep the pair in place.
   function choose(next: StatisticsFilter) {
     const weekIndex = comparableWeek(report, next)
@@ -186,8 +193,6 @@ export function ArchiveExplorer({ report, filter, select, inspect, index, change
         <span className="min-w-0 break-words">{selectionTitle(report, filter)} · {countFor(report, filter)}</span>
         <ArrowRight size={16} aria-hidden className="shrink-0 transition-transform duration-fast motion-safe:group-hover:translate-x-0.5 motion-reduce:transition-none" />
       </button>
-      {report.days.length === 28 &&
-        <WeekComparison report={report} filter={filter} inspect={inspect} index={index} change={change} />}
     </>
   )
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { ArrowUpRight, Check, Circle } from "lucide-react"
+import { ArrowUpRight, Check, Circle, ListFilter } from "lucide-react"
 import { FIELD_LABEL_CLASS } from "@/components/ui/field-label"
 import { StatusPanel } from "@/components/ui/status-panel"
 import { daysBetween, formatDay } from "@/lib/calendar-date"
@@ -138,7 +138,7 @@ export function TaskDetail({ report, filter, refresh, refreshing }: DetailProps)
   }, [load, total, report.snapshot])
 
   return (
-    <section className={panel} id="task-detail" aria-labelledby="detail-heading">
+    <section className={panel + " grow"} id="task-detail" aria-labelledby="detail-heading">
       <p className={FIELD_LABEL_CLASS}>{closed ? "Archive selection" : "Open tasks"}</p>
       <h2 id="detail-heading" tabIndex={-1} className="mt-3 scroll-mt-[calc(var(--bar-clearance)+3rem)] text-title-sm font-bold">{title}</h2>
       <p className="mt-1 text-body-sm text-ink-muted" role="status">
@@ -147,6 +147,10 @@ export function TaskDetail({ report, filter, refresh, refreshing }: DetailProps)
             : rows.length + " of " + total + (total === 1 ? " task" : " tasks")
               + (appending ? " · Loading more…" : phase === "retry" ? " · Couldn’t load more." : "")}
       </p>
+      {total === 0 && <p className="mt-4 flex items-center gap-3 rounded-lg bg-paper-sunken p-3 text-body-sm text-ink-muted">
+        <ListFilter size={20} aria-hidden className="shrink-0" />
+        Choose another date or group to see its tasks.
+      </p>}
       {phase === "stale" || phase === "failed" ? (
         <StatusPanel as="p" tone="alert" size="compact" className="mt-5"
           title={phase === "stale" ? "Your archive needs a refresh" : "Couldn’t load this list"}
@@ -154,7 +158,7 @@ export function TaskDetail({ report, filter, refresh, refreshing }: DetailProps)
             : { label: "Retry list", onClick: () => void load() }} />
       ) : (
         <>
-          <ul className="mt-4 max-h-80 divide-y divide-line overflow-y-auto p-1" inert={checking}
+          <ul className="mt-3 max-h-80 divide-y divide-line overflow-y-auto p-1 empty:hidden lg:max-h-56" inert={checking}
             aria-busy={phase === "loading" || appending || checking} aria-hidden={checking || undefined}>
             {!rows.length && phase === "loading" &&
               Array.from({ length: Math.min(total, 5) }, (_, i) => <li key={i} aria-hidden className="py-2">

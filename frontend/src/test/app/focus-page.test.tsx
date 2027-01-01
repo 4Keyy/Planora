@@ -430,6 +430,21 @@ describe("private focus and weekly plan", () => {
     expect(write.mock.calls[0][0]).toMatchObject({ expectedWeekStart: addDays(endOfWeek(localDay()), -6) })
   })
 
+  it("jumps to the most recent peak and returns to today without another read", async () => {
+    const value = report()
+    value.days[2].seconds = value.days[4].seconds = 300
+    value.totalSeconds = 630
+    read.mockResolvedValue(value)
+    render(<Focus />)
+    const days = within(await screen.findByRole("group", { name: "Time by day" })).getAllByRole("button")
+    fireEvent.click(screen.getByRole("button", { name: /Most time/ }))
+    expect(days[4]).toHaveFocus()
+    expect(days[4]).toHaveAttribute("aria-pressed", "true")
+    fireEvent.click(screen.getByRole("button", { name: "Jump to today" }))
+    expect(days[6]).toHaveFocus()
+    expect(read).toHaveBeenCalledOnce()
+  })
+
   it("uses the keyboard to inspect complete days, leaving today out of comparisons", async () => {
     const value = report()
     value.days[4].seconds = 600

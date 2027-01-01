@@ -1,4 +1,5 @@
 import { useRef, useState } from "react"
+import { Enter } from "@/components/animated/entrance"
 import { formatDay } from "@/lib/calendar-date"
 import { finishedByTask, focusClock, type FocusReport } from "@/lib/focus"
 import { cn } from "@/lib/utils"
@@ -12,6 +13,11 @@ export function Activity({ days }: Pick<FocusReport, "days">) {
   const controls = useRef<(HTMLButtonElement | null)[]>([])
   const day = days[selected]
   const peak = Math.max(...days.map(d => d.seconds))
+  const peakIndex = days.map(d => d.seconds).lastIndexOf(peak)
+  const jump = (index: number) => {
+    setSelected(index)
+    controls.current[index]?.focus()
+  }
   const count = days.filter(d => d.seconds > 0).length
   const delta = selected > 0 ? Math.round((day.seconds - days[selected - 1].seconds) * 1e7) / 1e7 : 0
   const keys: Record<string, number> = {
@@ -20,9 +26,26 @@ export function Activity({ days }: Pick<FocusReport, "days">) {
   if (!today) return null
   return (
     <div className="-mx-4 mt-5 space-y-3 bg-paper-sunken py-4 min-[420px]:mx-0 min-[420px]:rounded-lg sm:space-y-4 sm:py-5">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 text-body-sm sm:px-5">
-        <h3 className="font-semibold">Time by day</h3>
-        <span className="text-caption text-ink-muted">Recorded on {count} of {days.length} days</span>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 text-body-sm sm:px-5">
+        <div>
+          <h3 className="font-semibold">Time by day</h3>
+          <p className="mt-1 text-caption text-ink-muted">Recorded on {count} of {days.length} days</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-caption font-semibold">
+          {selected !== today && (
+            <button type="button" className="min-h-11 rounded-full px-3 text-ink-muted hover:bg-paper hover:text-ink" onClick={() => jump(today)}>
+              Jump to today
+            </button>
+          )}
+          {peak > 0 && (
+            <button type="button" onClick={() => jump(peakIndex)}
+              className="flex min-h-11 items-center gap-2 rounded-full border border-line bg-paper px-3 tabular-nums transition-colors duration-fast hover:border-ink active:bg-accent-surface">
+              <span className="text-ink-muted">Most time</span>
+              {formatDay(days[peakIndex].date, { month: "short", day: "numeric" })}
+              <span aria-hidden>·</span> {duration(peak)}
+            </button>
+          )}
+        </div>
       </div>
       {/* Keep a week across on phones. A narrow window with a scrollbar may
           still need to pan, so contain it here and leave room for the focus halo. */}
@@ -37,26 +60,35 @@ export function Activity({ days }: Pick<FocusReport, "days">) {
               if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !Object.hasOwn(keys, event.key)) return
               event.preventDefault()
               const next = Math.max(0, Math.min(today, keys[event.key]))
-              setSelected(next)
-              controls.current[next]?.focus()
+              jump(next)
             }}
             className={cn("group flex min-w-0 scroll-mt-[var(--bar-clearance)] flex-col items-center gap-1 rounded-md border py-2 text-caption tabular-nums focus-visible:z-10 motion-safe:transition-colors duration-fast active:bg-accent-surface",
               index === selected ? "border-accent bg-paper font-bold text-accent shadow-sm forced-colors:underline"
                 : "border-transparent text-ink-muted hover:bg-paper hover:text-ink")}>
             {index < 7 && <span>{formatDay(d.date, { weekday: "short" }).slice(0, 2)}</span>}
-            <span aria-hidden className={cn("relative flex w-1/2 max-w-10 items-end rounded-sm bg-line",
-              days.length > 7 ? "h-8" : "h-20 sm:h-24")}>
-              <span className={cn("block h-full w-full origin-bottom rounded-sm motion-safe:transition-[transform,background-color] duration-base ease-emphasized forced-colors:bg-[CanvasText]",
-                index === selected ? "bg-accent" : "bg-ink-subtle group-hover:bg-ink")}
-                style={{ transform: "scaleY(" + (peak ? d.seconds / peak : 0) + ")" }} />
+            <span aria-hidden className={cn("relative flex w-1/2 max-w-10 items-end justify-center",
+              days.length > 7 ? "h-8" : peak ? "h-20 sm:h-24" : "h-9")}>
+              {d.seconds > 0 ? (
+                <Enter as="span" tier="chip" motion="grow" index={index % 7} className="flex size-full items-end justify-center">
+                  <span className={cn("block size-full origin-bottom rounded-sm motion-safe:transition-[transform,background-color] duration-base ease-emphasized forced-colors:bg-[CanvasText]",
+                    index === selected ? "bg-accent" : "bg-ink-subtle group-hover:bg-ink")}
+                    style={{ transform: "scaleY(" + Math.max(0.04, d.seconds / peak) + ")" }} />
+                </Enter>
+              ) : (
+                <span className="mb-1 h-0.5 w-3 rounded-full bg-ink-faint transition-transform duration-fast motion-safe:group-hover:scale-x-150" />
+              )}
             </span>
             <span>{Number(d.date.slice(-2))}</span>
           </button>
         ))}
       </div>
       <div role="status" aria-atomic="true" className="mx-4 border-t border-line pt-3 sm:mx-5">
+        {!peak && (
+          <p className="mb-3 text-body-sm font-medium text-ink-muted">No time recorded yet. Start a timer to see your daily rhythm here.</p>
+        )}
         <p className="flex flex-wrap justify-between gap-x-2 gap-y-1 text-body-sm font-semibold">
-          <span>{dateLabel(day.date)}</span><span className="tabular-nums">{duration(day.seconds)}</span>
+          <span>{dateLabel(day.date)}</span>
+          <span key={day.date} className="tabular-nums motion-safe:animate-fade-in">{duration(day.seconds)}</span>
         </p>
         <p className="mt-1 text-caption text-ink-muted">
           {selected === today ? "Today is still in progress."

@@ -75,15 +75,15 @@ function DashboardKeyHints({ hidden }: { hidden: boolean }) {
 
 const PageStats = lazy(() => import("./page-stats"))
 const metricLink = "grid min-h-11 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 rounded-md px-2 py-1 text-caption font-medium transition-[color,background-color,border-color,transform] duration-fast motion-safe:active:scale-[0.98] sm:px-3"
-const closureLink = metricLink + " bg-paper-sunken hover:bg-accent/10 hover:text-ink active:bg-accent/15"
-const sectionLink = "touch-target group flex items-center gap-1 rounded-sm text-accent underline decoration-transparent underline-offset-4 transition-colors duration-fast hover:decoration-current focus-visible:decoration-current active:text-ink motion-reduce:transition-none"
+const closureLink = metricLink + " bg-paper/10 text-paper-muted hover:bg-paper/20 hover:text-paper active:bg-paper/25"
+const sectionLink = "touch-target group flex items-center gap-1 rounded-sm text-paper underline decoration-transparent underline-offset-4 transition-colors duration-fast hover:decoration-current focus-visible:decoration-current active:text-paper-muted motion-reduce:transition-none"
 const sectionArrow = "size-3.5 shrink-0 transition-transform duration-fast motion-safe:group-hover:translate-x-0.5 motion-safe:group-focus-visible:translate-x-0.5 motion-reduce:transition-none"
 const FIRST_RUN_STORAGE_KEY = "planora-first-run"
 const DUE_FILTERS = [
-  { id: "overdue", label: "Overdue" },
-  { id: "today", label: "Due today" },
-  { id: "later", label: "Later" },
-  { id: "undated", label: "No due date" },
+  { id: "overdue", label: "Overdue", tone: "bg-alert" },
+  { id: "today", label: "Due today", tone: "bg-ink" },
+  { id: "later", label: "Later", tone: "bg-ink-subtle" },
+  { id: "undated", label: "No due date", tone: "bg-ink-faint" },
 ] as const
 /** A hidden card's fold and its glide to the page's end, before the page is read again. */
 const HIDE_SETTLE_MS = 650
@@ -670,10 +670,10 @@ export default function DashboardPage() {
         tier="hero"
         at={DASH.overview}
         aria-label="Overview"
-        className="rounded-xl border border-line bg-paper p-5 shadow-sm sm:p-8"
+        className="rounded-xl border border-line bg-paper p-2 shadow-sm"
       >
-        <div className="flex flex-col gap-6 sm:gap-8 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0 lg:flex-1">
+        <div className="grid min-w-0 items-stretch gap-1 lg:grid-cols-[minmax(0,1.52fr)_minmax(22rem,1fr)]">
+          <div className="min-w-0 self-center px-3 py-4 sm:px-6 sm:py-5">
             <Enter as="p" tier="text" at={DASH.label} className={FIELD_LABEL_CLASS}>Overview</Enter>
             <Enter
               as="h1"
@@ -695,31 +695,50 @@ export default function DashboardPage() {
             {week === undefined ? (
               <>
                 <p className="mt-4 text-caption text-ink-muted" role="status">Checking personal totals…</p>
-                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4" aria-hidden>
-                  {DUE_FILTERS.map(item => <div key={item.id} className="h-11 rounded-md bg-paper-sunken xl:h-[4.5rem]" />)}
+                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-hidden>
+                  {DUE_FILTERS.map(item => <div key={item.id} className="h-20 rounded-lg bg-paper-sunken" />)}
                 </div>
               </>
             ) : archive ? (
-              <Enter tier="text" at={DASH.stats} className="mt-4">
+              <Enter tier="text" at={DASH.stats} className="mt-2">
                 <p className="text-caption text-ink-muted">My visible top-level tasks</p>
-                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
-                  {DUE_FILTERS.map(({ id, label }) => (
+                <div aria-hidden className="mt-5 flex h-2 gap-0.5 overflow-hidden rounded-full bg-paper-sunken">
+                  {DUE_FILTERS.map(({ id, tone }) => archive.open[id] > 0 && (
+                    <span key={id} className={cn("min-w-px rounded-full motion-safe:animate-fade-in motion-safe:transition-[flex-grow] duration-slow ease-emphasized", tone)}
+                      style={{ flex: archive.open[id] }} />
+                  ))}
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {DUE_FILTERS.map(({ id, label, tone }) => (
                     <Link
                       key={id}
                       href={`/insights?bucket=${id}`}
                       tabIndex={0}
                       prefetch={false}
                       className={cn(
-                        metricLink,
-                        "group relative border xl:flex xl:min-h-[4.5rem] xl:flex-col-reverse xl:items-start xl:justify-center xl:gap-y-1",
+                        "group flex min-h-20 min-w-0 flex-col justify-center gap-1 rounded-lg border px-2.5 py-2 text-caption font-medium transition-[background-color,border-color,transform] duration-fast motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-[0.98] sm:px-3",
                         id === "overdue" && archive.open.overdue > 0
                           ? "border-alert/25 bg-alert-surface text-alert hover:border-alert"
                           : "border-line text-ink-muted hover:border-line-strong hover:bg-paper-sunken hover:text-ink",
                       )}
                     >
-                      {label}
-                      <strong className="text-body-sm xl:text-title-sm"><NumberRoll value={archive.open[id]} /></strong>
-                      <ArrowRight aria-hidden className="absolute right-3 top-3 hidden h-4 w-4 opacity-0 transition-[transform,opacity] duration-fast group-hover:opacity-100 group-focus-visible:opacity-100 motion-safe:group-hover:translate-x-1 xl:block" />
+                      <span className="inline-flex items-center gap-1.5">
+                        <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", id === "overdue" && !archive.open.overdue ? "bg-ink-faint" : tone)} />
+                        {label}
+                      </span>
+                      <span className="flex w-full flex-wrap items-baseline justify-between gap-x-1">
+                        <strong className={cn("text-title-sm tabular-nums", !(id === "overdue" && archive.open.overdue) && "text-ink")}>
+                          <NumberRoll value={archive.open[id]} />
+                        </strong>
+                        {activeStatsCount > 0 && (
+                          <span aria-hidden className="grid items-center justify-items-end tabular-nums">
+                            <span className="col-start-1 row-start-1 transition-opacity duration-fast group-hover:opacity-0 group-focus-visible:opacity-0">
+                              {Math.round(archive.open[id] * 100 / activeStatsCount)}%
+                            </span>
+                            <ArrowRight className="col-start-1 row-start-1 size-4 opacity-0 transition-[transform,opacity] duration-fast group-hover:opacity-100 group-focus-visible:opacity-100 motion-safe:-translate-x-1 motion-safe:group-hover:translate-x-0 motion-safe:group-focus-visible:translate-x-0" />
+                          </span>
+                        )}
+                      </span>
                     </Link>
                   ))}
                 </div>
@@ -737,11 +756,11 @@ export default function DashboardPage() {
             )}
           </div>
 
-          <div className="min-w-0 border-t border-line pt-5 sm:pt-6 lg:w-96 lg:flex-shrink-0 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
+          <div className="min-w-0 rounded-lg bg-ink px-4 py-5 text-paper sm:px-6">
             <div ref={weekSummary} role="group" aria-label="Weekly stats" tabIndex={-1}
               className="min-h-44 min-w-0 rounded-md" aria-busy={week === undefined} data-dashboard-week="">
               <Enter as="p" tier="text" at={DASH.weekLabel}
-                className={cn(FIELD_LABEL_CLASS, "flex flex-wrap items-center justify-between gap-x-2 gap-y-7 max-[375px]:tracking-normal")}>
+                className={cn(FIELD_LABEL_CLASS, "flex flex-wrap items-center justify-between gap-x-2 gap-y-4 text-paper-muted max-[375px]:tracking-normal")}>
                 {archive ? (
                   <>
                     <Link href="/insights" tabIndex={0} prefetch={false} className={sectionLink}>
@@ -756,10 +775,10 @@ export default function DashboardPage() {
               </Enter>
               {week === null ? (
                 <div className="mt-2 flex flex-wrap items-center gap-2 motion-safe:animate-fade-in">
-                  <p role="status" className="text-body-sm text-ink-muted">
+                  <p role="status" className="text-body-sm text-paper-muted">
                     {retryingWeek ? "Retrying weekly stats…" : "Weekly stats unavailable"}
                   </p>
-                  <Button size="sm" variant="ghost" className="h-auto min-h-11 whitespace-normal"
+                  <Button size="sm" variant="secondary" className="h-auto min-h-11 whitespace-normal"
                     loading={retryingWeek}
                     onClick={async event => {
                       returnToWeek.current = document.activeElement === event.currentTarget
@@ -770,27 +789,32 @@ export default function DashboardPage() {
                   </Button>
                 </div>
               ) : week === undefined ? (
-                <p className="mt-2 text-body-sm text-ink-muted">Loading weekly stats…</p>
+                <p className="mt-2 text-body-sm text-paper-muted">Loading weekly stats…</p>
               ) : (
                 <>
                   <Enter as="p" tier="text" at={DASH.weekCount} className="mt-2 flex flex-wrap items-baseline gap-x-2">
-                    <span className="text-title font-bold tabular-nums text-ink">
+                    <span className="text-display-sm font-bold tabular-nums text-paper">
                       <NumberRoll value={week.total} />
                     </span>
-                    <span className="text-body-sm font-medium text-ink-muted">{archive ? "still closed" : "completed"}</span>
+                    <span className="text-body-sm font-medium text-paper-muted">{archive ? "still closed" : "completed"}</span>
+                    {week.chart && (
+                      <span className="ml-auto text-caption font-medium tabular-nums text-paper-muted">
+                        {week.chart.days.filter(day => day.closed > 0).length} of 7 days active
+                      </span>
+                    )}
                   </Enter>
                   {week.chart ? (
-                    <WeekBars interactive={!!archive} className="mt-2" entranceAt={DASH.week} chart={week.chart} />
-                  ) : <p className="mt-3 text-caption text-ink-muted">Daily breakdown unavailable</p>}
+                    <WeekBars inverse interactive={!!archive} className="mt-2" entranceAt={DASH.week} chart={week.chart} />
+                  ) : <p className="mt-3 text-caption text-paper-muted">Daily breakdown unavailable</p>}
                   {archive && (
                     <Enter tier="text" at={DASH.week} className="mt-3 grid grid-cols-2 gap-2 text-ink-muted">
                       <Link href={"/insights?bucket=closedDay&date=" + archive.untilExclusive} tabIndex={0} prefetch={false}
                         className={closureLink}>
-                        Closed today <strong className="text-body-sm text-ink"><NumberRoll value={archive.closedToday} /></strong>
+                        Closed today <strong className="text-body-sm text-paper"><NumberRoll value={archive.closedToday} /></strong>
                       </Link>
                       <Link href="/insights?bucket=closedWithoutTime" tabIndex={0} prefetch={false}
                         aria-label={"Closed · No timestamp " + archive.closedWithoutTime} className={closureLink}>
-                        No timestamp <strong className="text-body-sm text-ink"><NumberRoll value={archive.closedWithoutTime} /></strong>
+                        No timestamp <strong className="text-body-sm text-paper"><NumberRoll value={archive.closedWithoutTime} /></strong>
                       </Link>
                     </Enter>
                   )}

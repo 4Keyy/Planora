@@ -122,6 +122,9 @@ export function Navbar() {
   const addToast = useToastStore((s) => s.addToast)
   const isApple = useIsApplePlatform()
   const reduce = useReducedMotion() ?? false
+  // Framer adds tabIndex when whileTap is present. Enable the gesture only
+  // after hydration, once the browser's motion preference can decide it.
+  const press = hydrating || reduce ? undefined : TAP_PRESS
   const phone = useIsPhone()
 
   /*
@@ -446,7 +449,7 @@ export function Navbar() {
               }}
               onPointerEnter={requestPreparation}
               onFocus={requestPreparation}
-              whileTap={reduce ? undefined : TAP_PRESS}
+              whileTap={press}
               aria-label="Search"
               disabled={!ready}
               aria-busy={!ready || undefined}
@@ -481,7 +484,7 @@ export function Navbar() {
                 disabled={!ready}
                 aria-busy={!ready || undefined}
                 onClick={() => setOpen(menuOpen ? null : "menu")}
-                whileTap={reduce ? undefined : TAP_PRESS}
+                whileTap={press}
                 aria-label={`User menu for ${displayName}`}
                 aria-expanded={menuOpen}
                 aria-controls="navbar-account"
@@ -530,7 +533,7 @@ export function Navbar() {
               disabled={hydrating}
               type="button"
               onClick={() => setOpen(sheetOpen ? null : "sheet")}
-              whileTap={reduce ? undefined : TAP_PRESS}
+              whileTap={press}
               aria-label={sheetOpen ? "Close menu" : "Open menu"}
               aria-expanded={sheetOpen}
               aria-controls="navbar-sheet"

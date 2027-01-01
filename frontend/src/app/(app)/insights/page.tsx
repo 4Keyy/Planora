@@ -18,9 +18,10 @@ import {
 import { cn } from "@/lib/utils"
 import { linkStyle, panel } from "./archive-chart"
 import { SegmentMarker } from "./chart-controls"
-import { deadlineLabels, TaskDetail } from "./task-detail"
+import { OpenDistribution, RunningTotal } from "./distribution"
+import { TaskDetail } from "./task-detail"
 import { DeadlinePanels, Rhythm } from "./patterns"
-import { ArchiveExplorer, comparableWeek } from "./week-comparison"
+import { ArchiveExplorer, comparableWeek, WeekComparison } from "./week-comparison"
 
 function initialFilter(params: URLSearchParams, report: TaskStatistics): StatisticsFilter {
   const name = params.get("bucket")
@@ -180,7 +181,8 @@ function PersonalInsights() {
     select(filter)
     requestAnimationFrame(() => jump("detail-heading"))
   }
-  const totalOpen = view ? OPEN_BUCKETS.reduce((n, k) => n + view.report.open[k], 0) : 0
+  const changeComparison = (index: number) => setComparison({ ...comparison, index })
+  const columns = "grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]"
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 pb-8 text-ink sm:space-y-5">
@@ -218,40 +220,22 @@ function PersonalInsights() {
               ))}
             </nav>
           )}
-          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+          <div className={columns}>
             <Enter tier="panel" at={120} className="min-w-0">
               <ArchiveExplorer report={view.report} filter={view.filter} select={select} inspect={inspect}
-                index={comparison.index} change={index => setComparison({ ...comparison, index })} />
+                change={changeComparison} />
             </Enter>
-            <Enter tier="panel" at={170} className="min-w-0">
+            <Enter tier="panel" at={170} className="flex min-w-0 flex-col gap-4">
               <TaskDetail key={queryFor(period, view.filter)} {...view} refresh={refresh} refreshing={refreshing} />
               <Rhythm report={view.report} />
             </Enter>
           </div>
-          <section aria-labelledby="insights-open" className={panel}>
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="scroll-mt-[var(--bar-clearance)] text-title-sm font-bold" id="insights-open" tabIndex={-1}>Open tasks</h2>
-              <span className="text-body-sm font-semibold tabular-nums text-ink-muted">
-                {totalOpen} in total
-              </span>
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-              {OPEN_BUCKETS.map(bucket => (
-                <button key={bucket} aria-pressed={view.filter.bucket === bucket} aria-controls="task-detail"
-                  className={cn("group flex min-w-0 flex-col rounded-lg border p-3 text-left transition-colors duration-fast active:bg-accent-surface motion-reduce:transition-none sm:p-4",
-                    view.filter.bucket === bucket ? "border-accent bg-accent-surface text-accent forced-colors:underline"
-                      : "border-line hover:bg-paper-sunken")}
-                  onClick={() => inspect({ bucket })}>
-                  <span className="mb-auto block text-body-sm font-semibold">{deadlineLabels[bucket]}</span>
-                  <span className="mt-1 block max-w-full break-all text-title font-bold tabular-nums">{view.report.open[bucket]}</span>
-                  <span aria-hidden className="mt-3 h-1 w-full overflow-hidden rounded-full bg-line">
-                    <span className="block h-full origin-left rounded-full bg-ink-muted transition-[transform,background-color] duration-base group-hover:bg-ink group-aria-pressed:bg-ink motion-reduce:transition-none"
-                      style={{ transform: "scaleX(" + (totalOpen ? view.report.open[bucket] / totalOpen : 0) + ")" }} />
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
+          <div className={columns}>
+            <RunningTotal key={view.report.from} {...view} inspect={inspect} />
+            <OpenDistribution {...view} inspect={inspect} />
+          </div>
+          {period === 28 &&
+            <WeekComparison {...view} inspect={inspect} index={comparison.index} change={changeComparison} />}
           {view.report.deadlines && <DeadlinePanels report={view.report} filter={view.filter} inspect={inspect} />}
           <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 text-body-sm text-ink-muted">
             <div className="min-w-0 max-w-2xl">
@@ -274,16 +258,16 @@ function PersonalInsights() {
           </div>
         </>
       ) : (
-        <div role="status" className="grid gap-4 sm:gap-y-5 lg:grid-cols-[1.55fr_1fr]">
+        <div role="status" className={columns}>
           <div aria-hidden className="border-y border-line py-1 lg:hidden">
             <div className="skeleton h-11 rounded-md" />
           </div>
-          <div className={cn(panel, "min-h-96")}>
+          <div className={cn(panel, "min-h-[32rem]")}>
             <span className="text-body-sm text-ink-muted">Loading archive…</span>
             <div aria-hidden className="skeleton mt-4 h-10 w-32 rounded-md" />
             <div aria-hidden className="skeleton mt-8 h-44 rounded-lg" />
           </div>
-          <div className={cn(panel, "min-h-80")} aria-hidden>
+          <div className={cn(panel, "min-h-56")} aria-hidden>
             <div className="skeleton h-5 w-1/2 rounded-sm" />
             <div className="skeleton mt-4 h-8 w-2/3 rounded-md" />
             <div className="skeleton mt-8 h-40 rounded-lg" />

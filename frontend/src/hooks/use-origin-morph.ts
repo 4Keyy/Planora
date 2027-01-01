@@ -2,7 +2,7 @@
 
 import { useCallback, useRef } from "react"
 import { animate, useMotionValue, useTransform, type AnimationPlaybackControls, type ValueAnimationTransition } from "framer-motion"
-import { EASE_STANDARD } from "@/lib/animations"
+import { DURATION_SLOW, EASE_OUT_EXPO, EASE_STANDARD, SPRING_LAYOUT } from "@/lib/animations"
 import type { OriginRect } from "@/lib/shared-origin"
 
 /**
@@ -68,7 +68,8 @@ export function cornerRadius(element: Element | null | undefined): number {
  */
 export function measureAtRest(surface: HTMLElement): { rect: OriginRect | null; radius: number } {
   const { transform, borderRadius } = surface.style
-  surface.style.transform = "none"
+  // Override an in-flight Web Animation too when the viewport changes.
+  surface.style.setProperty("transform", "none", "important")
   surface.style.borderRadius = ""
   const r = surface.getBoundingClientRect()
   const radius = cornerRadius(surface)
@@ -103,19 +104,14 @@ export function morphAt(p: number, m: Morph) {
   }
 }
 
-/** The document timeline can finish a fold while JS frames are suspended.
- * Cancelling returns the visible progress for the next opening spring. */
-export function foldFromOrigin(panel: HTMLElement, morph: Morph, start: number, duration: number, done: () => void) {
-  const child = panel.firstElementChild
-  if (!child || !panel.animate || !child.animate) return
-
+function travelFrames(morph: Morph, start: number, end: number) {
   // Translation and scale vary linearly. Sample the reciprocal scale and
-  // elliptical radius every 2% of the fold. A drop needs just two poses.
+  // elliptical radius every 2% of the travel. A drop needs just two poses.
   const surface: Keyframe[] = []
   const content: Keyframe[] = []
   const steps = morph.grow ? 50 : 1
-  for (let i = steps; i >= 0; i--) {
-    const pose = morphAt(start * i / steps, morph)
+  for (let i = 0; i <= steps; i++) {
+    const pose = morphAt((start * (steps - i) + end * i) / steps, morph)
     surface.push({
       transform: `translate(${pose.x}px, ${pose.y}px) scale(${pose.sx}, ${pose.sy})`,
       borderRadius: pose.radius,
@@ -126,6 +122,34 @@ export function foldFromOrigin(panel: HTMLElement, morph: Morph, start: number, 
       opacity: pose.contentOpacity,
     })
   }
+  return { surface, content }
+}
+
+/** A keyboard drop needs only one layer. Reserve the live spring for growth from a
+ * control, where sampling an entire counter-scaled surface ahead of time can stall paint. */
+export function dropIntoView(panel: HTMLElement, shape: Morph, start: number, done: () => void) {
+  if (shape.grow || !panel.animate || start >= 1) return
+  const { surface } = travelFrames(shape, start, 1)
+  const entrance = panel.animate(surface, {
+    duration: DURATION_SLOW * 1000, easing: `cubic-bezier(${EASE_OUT_EXPO})`, fill: "backwards",
+  })
+  entrance.startTime = performance.now()
+  entrance.onfinish = done
+  return () => {
+    const progress = entrance.playState === "finished" ? 1 : entrance.effect?.getComputedTiming().progress ?? 0
+    entrance.onfinish = null
+    entrance.cancel()
+    return mix(start, 1, progress)
+  }
+}
+
+/** The document timeline can finish a fold while JS frames are suspended.
+ * Cancelling returns the visible progress for the next opening spring. */
+export function foldFromOrigin(panel: HTMLElement, morph: Morph, start: number, duration: number, done: () => void) {
+  const child = panel.firstElementChild
+  if (!child || !panel.animate || !child.animate) return
+
+  const { surface, content } = travelFrames(morph, start, 0)
   const options = { duration, easing: `cubic-bezier(${EASE_STANDARD})`, fill: "both" as const }
   const fold = panel.animate(surface, options)
   const inner = morph.grow ? child.animate(content, options) : null
@@ -159,9 +183,12 @@ export function foldFromOrigin(panel: HTMLElement, morph: Morph, start: number, 
   }
 }
 
+export const ORIGIN_SPRING = { ...SPRING_LAYOUT, restDelta: 0.0005, restSpeed: 0.005 }
+
 export function useOriginMorph(initial: Morph, initiallyOpen = false) {
   const progress = useMotionValue(initiallyOpen ? 1 : 0)
   const morph = useMotionValue<Morph>(initial)
+  const cancelOpen = useRef<(() => number) | undefined>(undefined)
   const cancelFold = useRef<(() => number) | undefined>(undefined)
   const running = useRef<AnimationPlaybackControls | null>(null)
 
@@ -186,6 +213,27 @@ export function useOriginMorph(initial: Morph, initiallyOpen = false) {
     return running.current
   }, [progress])
 
+  // A dynamic origin can move while the result list changes height. In that case
+  // a spring samples the current geometry instead of replacing both sets of keyframes.
+  const open = useCallback((panel: HTMLElement, transition: ValueAnimationTransition<number> | null, done?: () => void) => {
+    let active = true
+    const finish = () => {
+      if (!active) return
+      cancelOpen.current = undefined
+      done?.()
+    }
+    const cancel = !transition && dropIntoView(panel, morph.get(), progress.get(), finish)
+    if (!cancel) {
+      void play(1, transition ?? ORIGIN_SPRING).then(() => done?.())
+      return
+    }
+    progress.jump(1)
+    cancelOpen.current = () => {
+      active = false
+      return cancel()
+    }
+  }, [morph, play, progress])
+
   const close = useCallback((panel: HTMLElement, duration: number, done: () => void) => {
     cancelFold.current = foldFromOrigin(panel, morph.get(), progress.get(), duration * 1000, done)
     if (!cancelFold.current) void play(0, { duration, ease: EASE_STANDARD }).then(done)
@@ -193,6 +241,10 @@ export function useOriginMorph(initial: Morph, initiallyOpen = false) {
 
   const stop = useCallback(() => {
     running.current?.stop()
+    if (cancelOpen.current) {
+      progress.jump(cancelOpen.current())
+      cancelOpen.current = undefined
+    }
     // A reopening reverses the visible pose, even before the next JS frame.
     if (cancelFold.current) {
       progress.jump(cancelFold.current())
@@ -209,7 +261,7 @@ export function useOriginMorph(initial: Morph, initiallyOpen = false) {
   return {
     close,
     morph,
-    play,
+    open,
     stop,
     reset,
     surfaceStyle: { x, y, scaleX, scaleY, borderRadius, opacity },

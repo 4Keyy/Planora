@@ -25,10 +25,10 @@ import { requestNewTask } from "@/lib/create-task-request"
 import { useExitPresence } from "@/hooks/use-exit-presence"
 import { useFocusTrap } from "@/hooks/use-focus-trap"
 import { useFriendList } from "@/hooks/use-friends"
-import { cornerRadius, dropMorph, measureAtRest, morphFrom, useOriginMorph } from "@/hooks/use-origin-morph"
+import { cornerRadius, dropMorph, measureAtRest, morphFrom, ORIGIN_SPRING, useOriginMorph } from "@/hooks/use-origin-morph"
 import { useScrollLock } from "@/hooks/use-scroll-lock"
 import { readTaskPage, taskPagesLimited } from "@/lib/task-pages"
-import { DURATION_FAST, DURATION_UI, EASE_STANDARD, SPRING_LAYOUT, SPRING_STANDARD } from "@/lib/animations"
+import { DURATION_FAST, DURATION_UI, EASE_STANDARD, SPRING_STANDARD } from "@/lib/animations"
 import { tokens } from "@/lib/design-tokens"
 import type { OriginRect } from "@/lib/shared-origin"
 import { cn } from "@/lib/utils"
@@ -885,8 +885,8 @@ function SessionPalette({ pending }: HostProps) {
 
   /**
    * Opened from the search button, the palette is that button, grown. The surface starts as the
-   * button itself — its rectangle and its round ends — and opens into the panel on the task
-   * editor's critically damped spring; the content keeps its natural size, is uncovered by the
+   * button itself — its rectangle and its round ends — and opens on a critically damped layout
+   * spring. The content keeps its natural size, is uncovered by the
    * growing surface and fades in once there is room for it. Closing runs the same path back into
    * the button where it is now (measured again: the bar may have condensed meanwhile): the content
    * fades first, the surface folds into the button and is gone as it lands. It used to scale the
@@ -898,7 +898,7 @@ function SessionPalette({ pending }: HostProps) {
    */
   // A slow chunk can arrive after the search field is already on screen.
   // Keep it at rest on handoff. Detach resets the next entrance to zero.
-  const { close: fold, morph, play, stop, reset, surfaceStyle, contentStyle } = useOriginMorph(DROP, !!pending)
+  const { close: fold, morph, open: unfold, stop, reset, surfaceStyle, contentStyle } = useOriginMorph(DROP, !!pending)
   const [panel, setPanel] = useState<HTMLDivElement | null>(null)
   const attachPanel = useCallback((node: HTMLDivElement | null) => {
     trapRef(node)
@@ -1001,16 +1001,15 @@ function SessionPalette({ pending }: HostProps) {
         window.removeEventListener("resize", onResize)
       }
     }
-    void play(1, reduce ? { duration: DURATION_FAST, ease: EASE_STANDARD } : {
-      ...SPRING_LAYOUT, restDelta: 0.0005, restSpeed: 0.005,
-    }).then(() => {
+    const transition = reduce ? { duration: DURATION_FAST, ease: EASE_STANDARD } : origin ? ORIGIN_SPRING : null
+    unfold(panel, transition, () => {
       release?.()
       // Retire the temporary keyboard layer at rest. A late completion must
       // leave the layer of a newer run (including an interrupted exit) alone.
       if (animationRun.current === entranceRun && wasOpen.current) panel.style.willChange = ""
     })
     return release
-  }, [panel, open, reduce, finishExit, morph, play, fold, stop])
+  }, [panel, open, reduce, finishExit, morph, unfold, fold, stop])
 
   useLayoutEffect(() => () => {
     ++animationRun.current
@@ -1068,7 +1067,7 @@ function SessionPalette({ pending }: HostProps) {
             data-state={handoff && open ? undefined : presenceProps["data-state"]}
             onClick={close}
             aria-hidden="true"
-            className="backdrop-surface absolute inset-0 bg-ink/40 backdrop-blur-[3.6px]"
+            className="backdrop-surface absolute inset-0 bg-ink/45"
           />
 
           {/* Two clipped fills keep the 1px edge without rasterizing a changing elliptical stroke. */}
@@ -1082,7 +1081,7 @@ function SessionPalette({ pending }: HostProps) {
             tabIndex={-1}
             style={surfaceStyle}
             onKeyDown={isolateKeys}
-            className="relative flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-transparent bg-line shadow-xl outline-none before:pointer-events-none before:absolute before:inset-0 before:bg-paper forced-colors:border-[CanvasText]"
+            className="relative flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-transparent bg-line shadow-lg outline-none before:pointer-events-none before:absolute before:inset-0 before:bg-paper forced-colors:border-[CanvasText]"
           >
             {/* The content at its own size, uncovered by the surface as it grows. */}
             <motion.div style={contentStyle} className="relative flex min-h-0 flex-1 flex-col">

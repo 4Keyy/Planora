@@ -45,8 +45,8 @@ import { cn } from "@/lib/utils"
  *   in the name does it too). Existing: the category's open tasks, newest first, each opening
  *   its branch; edits save as they are made, with **Show in Tasks** and **Delete** at the foot.
  *
- * The sheet grows out of what opened it — the card, or the New category button — on the
- * task editor's spring (`Overlay animateFromOrigin`); `C` opens it from the centre.
+ * The sheet grows from its trigger on a layout spring (`Overlay animateFromOrigin`).
+ * The keyboard shortcut `C` opens it from the centre.
  */
 
 export type CategoryFormData = {
@@ -371,7 +371,7 @@ export function CategoryDialog({ mode, open, onClose, onSave, category: given, o
 
       {/* ── The foot ───────────────────────────────────────────────────────── */}
       {/* Pinned to the bottom of the sheet while it scrolls: the actions never go below the fold. */}
-      <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line bg-paper/95 px-4 py-3 backdrop-blur-sm sm:px-8 sm:py-4">
+      <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line bg-paper px-4 py-3 sm:px-8 sm:py-4">
         {creating ? (
           <>
             <p role="status" className="sr-only text-caption text-ink-muted sm:not-sr-only sm:flex sm:min-h-6 sm:items-center sm:gap-2">

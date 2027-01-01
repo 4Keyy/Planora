@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import { renderToString } from "react-dom/server"
+import { useReducedMotion } from "framer-motion"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { Navbar } from "@/components/layout/navbar"
@@ -16,6 +17,11 @@ const routerMocks = vi.hoisted(() => ({
   prefetch: vi.fn(),
   pathname: "/dashboard",
 }))
+
+vi.mock("framer-motion", async importOriginal => {
+  const actual = await importOriginal<typeof import("framer-motion")>()
+  return { ...actual, useReducedMotion: vi.fn(actual.useReducedMotion) }
+})
 
 vi.mock("next/navigation", () => ({
   usePathname: () => routerMocks.pathname,
@@ -281,6 +287,25 @@ describe("Navbar", () => {
     // The palette grows out of the button, so the request says where the button is.
     expect((received[0] as CustomEvent).detail).toEqual({ origin: { top: 22, left: 834, width: 98, height: 44 }, from: search })
     window.removeEventListener(OPEN_PALETTE_EVENT, listener)
+  })
+
+  it("hydrates without changing button attributes when the browser requests reduced motion", () => {
+    useAuthStore.setState({ user: undefined, accessToken: undefined, isAuthenticated: false, hasRestoredSession: false })
+    const preference = vi.mocked(useReducedMotion).mockReturnValue(null)
+    const errors = vi.spyOn(console, "error")
+    try {
+      const container = document.createElement("div")
+      container.innerHTML = renderToString(<Navbar />)
+      document.body.appendChild(container)
+      preference.mockReturnValue(true)
+      render(<Navbar />, { container, hydrate: true })
+      expect(errors.mock.calls.some(args => /hydrat/i.test(String(args[0])))).toBe(false)
+      expect(within(container).getByRole("button", { name: "Open menu" })).toBeEnabled()
+      expect(within(container).getByRole("button", { name: "Search" })).toBeDisabled()
+    } finally {
+      preference.mockReset()
+      errors.mockRestore()
+    }
   })
 
   it("enables the bell and phone menu after hydration while the session is still pending", async () => {

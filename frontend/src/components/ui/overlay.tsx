@@ -7,10 +7,10 @@ import { ModalPortal } from "@/components/ui/modal-portal"
 import { useExitPresence } from "@/hooks/use-exit-presence"
 import { useFocusTrap } from "@/hooks/use-focus-trap"
 import { useScrollLock } from "@/hooks/use-scroll-lock"
-import { DURATION_FAST, DURATION_UI, SPRING_LAYOUT, TWEEN_FAST } from "@/lib/animations"
+import { DURATION_FAST, DURATION_UI, TWEEN_FAST } from "@/lib/animations"
 import { tokens } from "@/lib/design-tokens"
 import { takeOriginShape } from "@/lib/shared-origin"
-import { cornerRadius, dropMorph, measureAtRest, morphFrom, useOriginMorph } from "@/hooks/use-origin-morph"
+import { cornerRadius, dropMorph, measureAtRest, morphFrom, ORIGIN_SPRING, useOriginMorph } from "@/hooks/use-origin-morph"
 import { cn } from "@/lib/utils"
 
 /**
@@ -80,7 +80,7 @@ function OriginBackdrop({ open, ...props }: Omit<HTMLMotionProps<"div">, "animat
 /**
  * The dialog panel. Opened from a card or a button (`fromOrigin` and a recorded origin), it is that
  * control, grown — `useOriginMorph`: the panel starts and ends as the control's own rectangle and
- * corners on the task editor's critically damped spring, its content at its natural size,
+ * corners on the shared layout spring, its content at its natural size,
  * uncovered as it grows and faded first on the way back. Without an origin it rises from 20px
  * below at 95%; under reduced motion it only fades. The category sheet used to scale uniformly
  * from the control with a floor of 0.55, so closing into the 191×44 New category button ended as
@@ -102,7 +102,7 @@ function OriginDialog({
   onExitDurationChange: (durationMs: number) => void
 }) {
   const reduce = useReducedMotion() ?? false
-  const { morph, play, close, stop, surfaceStyle, contentStyle } = useOriginMorph(dropMorph(0, 20, 0.95))
+  const { morph, open: unfold, close, stop, surfaceStyle, contentStyle } = useOriginMorph(dropMorph(0, 20, 0.95))
   const [node, setNode] = useState<HTMLDivElement | null>(null)
   const wasOpen = useRef(false)
   const source = useRef<HTMLElement | undefined>(undefined)
@@ -168,8 +168,8 @@ function OriginDialog({
         : dropMorph(radius, 20, 0.95)
     morph.set(next)
     onExitDurationChange((next.grow ? DURATION_UI : DURATION_FAST) * 1000)
-    void play(1, reduce ? TWEEN_FAST : { ...SPRING_LAYOUT, restDelta: 0.0005, restSpeed: 0.005 })
-  }, [node, open, fromOrigin, reduce, morph, play, close, stop, onExitComplete, onExitDurationChange])
+    unfold(node, reduce ? TWEEN_FAST : ORIGIN_SPRING)
+  }, [node, open, fromOrigin, reduce, morph, unfold, close, stop, onExitComplete, onExitDurationChange])
 
   useLayoutEffect(() => () => {
     ++animationRun.current
@@ -210,7 +210,7 @@ export function Overlay({
     onClick: onClose,
     // A viewport-sized button would add noise to the accessibility tree.
     "aria-hidden": true as const,
-    className: "backdrop-surface absolute inset-0 bg-ink/40 backdrop-blur-sm",
+    className: "backdrop-surface absolute inset-0 bg-ink/45",
   }
   const panelProps = {
     role: "dialog",
@@ -220,7 +220,8 @@ export function Overlay({
     tabIndex: -1,
     "data-state": presenceProps["data-state"],
     className: cn(
-      "relative z-modal max-h-[90dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-xl bg-paper shadow-xl outline-none will-change-[transform,opacity]",
+      "relative z-modal max-h-[90dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-xl bg-paper outline-none will-change-[transform,opacity]",
+      animateFromOrigin ? "shadow-lg" : "shadow-xl",
       className,
     ),
   }

@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react"
 import { AnimatePresence, useReducedMotion } from "framer-motion"
 import { motion } from "@/components/ui/motion"
 import {
@@ -169,7 +169,6 @@ function TodoCardComponent({
   const [completionPhase, setCompletionPhase] = useState<CompletionPhase>(null)
   const [showCompletionCelebration, setShowCompletionCelebration] = useState(false)
   const [isControlHover, setIsControlHover] = useState(false)
-  const [isButtonHovered, setIsButtonHovered] = useState(false)
   // Whether the "finish a task that still has unfinished subtasks?" confirmation is open.
   const [subtaskWarnOpen, setSubtaskWarnOpen] = useState(false)
   const mountedRef = useRef(true)
@@ -486,15 +485,14 @@ function TodoCardComponent({
         : isCompleted
           ? "border-ink bg-ink-muted text-paper"
           : isWorkingOnThis
-            ? isButtonHovered
-              ? "border-positive bg-positive/5 text-positive"
-              // The category's own colour is the user's data, so it arrives inline below.
-              : workingTint ? null : "border-ink bg-ink/5 text-ink"
-            : cn("bg-transparent text-ink", canJoin && isButtonHovered ? "border-accent" : "border-line-strong")
-  const completionButtonTint =
-    isWorkingOnThis && !isCompletionPending && !isCompleted && !isButtonHovered && workingTint
-      ? { backgroundColor: `${workingTint}14`, borderColor: workingTint, color: workingTint }
-      : undefined
+            ? "border-[color:var(--work-tone)] bg-[color:var(--work-fill)] text-[color:var(--work-tone)] group-hover/complete:border-positive group-hover/complete:bg-positive/5 group-hover/complete:text-positive group-focus-visible/complete:border-positive group-focus-visible/complete:bg-positive/5 group-focus-visible/complete:text-positive"
+            : cn("bg-transparent text-ink border-line-strong", canJoin && "group-hover/complete:border-accent group-focus-visible/complete:border-accent")
+  const completionButtonTint = isWorkingOnThis && !isCompletionPending && !isCompleted
+    ? {
+        "--work-tone": workingTint || "var(--pl-ink)",
+        "--work-fill": workingTint ? `${workingTint}14` : "var(--pl-accent-surface)",
+      } as CSSProperties
+    : undefined
 
   return (
     <>
@@ -795,15 +793,15 @@ function TodoCardComponent({
                       e.stopPropagation()
                       handleButtonClick()
                     }}
-                    onMouseEnter={() => { setIsControlHover(true); setIsButtonHovered(true) }}
-                    onMouseLeave={() => { setIsControlHover(false); setIsButtonHovered(false) }}
+                    onMouseEnter={() => setIsControlHover(true)}
+                    onMouseLeave={() => setIsControlHover(false)}
                     animate="rest"
                     whileHover={!shouldReduceMotion && !isCompletionPending ? "hover" : undefined}
                     whileTap={!shouldReduceMotion && !isCompletionPending ? "pressed" : undefined}
                     disabled={isCompletionPending}
                     aria-busy={isCompletionPending}
                     className={cn(
-                      "touch-target row-start-2 flex h-8 w-8 items-center justify-center rounded-full",
+                      "group/complete touch-target row-start-2 flex h-8 w-8 items-center justify-center rounded-full",
                       isCompletionPending ? "cursor-wait" : "cursor-pointer",
                     )}
                     aria-label={
@@ -827,14 +825,10 @@ function TodoCardComponent({
                         isJoining && "shadow-lg ring-2 ring-accent/35",
                         isCompleting && "shadow-lg ring-2 ring-positive/30",
                         isReopening && "shadow-md ring-2 ring-accent/20",
-                        // Working state rings (not in phase)
-                        !isCompletionPending && isWorkingOnThis && !isCompleted && (
-                          isButtonHovered
-                            ? "ring-2 ring-positive/45 shadow-md"
-                            : "ring-2 ring-accent-surface/45 shadow-sm"
-                        ),
-                        // Idle + joinable: an accent ring on hover
-                        !isCompletionPending && !isWorkingOnThis && !isCompleted && canJoin && isButtonHovered && "ring-2 ring-accent/50 shadow-md",
+                        !isCompletionPending && isWorkingOnThis && !isCompleted &&
+                          "ring-2 ring-accent-surface/45 shadow-sm group-hover/complete:ring-positive/45 group-focus-visible/complete:ring-positive/45",
+                        !isCompletionPending && !isWorkingOnThis && !isCompleted && canJoin &&
+                          "group-hover/complete:ring-2 group-hover/complete:ring-accent/50 group-focus-visible/complete:ring-2 group-focus-visible/complete:ring-accent/50",
                       )}
                     >
                       <AnimatePresence initial={false} mode="wait">
@@ -880,43 +874,15 @@ function TodoCardComponent({
                           />
                         )}
 
-                        {/* WORKING – hover shows the checkmark, at rest a still dot */}
-                        {isWorkingOnThis && !isCompleted && !isCompletionPending && isButtonHovered && (
-                          <motion.div
-                            key="work-check"
-                            initial={{ scale: 0, opacity: 0, rotate: -12 }}
-                            animate={{ scale: 1, opacity: 1, rotate: 0 }}
-                            exit={{ scale: 0, opacity: 0 }}
-                            transition={SPRING_RESPONSIVE}
-                          >
-                            <Check className="h-4 w-4 stroke-[3]" aria-hidden="true" />
-                          </motion.div>
+                        {/* Both glyphs stay mounted. Reversing hover never waits for a spring to exit. */}
+                        {isWorkingOnThis && !isCompleted && !isCompletionPending && (
+                          <span key="working" className="grid size-4 place-items-center">
+                            <span className="col-start-1 row-start-1 size-2.5 rounded-full bg-current transition-[opacity,transform] duration-fast group-hover/complete:opacity-0 group-focus-visible/complete:opacity-0 motion-safe:group-hover/complete:scale-50 motion-safe:group-focus-visible/complete:scale-50" />
+                            <Check className="col-start-1 row-start-1 size-4 stroke-[3] opacity-0 transition-[opacity,transform] duration-fast group-hover/complete:opacity-100 group-focus-visible/complete:opacity-100 motion-safe:scale-75 motion-safe:group-hover/complete:scale-100 motion-safe:group-focus-visible/complete:scale-100" />
+                          </span>
                         )}
-                        {isWorkingOnThis && !isCompleted && !isCompletionPending && !isButtonHovered && (
-                          <motion.div
-                            key="working-dot"
-                            initial={{ scale: 0.8, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1 }}
-                            exit={{ scale: 0.8, opacity: 0 }}
-                            transition={SPRING_RESPONSIVE}
-                            // A still dot. It used to pulse forever — on every card someone
-                            // was working on, for as long as the list was open — and nothing
-                            // at rest may animate forever.
-                            className="h-2.5 w-2.5 rounded-full bg-current"
-                          />
-                        )}
-
-                        {/* IDLE + joinable + hovered: faint bolt hint */}
-                        {!isWorkingOnThis && !isCompleted && !isCompletionPending && canJoin && isButtonHovered && (
-                          <motion.div
-                            key="idle-hint"
-                            initial={{ scale: 0, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 0.55 }}
-                            exit={{ scale: 0, opacity: 0 }}
-                            transition={SPRING_RESPONSIVE}
-                          >
-                            <Zap className="h-3 w-3 text-accent" aria-hidden="true" />
-                          </motion.div>
+                        {!isWorkingOnThis && !isCompleted && !isCompletionPending && canJoin && (
+                          <Zap key="idle-hint" className="size-3 text-accent opacity-0 transition-opacity duration-fast group-hover/complete:opacity-60 group-focus-visible/complete:opacity-60" />
                         )}
                       </AnimatePresence>
                     </motion.span>

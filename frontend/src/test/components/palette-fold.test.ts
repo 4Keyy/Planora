@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { dropMorph, foldFromOrigin, morphAt, morphFrom } from "@/hooks/use-origin-morph"
+import { dropMorph, foldFromOrigin, dropIntoView, morphAt, morphFrom } from "@/hooks/use-origin-morph"
 import { EASE_STANDARD } from "@/lib/animations"
 
 const button = { left: 80, top: 24, width: 44, height: 44 }
@@ -20,6 +20,23 @@ function trackedElement() {
   Object.defineProperty(node, "animate", { value: animate, configurable: true })
   return { node, animate, animation }
 }
+
+describe("shared origin entrance", () => {
+  it("keeps growth on the live spring and reverses a keyboard drop at its visible pose", () => {
+    const surface = trackedElement()
+    expect(dropIntoView(surface.node, morph, 0, vi.fn())).toBeUndefined()
+    expect(surface.animate).not.toHaveBeenCalled()
+    const drop = dropMorph(16, -12, 0.96)
+    const cancel = dropIntoView(surface.node, drop, 0.2, vi.fn())!
+    const poses = surface.animate.mock.calls[0][0]
+    expect(poses).toHaveLength(2)
+    expect(poses[0].opacity).toBe(0.2)
+    expect(poses[1].transform).toBe("translate(0px, 0px) scale(1, 1)")
+    expect(cancel()).toBeCloseTo(0.4)
+    expect(surface.animation.cancel).toHaveBeenCalledOnce()
+    expect(surface.animation.onfinish).toBeNull()
+  })
+})
 
 describe("shared origin exit", () => {
   it("anchors both layers to the exit time even when the last frame is stale", () => {

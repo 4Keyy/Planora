@@ -55,6 +55,61 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 describe("Insights", () => {
+  it("uses one archive view at a time and returns to the selected week without extra reads", async () => {
+    history.replaceState(null, "", "/insights?days=28&bucket=closedDay&date=2026-03-03")
+    render(<Insights />)
+    await screen.findByText("Archive draft")
+    const map = screen.getByRole("button", { name: "Explore 28 days" })
+    const table = screen.getByRole("button", { name: "View table" })
+    fireEvent.click(map)
+    expect(screen.queryByRole("group", { name: "Select a week" })).toBeNull()
+    fireEvent.click(table)
+    expect(map).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByRole("group", { name: "Daily map" })).toBeNull()
+    const day = within(screen.getByRole("table")).getByRole("button", { name: /Mar 3$/ })
+    expect(day).toHaveAttribute("aria-pressed", "true")
+    fireEvent.keyDown(day, { key: "Escape" })
+    expect(table).toHaveFocus()
+    const chart = within(screen.getByRole("group", { name: "Select a week" }))
+    expect(chart.getByRole("button", { pressed: true })).toHaveAccessibleName(/Feb 25 – Mar 3/)
+    expect(getStatisticsItems).toHaveBeenCalledOnce()
+  })
+
+  it("scrubs running totals locally, counts only complete days and opens the exact day", async () => {
+    const r = report(7)
+    r.days = r.days.map((row, i) => ({ ...row, closed: [2, 0, 3, 0, 1, 0, 1][i] }))
+    vi.mocked(getTaskStatistics).mockResolvedValue(r)
+    render(<Insights />)
+    const scrub = await screen.findByRole("slider", { name: "Running total by day" })
+    expect(scrub).toHaveAttribute("aria-valuetext", "Tuesday, Mar 10 · 1 closed · 7 in total")
+    fireEvent.change(scrub, { target: { value: "2" } })
+    expect(scrub).toHaveAttribute("aria-valuetext", "Friday, Mar 6 · 3 closed · 5 in total")
+    fireEvent.change(scrub, { target: { value: "3" } })
+    expect(scrub).toHaveAttribute("aria-valuetext", "Saturday, Mar 7 · 0 closed · 5 in total")
+    expect(location.search).toBe("")
+    expect(getStatisticsItems).toHaveBeenCalledOnce()
+    fireEvent.change(scrub, { target: { value: "4" } })
+    fireEvent.click(screen.getByRole("button", { name: /Open Sunday, Mar 8/ }))
+    expect(await screen.findByRole("heading", { name: "Sunday, Mar 8" })).toBeVisible()
+    expect(location.search).toBe("?days=7&bucket=closedDay&date=2026-03-08")
+    expect(getStatisticsItems).toHaveBeenLastCalledWith(r, { bucket: "closedDay", date: "2026-03-08" },
+      expect.any(AbortSignal), undefined)
+  })
+
+  it("keeps running totals finite with no tasks, including on an empty open queue", async () => {
+    const r = weeklyReport(Array(28).fill(0))
+    r.open = { overdue: 0, today: 0, later: 0, undated: 0 }
+    vi.mocked(getTaskStatistics).mockResolvedValue(r)
+    history.replaceState(null, "", "/insights?days=28")
+    render(<Insights />)
+    const scrub = await screen.findByRole("slider", { name: "Running total by day" })
+    expect(scrub).toHaveAttribute("max", "27")
+    fireEvent.change(scrub, { target: { value: "0" } })
+    expect(scrub).toHaveAttribute("aria-valuetext", "Wednesday, Feb 11 · 0 closed · 0 in total")
+    expect(document.body.innerHTML).not.toMatch(/NaN|Infinity/)
+    expect(getStatisticsItems).not.toHaveBeenCalled()
+  })
+
   it("keeps the active report during manual refresh and removes it if access changes", async () => {
     let reject!: () => void
     const pending = new Promise<TaskStatistics>((_, fail) => { reject = () => fail({ response: { status: 403 } }) })

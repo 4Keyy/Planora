@@ -43,9 +43,9 @@ export function Rhythm({ report }: { report: TaskStatistics }) {
     ["Longest run", r.longest], ["Through yesterday", r.current],
   ] as const
   return (
-    <section className={cn(panel, "mt-4")} aria-labelledby="insights-rhythm">
+    <section className={panel} aria-labelledby="insights-rhythm">
       <h2 className={cn(FIELD_LABEL_CLASS, "scroll-mt-[var(--bar-clearance)]")} id="insights-rhythm" tabIndex={-1}>Daily rhythm</h2>
-      <dl className="my-5 grid grid-cols-2 gap-x-3 gap-y-5">
+      <dl className="my-3 grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4 lg:grid-cols-2">
         {metrics.map(([title, n], i) => <div key={title} className="min-w-0">
           <dt className="text-caption font-medium text-ink-muted">{title}</dt>
           <dd className="mt-1 break-words text-title-sm font-bold tabular-nums">
@@ -57,7 +57,7 @@ export function Rhythm({ report }: { report: TaskStatistics }) {
           </dd>
         </div>)}
       </dl>
-      <p className="text-caption text-ink-muted">All {report.days.length} days count, including zeroes. A run counts consecutive days with at least one task still closed in this window.</p>
+      <p className="text-caption text-ink-muted">All {report.days.length} days count, including zeroes. Runs count consecutive days with closed tasks.</p>
     </section>
   )
 }

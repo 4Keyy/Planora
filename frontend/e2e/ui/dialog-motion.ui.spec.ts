@@ -1,43 +1,6 @@
-import { expect, test, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { finishDialogFrames, installMotionFrames, markAction, saveEvidence, startDialogFrames, type FrameEvidence } from './_motion-frames';
-
-const USER_ID = '11111111-1111-4111-8111-111111111111';
-const category = { id: '22222222-2222-4222-8222-222222222222', name: 'Work', icon: 'Briefcase' };
-const task = {
-  id: '33333333-3333-4333-8333-333333333333', userId: USER_ID, title: 'Dialog motion fixture',
-  status: 'InProgress', priority: '3', isPublic: false, isCompleted: false, tags: [],
-  createdAt: '2026-10-01T12:00:00Z', openSubtaskCount: 2,
-};
-
-/** Disposable browser-only identity; every API request is intercepted, with no real session. */
-async function mockApi(context: BrowserContext, frontend: string) {
-  const claims = { sub: USER_ID, email: 'motion@example.test', firstName: 'Motion', lastName: 'Fixture',
-    email_verified: true, exp: Math.floor(Date.now() / 1000) + 3600 };
-  const token = `${Buffer.from('{"alg":"none"}').toString('base64url')}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.fixture`;
-  await context.addCookies([{ name: 'XSRF-TOKEN', value: 'dialog-motion-fixture', url: frontend }]);
-  // SignalR skips HTTP negotiation. Acknowledge its JSON handshake locally.
-  await context.routeWebSocket(url => url.pathname === '/realtime/hubs/notifications', socket => {
-    socket.onMessage(message => {
-      if (typeof message === 'string' && message.includes('"protocol"')) socket.send('{}\x1e');
-    });
-  });
-  await context.route(/\/(?:auth|todos|categories|collaboration|messaging)\/api\/|\/friendships|\/realtime\//, async route => {
-    const request = route.request();
-    const url = new URL(request.url());
-    let body: unknown = {};
-    if (url.pathname.endsWith('/refresh')) body = { accessToken: token };
-    else if (url.pathname.endsWith('/validate-token')) body = { isValid: true };
-    else if (url.pathname.includes('/categories/api/')) body = [category];
-    else if (url.pathname === '/todos/api/v1/todos') {
-      const items = url.searchParams.get('isCompleted') === 'true' ? [] : [task];
-      body = { items, totalCount: items.length, pageNumber: 1, pageSize: 200, totalPages: 1, hasNextPage: false, hasPreviousPage: false };
-    } else if (url.pathname.includes('/friendships')) body = [];
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body), headers: {
-      'Access-Control-Allow-Origin': new URL(frontend).origin, 'Access-Control-Allow-Credentials': 'true',
-      'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-    } });
-  });
-}
+import { mockApi } from './_dialog-fixtures';
 
 test('Escape closes shortcut help before the category draft underneath', async ({ context, page, baseURL }) => {
   if (!baseURL) throw new Error('The UI project requires a frontend baseURL');
@@ -216,3 +179,34 @@ for (const reduce of [false, true]) {
     });
   });
 }
+
+test('working check reverses on re-entry and Leave stays inside the status pill', async ({ context, page, baseURL }) => {
+  if (!baseURL) throw new Error('The UI project requires a frontend baseURL');
+  await mockApi(context, baseURL);
+  await page.goto('/dashboard');
+  const complete = page.getByRole('button', { name: 'Mark as complete', exact: true }).first();
+  const check = complete.locator('[data-completion-circle] .lucide-check');
+  await expect(check).toHaveCSS('opacity', '0');
+  await complete.hover();
+  await page.mouse.move(0, 0);
+  await complete.hover();
+  await expect(check).toHaveCSS('opacity', '1');
+  await page.mouse.move(0, 0);
+  await expect(check).toHaveCSS('opacity', '0');
+  await page.getByText('Dialog motion fixture', { exact: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  const pill = dialog.getByRole('button', { name: 'Leave', exact: true });
+  const leave = pill.getByText('Leave', { exact: true });
+  await expect(leave).toHaveCSS('opacity', '0');
+  await pill.hover();
+  await expect(leave).toHaveCSS('opacity', '1');
+  const width = await pill.evaluate(element => (element as HTMLElement).offsetWidth);
+  await page.mouse.move(0, 0);
+  await expect(leave).toHaveCSS('opacity', '0');
+  expect(await pill.evaluate(element => (element as HTMLElement).offsetWidth)).toBe(width);
+  await page.keyboard.press('Tab');
+  await pill.focus();
+  await expect(leave).toHaveCSS('opacity', '1');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});

@@ -47,16 +47,23 @@ function Timer({ active, at }: { active: FocusSession | null; at: number }) {
 
   const time = focusClock(elapsed)
   return (
-    <div className="my-5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-ink px-3 py-5 text-paper motion-reduce:justify-center min-[360px]:gap-3 min-[360px]:px-4 sm:p-6">
+    <div className="relative isolate my-5 flex flex-wrap items-center justify-between gap-2 overflow-hidden rounded-lg bg-ink px-3 py-5 text-paper min-[360px]:gap-3 min-[360px]:px-4 sm:p-6">
+      <div aria-hidden className="pointer-events-none absolute -right-4 top-1/2 -z-10 size-40 -translate-y-1/2 rounded-full border border-paper/10 sm:-right-8 sm:size-48">
+        <div className="absolute inset-4 rounded-full border border-paper/10" />
+        <div className="absolute inset-8 rounded-full border border-paper/10" />
+      </div>
       <p role="timer" aria-label="Session time" aria-live="off"
         className={cn(clock, "min-w-0", time.length > 9 ? "text-title sm:text-display-sm" : "text-display-sm sm:text-display xl:text-hero",
           time.length === 9 && "max-[359px]:text-title")}>
         {time}
       </p>
-      <svg aria-hidden="true" viewBox="0 0 64 64" className="size-10 shrink-0 motion-reduce:hidden min-[360px]:size-12 sm:size-16" fill="none" stroke="currentColor">
-        <circle cx="32" cy="32" r="30" className="text-paper-subtle" />
+      <svg aria-hidden="true" viewBox="0 0 64 64" className="size-10 shrink-0 min-[360px]:size-12 sm:size-16" fill="none" stroke="currentColor">
+        <circle cx="32" cy="32" r="30" className="text-paper/20" />
+        <circle cx="32" cy="32" r="30" strokeWidth="2" pathLength="60" transform="rotate(-90 32 32)"
+          strokeDasharray={Math.floor(elapsed) % 60 + " 60"} className="motion-reduce:hidden" />
         <circle cx="32" cy="32" r="25" pathLength="12" strokeDasharray="0.14 0.86" strokeWidth="4" className="text-paper-muted" />
-        <g className="origin-center motion-safe:transition-transform motion-safe:duration-base motion-safe:ease-emphasized"
+        <path d="M32 17V32L41 36" strokeWidth="2" strokeLinecap="round" className="motion-safe:hidden" />
+        <g className="origin-center motion-reduce:hidden motion-safe:transition-transform motion-safe:duration-base motion-safe:ease-emphasized"
           style={{ transform: "rotate(" + Math.floor(elapsed) * 6 + "deg)" }}>
           <path d="M32 37V12" strokeWidth="2" strokeLinecap="round" />
           <circle cx="32" cy="32" r="2" fill="currentColor" />
@@ -304,7 +311,7 @@ function Workspace({ journal, afterSave, draft, setDraft, draftWeek, setDraftWee
                     const date = addDays(monday, index)
                     return (
                       <time key={date} dateTime={date} aria-current={date === today ? "date" : undefined}
-                        className="flex flex-col items-center gap-1 rounded-md py-2 text-caption text-ink-muted aria-[current=date]:bg-ink aria-[current=date]:text-paper forced-colors:aria-[current=date]:underline sm:gap-2 sm:py-3">
+                        className="flex flex-col items-center gap-1 rounded-md py-2 text-caption text-ink-muted motion-safe:animate-fade-in aria-[current=date]:bg-ink aria-[current=date]:text-paper forced-colors:aria-[current=date]:underline sm:gap-2 sm:py-3">
                         {formatDay(date, { weekday: "short" }).slice(0, 2)}
                         <span className="text-body-sm font-bold tabular-nums">{Number(date.slice(-2))}</span>
                       </time>

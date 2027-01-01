@@ -180,8 +180,8 @@ const nextConfig = {
   experimental: {
     optimizeCss: true,
     // Keep shared UI (including the error scene) reusable between routes.
-    // The default minimum folds these modules into multiple page chunks.
-    turbopackChunking: { minChunkSize: 12800 },
+    // A larger minimum duplicates the editor and Markdown UI across async entries.
+    turbopackChunking: { minChunkSize: 8192 },
     optimizePackageImports: [
       'framer-motion',
       'lucide-react',
